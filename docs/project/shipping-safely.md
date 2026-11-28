@@ -3,7 +3,7 @@ title: Shipping safely
 description: Run the gate, push to main, and change a live instance only with the owner's approval.
 ---
 
-This page covers the Scwrap repository itself. Code reaches its `main` after the checks pass. Every push to `main` then deploys the maintainer's production instance and every Release of this repository's catalog that changed; Releases other repositories deployed to the instance stay installed. There are no pull requests. A copy of the repository that deploys its own instance keeps the gate and replaces the deploy job's credentials ([Known gaps](../instance/known-gaps.md#deploys-and-operations)).
+This page covers the Scwrap repository itself. Code reaches its `main` after the checks pass. Every push to `main` then deploys the maintainer's production instance and every Release of this repository's catalog that changed; Releases other repositories deployed to the instance stay installed. There are no pull requests. A copy of the repository that deploys its own instance keeps the gate and gives the deploy job its credentials as repository secrets ([Infrastructure](../instance/infrastructure.md#in-ci)).
 
 ```mermaid
 flowchart TB
@@ -78,7 +78,7 @@ CI deploys production. Deploy by hand only for another instance, or when the own
 
 ## Credentials
 
-Credentials come only from personal OpenBao. An infra command in an orb exchanges the Amp project's workload identity for a short-lived token through [with-openbao.ts](../../apps/infra/src/with-openbao.ts). Nothing is stored in Amp settings, repository files or shell arguments.
+This repository's credentials come from personal OpenBao. An infra command in an orb exchanges the Amp project's workload identity for a short-lived token through [with-credentials.ts](../../apps/infra/src/with-credentials.ts), which also takes credentials from plain environment variables ([Credentials](../instance/infrastructure.md#credentials)). Nothing is stored in Amp settings, repository files or shell arguments.
 
 ## Names
 

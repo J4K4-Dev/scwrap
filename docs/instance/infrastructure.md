@@ -17,7 +17,7 @@ CI=1 pnpm infra:instance:plan --stage production --no-input --detailed
 pnpm infra:instance:deploy --stage production --detailed
 ```
 
-Both require `--stage` and load that instance's credentials (see [Credentials](#credentials)). Both build the docs site and the platform first.
+Both require `--stage` and take that instance's credentials from the environment or OpenBao (see [Credentials](#credentials)). Both build the docs site and the platform first.
 
 When you run them by hand:
 
@@ -96,47 +96,80 @@ Callers and deployers hold different bearer tokens. Each route group checks only
 
 Each token on the other group's routes answers 401, and so does any other bearer. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digest it binds, so a leaked digest does not authenticate. The Runner token is separate from both.
 
-To rotate the run or deployer token, write a new random value into the instance's OpenBao document and apply the Stack. The platform upgrade binds the new digest and the old value stops working.
+To rotate the run or deployer token, store a new random value under its variable and apply the Stack. The platform upgrade binds the new digest and the old value stops working.
 
 ## Credentials
 
-Each instance has its own document in personal OpenBao and its own Cloudflare tokens. Only the vendor accounts for Browser Use and Apify Proxy are shared between instances.
+Each instance has its own credentials and its own Cloudflare tokens. `pnpm infra:instance:*` runs through [`with-credentials.ts --instance`](../../apps/infra/src/with-credentials.ts), which takes them from one of two sources:
 
-Production's document is `scwrap/instances/production` (KV v2 API path `scwrap/data/instances/production`).
+| Source | Chosen when | Reads |
+| --- | --- | --- |
+| `env` | No OpenBao address is set, or `SCWRAP_CREDENTIAL_SOURCE=env`. | The variables below from the command's own environment: GitHub Actions secrets, `op run`, `doppler run` or any tool that starts a command with secrets in its environment. Needs no OpenBao and no Amp. |
+| `openbao` | `SCWRAP_OPENBAO_ADDR` or `PERSONAL_OPENBAO_ADDR` is set, or `SCWRAP_CREDENTIAL_SOURCE=openbao`. | The KV v2 document `<mount>/instances/<stage>` from an OpenBao or Vault server. |
 
-| Field | Is |
-| --- | --- |
-| `CLOUDFLARE_ACCOUNT_ID` | The account the instance lives in. |
-| `CLOUDFLARE_API_TOKEN` | The infrastructure token Alchemy uses. |
-| `SCWRAP_INSTANCE_URL` | The instance's HTTPS origin. |
-| `SCWRAP_INSTANCE_ZONE_ID` | The zone of its hostname. |
-| `SCWRAP_INSTANCE_RUN_TOKEN` | The run token. Its digest becomes `RUN_TOKEN_SHA256`. |
-| `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | The deployer token, the `scwrap` CLI's bearer. Its digest becomes `DEPLOYER_TOKEN_SHA256`. |
-| `SCWRAP_INSTANCE_RUNNER_TOKEN` | The Runner token. |
-| `SCWRAP_INSTANCE_DEPLOY_TOKEN` | The Cloudflare deployment token. Becomes the controller Worker's `DEPLOY_API_TOKEN`. |
-| `SCWRAP_INSTANCE_RUNNER_ENV` | Optional. The JSON object that becomes `RUNNER_ENV` ([what production puts there](runner.md)). |
-| `SCWRAP_INSTANCE_TRACES_TOKEN` | The ingest-only Axiom token for `scwrap-traces-<stage>`. Becomes `TRACES_TOKEN`. |
-| `SCWRAP_INSTANCE_TRACES_TOKEN_ID` | Its Axiom token ID, for revoking it. |
-| `SCWRAP_INSTANCE_BROWSER_RUN_TOKEN` | The Cloudflare token with only Browser Run Write. Becomes `BROWSER_RUN_TOKEN`. |
-| `SCWRAP_INSTANCE_BROWSER_RUN_TOKEN_ID` | Its Cloudflare token ID, for revoking it. |
-| `SCWRAP_INSTANCE_AI_TOKEN_ID` | The ID of the AI token inside `RUNNER_ENV`, for revoking it. |
-| `BROWSER_USE_API_KEY` | Optional. The Browser Use key. |
+Either way the wrapper checks that every required variable is present and names the missing ones without printing any value, then starts the command with them in its environment. Credentials never reach a file, a log or a shell argument.
 
-Every name is declared in `.env.schema`.
+### Variables
 
-Store credentials only in that document. Never put them in Amp settings, repository files or shell arguments.
+| Variable | Required | Is | Cloudflare permissions |
+| --- | --- | --- | --- |
+| `CLOUDFLARE_ACCOUNT_ID` | Yes | The account the instance lives in. | |
+| `CLOUDFLARE_API_TOKEN` | Yes | The infrastructure token Alchemy uses. | Account Settings Read, Secrets Store Read/Write, Workers Containers Write, Workers R2 Storage Write, Workers Scripts Write, AI Gateway Write |
+| `SCWRAP_INSTANCE_URL` | Yes | The instance's HTTPS origin ([Rules for the URL](#rules-for-the-url)). | |
+| `SCWRAP_INSTANCE_ZONE_ID` | Yes | The zone of its hostname. | |
+| `SCWRAP_INSTANCE_RUN_TOKEN` | Yes | The run token, a random value you generate. Its digest becomes `RUN_TOKEN_SHA256`. | |
+| `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | Yes | The deployer token, the `scwrap` CLI's bearer, a random value. Its digest becomes `DEPLOYER_TOKEN_SHA256`. | |
+| `SCWRAP_INSTANCE_RUNNER_TOKEN` | Yes | The Runner token, a random value. | |
+| `SCWRAP_INSTANCE_DEPLOY_TOKEN` | Yes | The Cloudflare deployment token. Becomes the controller Worker's `DEPLOY_API_TOKEN`. | Workers Scripts Write, Secrets Store Edit |
+| `SCWRAP_INSTANCE_TRACES_TOKEN` | Yes | The Axiom token with only ingest on `scwrap-traces-<stage>`. Becomes `TRACES_TOKEN`. | |
+| `SCWRAP_INSTANCE_BROWSER_RUN_TOKEN` | Yes | The Cloudflare token for Browser Run. Becomes `BROWSER_RUN_TOKEN`. | Browser Run Write only |
+| `SCWRAP_INSTANCE_RUNNER_ENV` | No | The JSON object that becomes `RUNNER_ENV` ([what production puts there](runner.md#environment)). | The AI token inside it: Workers AI Read, AI Gateway Run |
+| `BROWSER_USE_API_KEY` | No | The Browser Use key. | |
+| `SCWRAP_INSTANCE_TRACES_TOKEN_ID`, `SCWRAP_INSTANCE_BROWSER_RUN_TOKEN_ID`, `SCWRAP_INSTANCE_AI_TOKEN_ID` | No | Token IDs kept for revoking them. No command reads them. | |
 
-### How commands get them
+Every name is declared in `.env.schema`. Never put credentials in Amp settings, repository files or shell arguments.
 
-In an Amp orb, `pnpm infra:instance:*` runs through [`with-openbao.ts --instance`](../../apps/infra/src/with-openbao.ts):
+### Reading them from OpenBao
 
-1. It exchanges a short-lived Amp identity token for the OpenBao role `personal-manager`.
-2. It reads the document `scwrap/instances/<stage>`.
-3. It starts the command with the document's fields in its environment, and revokes its OpenBao session when the command ends.
+These settings choose the server, the document and the login. None of them reaches the command.
 
-The document's fields replace any `SCWRAP_INSTANCE_*` and `BROWSER_USE_API_KEY` values already in the environment. Nothing else is loaded. A missing document stops the command, and a document without the required fields fails to decode.
+| Setting | Default | Is |
+| --- | --- | --- |
+| `SCWRAP_OPENBAO_ADDR` | `PERSONAL_OPENBAO_ADDR` | The server's HTTPS address. |
+| `SCWRAP_OPENBAO_MOUNT` | `scwrap` | The KV v2 mount that holds `instances/<stage>`. |
+| `SCWRAP_OPENBAO_LOGIN` | `amp` | `amp` exchanges a short-lived Amp orb identity token for a role through the `amp` auth method and revokes the session when the command ends. `token` uses an existing token. |
+| `SCWRAP_OPENBAO_ROLE` | `personal-manager` | The role of the `amp` login. |
+| `SCWRAP_OPENBAO_AUDIENCE` | `urn:openbao:amp:personal:manager` | The audience of the Amp identity token. |
+| `SCWRAP_OPENBAO_TOKEN` | | The token of the `token` login. |
 
-In CI, the deploy job reads the same document through the GitHub OIDC role `scwrap-production` and revokes its token before deploying.
+The document's fields replace any `SCWRAP_INSTANCE_*` and `BROWSER_USE_API_KEY` values already in the environment. A missing document stops the command. Production's document is `scwrap/instances/production` (KV v2 API path `scwrap/data/instances/production`), read with the `amp` login.
+
+### In CI
+
+The deploy job in [`ci.yml`](../../.github/workflows/ci.yml) reads production's document through the GitHub OIDC role `scwrap-production` and revokes its token before deploying. It runs only in this repository.
+
+A copy of the repository deploys from repository secrets instead. Add every required variable above as a secret of a GitHub environment and replace the two OpenBao steps with an `env` block on the deploy steps:
+
+```yaml
+- name: Deploy the instance
+  env:
+    CI: "1"
+    CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    SCWRAP_INSTANCE_URL: ${{ secrets.SCWRAP_INSTANCE_URL }}
+    SCWRAP_INSTANCE_ZONE_ID: ${{ secrets.SCWRAP_INSTANCE_ZONE_ID }}
+    SCWRAP_INSTANCE_RUN_TOKEN: ${{ secrets.SCWRAP_INSTANCE_RUN_TOKEN }}
+    SCWRAP_INSTANCE_DEPLOYER_TOKEN: ${{ secrets.SCWRAP_INSTANCE_DEPLOYER_TOKEN }}
+    SCWRAP_INSTANCE_RUNNER_TOKEN: ${{ secrets.SCWRAP_INSTANCE_RUNNER_TOKEN }}
+    SCWRAP_INSTANCE_DEPLOY_TOKEN: ${{ secrets.SCWRAP_INSTANCE_DEPLOY_TOKEN }}
+    SCWRAP_INSTANCE_RUNNER_ENV: ${{ secrets.SCWRAP_INSTANCE_RUNNER_ENV }}
+    SCWRAP_INSTANCE_TRACES_TOKEN: ${{ secrets.SCWRAP_INSTANCE_TRACES_TOKEN }}
+    SCWRAP_INSTANCE_BROWSER_RUN_TOKEN: ${{ secrets.SCWRAP_INSTANCE_BROWSER_RUN_TOKEN }}
+    BROWSER_USE_API_KEY: ${{ secrets.BROWSER_USE_API_KEY }}
+  run: pnpm infra:instance:deploy --stage <stage> --no-input --yes < /dev/null
+```
+
+The job's `if:` guard names this repository's `github.repository_id`; put your repository's ID there.
 
 A stage selects state, not credentials. Before you plan, check that the account, zone, stage, hostname and state store are the ones you mean.
 
@@ -150,7 +183,7 @@ A stage selects state, not credentials. Before you plan, check that the account,
    - Browser Run token: only Browser Run Write, for Node releases that choose Browser Run.
    - For Node releases that ask Clef, an AI token with Workers AI Read and AI Gateway Run; its value goes into `RUNNER_ENV` as `CLOUDFLARE_AI_TOKEN`.
 3. **Generate a run token, a deployer token and a Runner token.** Production uses random 256-bit values.
-4. **Write the instance's OpenBao document** with the fields above. Add `BROWSER_USE_API_KEY` and a `SCWRAP_INSTANCE_RUNNER_ENV` object if Node releases need them.
+4. **Store the credentials** in your secret manager under the [variable names above](#variables), or as an OpenBao document. Add `BROWSER_USE_API_KEY` and a `SCWRAP_INSTANCE_RUNNER_ENV` object if Node releases need them.
 5. **Plan, review, get approval and deploy** with the commands above.
 6. **Deploy Releases** with the [`scwrap` CLI](../deploy/cli.md): the example from this repository, and your own from your Scraper repository ([Installation](../getting-started/installation.md)). Applying the Stack again upgrades the platform and keeps every installed Release.
 7. **Check it** on the real instance: an authenticated catalog read, one Run of a Worker release, one Run of a Node release, and the stored items of both.
