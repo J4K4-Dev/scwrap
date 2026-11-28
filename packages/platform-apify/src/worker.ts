@@ -22,7 +22,7 @@ const transportError =
     });
 
 const routed = (proxyRoute: ProxyRoute) =>
-  HttpClient.make((request, url, signal) =>
+  HttpClient.make((request, url) =>
     Effect.gen(function* proxiedRequest() {
       const credentials = yield* InstanceCredentials;
 
@@ -31,8 +31,7 @@ const routed = (proxyRoute: ProxyRoute) =>
       }
 
       const web = yield* HttpClientRequest.toWeb(
-        HttpClientRequest.setUrl(request, url),
-        { signal }
+        HttpClientRequest.setUrl(request, url)
       ).pipe(
         Effect.mapError(
           (cause) =>

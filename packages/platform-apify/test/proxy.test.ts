@@ -1,11 +1,20 @@
 // @effect-diagnostics asyncFunction:off -- The fake front desk is a Promise-based RPC stub, as on an instance.
 // @effect-diagnostics nodeBuiltinImport:off -- A raw node:http server plays the forward proxy and reads its absolute-form request line.
+import { once } from "node:events";
 import { createServer } from "node:http";
 
 import { describe, expect, it } from "@effect/vitest";
 import { InstanceCredentials, ProxiedHttpClient } from "@scwrap/domain";
 import type { ProxyRoute } from "@scwrap/domain";
-import { ConfigProvider, Effect, Layer, Option, Schema } from "effect";
+import {
+  ConfigProvider,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Schema,
+} from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
 import { apifyProxy as nodeProxy } from "../src/node.js";
@@ -227,6 +236,34 @@ describe("apifyProxy for Workers", () => {
             url: "https://upstream.test/search?q=1",
           },
         ]);
+      })
+  );
+
+  it.effect(
+    "hands the front desk a request without the caller's abort signal, which Workers RPC cannot carry",
+    () =>
+      Effect.gen(function* interruptedCaller() {
+        const received = yield* Deferred.make<Request>();
+
+        const fiber = yield* workerPost.pipe(
+          Effect.provideService(
+            InstanceCredentials,
+            Option.some({
+              proxyFetch: async (request: Request) => {
+                Deferred.doneUnsafe(received, Effect.succeed(request));
+                await once(new EventTarget(), "never");
+
+                return new Response();
+              },
+            })
+          ),
+          Effect.forkChild
+        );
+
+        const request = yield* Deferred.await(received);
+        yield* Fiber.interrupt(fiber);
+
+        expect(request.signal.aborted).toBe(false);
       })
   );
 
