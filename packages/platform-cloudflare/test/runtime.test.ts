@@ -413,6 +413,8 @@ describe("shared runtime", () => {
           undefined,
           undefined,
           (identity) => ({
+            aiFetch: async () =>
+              await Promise.reject(new Error("Unexpected AI call")),
             browserOpen: async () =>
               await Promise.reject(new Error("Unexpected browser")),
             proxyFetch: async (forwarded, route) => {

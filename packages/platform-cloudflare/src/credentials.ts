@@ -26,6 +26,7 @@ const Capability = Schema.Literals([
   "proxy:apify",
   "browser:browser-run",
   "browser:browser-use",
+  "ai:workers-ai",
 ]);
 
 export const Grants = Schema.Record(Schema.String, Schema.Array(Capability));
@@ -79,6 +80,11 @@ const granted = Effect.fn("Credentials.grant")(function* granted(
       });
 });
 
+const releaseSettings = (env: FrontDeskEnvironment) =>
+  Schema.decodeEffect(ReleaseEnv)(env.RELEASE_ENV ?? "{}").pipe(
+    Effect.mapError(refused("RELEASE_ENV is not a JSON object"))
+  );
+
 export const proxyFetch = Effect.fn("Credentials.proxyFetch")(
   function* proxyFetch(
     env: FrontDeskEnvironment,
@@ -92,9 +98,7 @@ export const proxyFetch = Effect.fn("Credentials.proxyFetch")(
     });
     yield* granted(env, identity.scraperId, "proxy:apify");
 
-    const settings = yield* Schema.decodeEffect(ReleaseEnv)(
-      env.RELEASE_ENV ?? "{}"
-    ).pipe(Effect.mapError(refused("RELEASE_ENV is not a JSON object")));
+    const settings = yield* releaseSettings(env);
 
     const endpoint = yield* apifyProxyEndpoint(route).pipe(
       Effect.provideService(
@@ -241,3 +245,54 @@ export const browserClose = Effect.fn("Credentials.browserClose")(
     );
   }
 );
+
+export const aiFetch = Effect.fn("Credentials.aiFetch")(function* aiFetch(
+  env: FrontDeskEnvironment,
+  identity: CredentialsIdentity,
+  request: Request,
+  send: (request: Request) => Promise<Response>
+): Effect.fn.Return<Response, CredentialsRefused> {
+  yield* Effect.annotateCurrentSpan({
+    "scwrap.capability": "ai:workers-ai",
+    "scwrap.scraper": identity.scraperId,
+  });
+  yield* granted(env, identity.scraperId, "ai:workers-ai");
+
+  const settings = yield* releaseSettings(env);
+
+  const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_AI_TOKEN: token } =
+    settings;
+
+  if (account === undefined || token === undefined) {
+    return yield* new CredentialsRefused({
+      reason: "Workers AI is not configured on the instance",
+    });
+  }
+
+  const allowed = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}/ai/`;
+
+  if (!request.url.startsWith(allowed)) {
+    return yield* new CredentialsRefused({
+      reason: `ai:workers-ai reaches only the instance account's Workers AI API, not ${new URL(request.url).origin}${new URL(request.url).pathname}`,
+    });
+  }
+
+  const headers = new Headers(request.headers);
+  headers.set("authorization", `Bearer ${token}`);
+
+  // oxlint-disable-next-line typescript/promise-function-async -- arrayBuffer is the Request body's Promise boundary.
+  const body = yield* Effect.promise(() => request.arrayBuffer());
+
+  return yield* Effect.tryPromise({
+    catch: refused("Workers AI is unreachable"),
+    // oxlint-disable-next-line typescript/promise-function-async -- send is the Worker's fetch, a Promise boundary.
+    try: () =>
+      send(
+        new Request(request.url, {
+          body: request.method === "GET" ? null : body,
+          headers,
+          method: request.method,
+        })
+      ),
+  });
+});

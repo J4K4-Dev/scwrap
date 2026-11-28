@@ -19,14 +19,18 @@ describe("instanceGrants", () => {
       expect(
         yield* tableOf(
           JSON.stringify({
-            "cbf-bid-publications": ["proxy:apify", "proxy:apify"],
+            "cbf-bid-publications": [
+              "proxy:apify",
+              "ai:workers-ai",
+              "proxy:apify",
+            ],
             "dbu-schedule": [],
             "fff-schedule": ["browser:browser-use"],
             flashscore: ["browser:browser-run"],
           })
         )
       ).toBe(
-        '{"cbf-bid-publications":["proxy:apify"],"dbu-schedule":[],"fff-schedule":["browser:browser-use"],"flashscore":["browser:browser-run"]}'
+        '{"cbf-bid-publications":["ai:workers-ai","proxy:apify"],"dbu-schedule":[],"fff-schedule":["browser:browser-use"],"flashscore":["browser:browser-run"]}'
       );
       expect(yield* tableOf()).toBe("{}");
     })

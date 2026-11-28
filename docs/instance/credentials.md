@@ -5,7 +5,11 @@ description: The instance's front desk holds vendor credentials and hands Releas
 
 An instance's vendor credentials sit with one platform service, the front desk: the `Credentials` entrypoint of the release Worker. A Release never gets a credential. It gets a capability, such as sending a request through a proxy, and the front desk checks on every call that the Release's Scraper holds a grant for it.
 
-Today it hands out three capabilities: `proxy:apify` for `apifyProxy` from `@scwrap/platform-apify`, and `browser:browser-use` and `browser:browser-run` for `browserUse` and `browserRun` from `@scwrap/browser`, all in Worker releases.
+Today it hands out four capabilities, all to Worker releases:
+
+- `proxy:apify`, for `apifyProxy` from `@scwrap/platform-apify`
+- `browser:browser-use` and `browser:browser-run`, for `browserUse` and `browserRun` from `@scwrap/browser`
+- `ai:workers-ai`, for `AiGateway.layerConfig` from `@scwrap/ai-cloudflare`
 
 ## How a Run reaches it
 
@@ -21,6 +25,8 @@ A browser works the same way: `browserUse` and `browserRun` call the stub's `bro
 - For `browser-run`, the front desk checks the grant and returns a session stub whose `fetch` goes to the release Worker's `BROWSER` binding. `@cloudflare/playwright` launches Chromium through it.
 
 A refusal fails the open with `BrowserError`. The Release never sees the Browser Use key or the CDP URL.
+
+Workers AI goes through the stub's `aiFetch(request)`. The front desk checks the grant, refuses any URL outside `https://api.cloudflare.com/client/v4/accounts/{account}/ai/` for the instance's `CLOUDFLARE_ACCOUNT_ID`, replaces the request's `Authorization` header with the instance's `CLOUDFLARE_AI_TOKEN`, and sends it. A refusal fails the request as an `AiError`.
 
 The front desk reads `APIFY_PROXY_PASSWORD`, `APIFY_PROXY_HOSTNAME`, `APIFY_PROXY_PORT` and `SCWRAP_PROXY_GROUPS` from `RELEASE_ENV`, and the Run owner removes those keys from the `Config` every Worker Run gets.
 
@@ -39,6 +45,7 @@ Applying the Stack binds it as the release Worker's `GRANTS` ([Bindings](infrast
 | `proxy:apify` | Send HTTP requests through Apify Proxy with `apifyProxy`. |
 | `browser:browser-use` | Open pages in Browser Use sessions with `browserUse` or `browserUseWith`. |
 | `browser:browser-run` | Open pages in Cloudflare Browser Run with `browserRun`. |
+| `ai:workers-ai` | Ask Workers AI models, such as Clef, through `AiGateway.layerConfig`. |
 
 ## The proxy relay
 
@@ -50,7 +57,7 @@ A Worker cannot speak TLS with a site through a `CONNECT` tunnel: `startTls` sen
 
 ## Source
 
-- [credentials.ts](../../packages/platform-cloudflare/src/credentials.ts): the grant check and the proxy and browser capabilities
+- [credentials.ts](../../packages/platform-cloudflare/src/credentials.ts): the grant check and the proxy, browser and AI capabilities
 - [proxy-relay.ts](../../packages/platform-cloudflare/src/proxy-relay.ts): the relay's Node server
 - [runtime-entry.ts](../../packages/platform-cloudflare/src/runtime-entry.ts): the `Credentials` and `BrowserSession` entrypoints and the `ProxyRelay` class
 - [instance-grants.ts](../../apps/infra/src/instance-grants.ts): how the Stack checks and binds the grants table

@@ -46,7 +46,10 @@ export type { BrowserOptions, Page } from "./browser.js";
 
 export { CountryCode } from "./proxied-http-client.js";
 
-export { InstanceCredentials } from "./instance-credentials.js";
+export {
+  frontDeskHttpClient,
+  InstanceCredentials,
+} from "./instance-credentials.js";
 
 export type {
   FrontDeskBrowser,

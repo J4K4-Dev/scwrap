@@ -9,7 +9,7 @@ import { serveInstanceMcp } from "./instance-mcp.js";
 import { readRunnerItems, RunnerFailure } from "./runner-protocol.js";
 import { makeRunner } from "./runner-lifecycle.js";
 import { traceExport } from "./tracing.js";
-import { browserClose, browserOpen, proxyFetch } from "./credentials.js";
+import { aiFetch, browserClose, browserOpen, proxyFetch } from "./credentials.js";
 import { accessTokens, acceptsSecret } from "./bearer.js";
 
 const cryptoService = Crypto.make({
@@ -135,6 +135,10 @@ export class Credentials extends WorkerEntrypoint {
   async proxyFetch(request, route) {
     const {runId, scraperId} = this.ctx.props;
     return answered(run(proxyFetch(deskOf(this.env),{runId,scraperId},request,route)));
+  }
+  async aiFetch(request) {
+    const {runId, scraperId} = this.ctx.props;
+    return answered(run(aiFetch(deskOf(this.env),{runId,scraperId},request,forwarded=>fetch(forwarded))));
   }
   async browserOpen(provider, options) {
     const {runId, scraperId} = this.ctx.props;

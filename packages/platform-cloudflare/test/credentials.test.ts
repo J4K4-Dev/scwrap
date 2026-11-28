@@ -3,7 +3,12 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Predicate } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-import { browserClose, browserOpen, proxyFetch } from "../src/credentials.js";
+import {
+  aiFetch,
+  browserClose,
+  browserOpen,
+  proxyFetch,
+} from "../src/credentials.js";
 import { relayHeader } from "../src/relay-protocol.js";
 
 const releaseEnv = JSON.stringify({
@@ -216,6 +221,117 @@ describe("front desk browser capability", () => {
         }
 
         expect(api.calls).toEqual([]);
+      })
+  );
+});
+
+const aiDesk = (grants: Record<string, readonly string[]>) => ({
+  ...frontDesk(grants).env,
+  RELEASE_ENV: JSON.stringify({
+    CLOUDFLARE_ACCOUNT_ID: "acct-1",
+    CLOUDFLARE_AI_TOKEN: "ai-token",
+  }),
+});
+
+const workersAi =
+  "https://api.cloudflare.com/client/v4/accounts/acct-1/ai/run/@cf/cloudflare/clef";
+
+const aiRequest = (url: string) =>
+  new Request(url, {
+    body: '{"questions":{}}',
+    headers: {
+      authorization: "Bearer held-by-the-front-desk",
+      "cf-aig-gateway-id": "captcha",
+    },
+    method: "POST",
+  });
+
+describe("front desk AI capability", () => {
+  it.effect(
+    "sends a granted Scraper's Workers AI request with the instance's token in place of the Release's",
+    () =>
+      Effect.gen(function* granted() {
+        const sent: Request[] = [];
+
+        const response = yield* aiFetch(
+          aiDesk({ "cbf-bid-publications": ["ai:workers-ai"] }),
+          identity,
+          aiRequest(workersAi),
+          async (request) => {
+            sent.push(request);
+
+            return await Promise.resolve(Response.json({ success: true }));
+          }
+        );
+
+        expect(response.status).toBe(200);
+        const [forwarded] = sent;
+
+        expect([
+          {
+            authorization: forwarded?.headers.get("authorization"),
+            body: yield* Effect.promise(async () => await forwarded?.text()),
+            gateway: forwarded?.headers.get("cf-aig-gateway-id"),
+            url: forwarded?.url,
+          },
+        ]).toEqual([
+          {
+            authorization: "Bearer ai-token",
+            body: '{"questions":{}}',
+            gateway: "captcha",
+            url: workersAi,
+          },
+        ]);
+      })
+  );
+
+  it.effect(
+    "refuses a Scraper without the grant, and any URL outside the instance account's Workers AI API, before sending",
+    () =>
+      Effect.gen(function* refused() {
+        const sent: Request[] = [];
+
+        const send = async (request: Request) => {
+          sent.push(request);
+
+          return await Promise.resolve(new Response());
+        };
+
+        const ungranted = yield* Effect.flip(
+          aiFetch(
+            aiDesk({ "cbf-bid-publications": ["proxy:apify"] }),
+            identity,
+            aiRequest(workersAi),
+            send
+          )
+        );
+
+        expect(ungranted.message).toBe(
+          "Scraper cbf-bid-publications holds no grant for ai:workers-ai"
+        );
+
+        for (const url of [
+          "https://api.cloudflare.com/client/v4/accounts/acct-1/workers/scripts",
+          "https://api.cloudflare.com/client/v4/accounts/acct-1/ai/../workers/scripts",
+          "https://api.cloudflare.com/client/v4/accounts/acct-1/ai/%2e%2e/workers/scripts",
+          "https://api.cloudflare.com/client/v4/accounts/other/ai/run/@cf/x",
+          "https://api.cloudflare.com.evil.test/client/v4/accounts/acct-1/ai/run",
+        ]) {
+          const failure = yield* Effect.flip(
+            aiFetch(
+              aiDesk({ "cbf-bid-publications": ["ai:workers-ai"] }),
+              identity,
+              aiRequest(url),
+              send
+            )
+          );
+
+          expect(failure.message, url).toContain(
+            "reaches only the instance account's Workers AI API"
+          );
+        }
+
+        expect(sent).toEqual([]);
       })
   );
 });

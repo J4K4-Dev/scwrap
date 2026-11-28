@@ -5,7 +5,7 @@
 | Export | Provides | Requires |
 | --- | --- | --- |
 | `AiGateway.layer({ accountId, apiToken, gatewayId })` | `@effect/ai-cloudflare`'s `CloudflareClient`, routed through the named AI Gateway | `HttpClient` |
-| `AiGateway.layerConfig({ gatewayId })` | The same, with `CLOUDFLARE_ACCOUNT_ID` and the redacted `CLOUDFLARE_AI_TOKEN` from configuration | `HttpClient` |
+| `AiGateway.layerConfig({ gatewayId })` | The same, with `CLOUDFLARE_ACCOUNT_ID` from configuration. Inside a Scwrap instance it sends through the front desk with the `ai:workers-ai` grant; elsewhere it reads the redacted `CLOUDFLARE_AI_TOKEN` | `HttpClient` outside an instance |
 
 Provide `AiGateway.layer` under a model Layer:
 

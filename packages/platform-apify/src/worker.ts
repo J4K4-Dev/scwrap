@@ -1,63 +1,21 @@
-import { InstanceCredentials, ProxiedHttpClient } from "@scwrap/domain";
+import { frontDeskHttpClient, ProxiedHttpClient } from "@scwrap/domain";
 import type { ProxyRoute } from "@scwrap/domain";
-import { Effect, Layer, Option } from "effect";
-import {
-  HttpClient,
-  HttpClientError,
-  HttpClientRequest,
-  HttpClientResponse,
-} from "effect/http";
-
-const outsideInstance =
-  "apifyProxy for Workers runs only inside a Scwrap instance, whose front desk holds the proxy; use @scwrap/platform-apify/node elsewhere";
-
-const transportError =
-  (request: HttpClientRequest.HttpClientRequest) => (cause: unknown) =>
-    new HttpClientError.HttpClientError({
-      reason: new HttpClientError.TransportError({
-        cause,
-        description: cause instanceof Error ? cause.message : String(cause),
-        request,
-      }),
-    });
+import { Effect, Layer } from "effect";
 
 const routed = (proxyRoute: ProxyRoute) =>
-  HttpClient.make((request, url) =>
-    Effect.gen(function* proxiedRequest() {
-      const credentials = yield* InstanceCredentials;
-
-      if (Option.isNone(credentials)) {
-        return yield* transportError(request)(new Error(outsideInstance));
-      }
-
-      const web = yield* HttpClientRequest.toWeb(
-        HttpClientRequest.setUrl(request, url)
-      ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new HttpClientError.HttpClientError({
-              reason: new HttpClientError.InvalidUrlError({ cause, request }),
-            })
-        )
-      );
-
-      yield* Effect.annotateCurrentSpan({
-        "proxy.provider": "apify-proxy",
-        "proxy.session": proxyRoute.session ?? "run",
-        ...(proxyRoute.country === undefined
-          ? undefined
-          : { "proxy.country": proxyRoute.country }),
-      });
-
-      const response = yield* Effect.tryPromise({
-        catch: transportError(request),
-        // oxlint-disable-next-line typescript/promise-function-async -- proxyFetch is the front desk's RPC method, a Promise boundary.
-        try: () => credentials.value.proxyFetch(web, proxyRoute),
-      });
-
-      return HttpClientResponse.fromWeb(request, response);
-    })
-  );
+  frontDeskHttpClient({
+    annotations: {
+      "proxy.provider": "apify-proxy",
+      "proxy.session": proxyRoute.session ?? "run",
+      ...(proxyRoute.country === undefined
+        ? undefined
+        : { "proxy.country": proxyRoute.country }),
+    },
+    outsideInstance:
+      "apifyProxy for Workers runs only inside a Scwrap instance, whose front desk holds the proxy; use @scwrap/platform-apify/node elsewhere",
+    // oxlint-disable-next-line typescript/promise-function-async -- proxyFetch is the front desk's RPC method, a Promise boundary.
+    send: (credentials, request) => credentials.proxyFetch(request, proxyRoute),
+  });
 
 export const apifyProxy = Layer.succeed(ProxiedHttpClient, {
   route: (proxyRoute: ProxyRoute) => Effect.succeed(routed(proxyRoute)),

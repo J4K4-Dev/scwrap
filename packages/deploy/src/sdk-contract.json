@@ -227,6 +227,7 @@
     "decodeScrapedRecord",
     "firstConfident",
     "flow",
+    "frontDeskHttpClient",
     "hole",
     "httpFailure",
     "httpStatusFailure",

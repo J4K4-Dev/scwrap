@@ -1,7 +1,22 @@
+// @effect-diagnostics asyncFunction:off -- The fake front desk is a Promise-based RPC stub, as on an instance.
 import { CloudflareDecisionModel } from "@effect/ai-cloudflare";
 import { describe, expect, it } from "@effect/vitest";
-import { TextCaptcha, TextCaptchaSolver } from "@scwrap/domain";
-import { Effect, Fiber, Layer, Match, Redacted, Schema } from "effect";
+import {
+  InstanceCredentials,
+  TextCaptcha,
+  TextCaptchaSolver,
+} from "@scwrap/domain";
+import {
+  Config,
+  ConfigProvider,
+  Effect,
+  Fiber,
+  Layer,
+  Match,
+  Option,
+  Redacted,
+  Schema,
+} from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
@@ -105,21 +120,23 @@ const cloudflare = (statuses: readonly number[], sent: Sent[]) =>
     })
   );
 
-const readThroughGateway = (statuses: readonly number[], sent: Sent[]) =>
-  Effect.gen(function* read() {
-    const solver = yield* TextCaptchaSolver.fromDecisionModel({
-      solver: "clef",
-    });
+const readCaptcha = Effect.gen(function* read() {
+  const solver = yield* TextCaptchaSolver.fromDecisionModel({
+    solver: "clef",
+  });
 
-    return yield* solver.read(
-      new TextCaptcha({
-        alphabet: "XYZ",
-        image: Uint8Array.of(1, 2, 3),
-        length: 2,
-        mediaType: "image/png",
-      })
-    );
-  }).pipe(
+  return yield* solver.read(
+    new TextCaptcha({
+      alphabet: "XYZ",
+      image: Uint8Array.of(1, 2, 3),
+      length: 2,
+      mediaType: "image/png",
+    })
+  );
+});
+
+const readThroughGateway = (statuses: readonly number[], sent: Sent[]) =>
+  readCaptcha.pipe(
     Effect.provide(
       CloudflareDecisionModel.layer({ model: "clef" }).pipe(
         Layer.provide(
@@ -136,7 +153,85 @@ const readThroughGateway = (statuses: readonly number[], sent: Sent[]) =>
     )
   );
 
+const throughFrontDesk = (sent: Sent[]) =>
+  readCaptcha.pipe(
+    Effect.provide(
+      CloudflareDecisionModel.layer({ model: "clef" }).pipe(
+        Layer.provide(
+          AiGateway.layerConfig({ gatewayId: Config.succeed(gatewayId) })
+        ),
+        Layer.provide(
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() =>
+              Effect.die("Workers AI must be reached through the front desk")
+            )
+          )
+        )
+      )
+    ),
+    Effect.provideService(
+      InstanceCredentials,
+      Option.some({
+        aiFetch: async (request: Request) => {
+          const body = Schema.decodeUnknownSync(
+            Schema.fromJsonString(ClefRequest)
+          )(await request.text());
+
+          sent.push({
+            authorization: request.headers.get("authorization") ?? undefined,
+            body,
+            gateway: request.headers.get("cf-aig-gateway-id") ?? undefined,
+            url: request.url,
+          });
+
+          return Response.json({
+            result: {
+              answers: clefAnswers(body),
+              model: "clef",
+              usage: { input_tokens: 1776, output_tokens: 0 },
+            },
+            success: true,
+          });
+        },
+        browserOpen: async () =>
+          await Promise.reject(new Error("Unexpected browser")),
+        proxyFetch: async () =>
+          await Promise.reject(new Error("Unexpected proxy")),
+      })
+    ),
+    Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromUnknown({ CLOUDFLARE_ACCOUNT_ID: accountId })
+    )
+  );
+
 describe("AiGateway", () => {
+  it.effect(
+    "inside an instance, sends Clef requests through the front desk without reading an AI token",
+    () =>
+      Effect.gen(function* frontDesk() {
+        const sent: Sent[] = [];
+
+        const reading = yield* throughFrontDesk(sent).pipe(TestClock.withLive);
+
+        expect(reading.text).toBe("XX");
+        expect(
+          sent.map(({ authorization, gateway, url }) => ({
+            authorization,
+            gateway,
+            url,
+          }))
+        ).toStrictEqual([
+          {
+            authorization: "Bearer held-by-the-front-desk",
+            gateway: gatewayId,
+            url: `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/cloudflare/clef`,
+          },
+        ]);
+      })
+  );
+
   it.effect(
     "asks the account's Clef model through the AI Gateway with the bearer token",
     () =>

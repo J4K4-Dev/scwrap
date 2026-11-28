@@ -21,6 +21,7 @@ const frontDesk = () => {
   }[] = [];
 
   const service: InstanceCredentialsService = {
+    aiFetch: async () => await Promise.reject(new Error("Unexpected AI call")),
     browserOpen: async (provider, options) => {
       opened.push({ options, provider });
 
