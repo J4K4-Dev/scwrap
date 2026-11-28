@@ -199,7 +199,7 @@ const prepare = Effect.fn("Deployment.prepare")(function* prepare(
     },
   });
 
-  if (worker.inputs.some((input) => /node_modules\/.*effect\//u.test(input))) {
+  if (worker.inputs.some((input) => /node_modules\/effect\//u.test(input))) {
     return yield* new DeploymentFailure({
       reason: "Release embeds Effect instead of the shared SDK module",
     });

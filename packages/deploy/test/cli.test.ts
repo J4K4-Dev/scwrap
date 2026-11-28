@@ -562,6 +562,63 @@ export default { definition: RpcGroup.make, stream: undefined, revision: "v1" };
 );
 
 it.effect(
+  "bundles an @effect/* package that imports shared Effect modules, and refuses one that brings its own effect",
+  () =>
+    Effect.gen(function* vendoredEffect() {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const vendor = `${directory}/node_modules/@effect/vendor`;
+
+      yield* fs.makeDirectory(`${vendor}/node_modules/effect`, {
+        recursive: true,
+      });
+      yield* fs.writeFileString(
+        `${vendor}/package.json`,
+        '{"name":"@effect/vendor","type":"module","exports":{".":"./index.mjs","./own":"./own.mjs"}}'
+      );
+      yield* fs.writeFileString(
+        `${vendor}/index.mjs`,
+        'import * as Effect from "effect/Effect"; export const shared = Effect.void;'
+      );
+      yield* fs.writeFileString(
+        `${vendor}/node_modules/effect/index.mjs`,
+        "export const own = 1;"
+      );
+      yield* fs.writeFileString(
+        `${vendor}/own.mjs`,
+        'export { own } from "./node_modules/effect/index.mjs";'
+      );
+
+      const prepare = (entry: string) =>
+        Effect.gen(function* prepareRelease() {
+          yield* fs.writeFileString(
+            `${directory}/release.mjs`,
+            `import * as vendor from "${entry}"; export default { definition: vendor, stream: undefined, revision: "v1" };`
+          );
+
+          return yield* createDeployer({
+            instance: "https://instance.example",
+            token: Redacted.make("unused"),
+          }).prepare({
+            id: "vendor",
+            module: `file://${directory}/release.mjs`,
+            revision: "v1",
+          });
+        });
+
+      const { artifact } = yield* prepare("@effect/vendor");
+
+      expect(artifact.code).toContain('from"scwrap-sdk.mjs"');
+
+      const embedded = yield* Effect.flip(prepare("@effect/vendor/own"));
+
+      expect(String(embedded)).toContain(
+        "Release embeds Effect instead of the shared SDK module"
+      );
+    }).pipe(Effect.provide(NodeServices.layer))
+);
+
+it.effect(
   "rolls back a Release to a named revision and the platform to the previous one under new deployment IDs",
   () =>
     Effect.gen(function* rollbackCommands() {
