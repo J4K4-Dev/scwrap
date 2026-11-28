@@ -11,7 +11,8 @@
         "alchemy.database.ts",
         "alchemy.instance.ts",
         "src/database.ts",
-        "src/instance-scrapers.ts"
+        "src/instance-scrapers.ts",
+        "src/fresh-instance/node-catalog.ts"
       ]
     },
     "packages/platform-cloudflare": {

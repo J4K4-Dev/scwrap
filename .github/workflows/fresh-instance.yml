@@ -1,0 +1,49 @@
+name: Fresh instance
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fresh-instance
+  cancel-in-progress: false
+
+jobs:
+  fresh:
+    name: Install, run and tear down a fresh instance
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: fresh-instance
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install, run and tear down stage fresh-${{ github.run_id }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          SCWRAP_INSTANCE_URL: ${{ secrets.SCWRAP_INSTANCE_URL }}
+          SCWRAP_INSTANCE_ZONE_ID: ${{ secrets.SCWRAP_INSTANCE_ZONE_ID }}
+          SCWRAP_INSTANCE_DEPLOY_TOKEN: ${{ secrets.SCWRAP_INSTANCE_DEPLOY_TOKEN }}
+          SCWRAP_INSTANCE_TRACES_TOKEN: ${{ secrets.SCWRAP_INSTANCE_TRACES_TOKEN }}
+          SCWRAP_INSTANCE_BROWSER_RUN_TOKEN: ${{ secrets.SCWRAP_INSTANCE_BROWSER_RUN_TOKEN }}
+        run: pnpm infra:instance:fresh --stage "fresh-${{ github.run_id }}" < /dev/null

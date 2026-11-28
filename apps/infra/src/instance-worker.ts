@@ -1,4 +1,7 @@
-import { installInstance } from "@scwrap/platform-cloudflare/deployments";
+import {
+  bootstrapInstance,
+  installInstance,
+} from "@scwrap/platform-cloudflare/deployments";
 import { buildPlatform } from "@scwrap/platform-cloudflare/platform-build";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import type { Diff } from "alchemy/Diff";
@@ -10,7 +13,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { instanceMetadata } from "./instance-metadata.js";
 
-interface WorkerProps {
+interface BootstrapProps {
   readonly accountId: string;
   readonly workerName: string;
   readonly bucketName: string;
@@ -18,7 +21,6 @@ interface WorkerProps {
   readonly instanceUrl: string;
   readonly sourceDigest: string;
   readonly runTokenDigest: string;
-  readonly controllerName: string;
   readonly traces: {
     readonly dataset: string;
     readonly url: string;
@@ -29,6 +31,10 @@ interface WorkerProps {
     readonly storeId: string;
     readonly secretName: string;
   };
+}
+
+interface WorkerProps extends BootstrapProps {
+  readonly controllerName: string;
 }
 
 interface WorkerAttributes extends WorkerProps {
@@ -43,6 +49,16 @@ type WorkerResource = Resource<
 >;
 
 export const InstanceWorker = Resource<WorkerResource>("Scwrap.InstanceWorker");
+
+type BootstrapResource = Resource<
+  "Scwrap.InstanceBootstrap",
+  BootstrapProps,
+  BootstrapProps
+>;
+
+export const InstanceBootstrap = Resource<BootstrapResource>(
+  "Scwrap.InstanceBootstrap"
+);
 
 const DeploymentState = Schema.Struct({
   pendingDeploymentId: Schema.NullOr(Schema.String),
@@ -78,6 +94,78 @@ export const instanceSourceDigest = Effect.fn("InstanceWorker.sourceDigest")(
     return Hex.encode(bytes);
   }
 );
+
+const platformFor = Effect.fn("InstanceWorker.platform")(function* platformFor(
+  news: BootstrapProps
+) {
+  const platform = yield* buildPlatform();
+
+  if ((yield* instanceSourceDigest(platform)) !== news.sourceDigest) {
+    return yield* Effect.die(
+      "Platform sources changed after planning. Rebuild and plan the instance again before applying it."
+    );
+  }
+
+  const metadata = yield* Schema.decodeEffect(
+    Schema.Record(Schema.String, Schema.Json)
+  )(platform.metadata);
+
+  return {
+    bootstrapSecrets: {
+      BROWSER_USE_API_KEY: yield* Config.Redacted("BROWSER_USE_API_KEY").pipe(
+        Config.withDefault(Redacted.make(""))
+      ),
+      RUNNER_ENV: yield* Config.Redacted("SCWRAP_INSTANCE_RUNNER_ENV").pipe(
+        Config.withDefault(Redacted.make("{}"))
+      ),
+      RUNNER_TOKEN: yield* Config.Redacted("SCWRAP_INSTANCE_RUNNER_TOKEN"),
+    },
+    platform: {
+      assets: platform.assets,
+      metadata: { ...metadata, ...instanceMetadata(news) },
+      modules: platform.modules,
+    },
+    token: yield* Config.Redacted("CLOUDFLARE_API_TOKEN"),
+  };
+});
+
+export const instanceBootstrapProvider = Provider.succeed(InstanceBootstrap, {
+  delete: () =>
+    Effect.die(
+      "Instance Workers retain their releases and results. Remove an instance only through a separately approved teardown."
+    ),
+  diff: Effect.fn("InstanceBootstrap.diff")(function* diff({ news, olds }) {
+    if (!isResolved(news)) {
+      return yield* Effect.void;
+    }
+
+    if (
+      news.accountId !== olds.accountId ||
+      news.workerName !== olds.workerName
+    ) {
+      return yield* Effect.die(
+        "An instance target is immutable. Choose a new stage for a separate instance."
+      );
+    }
+
+    return { action: "noop" } satisfies Diff;
+  }),
+  reconcile: Effect.fn("InstanceBootstrap.reconcile")(function* reconcile({
+    news,
+  }) {
+    const { bootstrapSecrets, platform, token } = yield* platformFor(news);
+
+    yield* bootstrapInstance({
+      accountId: news.accountId,
+      bootstrapSecrets,
+      platform,
+      token,
+      workerName: news.workerName,
+    });
+
+    return news;
+  }),
+});
 
 export const instanceWorkerProvider = Provider.succeed(InstanceWorker, {
   delete: () =>
@@ -149,47 +237,18 @@ export const instanceWorkerProvider = Provider.succeed(InstanceWorker, {
   reconcile: Effect.fn("InstanceWorker.reconcile")(function* reconcile({
     news,
   }) {
-    const platform = yield* buildPlatform();
-
-    if ((yield* instanceSourceDigest(platform)) !== news.sourceDigest) {
-      return yield* Effect.die(
-        "Platform sources changed after planning. Rebuild and plan the instance again before applying it."
-      );
-    }
-
-    const metadata = yield* Schema.decodeEffect(
-      Schema.Record(Schema.String, Schema.Json)
-    )(platform.metadata);
+    const { bootstrapSecrets, platform, token } = yield* platformFor(news);
 
     const deployerToken = yield* Config.Redacted(
       "SCWRAP_INSTANCE_DEPLOYER_TOKEN"
     );
 
-    const runnerToken = yield* Config.Redacted("SCWRAP_INSTANCE_RUNNER_TOKEN");
-    const token = yield* Config.Redacted("CLOUDFLARE_API_TOKEN");
-
-    const runnerEnvironment = yield* Config.Redacted(
-      "SCWRAP_INSTANCE_RUNNER_ENV"
-    ).pipe(Config.withDefault(Redacted.make("{}")));
-
-    const browserUseKey = yield* Config.Redacted("BROWSER_USE_API_KEY").pipe(
-      Config.withDefault(Redacted.make(""))
-    );
-
     const installed = yield* installInstance({
       accountId: news.accountId,
-      bootstrapSecrets: {
-        BROWSER_USE_API_KEY: browserUseKey,
-        RUNNER_ENV: runnerEnvironment,
-        RUNNER_TOKEN: runnerToken,
-      },
+      bootstrapSecrets,
       deployerToken,
       instanceUrl: news.instanceUrl,
-      platform: {
-        assets: platform.assets,
-        metadata: { ...metadata, ...instanceMetadata(news) },
-        modules: platform.modules,
-      },
+      platform,
       token,
       workerName: news.workerName,
     });

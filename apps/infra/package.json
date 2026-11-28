@@ -14,7 +14,8 @@
     "alchemy:database": "node src/with-credentials.ts --database sh -c 'CLOUDFLARE_ACCOUNT_ID=\"${CLOUDFLARE_ACCOUNT_ID:?CLOUDFLARE_ACCOUNT_ID is required}\" CLOUDFLARE_API_TOKEN=\"${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN is required}\" RAILWAY_API_TOKEN=\"${RAILWAY_API_TOKEN:?RAILWAY_API_TOKEN is required}\" SCWRAP_DATABASE_PASSWORD=\"${SCWRAP_DATABASE_PASSWORD:?SCWRAP_DATABASE_PASSWORD is required}\" exec node src/database.ts \"$@\"' database",
     "database:plan": "pnpm run alchemy:database plan",
     "database:deploy": "pnpm run alchemy:database deploy",
-    "database:verify": "node src/with-credentials.ts --database database/session.sh database/verify.sh"
+    "database:verify": "node src/with-credentials.ts --database database/session.sh database/verify.sh",
+    "instance:fresh": "fresh-instance/run.sh"
   },
   "dependencies": {
     "@effect/platform-node": "4.0.5",

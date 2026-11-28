@@ -28,7 +28,9 @@ import {
   instanceSecretProvider,
 } from "./src/instance-secret.js";
 import {
+  InstanceBootstrap,
   InstanceWorker,
+  instanceBootstrapProvider,
   instanceSourceDigest,
   instanceWorkerProvider,
 } from "./src/instance-worker.js";
@@ -38,6 +40,7 @@ export default Alchemy.Stack(
   {
     providers: Layer.mergeAll(
       Cloudflare.providers(),
+      instanceBootstrapProvider,
       instanceContainerProvider,
       instanceControllerProvider,
       instanceDocsProvider,
@@ -126,30 +129,13 @@ export default Alchemy.Stack(
       variable: "SCWRAP_INSTANCE_BROWSER_RUN_TOKEN",
     });
 
-    const controller = yield* InstanceController("Controller", {
-      accountId,
-      bucketName: results.bucketName,
-      deployTokenDigest: yield* instanceSecretDigest(
-        "SCWRAP_INSTANCE_DEPLOY_TOKEN"
-      ).pipe(Effect.orDie),
-      deployerTokenDigest: yield* instanceSecretDigest(
-        "SCWRAP_INSTANCE_DEPLOYER_TOKEN"
-      ).pipe(Effect.orDie),
-      instanceUrl: address.origin,
-      releaseWorkerName: workerName,
-      sourceDigest: (yield* buildController().pipe(Effect.orDie)).digest,
-      workerName: `${workerName}-controller`,
-      zoneId,
-    }).pipe(RemovalPolicy.retain());
-
-    const worker = yield* InstanceWorker("SharedWorker", {
+    const releaseTarget = {
       accountId,
       browserRun: {
         secretName: browserRunToken.secretName,
         storeId: browserRunToken.storeId,
       },
       bucketName: results.bucketName,
-      controllerName: controller.workerName,
       instanceUrl: address.origin,
       resultsBucketName: runResults.bucketName,
       runTokenDigest: yield* instanceSecretDigest(
@@ -163,6 +149,32 @@ export default Alchemy.Stack(
         url: "https://us-east-1.aws.edge.axiom.co/v1/traces",
       },
       workerName,
+    };
+
+    const bootstrap = yield* InstanceBootstrap(
+      "ReleaseBootstrap",
+      releaseTarget
+    ).pipe(RemovalPolicy.retain());
+
+    const controller = yield* InstanceController("Controller", {
+      accountId,
+      bucketName: results.bucketName,
+      deployTokenDigest: yield* instanceSecretDigest(
+        "SCWRAP_INSTANCE_DEPLOY_TOKEN"
+      ).pipe(Effect.orDie),
+      deployerTokenDigest: yield* instanceSecretDigest(
+        "SCWRAP_INSTANCE_DEPLOYER_TOKEN"
+      ).pipe(Effect.orDie),
+      instanceUrl: address.origin,
+      releaseWorkerName: bootstrap.workerName,
+      sourceDigest: (yield* buildController().pipe(Effect.orDie)).digest,
+      workerName: `${workerName}-controller`,
+      zoneId,
+    }).pipe(RemovalPolicy.retain());
+
+    const worker = yield* InstanceWorker("SharedWorker", {
+      ...releaseTarget,
+      controllerName: controller.workerName,
     }).pipe(RemovalPolicy.retain());
 
     const runner = yield* InstanceContainer("Runner", {

@@ -163,12 +163,51 @@ export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
   })
 );
 
-export interface InstallInstanceOptions extends DeploymentTarget {
-  readonly instanceUrl: string;
-  readonly deployerToken: Redacted.Redacted;
+export interface BootstrapInstanceOptions extends DeploymentTarget {
   readonly bootstrapSecrets: Readonly<Record<string, Redacted.Redacted>>;
   readonly platform: typeof PlatformRelease.Type;
 }
+
+export interface InstallInstanceOptions extends BootstrapInstanceOptions {
+  readonly instanceUrl: string;
+  readonly deployerToken: Redacted.Redacted;
+}
+
+export const bootstrapInstance = Effect.fn("bootstrapInstance")(
+  function* bootstrapInstance(options: BootstrapInstanceOptions) {
+    const cloud = yield* deploymentCloud(options);
+
+    if (yield* cloud.exists) {
+      return false;
+    }
+
+    const platform = yield* normalizePlatform(options.platform);
+
+    yield* cloud.bootstrap(
+      {
+        ...options.platform,
+        metadata: {
+          ...options.platform.metadata,
+          migrations: { new_sqlite_classes: ["Runner"], new_tag: "v1" },
+        },
+      },
+      [
+        ...options.platform.modules,
+        {
+          content:
+            "export const installed={};export const runtimeGeneration=null;",
+          name: "installed-releases.mjs",
+        },
+      ],
+      yield* deploymentDigest(JSON.stringify(platform)),
+      options.bootstrapSecrets
+    );
+
+    yield* cloud.hidePublicUrls;
+
+    return true;
+  }
+);
 
 export const installInstance = Effect.fn("installInstance")(
   function* installInstance(options: InstallInstanceOptions) {
@@ -178,31 +217,9 @@ export const installInstance = Effect.fn("installInstance")(
 
     const platformDigest = yield* deploymentDigest(JSON.stringify(platform));
 
-    if (!(yield* cloud.exists)) {
-      const modules = [
-        ...options.platform.modules,
-        {
-          content:
-            "export const installed={};export const runtimeGeneration=null;",
-          name: "installed-releases.mjs",
-        },
-      ];
-
-      yield* cloud.bootstrap(
-        {
-          ...options.platform,
-          metadata: {
-            ...options.platform.metadata,
-            migrations: { new_sqlite_classes: ["Runner"], new_tag: "v1" },
-          },
-        },
-        modules,
-        platformDigest,
-        options.bootstrapSecrets
-      );
+    if (!(yield* bootstrapInstance(options))) {
+      yield* cloud.hidePublicUrls;
     }
-
-    yield* cloud.hidePublicUrls;
 
     const call = (request: HttpClientRequest.HttpClientRequest) =>
       http

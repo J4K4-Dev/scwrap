@@ -30,11 +30,12 @@ When you run them by hand:
 The Stack creates resources in this order.
 
 1. **The R2 buckets.** Both private, with no public domain, and retained when the Stack is destroyed. `Results` holds Release artifacts, runtime archives and the docs, with no lifecycle rule; its name predates the split. `RunResults` holds Run records and items, with one lifecycle rule, `delete-results-after-30-days`, that deletes every object 30 days after it was written.
-2. **The controller Worker.** The `Controller` resource uploads `scwrap-instance-<stage>-controller` with the Cloudflare API, `DEPLOY_API_TOKEN` included, and attaches the instance hostname to it as its Custom Domain. It refuses a hostname that another Worker serves, then waits for the controller to answer `GET /deployments`. workers.dev and preview routes are disabled. Both are retained on teardown.
-3. **The release Worker.** The `SharedWorker` resource builds the platform and calls [`installInstance`](deployment-service.md#installing-and-upgrading-the-platform), which uploads it through the controller. It has no route of its own: the controller forwards every request that is not a deployment request to it through a service binding. `installInstance` turns off its workers.dev and preview URLs on every apply.
-4. **The docs.** The VitePress build in `apps/docs/.vitepress/dist` is uploaded to the `Results` bucket under `docs/`. A changed build is uploaded again and stale files are deleted.
-5. **The AI Gateway.** `scwrap-captcha-<stage>`, authenticated, with logs and no cache, which Clef captcha calls from Node releases go through with the AI token ([Workers AI](../providers/workers-ai.md)).
-6. **The Container application.** Created with `scheduling_policy: "durable_object"` and attached to the Worker's `Runner` class.
+2. **The release Worker's bootstrap.** The `ReleaseBootstrap` resource calls `bootstrapInstance`, which uploads the release Worker only when it does not exist yet: the platform with no Releases, the initial migration for the `Runner` class and the bootstrap secrets. On an installed instance it changes nothing. The controller binds the release Worker, and Cloudflare refuses a service binding to a Worker that does not exist (error 10143), so this comes first.
+3. **The controller Worker.** The `Controller` resource uploads `scwrap-instance-<stage>-controller` with the Cloudflare API, `DEPLOY_API_TOKEN` included, and attaches the instance hostname to it as its Custom Domain. It refuses a hostname that another Worker serves, then waits for the controller to answer `GET /deployments`. workers.dev and preview routes are disabled. Both are retained on teardown.
+4. **The release Worker's platform.** The `SharedWorker` resource builds the platform and calls [`installInstance`](deployment-service.md#installing-and-upgrading-the-platform), which uploads it through the controller. It has no route of its own: the controller forwards every request that is not a deployment request to it through a service binding. `installInstance` turns off its workers.dev and preview URLs on every apply.
+5. **The docs.** The VitePress build in `apps/docs/.vitepress/dist` is uploaded to the `Results` bucket under `docs/`. A changed build is uploaded again and stale files are deleted.
+6. **The AI Gateway.** `scwrap-captcha-<stage>`, authenticated, with logs and no cache, which Clef captcha calls from Node releases go through with the AI token ([Workers AI](../providers/workers-ai.md)).
+7. **The Container application.** Created with `scheduling_policy: "durable_object"` and attached to the Worker's `Runner` class.
 
 The Runner is a Durable Object class of the release Worker. The deployment controller is a Durable Object class of the controller Worker, which release code cannot reach: it shares no isolate with the release Worker, and the release Worker has no binding to it.
 
@@ -175,20 +176,28 @@ A stage selects state, not credentials. Before you plan, check that the account,
 
 ## Setting up a new instance
 
-1. **Choose a stage and a hostname** in a zone you control. The stage becomes the Worker name `scwrap-instance-<stage>`. Do not use `e2e`: stale Stack records exist for it.
-2. **Create the account-owned Cloudflare tokens.**
-   - Infrastructure token: Account Settings Read, Secrets Store Read/Write, Workers Containers Write, Workers R2 Storage Write, Workers Scripts Write and AI Gateway Write.
-   - Deployment token: Workers Scripts Write and Secrets Store Edit (Cloudflare requires Edit to upload a Worker that binds a Secrets Store secret).
-   - In Axiom, a dataset `scwrap-traces-<stage>` of kind `otel:traces:v1` and an API token with only ingest on that dataset.
-   - Browser Run token: only Browser Run Write, for Node releases that choose Browser Run.
-   - For Node releases that ask Clef, an AI token with Workers AI Read and AI Gateway Run; its value goes into `RUNNER_ENV` as `CLOUDFLARE_AI_TOKEN`.
-3. **Generate a run token, a deployer token and a Runner token.** Production uses random 256-bit values.
+The account needs the Workers Paid plan, for Durable Objects and Containers, with R2 enabled. Secrets Store and AI Gateway are available on it; Browser Run is needed only for Node releases that choose it. Installing takes about a minute and a half, and the first Run of a Node release adds a Container start.
+
+1. **Choose a stage and a hostname** in a zone of the same account. The stage becomes the Worker name `scwrap-instance-<stage>`. Do not use `e2e`: stale Stack records exist for it.
+2. **Create the account-owned tokens** listed under [Variables](#variables): the infrastructure token, the deployment token and the Browser Run token in Cloudflare, and in Axiom a dataset `scwrap-traces-<stage>` of kind `otel:traces:v1` with an API token that can only ingest into it. For Node releases that ask Clef, also an AI token with Workers AI Read and AI Gateway Run; its value goes into `RUNNER_ENV` as `CLOUDFLARE_AI_TOKEN`.
+3. **Generate a run token, a deployer token and a Runner token.** Production uses random 256-bit values, such as `openssl rand -hex 32`.
 4. **Store the credentials** in your secret manager under the [variable names above](#variables), or as an OpenBao document. Add `BROWSER_USE_API_KEY` and a `SCWRAP_INSTANCE_RUNNER_ENV` object if Node releases need them.
-5. **Plan, review, get approval and deploy** with the commands above.
+5. **Plan, review and deploy** with the commands above. A fresh stage plans every resource as `create`.
 6. **Deploy Releases** with the [`scwrap` CLI](../deploy/cli.md): the example from this repository, and your own from your Scraper repository ([Installation](../getting-started/installation.md)). Applying the Stack again upgrades the platform and keeps every installed Release.
 7. **Check it** on the real instance: an authenticated catalog read, one Run of a Worker release, one Run of a Node release, and the stored items of both.
 
 Creating tokens, documents or roles needs the owner's approval.
+
+### Testing a fresh install
+
+`pnpm infra:instance:fresh --stage fresh-<name>` runs steps 3 to 7 against a stage that must not exist yet, then tears it down:
+
+1. It generates the run, deployer and Runner tokens and applies the Stack with credentials from the environment.
+2. It deploys the earthquakes example as a Worker release, runs it once and reads back its stored items.
+3. It replaces it with a Node release of the same Scraper ([`fresh-instance/`](../../apps/infra/src/fresh-instance/node-catalog.ts)), runs that once and reads back its items.
+4. It deletes the stage's Workers, Custom Domain, Container application, Secrets Store secrets, buckets, AI Gateway and Alchemy state, and fails if a Worker of the stage is left.
+
+It takes the same variables as the Stack except the three generated tokens and the optional ones, and it refuses a stage name that does not start with `fresh-`. One run takes two to three minutes. The [Fresh instance](../../.github/workflows/fresh-instance.yml) workflow runs it on demand and for every `v*` tag, with the variables as secrets of the GitHub environment `fresh-instance`. Set `SCWRAP_FRESH_KEEP=1` to keep the stage for inspection; remove it by hand afterwards.
 
 ### Rules for the URL
 

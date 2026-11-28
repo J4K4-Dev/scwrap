@@ -2,7 +2,11 @@ export { deploymentCloud } from "./deployment-cloud.js";
 
 export type { DeploymentTarget } from "./deployment-cloud.js";
 
-export { installInstance, serveDeploymentRequest } from "./deployment-http.js";
+export {
+  bootstrapInstance,
+  installInstance,
+  serveDeploymentRequest,
+} from "./deployment-http.js";
 
 export {
   DeploymentError,

@@ -94,7 +94,7 @@ Until the outcome is known, the deployment is `pending`. `GET /deployments/<depl
 
 `installInstance` from `@scwrap/platform-cloudflare/deployments` is the one entry point that installs, upgrades and repairs an instance's platform. The `ScwrapInstance` Stack calls it.
 
-- Only a release Worker that does not exist gets a bootstrap upload, with the initial migration for the `Runner` class and the bootstrap secrets.
+- Only a release Worker that does not exist gets a bootstrap upload, with the initial migration for the `Runner` class and the bootstrap secrets. `bootstrapInstance` makes only that upload; the Stack calls it before it uploads the controller, which binds the release Worker.
 - Then the platform goes through the controller like a Release, authenticated with the deployer token.
 - An unchanged platform is a no-op. An upgrade keeps every installed Release.
 

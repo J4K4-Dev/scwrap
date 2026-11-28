@@ -16,6 +16,7 @@
     "infra:database:plan": "pnpm --filter @scwrap/infra database:plan",
     "infra:database:verify": "pnpm --filter @scwrap/infra database:verify",
     "infra:instance:deploy": "pnpm --filter @scwrap/infra instance:deploy",
+    "infra:instance:fresh": "pnpm --filter @scwrap/infra instance:fresh",
     "infra:instance:plan": "pnpm --filter @scwrap/infra instance:plan",
     "lint": "oxlint && oxfmt --check . && pnpm run slop",
     "prepare": "effect-tsgo patch && lefthook install ${AMP_ORB:+--force}",
