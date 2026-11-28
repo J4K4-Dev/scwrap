@@ -138,7 +138,7 @@ Name only the countries the connection really serves. A provider that covers a c
 
 ## Node releases
 
-Installed [Node releases](../deploy/releases.md#deployment-node) run in the instance's Runner, which hands their node entry a browser session from Browser Use or Browser Run ([Runner](../instance/runner.md#browsers)). A new browser Scraper is a Worker release with `browserRun` or `browserUse`.
+Installed [Node releases](../deploy/releases.md#deployment-node) run in the instance's Runner, which hands their node entry a Browser Use session ([Runner](../instance/runner.md#browsers)). A new browser Scraper is a Worker release with `browserRun` or `browserUse`.
 
 ## Source
 

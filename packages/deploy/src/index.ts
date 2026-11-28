@@ -15,7 +15,7 @@ interface BrowserSession {
   readonly headers?: Readonly<Record<string, string>>;
 }
 
-type BrowserProvider = "browser-use" | "browser-run";
+type BrowserProvider = "browser-use";
 
 interface Runner<Definition> {
   readonly browser: BrowserProvider | false;

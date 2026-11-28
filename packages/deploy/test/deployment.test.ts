@@ -76,14 +76,6 @@ it.effect("builds a browser runner's services from the Run's session", () =>
   Effect.gen(function* sessionRunner() {
     expect(SessionRunner.browser).toBe("browser-use");
     expect(
-      Deployment.runner({
-        browser: "browser-run",
-        implementation: LabelsLive,
-        scraper: Labels,
-        services: () => Layer.succeed(Depth, 1),
-      }).browser
-    ).toBe("browser-run");
-    expect(
       yield* itemsOf(
         SessionRunner.run({ label: "a" }, { endpoint: "wss://session" })
       )

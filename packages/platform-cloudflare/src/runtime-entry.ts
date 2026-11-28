@@ -71,8 +71,7 @@ export class Runner extends DurableObject {
       running: Effect.sync(() => ctx.container.running),
       start: Effect.tryPromise({try: async () => {
         const tracesToken = env.TRACES_TOKEN ? await env.TRACES_TOKEN.get().catch(() => null) : null;
-        const browserRunToken = env.BROWSER_RUN_TOKEN ? await env.BROWSER_RUN_TOKEN.get().catch(() => null) : null;
-        await ctx.container.start({image:'cloudflare/debian-trixie',instance:'lite',enableInternet:true,entrypoint:['node','-e',bootstrap],env:{...JSON.parse(env.RUNNER_ENV??'{}'),...(env.BROWSER_USE_API_KEY?{BROWSER_USE_API_KEY:env.BROWSER_USE_API_KEY}:{}),...(browserRunToken?{BROWSER_RUN_TOKEN:browserRunToken,BROWSER_RUN_ACCOUNT_ID:env.BROWSER_RUN_ACCOUNT_ID}:{}),...(tracesToken?{TRACES_TOKEN:tracesToken,TRACES_URL:env.TRACES_URL,TRACES_DATASET:env.TRACES_DATASET}:{}),ORIGIN:env.INSTANCE_URL,RUNNER_TOKEN:env.RUNNER_TOKEN,RUNTIME_DIGEST:__RUNTIME_DIGEST__}});
+        await ctx.container.start({image:'cloudflare/debian-trixie',instance:'lite',enableInternet:true,entrypoint:['node','-e',bootstrap],env:{...JSON.parse(env.RUNNER_ENV??'{}'),...(env.BROWSER_USE_API_KEY?{BROWSER_USE_API_KEY:env.BROWSER_USE_API_KEY}:{}),...(tracesToken?{TRACES_TOKEN:tracesToken,TRACES_URL:env.TRACES_URL,TRACES_DATASET:env.TRACES_DATASET}:{}),ORIGIN:env.INSTANCE_URL,RUNNER_TOKEN:env.RUNNER_TOKEN,RUNTIME_DIGEST:__RUNTIME_DIGEST__}});
       }, catch: failure('Runner start failed')}),
       probe: Effect.tryPromise(()=>port().fetch('http://container/health')).pipe(Effect.filterOrFail(response=>response.ok,()=>new Error('Runner not ready')),Effect.mapError(failure('Runner not ready')),Effect.asVoid),
       forward: request => Effect.tryPromise({try: () => port().fetch(request), catch: failure('Runner request failed')}),

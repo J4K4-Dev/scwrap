@@ -13,7 +13,7 @@ flowchart LR
     D -->|installs Releases| W
     W -->|Node releases| R["Runner<br/>Container"]:::host
     R -->|CDP| B["Browser Use<br/>Chromium"]:::external
-    R -->|CDP| BR["Browser Run<br/>Chromium"]:::external
+    W -->|BROWSER binding| BR["Browser Run<br/>Chromium"]:::external
     W --> S["Results bucket<br/>30-day retention"]:::external
     W --> A["Artifacts bucket<br/>Releases, docs"]:::external
     classDef host fill:#dcfce7,stroke:#16a34a,color:#052e16

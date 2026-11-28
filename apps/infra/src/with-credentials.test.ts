@@ -7,7 +7,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 const credentials = {
   CLOUDFLARE_ACCOUNT_ID: "account-from-env",
   CLOUDFLARE_API_TOKEN: "cloudflare-token-from-env",
-  SCWRAP_INSTANCE_BROWSER_RUN_TOKEN: "browser-run-token-from-env",
   SCWRAP_INSTANCE_DEPLOYER_TOKEN: "deployer-token-from-env",
   SCWRAP_INSTANCE_DEPLOY_TOKEN: "deploy-token-from-env",
   SCWRAP_INSTANCE_RUNNER_TOKEN: "runner-token-from-env",

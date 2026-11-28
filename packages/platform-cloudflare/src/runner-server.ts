@@ -57,7 +57,7 @@ type NodeRun = (
 ) => AsyncIterable<Schema.Json>;
 
 const NodeRelease = Schema.Struct({
-  browser: Schema.Literals([true, false, "browser-use", "browser-run"]),
+  browser: Schema.Literals([true, false, "browser-use"]),
   run: Schema.declare((value): value is NodeRun => Predicate.isFunction(value)),
   scraper: Schema.optionalKey(
     Schema.declare(

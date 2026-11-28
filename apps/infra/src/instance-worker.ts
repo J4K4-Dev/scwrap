@@ -28,10 +28,6 @@ interface BootstrapProps {
     readonly storeId: string;
     readonly secretName: string;
   };
-  readonly browserRun: {
-    readonly storeId: string;
-    readonly secretName: string;
-  };
 }
 
 interface WorkerProps extends BootstrapProps {
@@ -78,8 +74,6 @@ export const instanceSourceDigest = Effect.fn("InstanceWorker.sourceDigest")(
         JSON.stringify({
           assets: platform.assets.map((asset) => asset.digest),
           instance: instanceMetadata({
-            accountId: "",
-            browserRun: { secretName: "", storeId: "" },
             bucketName: "",
             instanceUrl: "",
             resultsBucketName: "",

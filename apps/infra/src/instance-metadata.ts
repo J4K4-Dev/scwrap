@@ -1,7 +1,6 @@
 import type { Schema } from "effect";
 
 export const instanceMetadata = (options: {
-  readonly accountId: string;
   readonly bucketName: string;
   readonly resultsBucketName: string;
   readonly instanceUrl: string;
@@ -10,10 +9,6 @@ export const instanceMetadata = (options: {
   readonly traces: {
     readonly dataset: string;
     readonly url: string;
-    readonly storeId: string;
-    readonly secretName: string;
-  };
-  readonly browserRun: {
     readonly storeId: string;
     readonly secretName: string;
   };
@@ -51,17 +46,6 @@ export const instanceMetadata = (options: {
         type: "secrets_store_secret",
       },
       { name: "BROWSER", type: "browser" },
-      {
-        name: "BROWSER_RUN_ACCOUNT_ID",
-        text: options.accountId,
-        type: "plain_text",
-      },
-      {
-        name: "BROWSER_RUN_TOKEN",
-        secret_name: options.browserRun.secretName,
-        store_id: options.browserRun.storeId,
-        type: "secrets_store_secret",
-      },
     ],
     compatibility_date: "2026-11-12",
     compatibility_flags: ["nodejs_compat"],

@@ -51,16 +51,15 @@ Because the Runner's name holds the archive's digest and the secrets digest, a n
 
 ## Browsers
 
-A node module exports `run`, `browser` and `scraper`, all built from the node entry's [`Deployment.runner`](../deploy/releases.md#deployment-runner). `browser` is `false` when the entry's `services` is a plain Layer. When `services` is a function of the browser session, `browser` is the entry's browser provider: `"browser-use"` (the default) or `"browser-run"`.
+A node module exports `run`, `browser` and `scraper`, all built from the node entry's [`Deployment.runner`](../deploy/releases.md#deployment-runner). `browser` is `false` when the entry's `services` is a plain Layer. When `services` is a function of the browser session, `browser` is `"browser-use"`, the only provider the Runner opens sessions with.
 
-A Run of a module with `browser: false` gets no browser, and the Runner opens no session for it. Every other Run gets a browser endpoint, a Chrome DevTools Protocol URL the node entry connects to, from the provider its release chose.
+A Run of a module with `browser: false` gets no browser, and the Runner opens no session for it. Every other Run gets a browser endpoint, a Chrome DevTools Protocol URL the node entry connects to.
 
 | `browser` | Each Run gets | Needs |
 | --- | --- | --- |
 | `"browser-use"` | A new [Browser Use](https://browser-use.com) Chromium session, used only by this Run, with French egress. | `BROWSER_USE_API_KEY` |
-| `"browser-run"` | A new [Cloudflare Browser Run](https://developers.cloudflare.com/browser-run/) Chromium session, used only by this Run, egressing from Cloudflare's network. | `BROWSER_RUN_TOKEN` and `BROWSER_RUN_ACCOUNT_ID` |
 
-A Run whose provider is not configured fails before it starts.
+A Run fails before it starts when `BROWSER_USE_API_KEY` is not set.
 
 ### Browser Use sessions
 
@@ -73,13 +72,7 @@ A session is created when the Run starts and stopped when the Run's item stream 
 
 Sessions request French egress and that five-minute timeout for every Node release with a browser. The settings are fixed: they were tuned for one French-egress Scraper that the production instance at `scwrap.j4k4.dev` runs, deployed with the maintainer's other Scrapers from another repository, and a release cannot change them, a [known gap](known-gaps.md).
 
-### Browser Run sessions
-
-The endpoint is the account's Browser Run CDP URL with the token as a bearer header. Connecting starts the session and closing the connection ends it, so the node entry's browser closes it when the Run's scope ends. A session that loses its connection closes after Browser Run's 60-second idle timeout.
-
-Browser Run sends requests from Cloudflare's IP ranges with headers that identify it as a bot, and it refuses a per-context proxy. A node entry that opens a context with a proxy therefore fails on Browser Run; choose it only for sites that accept that traffic without a country.
-
-Both providers supply only Chromium. Playwright and the Scraper run in the Container.
+Browser Use supplies only Chromium. Playwright and the Scraper run in the Container. Browser Run is for Worker releases, through `browserRun` and the release Worker's `BROWSER` binding ([Providing a Browser](../browser/providing-a-browser.md#browserrun)).
 
 ## Environment
 

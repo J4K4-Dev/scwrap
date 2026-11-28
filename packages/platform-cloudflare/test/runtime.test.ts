@@ -149,12 +149,6 @@ describe("shared runtime", () => {
       Effect.gen(function* chosenBrowser() {
         expect(yield* runBrowser(false)).toEqual({});
 
-        expect(yield* runBrowser("browser-run")).toEqual({
-          endpoint:
-            "wss://api.cloudflare.com/client/v4/accounts/account%2F1/browser-run/devtools/browser",
-          headers: { authorization: "Bearer run-token" },
-        });
-
         const unconfigured = yield* runBrowser("browser-use").pipe(
           Effect.provideService(
             ConfigProvider.ConfigProvider,
@@ -168,8 +162,6 @@ describe("shared runtime", () => {
         Effect.provideService(
           ConfigProvider.ConfigProvider,
           ConfigProvider.fromUnknown({
-            BROWSER_RUN_ACCOUNT_ID: "account/1",
-            BROWSER_RUN_TOKEN: "run-token",
             BROWSER_USE_API_KEY: "private-key",
           })
         ),

@@ -1,6 +1,6 @@
 # Instance runtime
 
-`@scwrap/platform-cloudflare` is the instance runtime: the release Worker ([runtime-entry.ts](src/runtime-entry.ts), [runtime.ts](src/runtime.ts)) with its catalog, run and result routes, the `Runner` Container for Node releases ([runner-server.ts](src/runner-server.ts)) with one Browser Use ([browser-use.ts](src/browser-use.ts)) or Browser Run ([browser-run.ts](src/browser-run.ts)) session per Run that needs a browser, the caller MCP at `/mcp` ([instance-mcp.ts](src/instance-mcp.ts)), the platform build (`/platform-build`) and the hosted deployment service (`/deployments`, below). How to use it is in the [Instance docs](../../docs/instance/overview.md); its IaC is in [Infrastructure](../../docs/instance/infrastructure.md).
+`@scwrap/platform-cloudflare` is the instance runtime: the release Worker ([runtime-entry.ts](src/runtime-entry.ts), [runtime.ts](src/runtime.ts)) with its catalog, run and result routes, the `Runner` Container for Node releases ([runner-server.ts](src/runner-server.ts)) with one Browser Use ([browser-use.ts](src/browser-use.ts)) session per Run that needs a browser, the caller MCP at `/mcp` ([instance-mcp.ts](src/instance-mcp.ts)), the platform build (`/platform-build`) and the hosted deployment service (`/deployments`, below). How to use it is in the [Instance docs](../../docs/instance/overview.md); its IaC is in [Infrastructure](../../docs/instance/infrastructure.md).
 
 ## Hosted deployment service
 

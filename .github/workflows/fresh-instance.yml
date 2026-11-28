@@ -45,6 +45,5 @@ jobs:
           SCWRAP_INSTANCE_ZONE_ID: ${{ secrets.SCWRAP_INSTANCE_ZONE_ID }}
           SCWRAP_INSTANCE_DEPLOY_TOKEN: ${{ secrets.SCWRAP_INSTANCE_DEPLOY_TOKEN }}
           SCWRAP_INSTANCE_TRACES_TOKEN: ${{ secrets.SCWRAP_INSTANCE_TRACES_TOKEN }}
-          SCWRAP_INSTANCE_BROWSER_RUN_TOKEN: ${{ secrets.SCWRAP_INSTANCE_BROWSER_RUN_TOKEN }}
           SCWRAP_INSTANCE_SHARED_ACCOUNT: ${{ vars.SCWRAP_INSTANCE_SHARED_ACCOUNT }}
         run: pnpm infra:instance:fresh --stage "fresh-${{ github.run_id }}" < /dev/null

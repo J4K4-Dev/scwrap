@@ -124,7 +124,7 @@ An Implementation that needs several Capabilities, such as a proxy route and a `
 | A Layer | Runs the Scraper without a browser. It opens no browser session for the Run. |
 | A function from the Run's browser session to a Layer | Opens a browser for the Run and calls the function with `{ endpoint, headers? }`. |
 
-`endpoint` is a Chrome DevTools Protocol URL for this Run's browser, and `headers` are optional headers for that connection. With a function, the optional `browser` chooses the provider: `"browser-use"`, the default, or `"browser-run"` for Cloudflare Browser Run ([Runner](../instance/runner.md#browsers)). A new browser Scraper is a [Worker release](#deployment-worker) with `browserRun` or `browserUse` instead.
+`endpoint` is a Chrome DevTools Protocol URL for this Run's browser, and `headers` are optional headers for that connection. With a function, the Run gets a Browser Use session ([Runner](../instance/runner.md#browsers)); `browser: "browser-use"` names it explicitly. A new browser Scraper is a [Worker release](#deployment-worker) with `browserRun` or `browserUse` instead.
 
 Items leave the Runner as they are produced, so a large result is never held in memory. When the Runner stops reading, the Scraper's Stream closes and releases its resources.
 

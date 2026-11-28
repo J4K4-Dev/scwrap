@@ -70,8 +70,6 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 | `BROWSER_USE_API_KEY` | Optional secret. The Browser Use key each Run of a Node release that chooses Browser Use gets its own session with. Worker releases read theirs from `RELEASE_ENV`. |
 | `RUNNER_ENV` | Optional secret. A JSON object of extra environment strings for the Runner. |
 | `TRACES_TOKEN` | Secrets Store secret `scwrap-instance-<stage>-traces-token`, the ingest-only Axiom token. Unlike the secrets above, applying the Stack updates it. |
-| `BROWSER_RUN_TOKEN` | Secrets Store secret `scwrap-instance-<stage>-browser-run-token`, a Cloudflare token with only Browser Run Write. Applying the Stack updates it. |
-| `BROWSER_RUN_ACCOUNT_ID` | The account whose Browser Run serves Node releases that choose it. |
 | `TRACES_URL`, `TRACES_DATASET` | The Axiom OTLP endpoint and the dataset `scwrap-traces-<stage>` ([Tracing](tracing.md)). |
 
 The release Worker also exports an inert `DeploymentController` class. Production created it when the controller still lived there, and only a migration could remove it.
@@ -150,11 +148,10 @@ Either way the wrapper checks that every required variable is present and names 
 | `SCWRAP_INSTANCE_RUNNER_TOKEN` | Yes | The Runner token, a random value. | |
 | `SCWRAP_INSTANCE_DEPLOY_TOKEN` | Yes | The Cloudflare deployment token. Becomes the controller Worker's `DEPLOY_API_TOKEN`. | Workers Scripts Write, Secrets Store Edit |
 | `SCWRAP_INSTANCE_TRACES_TOKEN` | Yes | The Axiom token with only ingest on `scwrap-traces-<stage>`. Becomes `TRACES_TOKEN`. | |
-| `SCWRAP_INSTANCE_BROWSER_RUN_TOKEN` | Yes | The Cloudflare token for Browser Run. Becomes `BROWSER_RUN_TOKEN`. | Browser Run Write only |
 | `SCWRAP_INSTANCE_RELEASE_ENV` | No | The JSON object that becomes `RELEASE_ENV` on a fresh install. | The AI token inside it: Workers AI Read, AI Gateway Run |
 | `SCWRAP_INSTANCE_RUNNER_ENV` | No | The JSON object that becomes `RUNNER_ENV` ([what production puts there](runner.md#environment)). | The AI token inside it: Workers AI Read, AI Gateway Run |
 | `BROWSER_USE_API_KEY` | No | The Browser Use key. | |
-| `SCWRAP_INSTANCE_TRACES_TOKEN_ID`, `SCWRAP_INSTANCE_BROWSER_RUN_TOKEN_ID`, `SCWRAP_INSTANCE_AI_TOKEN_ID` | No | Token IDs kept for revoking them. No command reads them. | |
+| `SCWRAP_INSTANCE_TRACES_TOKEN_ID`, `SCWRAP_INSTANCE_AI_TOKEN_ID` | No | Token IDs kept for revoking them. No command reads them. | |
 
 Every name is declared in `.env.schema`. Never put credentials in Amp settings, repository files or shell arguments.
 
@@ -193,7 +190,6 @@ A copy of the repository deploys from repository secrets instead. Add every requ
     SCWRAP_INSTANCE_DEPLOY_TOKEN: ${{ secrets.SCWRAP_INSTANCE_DEPLOY_TOKEN }}
     SCWRAP_INSTANCE_RUNNER_ENV: ${{ secrets.SCWRAP_INSTANCE_RUNNER_ENV }}
     SCWRAP_INSTANCE_TRACES_TOKEN: ${{ secrets.SCWRAP_INSTANCE_TRACES_TOKEN }}
-    SCWRAP_INSTANCE_BROWSER_RUN_TOKEN: ${{ secrets.SCWRAP_INSTANCE_BROWSER_RUN_TOKEN }}
     BROWSER_USE_API_KEY: ${{ secrets.BROWSER_USE_API_KEY }}
   run: pnpm infra:instance:deploy --stage <stage> --no-input --yes < /dev/null
 ```
@@ -215,10 +211,10 @@ The Stack checks the account before it plans or deploys. When the account holds 
 
 ## Setting up a new instance
 
-The account needs the Workers Paid plan, for Durable Objects and Containers, with R2 enabled. Secrets Store and AI Gateway are available on it; Browser Run is needed only for Node releases that choose it. Installing takes about a minute and a half, and the first Run of a Node release adds a Container start.
+The account needs the Workers Paid plan, for Durable Objects and Containers, with R2 enabled. Secrets Store and AI Gateway are available on it; Browser Run is needed only for Worker releases that use `browserRun`. Installing takes about a minute and a half, and the first Run of a Node release adds a Container start.
 
 1. **Choose a dedicated account, a stage and a hostname** in a zone of that account ([A dedicated account](#a-dedicated-account)). The stage becomes the Worker name `scwrap-instance-<stage>`. Do not use `e2e`: stale Stack records exist for it.
-2. **Create the account-owned tokens** listed under [Variables](#variables): the infrastructure token, the deployment token and the Browser Run token in Cloudflare, and in Axiom a dataset `scwrap-traces-<stage>` of kind `otel:traces:v1` with an API token that can only ingest into it. For Node releases that ask Clef, also an AI token with Workers AI Read and AI Gateway Run; its value goes into `RUNNER_ENV` as `CLOUDFLARE_AI_TOKEN`.
+2. **Create the account-owned tokens** listed under [Variables](#variables): the infrastructure token and the deployment token in Cloudflare, and in Axiom a dataset `scwrap-traces-<stage>` of kind `otel:traces:v1` with an API token that can only ingest into it. For Node releases that ask Clef, also an AI token with Workers AI Read and AI Gateway Run; its value goes into `RUNNER_ENV` as `CLOUDFLARE_AI_TOKEN`.
 3. **Generate a run token, a deployer token and a Runner token.** Production uses random 256-bit values, such as `openssl rand -hex 32`.
 4. **Store the credentials** in your secret manager under the [variable names above](#variables), or as an OpenBao document. Add `BROWSER_USE_API_KEY` and a `SCWRAP_INSTANCE_RUNNER_ENV` object if Node releases need them.
 5. **Plan, review and deploy** with the commands above. A fresh stage plans every resource as `create`.
@@ -250,7 +246,7 @@ The instance URL must be an HTTPS origin without credentials, query, fragment or
 | --- | --- |
 | `RUNNER_TOKEN`, `BROWSER_USE_API_KEY`, `RELEASE_ENV`, `RUNNER_ENV` | `scwrap secrets set <name>`, below. |
 | Run token, deployer token, `DEPLOY_API_TOKEN` | A new value under its [variable](#variables), then applying the Stack. |
-| `TRACES_TOKEN`, `BROWSER_RUN_TOKEN` | A new value under its variable, then applying the Stack, which updates the Secrets Store secret. |
+| `TRACES_TOKEN` | A new value under its variable, then applying the Stack, which updates the Secrets Store secret. |
 
 `scwrap secrets set` takes the new value on standard input and the instance and deployer token like every [`scwrap` command](../deploy/cli.md#scwrap-secrets-set):
 

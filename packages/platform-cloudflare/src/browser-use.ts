@@ -1,7 +1,6 @@
 import { Config, Effect, Match, Redacted, Schedule, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import { browserRunSession } from "./browser-run.js";
 import { RunnerFailure } from "./runner-protocol.js";
 
 const Session = Schema.Struct({
@@ -76,7 +75,7 @@ export const browserUseSession = Effect.fn("BrowserUse.session")(
   }
 );
 
-export const runBrowser = (provider: boolean | "browser-use" | "browser-run") =>
+export const runBrowser = (provider: boolean | "browser-use") =>
   Match.value(provider).pipe(
     Match.when(false, () =>
       Effect.succeed<{
@@ -84,7 +83,6 @@ export const runBrowser = (provider: boolean | "browser-use" | "browser-run") =>
         readonly headers?: Readonly<Record<string, string>>;
       }>({})
     ),
-    Match.when("browser-run", () => browserRunSession()),
     Match.orElse(() =>
       Config.Redacted("BROWSER_USE_API_KEY").pipe(
         Effect.mapError(

@@ -138,21 +138,8 @@ export default Alchemy.Stack(
       variable: "SCWRAP_INSTANCE_TRACES_TOKEN",
     });
 
-    const browserRunToken = yield* InstanceSecret("BrowserRunToken", {
-      accountId,
-      digest: yield* instanceSecretDigest(
-        "SCWRAP_INSTANCE_BROWSER_RUN_TOKEN"
-      ).pipe(Effect.orDie),
-      secretName: `${workerName}-browser-run-token`,
-      variable: "SCWRAP_INSTANCE_BROWSER_RUN_TOKEN",
-    });
-
     const releaseTarget = {
       accountId,
-      browserRun: {
-        secretName: browserRunToken.secretName,
-        storeId: browserRunToken.storeId,
-      },
       bucketName: results.bucketName,
       instanceUrl: address.origin,
       resultsBucketName: runResults.bucketName,
