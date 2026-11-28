@@ -17,6 +17,10 @@ export class ClientFailure extends Schema.TaggedError<ClientFailure>()(
   { reason: Schema.String, status: Schema.optionalKey(Schema.Int) }
 ) {}
 
+interface RunOptions {
+  readonly idempotencyKey?: string;
+}
+
 interface Connection {
   readonly instance: string;
   readonly token: Redacted.Redacted;
@@ -45,7 +49,7 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
 
   const send = Effect.fn("Client.request")(function* send(
     request: HttpClientRequest.HttpClientRequest,
-    accepted?: boolean
+    accepted: readonly number[] = [200]
   ) {
     const response = yield* HttpClient.execute(
       request.pipe(HttpClientRequest.bearerToken(options.token))
@@ -56,7 +60,7 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
       )
     );
 
-    if (response.status !== (accepted === true ? 202 : 200)) {
+    if (!accepted.includes(response.status)) {
       return yield* new ClientFailure({
         reason: "Instance rejected request",
         status: response.status,
@@ -113,7 +117,8 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
     });
 
     const start = Effect.fn("Client.start")(function* start(
-      input: Input["Encoded"]
+      input: Input["Encoded"],
+      runOptions: RunOptions = {}
     ) {
       const rpc = yield* target;
 
@@ -129,12 +134,20 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
         `${url.origin}/scrapers/${encodeURIComponent(rpc._tag)}/run`
       ).pipe(
         HttpClientRequest.bodyJson(encoded),
+        Effect.map(
+          runOptions.idempotencyKey === undefined
+            ? (built) => built
+            : HttpClientRequest.setHeader(
+                "idempotency-key",
+                runOptions.idempotencyKey
+              )
+        ),
         Effect.mapError(
           () => new ClientFailure({ reason: "Input is not JSON encodable" })
         )
       );
 
-      const response = yield* send(request, true);
+      const response = yield* send(request, [200, 202]);
 
       const record = yield* HttpClientResponse.schemaBodyJson(ResultRecord)(
         response
@@ -144,15 +157,18 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
         )
       );
 
-      if (record.status !== "running") {
+      if (response.status === 202 && record.status !== "running") {
         return yield* new ClientFailure({ reason: "Invalid started status" });
       }
 
       return yield* check(record);
     });
 
-    const run = Effect.fn("Client.run")(function* run(input: Input["Encoded"]) {
-      const started = yield* start(input);
+    const run = Effect.fn("Client.run")(function* run(
+      input: Input["Encoded"],
+      runOptions: RunOptions = {}
+    ) {
+      const started = yield* start(input, runOptions);
 
       return yield* result(started.resultId).pipe(
         Effect.repeat({
@@ -256,9 +272,9 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
         return listed;
       }),
       start,
-      stream: (input: Input["Encoded"]) =>
+      stream: (input: Input["Encoded"], runOptions: RunOptions = {}) =>
         Stream.unwrap(
-          run(input).pipe(
+          run(input, runOptions).pipe(
             Effect.map((record) =>
               itemsOf(record).pipe(
                 Stream.concat(

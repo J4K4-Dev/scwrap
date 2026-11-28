@@ -44,6 +44,7 @@ A result of up to 100 items and 64 KiB is complete after step 3. An agent that a
 | `scraperId` | The Scraper's ID. |
 | `input` | The JSON input. |
 | `limit` | Optional. The most items in the first page, 1 to 100. Defaults to 100. |
+| `idempotencyKey` | Optional. Makes the call safe to retry, as the HTTP [`Idempotency-Key`](http-api.md#idempotency-key) does. |
 
 The Run continues on the instance whether or not the call stays connected. The call waits up to 20 seconds. A Run that ends by then returns the first [page](#pages) of the result:
 
@@ -61,8 +62,10 @@ A failed Run answers the same way, with `status: "failed"` in the record and the
 
 **Input that does not match.** The input is checked against the Definition before anything runs. A mismatch fails with status 400, the reason and the Scraper's input JSON Schema under `inputSchema`, so the agent can correct the input without calling `get_scraper`. No Run is stored.
 
+**Retrying with an `idempotencyKey`.** A repeat call with the same key and input within 24 hours returns the original Run, waiting and paging as the first call did, instead of starting another. The same key with another input fails with status 422; a key whose Run is still being handed to its owner fails with status 409, and the agent calls again with the same key. A key belongs to one run token name and one Scraper.
+
 > [!WARNING]
-> There are no automatic retries. If the answer is lost, the Scraper may already have run. Do not call `run_scraper` again for the same purpose without checking.
+> There are no automatic retries. If the answer to a call without an `idempotencyKey` is lost, the Scraper may already have run. Do not call `run_scraper` again for the same purpose without checking.
 
 ### list_runs
 

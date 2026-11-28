@@ -127,7 +127,7 @@ An agent then works in a few calls:
 ## Three things to remember
 
 > [!WARNING]
-> **Do not retry a Run whose response was lost.** It may already have run, and you do not know its result ID. Retrying can run the Scraper twice.
+> **Retry a lost Run only with an idempotency key.** A Run whose response was lost may already have run. Pass `{ idempotencyKey }` to `start`, `run` or `stream` (the `Idempotency-Key` header over HTTP, `idempotencyKey` in MCP) and retry with the same key: the instance returns the original Run for 24 hours. Without a key, retrying can run the Scraper twice.
 
 - **Results expire.** An instance keeps a Run's record and items for 30 days. `GET /scrapers/<id>/runs`, `client.scraper(D).runs()` and MCP `list_runs` list a Scraper's recent Runs, newest first.
 - **The run token runs everything installed.** Whoever holds it can run every Scraper and read every result, but cannot deploy. Use it from servers and agents you trust, never from a browser.

@@ -1,6 +1,6 @@
 import { NodeCrypto } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
-import { ResultRecord } from "@scwrap/client/protocol";
+import { ResultRecord, RunList } from "@scwrap/client/protocol";
 import { digest } from "@scwrap/deploy/protocol";
 import { Scraper } from "@scwrap/domain";
 import { Effect, Fiber, Ref, Schema, Stream } from "effect";
@@ -554,5 +554,47 @@ it.effect(
         items: [{ price: "85", sku: "bravo" }],
         result: { count: 1, status: "completed" },
       });
+    }).pipe(Effect.provide(NodeCrypto.layer))
+);
+
+it.effect(
+  "returns the original run for a repeated idempotencyKey and refuses it for other input",
+  () =>
+    Effect.gen(function* idempotentTool() {
+      const { call } = yield* harness;
+
+      const run = (multiplier: number) =>
+        call("run_scraper", {
+          idempotencyKey: "agent-retry-1",
+          input: { multiplier },
+          scraperId: "shop",
+        });
+
+      const first = yield* run(2).pipe(
+        Effect.flatMap((value) =>
+          Schema.decodeUnknownEffect(Page)(value.structuredContent)
+        )
+      );
+
+      const again = yield* run(2).pipe(
+        Effect.flatMap((value) =>
+          Schema.decodeUnknownEffect(Page)(value.structuredContent)
+        )
+      );
+
+      expect(again.result.resultId).toBe(first.result.resultId);
+      expect(again.items).toEqual([{ price: "34", sku: "bravo" }]);
+
+      const reused = yield* run(3);
+
+      expect(reused.isError).toBe(true);
+      expect(JSON.stringify(reused.content)).toContain('\\"status\\":422');
+
+      const listed = yield* call("list_runs", { scraperId: "shop" });
+
+      expect(
+        (yield* Schema.decodeUnknownEffect(RunList)(listed.structuredContent))
+          .runs
+      ).toHaveLength(1);
     }).pipe(Effect.provide(NodeCrypto.layer))
 );

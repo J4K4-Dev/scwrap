@@ -48,6 +48,8 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 **Partial Run**: A Run that failed or was interrupted after delivering some items. Delivered items stay delivered. _Avoid_: Degraded Run
 
+**Idempotency key**: A caller-chosen key sent with a Run request. For 24 hours, a repeat with the same key, run token name, Scraper and input returns the first Run instead of starting another. _Avoid_: Request ID, dedup key
+
 **Result**: A Run's stored record on an Instance: its ID, status (`running`, `completed` or `failed`), Release, item count and error, plus its checked items. _Avoid_: Snapshot, output, Dataset
 
 ## Failures

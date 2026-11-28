@@ -58,12 +58,33 @@ The answer comes at once: status 202, the `running` result record, and a `locati
 | Status | Meaning |
 | --- | --- |
 | 202 | The Run started. The body is its `running` record. |
-| 503 | The Run could not be handed to its owner. Nothing ran. |
-| 400 | The input does not match the Definition. Nothing ran. |
+| 200 | A repeat of an earlier request with the same `Idempotency-Key`. The body is that Run's record as stored now; nothing new ran. |
+| 400 | The input does not match the Definition, or the `Idempotency-Key` is malformed. Nothing ran. |
 | 404 | No Release with this ID is installed. |
+| 409 | The Run for this `Idempotency-Key` is still being handed to its owner. Retry after the `retry-after` seconds with the same key. |
+| 422 | This `Idempotency-Key` was already used with a different input. Nothing ran. |
+| 503 | The Run could not be handed to its owner. Nothing ran. |
+
+#### Idempotency-Key
+
+Send an `Idempotency-Key` header to make the request safe to retry. The key is 1 to 255 printable ASCII characters without spaces; a scheduler can use the job name and its planned time, such as `nightly-2026-11-28`.
+
+```sh
+curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run" \
+  -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN" \
+  -H "Idempotency-Key: nightly-2026-11-28" \
+  -H "content-type: application/json" \
+  -d '{"minMagnitude": "significant", "period": "week"}'
+```
+
+- **Same key, same input:** one Run. The first request answers 202; every repeat answers 200 with the same `resultId` and an `idempotent-replayed: true` header.
+- **Same key, other input:** 422. Inputs compare as JSON values, so key order and whitespace do not matter.
+- **Scope:** a key belongs to one run token name and one Scraper. Another [named token](infrastructure.md#named-tokens), or another Scraper, using the same key starts its own Run.
+- **Retention:** a key is kept for 24 hours after its first request. After that, the same key starts a new Run.
+- **Failed hand-off:** when the first request answers 503, the key is released, and a retry with it starts the Run.
 
 > [!WARNING]
-> **Do not retry a Run whose response was lost.** The Run may already have executed, and its result ID is unknown to you. There is no idempotency key.
+> **Without an `Idempotency-Key`, do not retry a Run whose response was lost.** The Run may already have executed, and its result ID is unknown to you.
 
 ### GET /scrapers/&lt;id&gt;/runs
 

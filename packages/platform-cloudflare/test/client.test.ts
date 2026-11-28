@@ -152,7 +152,22 @@ describe("remote typed client", () => {
           }
         });
 
-        yield* program.pipe(
+        const keyed = Effect.gen(function* keyedRun() {
+          const once = yield* scraper.run(
+            { limit: String(limit) },
+            { idempotencyKey: "nightly-1" }
+          );
+
+          expect(
+            yield* scraper.run(
+              { limit: String(limit) },
+              { idempotencyKey: "nightly-1" }
+            )
+          ).toEqual(once);
+          expect((yield* scraper.runs()).runs).toHaveLength(3);
+        });
+
+        yield* Effect.andThen(program, keyed).pipe(
           Effect.provideService(HttpClient.HttpClient, transport)
         );
       })

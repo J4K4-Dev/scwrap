@@ -51,9 +51,9 @@ The client needs an `HttpClient`. Provide `FetchHttpClient.layer`, plain, withou
 | Call | Does |
 | --- | --- |
 | `client.catalog()` | Reads the installed Release identities and the instance's generation. |
-| `client.scraper(Definition).stream(input)` | Starts a Run, waits for it to end and streams its items; fails with the Scraper's declared error if the Run failed. |
-| `client.scraper(Definition).start(input)` | Starts a Run and returns its `running` result record at once. |
-| `client.scraper(Definition).run(input)` | Starts a Run, reads its record every 2 seconds until it ends and returns the final record. |
+| `client.scraper(Definition).stream(input, { idempotencyKey? })` | Starts a Run, waits for it to end and streams its items; fails with the Scraper's declared error if the Run failed. |
+| `client.scraper(Definition).start(input, { idempotencyKey? })` | Starts a Run and returns its `running` result record at once. A repeat with the same `idempotencyKey` returns the original Run's record as stored now. |
+| `client.scraper(Definition).run(input, { idempotencyKey? })` | Starts a Run, reads its record every 2 seconds until it ends and returns the final record. |
 | `client.scraper(Definition).result(resultId)` | Reads a result record. |
 | `client.scraper(Definition).runs({ cursor?, limit? })` | Lists this Scraper's result records, newest first, up to 50 per page, with `nextCursor`. |
 | `client.scraper(Definition).items(resultId)` | Streams a result's items, decoded with the Definition's output schema. |
@@ -113,7 +113,7 @@ class ClientFailure {
 
 ## What the client does not do
 
-- **No retries.** A `start` whose response was lost may already have started a Run. Retrying it can run the Scraper twice, and you would not know the first result's ID.
+- **No retries.** A `start` whose response was lost may already have started a Run. Pass an `idempotencyKey` and retry with the same key: the instance returns the original Run for 24 hours ([Idempotency-Key](../instance/http-api.md#idempotency-key)). Without a key, retrying can run the Scraper twice, and you would not know the first result's ID.
 - **No cancellation.** Nothing stops a Run once it started.
 - **No long history.** `runs` lists only results younger than 30 days; older ones are deleted.
 - **No live tail.** `items` on a running result reads what is stored at that moment.

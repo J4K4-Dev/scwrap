@@ -1,10 +1,16 @@
 import { ResultRecord } from "@scwrap/client/protocol";
+import { digest } from "@scwrap/deploy/protocol";
 import type { PlatformError } from "effect";
 import { Clock, Crypto, Effect, Option, Result, Schema, Stream } from "effect";
 import { HttpTraceContext } from "effect/http";
 
 import { authorizedToken, mayUse } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
+import {
+  IdempotencyClaim,
+  IdempotencyConflict,
+  IdempotencyKey,
+} from "./idempotency.js";
 import type { RunOwnerFailure, RunStart } from "./run-owner.js";
 
 type RuntimeSchema = Schema.Codec<unknown, unknown>;
@@ -63,6 +69,14 @@ interface RunOwners {
     record: Schema.Json
   ) => Effect.Effect<void, RunOwnerFailure>;
   readonly settle: (resultId: string) => Effect.Effect<void, RunOwnerFailure>;
+  readonly claim: (
+    scope: string,
+    claim: { readonly input: string; readonly resultId: string }
+  ) => Effect.Effect<unknown, RunOwnerFailure>;
+  readonly release: (
+    scope: string,
+    resultId: string
+  ) => Effect.Effect<void, RunOwnerFailure>;
 }
 
 export interface RuntimeEnvironment {
@@ -176,20 +190,29 @@ export const readResultItems = Effect.fn("Runtime.readItems")(
   }
 );
 
-export const startRun = Effect.fn("Runtime.trigger")(function* startRun(
+const sortedKeys = (value: Schema.Json): Schema.Json => {
+  if (Array.isArray(value)) {
+    return value.map(sortedKeys);
+  }
+
+  if (Schema.is(Schema.JsonObject)(value)) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .toSorted(([a], [b]) => a.localeCompare(b, "en"))
+        .map(([key, item]) => [key, sortedKeys(item)])
+    );
+  }
+
+  return value;
+};
+
+const begin = Effect.fnUntraced(function* begin(
   spec: InstalledRelease,
   input: Schema.Json,
   token: AccessToken,
-  env: Pick<RuntimeEnvironment, "owners">
+  env: Pick<RuntimeEnvironment, "owners">,
+  resultId: string
 ) {
-  const resultId = yield* (yield* Crypto.Crypto).randomUUIDv4();
-
-  yield* Effect.annotateCurrentSpan({
-    "scwrap.release.digest": spec.identity.digest,
-    "scwrap.release.revision": spec.identity.revision,
-    "scwrap.result.id": resultId,
-    "scwrap.scraper": spec.identity.id,
-  });
   const startedAt = yield* Clock.currentTimeMillis;
 
   const record = {
@@ -225,6 +248,84 @@ export const startRun = Effect.fn("Runtime.trigger")(function* startRun(
   return record;
 });
 
+export const startRun = Effect.fn("Runtime.trigger")(function* startRun(
+  spec: InstalledRelease,
+  input: Schema.Json,
+  token: AccessToken,
+  env: Pick<RuntimeEnvironment, "RESULTS" | "owners">,
+  idempotencyKey?: string
+): Effect.fn.Return<
+  {
+    readonly record: typeof ResultRecord.Type;
+    readonly replayed: boolean;
+  },
+  | IdempotencyConflict
+  | PlatformError.PlatformError
+  | ResultStorageFailure
+  | RunOwnerFailure
+  | Schema.SchemaError,
+  Crypto.Crypto
+> {
+  const resultId = yield* (yield* Crypto.Crypto).randomUUIDv4();
+
+  yield* Effect.annotateCurrentSpan({
+    "scwrap.release.digest": spec.identity.digest,
+    "scwrap.release.revision": spec.identity.revision,
+    "scwrap.scraper": spec.identity.id,
+  });
+
+  if (idempotencyKey === undefined) {
+    yield* Effect.annotateCurrentSpan({ "scwrap.result.id": resultId });
+
+    return {
+      record: yield* begin(spec, input, token, env, resultId),
+      replayed: false,
+    };
+  }
+
+  const scope = yield* digest(
+    JSON.stringify([token.name, spec.identity.id, idempotencyKey])
+  ).pipe(Effect.orDie);
+
+  const inputDigest = yield* digest(JSON.stringify(sortedKeys(input))).pipe(
+    Effect.orDie
+  );
+
+  const held = yield* env.owners
+    .claim(scope, { input: inputDigest, resultId })
+    .pipe(Effect.flatMap(Schema.decodeUnknownEffect(IdempotencyClaim)));
+
+  const replayed = held.resultId !== resultId;
+
+  yield* Effect.annotateCurrentSpan({
+    "scwrap.idempotency.replayed": replayed,
+    "scwrap.result.id": held.resultId,
+  });
+
+  if (!replayed) {
+    return {
+      record: yield* begin(spec, input, token, env, resultId).pipe(
+        Effect.tapError(() =>
+          env.owners.release(scope, resultId).pipe(Effect.ignore)
+        )
+      ),
+      replayed,
+    };
+  }
+
+  if (held.input !== inputDigest) {
+    return yield* new IdempotencyConflict({ reason: "input changed" });
+  }
+
+  const stored = yield* readResultRecord(env, held.resultId);
+
+  if (Option.isNone(stored)) {
+    return yield* new IdempotencyConflict({ reason: "starting" });
+  }
+
+  return { record: stored.value, replayed };
+});
+
 const invoke = Effect.fnUntraced(function* invoke(
   spec: InstalledRelease,
   request: Request,
@@ -234,6 +335,12 @@ const invoke = Effect.fnUntraced(function* invoke(
   const rpc = yield* Effect.fromNullishOr(
     spec.release.definition.requests.values().next().value
   ).pipe(Effect.orDie);
+
+  const header = request.headers.get("idempotency-key");
+
+  if (header !== null && !Schema.is(IdempotencyKey)(header)) {
+    return Response.json({ error: "invalid Idempotency-Key" }, { status: 400 });
+  }
 
   const input = yield* Effect.tryPromise(request.json.bind(request)).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
@@ -249,18 +356,43 @@ const invoke = Effect.fnUntraced(function* invoke(
     return Response.json({ error: "invalid input" }, { status: 400 });
   }
 
-  return yield* startRun(spec, input.success, token, env).pipe(
-    Effect.map((record) =>
-      Response.json(record, {
-        headers: { location: `/results/${record.resultId}` },
-        status: 202,
-      })
-    ),
-    Effect.catchTag("RunOwnerFailure", () =>
-      Effect.succeed(
-        Response.json({ error: "Run owner unavailable" }, { status: 503 })
-      )
-    )
+  return yield* startRun(
+    spec,
+    input.success,
+    token,
+    env,
+    header ?? undefined
+  ).pipe(
+    Effect.map(({ record, replayed }) => {
+      const headers = new Headers({ location: `/results/${record.resultId}` });
+
+      if (replayed) {
+        headers.set("idempotent-replayed", "true");
+      }
+
+      return Response.json(record, { headers, status: replayed ? 200 : 202 });
+    }),
+    Effect.catchTags({
+      IdempotencyConflict: ({ reason }) =>
+        Effect.succeed(
+          reason === "input changed"
+            ? Response.json(
+                {
+                  error:
+                    "Idempotency-Key was already used with a different input",
+                },
+                { status: 422 }
+              )
+            : Response.json(
+                { error: "The Run for this Idempotency-Key is still starting" },
+                { headers: { "retry-after": "1" }, status: 409 }
+              )
+        ),
+      RunOwnerFailure: () =>
+        Effect.succeed(
+          Response.json({ error: "Run owner unavailable" }, { status: 503 })
+        ),
+    })
   );
 });
 

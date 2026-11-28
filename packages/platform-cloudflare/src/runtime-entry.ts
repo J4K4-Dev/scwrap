@@ -4,6 +4,7 @@ import { installed, runtimeGeneration } from "installed-releases.mjs";
 import { Crypto, Effect, Exit, Layer, Option, Redacted, Scope, Stream, HttpTraceContext } from "scwrap-sdk.mjs";
 import { serveRuntimeRequest, ResultStorageFailure } from "./runtime.js";
 import { runOwner, RunOwnerFailure } from "./run-owner.js";
+import { idempotencyKeeper } from "./idempotency.js";
 import { serveInstanceMcp } from "./instance-mcp.js";
 import { readRunnerItems, RunnerFailure } from "./runner-protocol.js";
 import { makeRunner } from "./runner-lifecycle.js";
@@ -45,17 +46,20 @@ const runNodeOf = env => (spec,input,runId) => Stream.unwrap(Effect.flatMap(Effe
   const response=await runner.fetch(new Request('http://container/run',{method:'POST',headers:{authorization:'Bearer '+env.RUNNER_TOKEN,'content-type':'application/json',...(Option.isSome(span)?HttpTraceContext.toHeaders(span.value):{})},body:JSON.stringify({input,runId,code:await object.text(),digest:spec.identity.nodeDigest})}));
   return readRunnerItems(response);
 })));
-const ownerCall = (env, resultId, path, body) => Effect.tryPromise({
+const objectCall = (env, name, url, body) => Effect.tryPromise({
   try: async () => {
-    const owner=env.RUNNER.get(env.RUNNER.idFromName('run-'+resultId));
-    const response=await owner.fetch(new Request('http://owner'+path,{method:'POST',headers:{authorization:'Bearer '+env.RUNNER_TOKEN,'content-type':'application/json'},body:JSON.stringify(body)}));
+    const object=env.RUNNER.get(env.RUNNER.idFromName(name));
+    const response=await object.fetch(new Request(url,{method:'POST',headers:{authorization:'Bearer '+env.RUNNER_TOKEN,'content-type':'application/json'},body:JSON.stringify(body)}));
     if(!response.ok) throw Error('Run owner returned '+response.status);
+    return response.status===204?undefined:response.json();
   },
   catch: () => new RunOwnerFailure({reason:'Run owner unavailable'}),
 });
 const ownersOf = env => ({
-  start:(start,record)=>ownerCall(env,start.resultId,'/start',{run:start,record}),
-  settle:resultId=>ownerCall(env,resultId,'/settle',{resultId}),
+  start:(start,record)=>objectCall(env,'run-'+start.resultId,'http://owner/start',{run:start,record}).pipe(Effect.asVoid),
+  settle:resultId=>objectCall(env,'run-'+resultId,'http://owner/settle',{resultId}).pipe(Effect.asVoid),
+  claim:(scope,claim)=>objectCall(env,'idempotency-'+scope,'http://idempotency/claim',claim),
+  release:(scope,resultId)=>objectCall(env,'idempotency-'+scope,'http://idempotency/release',{resultId}).pipe(Effect.asVoid),
 });
 
 export class Runner extends DurableObject {
@@ -86,9 +90,26 @@ export class Runner extends DurableObject {
       setAlarm: at => io(() => ctx.storage.setAlarm(at)),
     }, installed, {RESULTS:resultsOf(this.env),runNode:runNodeOf(this.env)});
   }
+  keeper() {
+    const ctx = this.ctx;
+    const io = operation => Effect.tryPromise({try: operation, catch: () => new ResultStorageFailure({operation:'idempotency'})});
+    return this.idempotencyKeeper ??= idempotencyKeeper({
+      read: io(() => ctx.storage.get('claim')),
+      write: claim => io(() => ctx.storage.put('claim', claim)),
+      clear: io(() => ctx.storage.delete('claim').then(() => ctx.storage.deleteAlarm())).pipe(Effect.asVoid),
+      setAlarm: at => io(() => ctx.storage.setAlarm(at)),
+    });
+  }
   async fetch(request) {
     if (!(await run(acceptsSecret(request.headers.get('authorization'), this.env.RUNNER_TOKEN)))) return new Response(null,{status:401});
     const url = new URL(request.url);
+    if (url.host === 'idempotency') {
+      const body = await request.json();
+      const keeper = this.keeper();
+      if (url.pathname === '/claim') return Response.json(await run(keeper.claim(body)));
+      await run(keeper.release(body));
+      return new Response(null,{status:204});
+    }
     if (url.host === 'owner') {
       const body = await request.json();
       const owner = this.owner();
@@ -100,6 +121,7 @@ export class Runner extends DurableObject {
     return traced(this.env, this.ctx, Option.isSome(parent) ? serve.pipe(Effect.withParentSpan(parent.value)) : serve);
   }
   async alarm() {
+    if (await this.ctx.storage.get('claim') !== undefined) return run(this.keeper().alarm);
     if (await this.ctx.storage.get('run') !== undefined) return traced(this.env, this.ctx, this.owner().alarm, closing => closing);
     await run((await this.runner).alarm);
   }

@@ -29,6 +29,7 @@ flowchart LR
 | Controller Worker | `scwrap-instance-<stage>-controller`, owner of the hostname | Its Durable Object accepts Releases, serializes deploys and activates new release Worker versions with the instance's Cloudflare token. Every other request goes on to the release Worker. |
 | Runner | A Durable Object with a Cloudflare Container, one per Node Scraper | Runs that Scraper's Node Runs, several at a time, with a browser when a Release needs one. |
 | Run owner | A `Runner` Durable Object named `run-<resultId>`, one per Run, without a Container | Executes one Run after its caller has gone, stores its items and final record, and marks the Run failed if it dies. |
+| Idempotency keeper | A `Runner` Durable Object named `idempotency-<hash>`, one per run token name, Scraper and `Idempotency-Key`, without a Container | Holds the first Run's `resultId` and input digest for 24 hours, so a repeat request returns that Run ([Idempotency-Key](http-api.md#idempotency-key)). |
 | Results bucket | A private R2 bucket | Holds every Run's record, items and listing index. A lifecycle rule deletes each object 30 days after it was written. |
 | Artifacts bucket | A private R2 bucket | Holds Release artifacts, runtime archives and the docs site. Nothing expires. |
 

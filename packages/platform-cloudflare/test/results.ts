@@ -1,5 +1,6 @@
 import { Effect, Ref, Stream } from "effect";
 
+import { idempotencyKeeper } from "../src/idempotency.js";
 import { runOwner } from "../src/run-owner.js";
 import type { RunOwnerEnvironment } from "../src/run-owner.js";
 import type { InstalledRelease, RuntimeEnvironment } from "../src/runtime.js";
@@ -86,7 +87,27 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
       return next;
     }).pipe(Effect.andThen(owner(resultId).alarm), Effect.orDie);
 
+  const claims = yield* Ref.make(new Map<string, unknown>());
+
+  const keeper = (scope: string) =>
+    idempotencyKeeper({
+      clear: Ref.update(claims, (stored) => {
+        const next = new Map(stored);
+
+        next.delete(scope);
+
+        return next;
+      }),
+      read: Ref.get(claims).pipe(Effect.map((stored) => stored.get(scope))),
+      setAlarm: () => Effect.void,
+      write: (claim) =>
+        Ref.update(claims, (stored) => new Map(stored).set(scope, claim)),
+    });
+
   const owners: RuntimeEnvironment["owners"] = {
+    claim: (scope, claim) => keeper(scope).claim(claim).pipe(Effect.orDie),
+    release: (scope, resultId) =>
+      keeper(scope).release({ resultId }).pipe(Effect.orDie),
     settle: (resultId) => owner(resultId).settle(resultId).pipe(Effect.orDie),
     start: (run, record) =>
       owner(run.resultId)
@@ -102,5 +123,5 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     Effect.asVoid
   );
 
-  return { alarms, drain, fire, owners, storage };
+  return { alarms, claims, drain, fire, owners, storage };
 });

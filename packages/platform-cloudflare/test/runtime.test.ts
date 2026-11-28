@@ -760,4 +760,100 @@ describe("shared runtime", () => {
         ).toEqual({ error: "Result storage unavailable" });
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
+
+  it.effect(
+    "starts one Run per Idempotency-Key, token and input for 24 hours",
+    () =>
+      Effect.gen(function* idempotentRuns() {
+        const { objects, owning } = yield* environment;
+        const specs = installed(Stream.make({ price: "1", sku: "a" }));
+        const owned = yield* owning(specs);
+
+        const env: RuntimeEnvironment = {
+          ...owned.env,
+          runTokens: [
+            ...owned.env.runTokens,
+            { name: "scheduler", sha256: yield* digest("scheduler-token") },
+          ],
+        };
+
+        const post = (body: string, key: string, token = "test-instance") =>
+          serveRuntimeRequest(
+            specs,
+            "v1",
+            request("/scrapers/catalog/run", body, {
+              authorization: `Bearer ${token}`,
+              "idempotency-key": key,
+            }),
+            env
+          );
+
+        const body = Effect.fnUntraced(function* body(response: Response) {
+          return yield* Effect.tryPromise(response.json.bind(response)).pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(summary))
+          );
+        });
+
+        const runCount = Ref.get(objects).pipe(
+          Effect.map(
+            (stored) =>
+              [...stored.keys()].filter((key) =>
+                key.startsWith("index/catalog/")
+              ).length
+          )
+        );
+
+        expect(
+          (yield* post('{"date":"2026-11-28","extra":null}', "nightly")).status
+        ).toBe(400);
+
+        const original = yield* triggered(
+          yield* post('{"date":"2026-11-28"}', "nightly")
+        );
+
+        yield* owned.drain;
+
+        const repeat = yield* post('{"date":"2026-11-28"}', "nightly");
+
+        expect(repeat.status).toBe(200);
+        expect(repeat.headers.get("idempotent-replayed")).toBe("true");
+        expect(yield* body(repeat)).toEqual({
+          count: 1,
+          resultId: original.resultId,
+          status: "completed",
+        });
+
+        const changed = yield* post('{"date":"2026-11-29"}', "nightly");
+
+        expect(changed.status).toBe(422);
+        expect(yield* runCount).toBe(1);
+
+        const otherToken = yield* triggered(
+          yield* post('{"date":"2026-11-28"}', "nightly", "scheduler-token")
+        );
+
+        expect(otherToken.resultId).not.toBe(original.resultId);
+        expect(yield* runCount).toBe(2);
+
+        expect((yield* post('{"date":"2026-11-28"}', "bad key")).status).toBe(
+          400
+        );
+
+        yield* TestClock.adjust("23 hours");
+
+        expect(
+          (yield* body(yield* post('{"date":"2026-11-28"}', "nightly")))
+            .resultId
+        ).toBe(original.resultId);
+
+        yield* TestClock.adjust("1 hour");
+
+        const expired = yield* triggered(
+          yield* post('{"date":"2026-11-29"}', "nightly")
+        );
+
+        expect(expired.resultId).not.toBe(original.resultId);
+        expect(yield* runCount).toBe(3);
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
 });
