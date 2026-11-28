@@ -532,6 +532,9 @@ importers:
       '@scwrap/domain':
         specifier: workspace:*
         version: link:../domain
+      '@scwrap/platform-apify':
+        specifier: workspace:*
+        version: link:../platform-apify
       effect:
         specifier: 4.0.5
         version: 4.0.5

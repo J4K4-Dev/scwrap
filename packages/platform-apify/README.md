@@ -4,11 +4,11 @@
 
 | Export | Import from | Provides | Source |
 | --- | --- | --- | --- |
-| `apifyProxy` | `@scwrap/platform-apify` | `ProxiedHttpClient` from `@scwrap/domain` for Workers: each `route` call returns an `HttpClient` over `cloudflare:sockets` `connect()`, HTTP/1.1, tunnelling HTTPS with `CONNECT` and `startTls`. | [worker.ts](src/worker.ts), [socket-http.ts](src/socket-http.ts) |
-| `socketHttpClient(connect, proxy)` | `@scwrap/platform-apify` | The forward-proxy `HttpClient` over any TCP `connect`, with the `Connect`, `ForwardProxy` and `TcpSocket` types. | [socket-http.ts](src/socket-http.ts) |
+| `apifyProxy` | `@scwrap/platform-apify` | `ProxiedHttpClient` from `@scwrap/domain` for Worker releases: each request goes to the instance's front desk through `InstanceCredentials`, which holds the proxy settings and checks the Scraper's grant. | [worker.ts](src/worker.ts) |
+| `apifyProxyEndpoint(route)` | `@scwrap/platform-apify` | The proxy server, username and password for a route, from the settings below. | [proxy.ts](src/proxy.ts) |
 | `apifyProxy` | `@scwrap/platform-apify/node` | `ProxiedHttpClient` for Node: each `route` call returns a Node `HttpClient` whose requests leave through the proxy. | [node.ts](src/node.ts) |
 
-Both versions of `apifyProxy` cover every country and read `APIFY_PROXY_PASSWORD` (required), `SCWRAP_PROXY_GROUPS`, `SCWRAP_RUN_ID` (the Run's proxy session), `ACTOR_RUN_ID` (the shared session, default `local`), `APIFY_PROXY_HOSTNAME` and `APIFY_PROXY_PORT` ([proxy.ts](src/proxy.ts)). The password is a proxy credential, never an Apify management token. The Worker version loads `cloudflare:sockets` only when a route opens, so Node can import it.
+Both versions of `apifyProxy` cover every country. The Node version and the front desk read `APIFY_PROXY_PASSWORD` (required), `SCWRAP_PROXY_GROUPS`, `SCWRAP_RUN_ID` (the Run's proxy session), `ACTOR_RUN_ID` (the shared session, default `local`), `APIFY_PROXY_HOSTNAME` and `APIFY_PROXY_PORT` ([proxy.ts](src/proxy.ts)). The password is a proxy credential, never an Apify management token.
 
 A Worker release passes `apifyProxy` from the root entry as its `services`; a Node release's node entry passes the one from `/node`.
 
@@ -20,4 +20,4 @@ The reference is [Apify Proxy](../../docs/providers/apify-proxy.md).
 pnpm --filter @scwrap/platform-apify test
 ```
 
-[proxy.test.ts](test/proxy.test.ts) sends requests through a local forward proxy and checks the credentials, country and session for both versions, and an HTTPS tunnel through `CONNECT` for the socket client.
+[proxy.test.ts](test/proxy.test.ts) sends Node requests through a local forward proxy and checks the credentials, country and session, and checks that the Worker version sends every request, HTTPS included, to the front desk with its route.

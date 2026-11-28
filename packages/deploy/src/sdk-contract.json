@@ -97,6 +97,7 @@
     "HttpTraceContext",
     "Ini",
     "Inspectable",
+    "InstanceCredentials",
     "InvalidInput",
     "Iterable",
     "JsonPatch",

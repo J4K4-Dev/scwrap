@@ -1,26 +1,65 @@
-import { Effect, Redacted } from "effect";
+import { InstanceCredentials, ProxiedHttpClient } from "@scwrap/domain";
+import type { ProxyRoute } from "@scwrap/domain";
+import { Effect, Layer, Option } from "effect";
+import {
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 
-import { apifyProxyVia } from "./proxy.js";
-import { socketHttpClient } from "./socket-http.js";
+const outsideInstance =
+  "apifyProxy for Workers runs only inside a Scwrap instance, whose front desk holds the proxy; use @scwrap/platform-apify/node elsewhere";
 
-const sockets = Effect.promise(
-  // @effect-diagnostics-next-line asyncFunction:off -- the Worker sockets module loads only when a route opens, so Node can import this provider.
-  async () => await import("cloudflare:sockets")
-);
+const transportError =
+  (request: HttpClientRequest.HttpClientRequest) => (cause: unknown) =>
+    new HttpClientError.HttpClientError({
+      reason: new HttpClientError.TransportError({
+        cause,
+        description: cause instanceof Error ? cause.message : String(cause),
+        request,
+      }),
+    });
 
-export const apifyProxy = apifyProxyVia(({ password, server, username }) =>
-  sockets.pipe(
-    Effect.map(({ connect }) => {
-      const { hostname, port } = new URL(server);
+const routed = (proxyRoute: ProxyRoute) =>
+  HttpClient.make((request, url, signal) =>
+    Effect.gen(function* proxiedRequest() {
+      const credentials = yield* InstanceCredentials;
 
-      return socketHttpClient(
-        (address) => connect(address, { secureTransport: "starttls" }),
-        {
-          authorization: `Basic ${btoa(`${username}:${Redacted.value(password)}`)}`,
-          hostname,
-          port: Number(port),
-        }
+      if (Option.isNone(credentials)) {
+        return yield* transportError(request)(new Error(outsideInstance));
+      }
+
+      const web = yield* HttpClientRequest.toWeb(
+        HttpClientRequest.setUrl(request, url),
+        { signal }
+      ).pipe(
+        Effect.mapError(
+          (cause) =>
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.InvalidUrlError({ cause, request }),
+            })
+        )
       );
+
+      yield* Effect.annotateCurrentSpan({
+        "proxy.provider": "apify-proxy",
+        "proxy.session": proxyRoute.session ?? "run",
+        ...(proxyRoute.country === undefined
+          ? undefined
+          : { "proxy.country": proxyRoute.country }),
+      });
+
+      const response = yield* Effect.tryPromise({
+        catch: transportError(request),
+        // oxlint-disable-next-line typescript/promise-function-async -- proxyFetch is the front desk's RPC method, a Promise boundary.
+        try: () => credentials.value.proxyFetch(web, proxyRoute),
+      });
+
+      return HttpClientResponse.fromWeb(request, response);
     })
-  )
-);
+  );
+
+export const apifyProxy = Layer.succeed(ProxiedHttpClient, {
+  route: (proxyRoute: ProxyRoute) => Effect.succeed(routed(proxyRoute)),
+});

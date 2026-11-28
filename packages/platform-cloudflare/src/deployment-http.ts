@@ -363,6 +363,23 @@ export interface InstallInstanceOptions extends BootstrapInstanceOptions {
   readonly deployerToken: Redacted.Redacted;
 }
 
+const BootstrapClasses = Schema.Struct({
+  bindings: Schema.optionalKey(
+    Schema.Array(
+      Schema.StructWithRest(
+        Schema.Struct({
+          class_name: Schema.optionalKey(Schema.String),
+          type: Schema.String,
+        }),
+        [Schema.Record(Schema.String, Schema.Json)]
+      )
+    )
+  ),
+  containers: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ class_name: Schema.String }))
+  ),
+});
+
 export const bootstrapInstance = Effect.fn("bootstrapInstance")(
   function* bootstrapInstance(options: BootstrapInstanceOptions) {
     const cloud = yield* deploymentCloud(options);
@@ -373,11 +390,24 @@ export const bootstrapInstance = Effect.fn("bootstrapInstance")(
 
     const platform = yield* normalizePlatform(options.platform);
 
+    const { bindings = [], containers = [] } =
+      yield* Schema.decodeUnknownEffect(BootstrapClasses)(
+        options.platform.metadata
+      ).pipe(Effect.orDie);
+
     yield* cloud.bootstrap(
       {
         ...options.platform,
         metadata: {
           ...options.platform.metadata,
+          bindings: bindings.filter(
+            (binding) =>
+              binding.type !== "durable_object_namespace" ||
+              binding.class_name === "Runner"
+          ),
+          containers: containers.filter(
+            (container) => container.class_name === "Runner"
+          ),
           migrations: { new_sqlite_classes: ["Runner"], new_tag: "v1" },
         },
       },

@@ -1,0 +1,47 @@
+---
+title: Credentials
+description: The instance's front desk holds vendor credentials and hands Releases capabilities instead of values, checked against the owner's grants table on every call.
+---
+
+An instance's vendor credentials sit with one platform service, the front desk: the `Credentials` entrypoint of the release Worker. A Release never gets a credential. It gets a capability, such as sending a request through a proxy, and the front desk checks on every call that the Release's Scraper holds a grant for it.
+
+Today the front desk hands out one capability, `proxy:apify`, used by `apifyProxy` from `@scwrap/platform-apify` in Worker releases.
+
+## How a Run reaches it
+
+1. The Run owner, the Durable Object that executes the Run, creates a `Credentials` stub for the Run with `ctx.exports.Credentials({ props: { scraperId, runId } })`. The props name the Release's own Scraper and the Run's result ID. A Release cannot choose or change them.
+2. It provides the stub to the Run as `InstanceCredentials`, from `@scwrap/domain`.
+3. `apifyProxy` sends each request to the stub's `proxyFetch(request, route)` with the Scraper's `ProxyRoute`.
+4. The front desk refuses the call unless the grants table lists `proxy:apify` for that Scraper. Otherwise it builds the Apify Proxy username from the route and the Run's session, as described in [Apify Proxy](../providers/apify-proxy.md#how-a-route-becomes-a-proxy), and passes the request and the proxy address to the proxy relay.
+5. The site's response comes back to the Release. A refusal or a relay failure fails the request with an `HttpClientError`, so the Scraper's declared error union does not change.
+
+The front desk reads `APIFY_PROXY_PASSWORD`, `APIFY_PROXY_HOSTNAME`, `APIFY_PROXY_PORT` and `SCWRAP_PROXY_GROUPS` from `RELEASE_ENV`, and the Run owner removes those keys from the `Config` every Worker Run gets.
+
+## Grants
+
+The owner keeps the grants table on the instance, not in a Definition or a Release: `SCWRAP_INSTANCE_GRANTS`, a JSON object from Scraper IDs to capabilities.
+
+```sh
+SCWRAP_INSTANCE_GRANTS='{"cbf-bid-publications": ["proxy:apify"]}'
+```
+
+Applying the Stack binds it as the release Worker's `GRANTS` ([Bindings](infrastructure.md#bindings)). The Stack refuses an unknown capability and a table that is not such an object. A Scraper missing from the table holds no grants. To revoke a grant, remove it and apply the Stack.
+
+| Capability | Lets a Release |
+| --- | --- |
+| `proxy:apify` | Send HTTP requests through Apify Proxy with `apifyProxy`. |
+
+## The proxy relay
+
+A Worker cannot speak TLS with a site through a `CONNECT` tunnel: `startTls` sends no SNI ([workerd #6903](https://github.com/cloudflare/workerd/issues/6903)). So the front desk sends proxied requests through the proxy relay, the release Worker's `ProxyRelay` Durable Object class with its own Container application.
+
+- The Container runs a small Node HTTP server and no Scraper code. For each request it opens a `CONNECT` tunnel through the proxy and speaks TLS with the site's own name, or sends `http:` requests to the proxy in absolute form.
+- Only the front desk reaches it, through the `PROXY_RELAY` binding. It has no route and no public address, and it gets the proxy address with each request, so it holds no credential at rest.
+- One relay serves the whole instance, one per platform version: a `basic` Container (1 GiB, 1/4 vCPU) taking up to 64 requests at a time. It stops 10 minutes after its last request.
+
+## Source
+
+- [credentials.ts](../../packages/platform-cloudflare/src/credentials.ts): the grant check and the proxy capability
+- [proxy-relay.ts](../../packages/platform-cloudflare/src/proxy-relay.ts): the relay's Node server
+- [runtime-entry.ts](../../packages/platform-cloudflare/src/runtime-entry.ts): the `Credentials` entrypoint and the `ProxyRelay` class
+- [instance-grants.ts](../../apps/infra/src/instance-grants.ts): how the Stack checks and binds the grants table

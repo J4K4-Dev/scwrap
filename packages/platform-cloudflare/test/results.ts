@@ -33,12 +33,17 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
   results: RuntimeEnvironment["RESULTS"],
   installed: Readonly<Record<string, InstalledRelease>>,
   options: {
+    readonly credentialsFor?: RunOwnerEnvironment["credentialsFor"] | undefined;
     readonly immediate?: boolean;
     readonly releaseEnv?: string | undefined;
     readonly runNode?: RunOwnerEnvironment["runNode"] | undefined;
   } = {}
 ) {
   const {
+    credentialsFor = () => ({
+      // oxlint-disable-next-line typescript/promise-function-async -- proxyFetch is a Promise-based RPC stub, as on an instance.
+      proxyFetch: () => Promise.reject(new Error("Unexpected front desk call")),
+    }),
     immediate = false,
     releaseEnv,
     runNode = () => Stream.die("Unexpected Node call"),
@@ -77,7 +82,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
           ),
       },
       installed,
-      { RELEASE_ENV: releaseEnv, RESULTS: results, runNode }
+      { RELEASE_ENV: releaseEnv, RESULTS: results, credentialsFor, runNode }
     );
 
   const fire = (resultId: string) =>

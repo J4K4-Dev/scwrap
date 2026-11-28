@@ -1,0 +1,234 @@
+// @effect-diagnostics asyncFunction:off -- The relay is a dependency-free Node HTTP server inside the proxy Container; Node's Promise APIs are its boundary.
+// @effect-diagnostics nodeBuiltinImport:off -- The relay runs in Node inside the proxy Container, never in a Worker.
+import { once } from "node:events";
+import {
+  IncomingMessage,
+  createServer,
+  request as httpRequest,
+} from "node:http";
+import type {
+  ClientRequest,
+  OutgoingHttpHeaders,
+  ServerResponse,
+} from "node:http";
+import { request as httpsRequest } from "node:https";
+import { Socket } from "node:net";
+import { buffer } from "node:stream/consumers";
+import { pipeline } from "node:stream/promises";
+import { connect as tlsConnect } from "node:tls";
+import type { ConnectionOptions } from "node:tls";
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
+
+import { relayHeader } from "./relay-protocol.js";
+
+const hopByHop = new Set([
+  "connection",
+  "content-encoding",
+  "content-length",
+  "host",
+  "keep-alive",
+  "proxy-authorization",
+  "proxy-connection",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+]);
+
+const timeoutMillis = 120_000;
+
+const headerOf = (incoming: IncomingMessage, name: string) =>
+  incoming.headersDistinct[name]?.[0];
+
+const forwardedHeaders = (incoming: IncomingMessage) => {
+  const headers: OutgoingHttpHeaders = {};
+
+  for (const [name, values] of Object.entries(incoming.headersDistinct)) {
+    const forwarded = name.slice(relayHeader.forwarded.length);
+
+    if (
+      name.startsWith(relayHeader.forwarded) &&
+      values !== undefined &&
+      !hopByHop.has(forwarded)
+    ) {
+      headers[forwarded] = values;
+    }
+  }
+
+  return headers;
+};
+
+const basic = (proxy: URL) =>
+  `Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString("base64")}`;
+
+const timingOut = (request: ClientRequest, what: string) => {
+  request.once("timeout", () => {
+    request.destroy(new Error(`${what} timed out`));
+  });
+
+  return request;
+};
+
+const tunnel = async (proxy: URL, host: string, port: string) => {
+  const authority = `${host}:${port}`;
+
+  const connecting = timingOut(
+    httpRequest({
+      headers: { host: authority, "proxy-authorization": basic(proxy) },
+      host: proxy.hostname,
+      method: "CONNECT",
+      path: authority,
+      port: proxy.port,
+      timeout: timeoutMillis,
+    }),
+    `Proxy tunnel to ${authority}`
+  );
+
+  connecting.end();
+
+  const opened: readonly unknown[] = await once(connecting, "connect");
+  const [response, socket] = opened;
+
+  if (!(response instanceof IncomingMessage && socket instanceof Socket)) {
+    throw new TypeError(`Proxy tunnel to ${authority} did not open a socket`);
+  }
+
+  if (response.statusCode !== 200) {
+    socket.destroy();
+
+    throw new Error(
+      `Proxy refused the tunnel to ${authority} with HTTP ${response.statusCode ?? 0}`
+    );
+  }
+
+  return socket;
+};
+
+const decoders = new Map([
+  ["br", createBrotliDecompress],
+  ["deflate", createInflate],
+  ["gzip", createGunzip],
+  ["x-gzip", createGunzip],
+]);
+
+const upstream = async (
+  target: URL,
+  proxy: URL,
+  method: string,
+  headers: OutgoingHttpHeaders,
+  ca: string | undefined
+) => {
+  if (target.protocol === "http:") {
+    return httpRequest({
+      headers: { ...headers, "proxy-authorization": basic(proxy) },
+      host: proxy.hostname,
+      method,
+      path: target.href,
+      port: proxy.port,
+      timeout: timeoutMillis,
+    });
+  }
+
+  if (target.protocol !== "https:") {
+    throw new TypeError("Only http: and https: URLs can be relayed");
+  }
+
+  const socket = await tunnel(proxy, target.hostname, target.port || "443");
+  const tls: ConnectionOptions = { servername: target.hostname, socket };
+
+  if (ca !== undefined) {
+    tls.ca = ca;
+  }
+
+  return httpsRequest(target, {
+    createConnection: () => tlsConnect(tls),
+    headers,
+    method,
+    timeout: timeoutMillis,
+  });
+};
+
+const relay = async (
+  incoming: IncomingMessage,
+  outgoing: ServerResponse,
+  ca: string | undefined
+) => {
+  const target = new URL(headerOf(incoming, relayHeader.url) ?? "");
+  const proxy = new URL(headerOf(incoming, relayHeader.proxy) ?? "");
+  const method = headerOf(incoming, relayHeader.method) ?? "GET";
+  const body = await buffer(incoming);
+  const headers = forwardedHeaders(incoming);
+
+  headers.host = target.host;
+
+  if (body.length > 0 || !["GET", "HEAD"].includes(method)) {
+    headers["content-length"] = String(body.length);
+  }
+
+  const request = timingOut(
+    await upstream(target, proxy, method, headers, ca),
+    `Request to ${target.host}`
+  );
+
+  request.end(body);
+
+  const answer: readonly unknown[] = await once(request, "response");
+  const [response] = answer;
+
+  if (!(response instanceof IncomingMessage)) {
+    throw new TypeError(`Request to ${target.host} got no response`);
+  }
+
+  const answered = Object.entries(response.headers).flatMap(([name, value]) =>
+    hopByHop.has(name) || value === undefined
+      ? []
+      : [value].flat().map((one) => [name, one] as const)
+  );
+
+  outgoing.writeHead(200, {
+    [relayHeader.headers]: JSON.stringify(answered),
+    [relayHeader.status]: String(response.statusCode ?? 502),
+  });
+
+  const decoder = decoders.get(
+    response.headers["content-encoding"]?.toLowerCase() ?? ""
+  );
+
+  await (decoder === undefined
+    ? pipeline(response, outgoing)
+    : pipeline(response, decoder(), outgoing));
+};
+
+const serve = async (
+  incoming: IncomingMessage,
+  outgoing: ServerResponse,
+  ca: string | undefined
+) => {
+  if (incoming.url === "/health") {
+    outgoing.end("ok");
+
+    return;
+  }
+
+  try {
+    await relay(incoming, outgoing, ca);
+  } catch (error) {
+    if (outgoing.headersSent) {
+      outgoing.destroy();
+
+      return;
+    }
+
+    outgoing.writeHead(502, {
+      [relayHeader.error]: encodeURIComponent(
+        error instanceof Error ? error.message : String(error)
+      ),
+    });
+    outgoing.end();
+  }
+};
+
+export const relayServer = (options: { readonly ca?: string } = {}) =>
+  createServer((incoming, outgoing) => {
+    void serve(incoming, outgoing, options.ca);
+  });

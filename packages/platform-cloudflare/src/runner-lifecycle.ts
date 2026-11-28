@@ -23,11 +23,12 @@ const runsPerContainer = 4;
 const readyAttempts = 180;
 
 export const makeRunner = Effect.fnUntraced(function* makeRunner(
-  container: RunnerContainer
+  container: RunnerContainer,
+  concurrency?: number
 ): Effect.fn.Return<Runner> {
   const runs = yield* Ref.make(0);
   const starting = yield* Semaphore.make(1);
-  const slots = yield* Semaphore.make(runsPerContainer);
+  const slots = yield* Semaphore.make(concurrency ?? runsPerContainer);
 
   const leave = Ref.update(runs, (count) => count - 1);
 

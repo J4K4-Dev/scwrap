@@ -1,7 +1,4 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": {
-    "paths": { "cloudflare:sockets": ["./src/cloudflare-sockets.d.ts"] }
-  },
   "include": ["src/**/*.ts", "test/**/*.ts"]
 }

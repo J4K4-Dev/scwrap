@@ -26,6 +26,7 @@
     "@scwrap/client": "workspace:*",
     "@scwrap/deploy": "workspace:*",
     "@scwrap/domain": "workspace:*",
+    "@scwrap/platform-apify": "workspace:*",
     "effect": "4.0.5",
     "effect-playwright": "0.8.0",
     "esbuild": "0.21.5",

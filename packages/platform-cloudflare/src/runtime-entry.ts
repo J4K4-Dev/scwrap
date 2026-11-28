@@ -1,5 +1,5 @@
 export const runtimeEntry = `
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { installed, runtimeGeneration } from "installed-releases.mjs";
 import { Crypto, Effect, Exit, Layer, Option, Redacted, Scope, Stream, HttpTraceContext } from "scwrap-sdk.mjs";
 import { serveRuntimeRequest, ResultStorageFailure } from "./runtime.js";
@@ -9,6 +9,7 @@ import { serveInstanceMcp } from "./instance-mcp.js";
 import { readRunnerItems, RunnerFailure } from "./runner-protocol.js";
 import { makeRunner } from "./runner-lifecycle.js";
 import { traceExport } from "./tracing.js";
+import { proxyFetch } from "./credentials.js";
 import { accessTokens, acceptsSecret } from "./bearer.js";
 
 const cryptoService = Crypto.make({
@@ -87,7 +88,7 @@ export class Runner extends DurableObject {
       write: ownership => io(() => ctx.storage.put('run', ownership)),
       clear: io(() => ctx.storage.delete('run').then(() => ctx.storage.deleteAlarm())).pipe(Effect.asVoid),
       setAlarm: at => io(() => ctx.storage.setAlarm(at)),
-    }, installed, {RESULTS:resultsOf(this.env),RELEASE_ENV:this.env.RELEASE_ENV,runNode:runNodeOf(this.env)});
+    }, installed, {RESULTS:resultsOf(this.env),RELEASE_ENV:this.env.RELEASE_ENV,runNode:runNodeOf(this.env),credentialsFor:props=>this.ctx.exports.Credentials({props})});
   }
   keeper() {
     const ctx = this.ctx;
@@ -123,6 +124,39 @@ export class Runner extends DurableObject {
     if (await this.ctx.storage.get('claim') !== undefined) return run(this.keeper().alarm);
     if (await this.ctx.storage.get('run') !== undefined) return traced(this.env, this.ctx, this.owner().alarm, closing => closing);
     await run((await this.runner).alarm);
+  }
+}
+
+const relayOf = env => env.PROXY_RELAY.get(env.PROXY_RELAY.idFromName('relay-'+__PROXY_RELAY_DIGEST__));
+export class Credentials extends WorkerEntrypoint {
+  async proxyFetch(request, route) {
+    const env = this.env;
+    const {runId, scraperId} = this.ctx.props;
+    return run(proxyFetch({GRANTS:env.GRANTS,RELEASE_ENV:env.RELEASE_ENV,relay:relayed=>relayOf(env).fetch(relayed)},{runId,scraperId},request,route)).catch(error=>{throw new Error(String(error?.message??error))});
+  }
+}
+
+export class ProxyRelay extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    const failure = reason => () => new RunnerFailure({reason});
+    const port = () => ctx.container.getTcpPort(8080);
+    this.relay = run(makeRunner({
+      running: Effect.sync(() => ctx.container.running),
+      start: Effect.tryPromise({try: async () => {
+        await ctx.container.start({image:'cloudflare/debian-trixie',instance:'basic',enableInternet:true,entrypoint:['node','--input-type=module','-e',__PROXY_RELAY_SOURCE__]});
+      }, catch: failure('Proxy relay start failed')}),
+      probe: Effect.tryPromise(()=>port().fetch('http://relay/health')).pipe(Effect.filterOrFail(response=>response.ok,()=>new Error('Proxy relay not ready')),Effect.mapError(failure('Proxy relay not ready')),Effect.asVoid),
+      forward: request => Effect.tryPromise({try: () => port().fetch(request), catch: failure('Proxy relay request failed')}),
+      destroy: Effect.tryPromise({try: () => ctx.container.destroy(), catch: failure('Proxy relay stop failed')}),
+      keepAlive: Effect.tryPromise({try: () => ctx.storage.setAlarm(Date.now()+600000), catch: failure('Proxy relay alarm failed')}),
+    }, 64));
+  }
+  async fetch(request) {
+    return run((await this.relay).serve(request));
+  }
+  async alarm() {
+    await run((await this.relay).alarm);
   }
 }
 

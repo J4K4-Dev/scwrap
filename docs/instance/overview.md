@@ -79,6 +79,7 @@ Knowing the limits saves time.
 | [Runner](runner.md) | How Node releases and their browsers run. |
 | [Tracing](tracing.md) | Where a Run's spans go and how to find its trace. |
 | [Deployment service](deployment-service.md) | How the instance installs Releases and recovers from interrupted deploys. |
+| [Credentials](credentials.md) | The front desk that holds vendor credentials and hands Releases capabilities under the owner's grants. |
 | [Infrastructure](infrastructure.md) | The Stack, its bindings and credentials, and how to set up a new instance. |
 | [Known gaps](known-gaps.md) | What an instance does not do yet. |
 

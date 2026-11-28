@@ -114,8 +114,27 @@ export const buildPlatform = Effect.fn("Platform.build")(
       yield* (yield* Crypto.Crypto).digest("SHA-256", bytes)
     );
 
+    const relay = yield* bundle({
+      platform: "node",
+      stdin: {
+        contents:
+          'import { relayServer } from "./proxy-relay.js"; relayServer().listen(8080);',
+        loader: "js",
+        resolveDir: sourceDirectory,
+      },
+    });
+
+    const relayDigest = Hex.encode(
+      yield* (yield* Crypto.Crypto).digest(
+        "SHA-256",
+        new TextEncoder().encode(relay)
+      )
+    );
+
     const main = yield* bundle({
       define: {
+        __PROXY_RELAY_DIGEST__: JSON.stringify(relayDigest),
+        __PROXY_RELAY_SOURCE__: JSON.stringify(relay),
         __RUNTIME_DIGEST__: JSON.stringify(runtimeDigest),
       },
       external: [
@@ -140,6 +159,7 @@ export const buildPlatform = Effect.fn("Platform.build")(
         compatibility_date: "2026-11-12",
         compatibility_flags: ["nodejs_compat"],
         main_module: "main.mjs",
+        migrations: [{ new_sqlite_classes: ["ProxyRelay"], tag: "v2" }],
       },
       modules: [{ content: main, name: "main.mjs" }, shared],
     };

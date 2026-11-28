@@ -4,6 +4,7 @@ export const instanceMetadata = (options: {
   readonly bucketName: string;
   readonly resultsBucketName: string;
   readonly instanceUrl: string;
+  readonly grants: string;
   readonly runTokenDigest: string;
   readonly runTokens: string;
   readonly traces: {
@@ -26,6 +27,12 @@ export const instanceMetadata = (options: {
         name: "RUNNER",
         type: "durable_object_namespace",
       },
+      {
+        class_name: "ProxyRelay",
+        name: "PROXY_RELAY",
+        type: "durable_object_namespace",
+      },
+      { name: "GRANTS", text: options.grants, type: "plain_text" },
       { name: "INSTANCE_URL", text: options.instanceUrl, type: "plain_text" },
       {
         name: "RUN_TOKEN_SHA256",
@@ -49,7 +56,7 @@ export const instanceMetadata = (options: {
     ],
     compatibility_date: "2026-11-12",
     compatibility_flags: ["nodejs_compat"],
-    containers: [{ class_name: "Runner" }],
+    containers: [{ class_name: "Runner" }, { class_name: "ProxyRelay" }],
     keep_bindings: ["secret_text"],
     main_module: "main.mjs",
     observability: { enabled: true },

@@ -24,6 +24,7 @@ import {
   instanceDocsDigest,
   instanceDocsProvider,
 } from "./src/instance-docs.js";
+import { instanceGrants } from "./src/instance-grants.js";
 import {
   InstanceSecret,
   instanceSecretDigest,
@@ -141,6 +142,9 @@ export default Alchemy.Stack(
     const releaseTarget = {
       accountId,
       bucketName: results.bucketName,
+      grants: yield* instanceGrants("SCWRAP_INSTANCE_GRANTS").pipe(
+        Effect.orDie
+      ),
       instanceUrl: address.origin,
       resultsBucketName: runResults.bucketName,
       runTokenDigest: yield* instanceSecretDigest(
@@ -194,6 +198,12 @@ export default Alchemy.Stack(
       workerName: worker.workerName,
     });
 
+    const proxyRelay = yield* InstanceContainer("ProxyRelay", {
+      accountId,
+      className: "ProxyRelay",
+      workerName: worker.workerName,
+    });
+
     const docsDirectory = new URL("../docs/.vitepress/dist", import.meta.url)
       .pathname;
 
@@ -216,6 +226,7 @@ export default Alchemy.Stack(
       captchaGatewayId: captchaGateway.gatewayId,
       containerApplicationId: runner.applicationId,
       instanceUrl: worker.instanceUrl,
+      proxyRelayApplicationId: proxyRelay.applicationId,
       resultsBucket: runResults.bucketName,
       tracesDataset: `scwrap-traces-${stage}`,
       workerName: worker.workerName,

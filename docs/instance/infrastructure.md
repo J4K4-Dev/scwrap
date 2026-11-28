@@ -37,7 +37,7 @@ The Stack creates resources in this order.
 4. **The release Worker's platform.** The `SharedWorker` resource builds the platform and calls [`installInstance`](deployment-service.md#installing-and-upgrading-the-platform), which uploads it through the controller. It has no route of its own: the controller forwards every request that is not a deployment request to it through a service binding. `installInstance` turns off its workers.dev and preview URLs on every apply.
 5. **The docs.** The VitePress build in `apps/docs/.vitepress/dist` is uploaded to the `Results` bucket under `docs/`. A changed build is uploaded again and stale files are deleted.
 6. **The AI Gateway.** `scwrap-captcha-<stage>`, authenticated, with logs and no cache, which Clef captcha calls from Node releases go through with the AI token ([Workers AI](../providers/workers-ai.md)).
-7. **The Container application.** Created with `scheduling_policy: "durable_object"` and attached to the Worker's `Runner` class.
+7. **The Container applications.** Two, each created with `scheduling_policy: "durable_object"`: `Runner` attached to the Worker's `Runner` class, and `ProxyRelay` to its `ProxyRelay` class, the [proxy relay](credentials.md#the-proxy-relay).
 
 The Runner is a Durable Object class of the release Worker. The deployment controller is a Durable Object class of the controller Worker, which release code cannot reach: it shares no isolate with the release Worker, and the release Worker has no binding to it.
 
@@ -58,6 +58,8 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 | Binding | Value |
 | --- | --- |
 | `RUNNER` | The `Runner` Durable Object class, attached to the Container application. |
+| `PROXY_RELAY` | The `ProxyRelay` Durable Object class, attached to its own Container application, the [proxy relay](credentials.md#the-proxy-relay). Only the front desk uses it. |
+| `GRANTS` | The owner's [grants table](credentials.md#grants), plain text, from `SCWRAP_INSTANCE_GRANTS`. |
 | `RESULTS` | The `RunResults` bucket: Run records, items and the run index. |
 | `ARTIFACTS` | The `Results` bucket, read for Node release modules, the Runner's runtime archive and the docs. |
 | `INSTANCE_URL` | The instance's public HTTPS origin. |
@@ -66,7 +68,7 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 | `INSTANCE_TOKEN` | Secret, production only. A retired bearer from the first install. No route accepts it, and new instances do not get it. |
 | `RUNNER_TOKEN` | Secret. Authenticates the Worker and the Runner to each other. |
 | `BROWSER` | The account's [Browser Run](https://developers.cloudflare.com/browser-run/), which `browserRun` launches Chromium through in Worker releases ([Providing a Browser](../browser/providing-a-browser.md#browserrun)). |
-| `RELEASE_ENV` | Optional secret. A JSON object of strings, the only `Config` a Worker release reads: each Worker Run gets these keys plus its own `SCWRAP_RUN_ID`, its result ID. Production holds the [Apify Proxy settings](../providers/apify-proxy.md#configuration), the [Workers AI](../providers/workers-ai.md) settings for Clef and `BROWSER_USE_API_KEY`. A value that is not such an object fails every Worker Run. |
+| `RELEASE_ENV` | Optional secret. A JSON object of strings, the only `Config` a Worker release reads: each Worker Run gets these keys plus its own `SCWRAP_RUN_ID`, its result ID. Production holds the [Apify Proxy settings](../providers/apify-proxy.md#configuration), which only the [front desk](credentials.md) reads and Worker Runs do not get, the [Workers AI](../providers/workers-ai.md) settings for Clef and `BROWSER_USE_API_KEY`. A value that is not such an object fails every Worker Run. |
 | `BROWSER_USE_API_KEY` | Optional secret. The Browser Use key each Run of a Node release that chooses Browser Use gets its own session with. Worker releases read theirs from `RELEASE_ENV`. |
 | `RUNNER_ENV` | Optional secret. A JSON object of extra environment strings for the Runner. |
 | `TRACES_TOKEN` | Secrets Store secret `scwrap-instance-<stage>-traces-token`, the ingest-only Axiom token. Unlike the secrets above, applying the Stack updates it. |
@@ -145,6 +147,7 @@ Either way the wrapper checks that every required variable is present and names 
 | `SCWRAP_INSTANCE_RUN_TOKEN` | Yes | The run token, a random value you generate. Its digest becomes `RUN_TOKEN_SHA256`. | |
 | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | Yes | The deployer token, the `scwrap` CLI's bearer, a random value. Its digest becomes `DEPLOYER_TOKEN_SHA256`. | |
 | `SCWRAP_INSTANCE_RUN_TOKENS`, `SCWRAP_INSTANCE_DEPLOYER_TOKENS` | No | [Named tokens](#named-tokens), each optionally limited to some Scrapers. | |
+| `SCWRAP_INSTANCE_GRANTS` | No | The [grants table](credentials.md#grants), not secret. Becomes `GRANTS`. | |
 | `SCWRAP_INSTANCE_RUNNER_TOKEN` | Yes | The Runner token, a random value. | |
 | `SCWRAP_INSTANCE_DEPLOY_TOKEN` | Yes | The Cloudflare deployment token. Becomes the controller Worker's `DEPLOY_API_TOKEN`. | Workers Scripts Write, Secrets Store Edit |
 | `SCWRAP_INSTANCE_TRACES_TOKEN` | Yes | The Axiom token with only ingest on `scwrap-traces-<stage>`. Becomes `TRACES_TOKEN`. | |

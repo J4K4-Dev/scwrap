@@ -1,8 +1,10 @@
+// @effect-diagnostics asyncFunction:off -- The fake front desks are Promise-based RPC stubs, as on an instance.
 import { NodeCrypto } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { RunList } from "@scwrap/client/protocol";
 import { digest } from "@scwrap/deploy/protocol";
-import { Scraper } from "@scwrap/domain";
+import { ProxiedHttpClient, Scraper } from "@scwrap/domain";
+import { apifyProxy } from "@scwrap/platform-apify";
 import {
   Arbitrary,
   Config,
@@ -10,6 +12,8 @@ import {
   Effect,
   Exit,
   Fiber,
+  Layer,
+  Option,
   Predicate,
   Redacted,
   Ref,
@@ -52,9 +56,14 @@ const environment = Effect.gen(function* environment() {
   const owning = Effect.fnUntraced(function* owning(
     specs: Readonly<Record<string, InstalledRelease>>,
     runNode?: RunOwnerEnvironment["runNode"],
-    releaseEnv?: string
+    releaseEnv?: string,
+    credentialsFor?: RunOwnerEnvironment["credentialsFor"]
   ) {
-    const owned = yield* ownersIn(results, specs, { releaseEnv, runNode });
+    const owned = yield* ownersIn(results, specs, {
+      credentialsFor,
+      releaseEnv,
+      runNode,
+    });
 
     return { ...owned, env: { ...env, owners: owned.owners } };
   });
@@ -122,10 +131,17 @@ const runToEnd = Effect.fnUntraced(function* runToEnd(
   specs: Readonly<Record<string, InstalledRelease>>,
   input: Request,
   runNode?: RunOwnerEnvironment["runNode"],
-  releaseEnv?: string
+  releaseEnv?: string,
+  credentialsFor?: RunOwnerEnvironment["credentialsFor"]
 ) {
   const { owning } = yield* environment;
-  const { drain, env } = yield* owning(specs, runNode, releaseEnv);
+
+  const { drain, env } = yield* owning(
+    specs,
+    runNode,
+    releaseEnv,
+    credentialsFor
+  );
 
   const started = yield* triggered(
     yield* serveRuntimeRequest(specs, "generation-v1", input, env)
@@ -316,19 +332,20 @@ describe("shared runtime", () => {
   );
 
   it.effect(
-    "gives a Worker release RELEASE_ENV and its own SCWRAP_RUN_ID as Config, and fails the Run on a malformed RELEASE_ENV",
+    "gives a Worker release RELEASE_ENV and its own SCWRAP_RUN_ID as Config, keeps the front desk's proxy settings out of it, and fails the Run on a malformed RELEASE_ENV",
     () =>
       Effect.gen(function* releaseSettings() {
         const settings = installed(
           Stream.fromEffect(
             Config.all({
-              password: Config.String("APIFY_PROXY_PASSWORD"),
+              gateway: Config.String("SCWRAP_CAPTCHA_GATEWAY_ID"),
+              password: Config.option(Config.String("APIFY_PROXY_PASSWORD")),
               run: Config.String("SCWRAP_RUN_ID"),
             })
           ).pipe(
-            Stream.map(({ password, run }) => ({
-              price: "1",
-              sku: `${password}/${run}`,
+            Stream.map(({ gateway, password, run }) => ({
+              price: Option.getOrElse(password, () => "hidden"),
+              sku: `${gateway}/${run}`,
             })),
             Stream.orDie
           )
@@ -338,7 +355,7 @@ describe("shared runtime", () => {
           settings,
           request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
           undefined,
-          '{"APIFY_PROXY_PASSWORD":"proxy-secret"}'
+          '{"APIFY_PROXY_PASSWORD":"proxy-secret","SCWRAP_CAPTCHA_GATEWAY_ID":"captcha"}'
         );
 
         expect(configured.record.status).toBe("completed");
@@ -351,7 +368,7 @@ describe("shared runtime", () => {
         );
 
         expect(yield* Effect.tryPromise(output.text.bind(output))).toBe(
-          `${JSON.stringify({ price: "1", sku: `proxy-secret/${configured.record.resultId}` })}\n`
+          `${JSON.stringify({ price: "hidden", sku: `captcha/${configured.record.resultId}` })}\n`
         );
 
         const malformed = yield* runToEnd(
@@ -364,6 +381,64 @@ describe("shared runtime", () => {
         expect(malformed.record.status).toBe("failed");
         expect(JSON.stringify(malformed.answered)).not.toContain(
           "proxy-secret"
+        );
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "sends a Worker release's apifyProxy requests through the front desk named for its Scraper and Run",
+    () =>
+      Effect.gen(function* throughFrontDesk() {
+        const calls: unknown[] = [];
+
+        const proxied = installed(
+          Stream.fromEffect(
+            HttpClient.get("https://bid.test/publications?page=2").pipe(
+              Effect.flatMap((response) => response.text),
+              Effect.provide(
+                ProxiedHttpClient.layerHttpClient({ country: "BR" }).pipe(
+                  Layer.provide(apifyProxy)
+                )
+              )
+            )
+          ).pipe(
+            Stream.map((text) => ({ price: "1", sku: text })),
+            Stream.orDie
+          )
+        );
+
+        const { env, record } = yield* runToEnd(
+          proxied,
+          request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
+          undefined,
+          undefined,
+          (identity) => ({
+            proxyFetch: async (forwarded, route) => {
+              calls.push({ identity, route, url: forwarded.url });
+
+              return await Promise.resolve(new Response("via-front-desk"));
+            },
+          })
+        );
+
+        expect(record.status).toBe("completed");
+        expect(calls).toEqual([
+          {
+            identity: { runId: record.resultId, scraperId: "catalog" },
+            route: { country: "BR" },
+            url: "https://bid.test/publications?page=2",
+          },
+        ]);
+
+        const output = yield* serveRuntimeRequest(
+          {},
+          "generation-v2",
+          request(`/results/${record.resultId}/items`),
+          env
+        );
+
+        expect(yield* Effect.tryPromise(output.text.bind(output))).toBe(
+          `${JSON.stringify({ price: "1", sku: "via-front-desk" })}\n`
         );
       }).pipe(Effect.provide(NodeCrypto.layer))
   );

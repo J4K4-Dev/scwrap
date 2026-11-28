@@ -111,6 +111,7 @@ export default defineConfig({
           "runner",
           "tracing",
           "deployment-service",
+          "credentials",
           "infrastructure",
           "known-gaps",
         ]),

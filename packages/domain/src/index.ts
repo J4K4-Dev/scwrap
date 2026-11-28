@@ -46,6 +46,10 @@ export type { BrowserOptions, Page } from "./browser.js";
 
 export { CountryCode } from "./proxied-http-client.js";
 
+export { InstanceCredentials } from "./instance-credentials.js";
+
+export type { InstanceCredentialsService } from "./instance-credentials.js";
+
 export type { ProxyRoute } from "./proxied-http-client.js";
 
 export { CaptchaUnreadable } from "./captcha-unreadable.js";

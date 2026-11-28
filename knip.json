@@ -27,9 +27,6 @@
     },
     "packages/browser": {
       "ignoreDependencies": ["cloudflare"]
-    },
-    "packages/platform-apify": {
-      "ignoreDependencies": ["cloudflare"]
     }
   },
   "ignoreDependencies": ["@effect/language-service"]

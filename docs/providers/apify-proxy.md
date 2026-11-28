@@ -1,21 +1,21 @@
 ---
 title: Apify Proxy
-description: "@scwrap/platform-apify provides proxy routes through Apify Proxy: apifyProxy for Worker releases over connect() sockets, and for Node from @scwrap/platform-apify/node."
+description: "@scwrap/platform-apify provides proxy routes through Apify Proxy: apifyProxy for Worker releases through the instance's front desk, and for Node from @scwrap/platform-apify/node."
 ---
 
 `@scwrap/platform-apify` is the provider behind proxy routes. It turns a Scraper's `ProxyRoute` into an [Apify Proxy](https://docs.apify.com/platform/proxy) connection.
 
 | Export | Import from | Runs in | Provides |
 | --- | --- | --- | --- |
-| `apifyProxy` | `@scwrap/platform-apify` | A Cloudflare Worker | `ProxiedHttpClient`, over `cloudflare:sockets` |
+| `apifyProxy` | `@scwrap/platform-apify` | A Worker release on an instance | `ProxiedHttpClient`, through the instance's [front desk](../instance/credentials.md) |
 | `apifyProxy` | `@scwrap/platform-apify/node` | Node | `ProxiedHttpClient`, over Node's HTTP agent |
-| `socketHttpClient(connect, proxy)` | `@scwrap/platform-apify` | Anywhere with a TCP `connect` | The `HttpClient` the Worker version is built on |
+| `apifyProxyEndpoint(route)` | `@scwrap/platform-apify` | Anywhere | The proxy server, username and password for a route, read from the settings below; the front desk uses it |
 
 Both versions of `apifyProxy` cover every country and apply a route the same way.
 
 ## Configuration
 
-Both versions of `apifyProxy` read the same settings through Effect's `Config`.
+The Node version reads these settings through Effect's `Config`. On an instance the front desk reads them from `RELEASE_ENV` and keeps them away from Worker releases ([Credentials](../instance/credentials.md)).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -77,18 +77,14 @@ export default Deployment.worker({
 });
 ```
 
-If the settings are missing, `route` dies instead of returning a client. A Scraper never silently runs without the proxy it asked for. A Worker release on an instance gets them from the release Worker's `RELEASE_ENV` secret ([Bindings](../instance/infrastructure.md#bindings)). Until `startTls` sends SNI, a Worker release like this one reaches only `http:` sites ([In a Worker](#in-a-worker)).
+A Scraper never silently runs without the proxy it asked for: a request the proxy cannot carry fails with an `HttpClientError`. On an instance the Release's Scraper also needs the `proxy:apify` [grant](../instance/credentials.md#grants).
 
 ### In a Worker
 
-The Worker version cannot reach `https:` sites yet: `startTls` sends no SNI, so the handshake fails ([Known gaps](../instance/known-gaps.md#capabilities)). Use the Node version for HTTPS sources.
+The Worker version holds no proxy settings. Each request goes to the instance's front desk, which checks the Scraper's grant, builds the route's username with the Run's own session and hands the request to the proxy relay, a small Node Container. The relay opens the `CONNECT` tunnel and speaks TLS with the site's own name, which a Worker cannot do: `startTls` sends no SNI ([workerd #6903](https://github.com/cloudflare/workerd/issues/6903)). The Release never sees the password or the relay ([Credentials](../instance/credentials.md)).
 
-The Worker version speaks HTTP/1.1 over a socket from `connect()` in `cloudflare:sockets`, which it loads only when a route opens, so Node can import the module:
-
-- An `https:` request opens a connection to the proxy, asks for a tunnel with `CONNECT host:port` and the route's credentials, then upgrades the tunnel to TLS with `startTls`, expecting the site's hostname. A proxy that refuses the tunnel fails the request with its HTTP status.
-- An `http:` request goes to the proxy in absolute form, with the credentials in `Proxy-Authorization`.
-
-Every request closes its connection when the response has been read.
+- The relay reads the whole request body before it sends it, and the site's response streams back. Compressed responses arrive decoded.
+- Outside an instance, in a test or a script, every request fails with a transport error that names the Node version. Tests use `FakeSite` or provide `InstanceCredentials` themselves.
 
 ### In Node
 
@@ -106,6 +102,8 @@ Scraper.run(Quotes, { maxPages: 1 }).pipe(
 ## Source
 
 - [proxy.ts](../../packages/platform-apify/src/proxy.ts): the settings and the route
-- [worker.ts](../../packages/platform-apify/src/worker.ts) and [socket-http.ts](../../packages/platform-apify/src/socket-http.ts): the Worker version
+- [worker.ts](../../packages/platform-apify/src/worker.ts): the Worker version
+- [credentials.ts](../../packages/platform-cloudflare/src/credentials.ts) and [proxy-relay.ts](../../packages/platform-cloudflare/src/proxy-relay.ts): the front desk's proxy capability and the relay
 - [node.ts](../../packages/platform-apify/src/node.ts): the Node version
-- [proxy.test.ts](../../packages/platform-apify/test/proxy.test.ts): both versions against a local proxy, including an HTTPS tunnel
+- [proxy.test.ts](../../packages/platform-apify/test/proxy.test.ts): the Node version against a local proxy, and the Worker version against a fake front desk
+- [proxy-relay.test.ts](../../packages/platform-cloudflare/test/proxy-relay.test.ts): the relay tunnelling HTTPS to an origin that checks SNI

@@ -19,6 +19,7 @@ interface BootstrapProps {
   readonly bucketName: string;
   readonly resultsBucketName: string;
   readonly instanceUrl: string;
+  readonly grants: string;
   readonly sourceDigest: string;
   readonly runTokenDigest: string;
   readonly runTokens: string;
@@ -75,6 +76,7 @@ export const instanceSourceDigest = Effect.fn("InstanceWorker.sourceDigest")(
           assets: platform.assets.map((asset) => asset.digest),
           instance: instanceMetadata({
             bucketName: "",
+            grants: "",
             instanceUrl: "",
             resultsBucketName: "",
             runTokenDigest: "",

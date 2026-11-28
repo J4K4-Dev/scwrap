@@ -1,26 +1,15 @@
-// @effect-diagnostics asyncFunction:off -- The Node socket adapter implements the Promise-based TcpSocket the client consumes.
+// @effect-diagnostics asyncFunction:off -- The fake front desk is a Promise-based RPC stub, as on an instance.
 // @effect-diagnostics nodeBuiltinImport:off -- A raw node:http server plays the forward proxy and reads its absolute-form request line.
 import { createServer } from "node:http";
-import { connect as tcpConnect } from "node:net";
-import { Duplex } from "node:stream";
 
 import { describe, expect, it } from "@effect/vitest";
-import { ProxiedHttpClient } from "@scwrap/domain";
+import { InstanceCredentials, ProxiedHttpClient } from "@scwrap/domain";
 import type { ProxyRoute } from "@scwrap/domain";
-import {
-  ConfigProvider,
-  Effect,
-  Layer,
-  Option,
-  Redacted,
-  Schema,
-} from "effect";
-import { HttpClient } from "effect/http";
+import { ConfigProvider, Effect, Layer, Option, Schema } from "effect";
+import { HttpClient, HttpClientRequest } from "effect/http";
 
 import { apifyProxy as nodeProxy } from "../src/node.js";
-import { apifyProxyVia } from "../src/proxy.js";
-import { socketHttpClient } from "../src/socket-http.js";
-import type { TcpSocket } from "../src/socket-http.js";
+import { apifyProxy as workerProxy } from "../src/worker.js";
 
 interface ProxiedRequest {
   readonly url: string | undefined;
@@ -100,51 +89,9 @@ const fakeProxy = Effect.acquireRelease(
   (proxy) => Effect.sync(proxy.close)
 );
 
-const plainTcp = (address: {
-  readonly hostname: string;
-  readonly port: number;
-}): TcpSocket => {
-  const socket = tcpConnect(address.port, address.hostname);
-  const { readable, writable } = Duplex.toWeb(socket);
-
-  return {
-    close: async () => {
-      await Promise.resolve(socket.destroy());
-    },
-    readable,
-    startTls: () => plainTcp(address),
-    writable,
-  };
-};
-
-const reusedTcp = (address: {
-  readonly hostname: string;
-  readonly port: number;
-}): TcpSocket => {
-  const socket = plainTcp(address);
-
-  return { ...socket, startTls: () => socket };
-};
-
-const socketProxy = apifyProxyVia(({ password, server, username }) =>
-  Effect.succeed(
-    socketHttpClient(reusedTcp, {
-      authorization: `Basic ${Buffer.from(`${username}:${Redacted.value(password)}`).toString("base64")}`,
-      hostname: new URL(server).hostname,
-      port: Number(new URL(server).port),
-    })
-  )
-);
-
-const providers = [
-  ["Node", nodeProxy],
-  ["Worker sockets", socketProxy],
-] as const;
-
 const proxiedGet = (
   route: ProxyRoute,
   settings: Record<string, string>,
-  apifyProxy: typeof nodeProxy = nodeProxy,
   url = "http://upstream.test/schedule"
 ) =>
   Effect.gen(function* getThroughProxy() {
@@ -154,7 +101,7 @@ const proxiedGet = (
       Effect.flatMap((response) => response.text),
       Effect.provide(
         ProxiedHttpClient.layerHttpClient(route).pipe(
-          Layer.provide(apifyProxy),
+          Layer.provide(nodeProxy),
           Layer.provide(
             ConfigProvider.layer(
               ConfigProvider.fromUnknown({
@@ -174,20 +121,18 @@ const proxiedGet = (
   });
 
 describe("Apify Proxy route", () => {
-  it.effect.each(providers)(
-    "%s routes through the proxy with the Run's session only",
-    ([, provider]) =>
-      Effect.gen(function* sessionOnly() {
-        const { body, requests } = yield* proxiedGet({}, {}, provider);
+  it.effect("routes through the proxy with the Run's session only", () =>
+    Effect.gen(function* sessionOnly() {
+      const { body, requests } = yield* proxiedGet({}, {});
 
-        expect(body).toBe("proxied");
-        expect(requests).toEqual([
-          {
-            credentials: "session-run7Ab:p@ss:word",
-            url: "http://upstream.test/schedule",
-          },
-        ]);
-      })
+      expect(body).toBe("proxied");
+      expect(requests).toEqual([
+        {
+          credentials: "session-run7Ab:p@ss:word",
+          url: "http://upstream.test/schedule",
+        },
+      ]);
+    })
   );
 
   it.effect.each([
@@ -220,26 +165,76 @@ describe("Apify Proxy route", () => {
       ]);
     })
   );
+});
 
+interface FrontDeskCall {
+  readonly body: string;
+  readonly method: string;
+  readonly route: ProxyRoute;
+  readonly url: string;
+}
+
+const frontDesk = (calls: FrontDeskCall[]) => ({
+  proxyFetch: async (request: Request, route: ProxyRoute) => {
+    calls.push({
+      body: await request.text(),
+      method: request.method,
+      route,
+      url: request.url,
+    });
+
+    return new Response("relayed", { status: 203 });
+  },
+});
+
+const workerPost = HttpClient.execute(
+  HttpClientRequest.post("https://upstream.test/search?q=1").pipe(
+    HttpClientRequest.bodyText("term=open")
+  )
+).pipe(
+  Effect.flatMap((response) =>
+    response.text.pipe(
+      Effect.map((text) => ({ status: response.status, text }))
+    )
+  ),
+  Effect.provide(
+    ProxiedHttpClient.layerHttpClient({ country: "BR" }).pipe(
+      Layer.provide(workerProxy)
+    )
+  )
+);
+
+describe("apifyProxy for Workers", () => {
   it.effect(
-    "Worker sockets tunnel HTTPS through CONNECT with the route's credentials",
+    "sends every request, HTTPS included, through the instance's front desk with its route",
     () =>
-      Effect.gen(function* tunnel() {
-        const { body, requests } = yield* proxiedGet(
-          { country: "FR" },
-          { SCWRAP_PROXY_GROUPS: "RESIDENTIAL", SCWRAP_RUN_ID: "run-1" },
-          socketProxy,
-          "https://upstream.test:8443/schedule?week=2"
+      Effect.gen(function* throughFrontDesk() {
+        const calls: FrontDeskCall[] = [];
+
+        const response = yield* workerPost.pipe(
+          Effect.provideService(
+            InstanceCredentials,
+            Option.some(frontDesk(calls))
+          )
         );
 
-        expect(body).toBe("proxied");
-        expect(requests).toEqual([
+        expect(response).toEqual({ status: 203, text: "relayed" });
+        expect(calls).toEqual([
           {
-            credentials: "groups-RESIDENTIAL,session-run1,country-FR:p@ss:word",
-            url: "CONNECT upstream.test:8443",
+            body: "term=open",
+            method: "POST",
+            route: { country: "BR" },
+            url: "https://upstream.test/search?q=1",
           },
-          { credentials: "", url: "/schedule?week=2" },
         ]);
       })
+  );
+
+  it.effect("fails every request outside an instance", () =>
+    Effect.gen(function* outsideInstance() {
+      const error = yield* Effect.flip(workerPost);
+
+      expect(error.message).toContain("front desk");
+    })
   );
 });

@@ -20,8 +20,8 @@ const ProxySettings = Config.all({
   shared: Config.String("ACTOR_RUN_ID").pipe(Config.withDefault("local")),
 });
 
-const proxyConfiguration = Effect.fn("ApifyProxy.configuration")(
-  function* proxyConfiguration(proxyRoute: ProxyRoute) {
+export const apifyProxyEndpoint = Effect.fn("ApifyProxy.endpoint")(
+  function* apifyProxyEndpoint(proxyRoute: ProxyRoute) {
     const { groups, hostname, password, port, run, shared } =
       yield* ProxySettings;
 
@@ -65,7 +65,7 @@ export const apifyProxyVia = (
     route: Effect.fn("ApifyProxy.route")(function* route(
       proxyRoute: ProxyRoute
     ) {
-      const { egress, ...proxy } = yield* proxyConfiguration(proxyRoute).pipe(
+      const { egress, ...proxy } = yield* apifyProxyEndpoint(proxyRoute).pipe(
         Effect.orDie
       );
 

@@ -1,4 +1,5 @@
-import { SchemaDrift } from "@scwrap/domain";
+import { InstanceCredentials, SchemaDrift } from "@scwrap/domain";
+import type { InstanceCredentialsService } from "@scwrap/domain";
 import type { Tracer } from "effect";
 import {
   Clock,
@@ -13,6 +14,8 @@ import {
 } from "effect";
 import { Headers, HttpClient, HttpTraceContext } from "effect/http";
 
+import { frontDeskSettings, ReleaseEnv } from "./credentials.js";
+import type { CredentialsIdentity } from "./credentials.js";
 import { describeFailure, encodedFailure } from "./runner-protocol.js";
 import type {
   InstalledRelease,
@@ -61,16 +64,15 @@ export interface RunOwnerStorage {
 export interface RunOwnerEnvironment {
   readonly RESULTS: ResultBucket;
   readonly RELEASE_ENV?: string | undefined;
+  readonly credentialsFor: (
+    identity: CredentialsIdentity
+  ) => InstanceCredentialsService;
   readonly runNode: (
     release: InstalledRelease,
     input: Schema.Json,
     resultId: string
   ) => Stream.Stream<unknown, unknown>;
 }
-
-const ReleaseEnv = Schema.fromJsonString(
-  Schema.Record(Schema.String, Schema.String)
-);
 
 const newestFirst = 9_999_999_999_999;
 
@@ -195,9 +197,22 @@ const execute = Effect.fn("Runtime.run")(function* execute(
                 Stream.provideService(
                   ConfigProvider.ConfigProvider,
                   ConfigProvider.fromUnknown({
-                    ...settings,
+                    ...Object.fromEntries(
+                      Object.entries(settings).filter(
+                        ([name]) => !frontDeskSettings.has(name)
+                      )
+                    ),
                     SCWRAP_RUN_ID: resultId,
                   })
+                ),
+                Stream.provideService(
+                  InstanceCredentials,
+                  Option.some(
+                    env.credentialsFor({
+                      runId: resultId,
+                      scraperId: spec.identity.id,
+                    })
+                  )
                 )
               )
             )
