@@ -21,6 +21,17 @@ const VersionList = Schema.Struct({
 
 const VersionResult = Schema.Struct({ result: Version });
 
+const ScriptList = Schema.Struct({
+  result: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      migration_tag: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    })
+  ),
+});
+
+const bootstrapTag = "v1";
+
 const Deployments = Schema.Struct({
   result: Schema.Struct({
     deployments: Schema.Array(
@@ -176,13 +187,43 @@ export const deploymentCloud = Effect.fn("deploymentCloud")(
           )
         ),
       migrate: (platform, modules, tag, migration) =>
-        request(
-          HttpClientRequest.put(base).pipe(
-            HttpClientRequest.bodyFormData(
-              workerMultipart(platform, modules, tag, undefined, migration)
+        json(
+          HttpClientRequest.get(
+            `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(target.accountId)}/workers/scripts`
+          ),
+          ScriptList
+        ).pipe(
+          Effect.map(
+            ({ result }) =>
+              result.find((script) => script.id === target.workerName)
+                ?.migration_tag ?? null
+          ),
+          Effect.map((applied) => {
+            if (migration.old_tag !== bootstrapTag || applied !== null) {
+              return migration;
+            }
+
+            const { old_tag: _untagged, ...fromUntagged } = migration;
+
+            return fromUntagged;
+          }),
+          Effect.flatMap((precondition) =>
+            request(
+              HttpClientRequest.put(base).pipe(
+                HttpClientRequest.bodyFormData(
+                  workerMultipart(
+                    platform,
+                    modules,
+                    tag,
+                    undefined,
+                    precondition
+                  )
+                )
+              )
             )
-          )
-        ).pipe(Effect.asVoid),
+          ),
+          Effect.asVoid
+        ),
       putSecret: (name, value) =>
         request(
           value === null

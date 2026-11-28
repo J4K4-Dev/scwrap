@@ -767,16 +767,29 @@ describe("deploy service", () => {
   );
 
   it.effect(
-    "uploads immutable versions with inherited secrets, and migrations only at bootstrap or through a non-versioned deploy",
+    "uploads immutable versions with inherited secrets, and migrations only at bootstrap or through a non-versioned deploy, from the bootstrap state of a Worker that predates migration tags",
     () =>
       Effect.gen(function* uploadMetadata() {
         const bodies: Schema.Json[] = [];
         const calls: string[] = [];
+        let scriptTag: string | null = "v1";
 
         const client = HttpClient.make((request) =>
           Effect.gen(function* transport() {
             expect(request.headers.authorization).toBe("Bearer cloud-token");
             calls.push(`${request.method} ${request.url}`);
+
+            if (request.method === "GET") {
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  result: [
+                    { id: "other", migration_tag: null },
+                    { id: "isolated", migration_tag: scriptTag },
+                  ],
+                })
+              );
+            }
 
             if (!Predicate.isTagged(request.body, "FormData")) {
               return yield* Effect.die("Expected multipart Worker upload");
@@ -881,8 +894,26 @@ describe("deploy service", () => {
         expect(calls.map((call) => call.split("?")[0])).toEqual([
           `PUT ${scripts}`,
           `POST ${scripts}/versions`,
+          "GET https://api.cloudflare.com/client/v4/accounts/account/workers/scripts",
           `PUT ${scripts}`,
         ]);
+
+        scriptTag = null;
+
+        yield* cloud.migrate(platform, platform.modules, "untagged", migration);
+        expect(bodies[3]).toMatchObject({
+          migrations: { new_tag: "v2", steps: migration.steps },
+        });
+        expect(bodies[3]).not.toHaveProperty("migrations.old_tag");
+
+        yield* cloud.migrate(platform, platform.modules, "untagged-v2", {
+          ...migration,
+          new_tag: "v3",
+          old_tag: "v2",
+        });
+        expect(bodies[4]).toMatchObject({
+          migrations: { new_tag: "v3", old_tag: "v2" },
+        });
       })
   );
 
