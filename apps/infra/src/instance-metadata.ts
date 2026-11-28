@@ -50,6 +50,7 @@ export const instanceMetadata = (options: {
         store_id: options.traces.storeId,
         type: "secrets_store_secret",
       },
+      { name: "BROWSER", type: "browser" },
       {
         name: "BROWSER_RUN_ACCOUNT_ID",
         text: options.accountId,
@@ -63,7 +64,7 @@ export const instanceMetadata = (options: {
       },
     ],
     compatibility_date: "2026-11-12",
-    compatibility_flags: [],
+    compatibility_flags: ["nodejs_compat"],
     containers: [{ class_name: "Runner" }],
     keep_bindings: ["secret_text"],
     main_module: "main.mjs",

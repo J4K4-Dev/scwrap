@@ -15,7 +15,7 @@ The Scwrap repository is what you deploy: the instance's Stack, the SDKs, the `s
 | **Checked output** | Every item a caller sees has passed the Definition's output schema. An item that does not match fails the Run instead of reaching the caller. |
 | **Declared errors** | Each Scraper lists the failures it can end with, such as `Blocked` or `RateLimited`. Code that can fail with anything else does not compile. |
 | **Capabilities** | A Scraper asks for what it needs, such as an HTTP client, a proxy route or a browser, in its type. Tests pass a fake, a Release passes the real one. |
-| **One way to deploy** | A Release is a few lines. A Worker release runs in the instance's Worker, a Node release in its Runner Container, with a browser when it needs one. |
+| **One way to deploy** | A Release is a few lines. A Worker release runs in the instance's Worker, with a proxy route or a browser when it needs one. |
 | **Callable from anywhere** | Run a Scraper with the typed client, plain HTTPS or the instance's MCP server. |
 
 ## How to use these docs
@@ -38,7 +38,7 @@ After that, each package has its own section in the sidebar:
 | Section | Package | Read it for |
 | --- | --- | --- |
 | [Domain](domain/overview.md) | `@scwrap/domain` | Definitions, `Scraper.run`, Shared errors, HTTP helpers and the Capability ports. |
-| [Browser](browser/browser.md) | `@scwrap/browser` | The `Browser` Capability and how to write and provide browser Implementations. |
+| [Browser](browser/browser.md) | `@scwrap/domain`, `@scwrap/browser` | The `Browser` Capability, how to write browser Implementations, and its providers. |
 | [Deploy](deploy/releases.md) | `@scwrap/deploy` | Releases, the `scwrap` CLI and how releases are built. |
 | [Client](client/client.md) | `@scwrap/client` | The typed client for an instance. |
 | [Instance](instance/overview.md) | `@scwrap/platform-cloudflare` | The instance's HTTP API, MCP server, Runner, infrastructure and known gaps. |

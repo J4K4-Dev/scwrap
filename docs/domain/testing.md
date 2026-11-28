@@ -115,7 +115,7 @@ FakeSite.layer((url, request) =>
 The kit fakes `HttpClient` only. A fake for another Capability is a Layer the test writes:
 
 - [`ProxiedHttpClient`](proxied-http-client.md#write-a-fake-for-tests): a provider that records the routes it was asked for.
-- [`Browser`](../browser/providing-a-browser.md#a-test-fixture): a real Chromium with routed fixture pages.
+- [`Browser`](../browser/providing-a-browser.md#nodebrowser): a real Chromium with routed fixture pages.
 - [`TextCaptchaSolver`](captcha-solving.md): a solver scripted with the readings a test needs, as in the [`firstConfident` test](../../packages/domain/test/text-captcha-solver.test.ts).
 
 ## Source

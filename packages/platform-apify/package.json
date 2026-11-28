@@ -1,7 +1,7 @@
 {
   "name": "@scwrap/platform-apify",
-  "version": "0.1.0",
-  "description": "Apify Proxy as a Scwrap proxy provider, for HTTP clients and browsers.",
+  "version": "0.2.0",
+  "description": "Apify Proxy for Scwrap's ProxiedHttpClient, in Workers over connect() sockets and in Node.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -19,6 +19,11 @@
       "types": "./src/index.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./src/node.ts",
+      "import": "./dist/node.js",
+      "default": "./dist/node.js"
     }
   },
   "publishConfig": {
@@ -27,6 +32,11 @@
         "types": "./dist/index.d.ts",
         "import": "./dist/index.js",
         "default": "./dist/index.js"
+      },
+      "./node": {
+        "types": "./dist/node.d.ts",
+        "import": "./dist/node.js",
+        "default": "./dist/node.js"
       }
     },
     "access": "public"
@@ -38,10 +48,7 @@
   },
   "dependencies": {
     "@effect/platform-node": "4.0.5",
-    "@scwrap/browser": "workspace:*",
-    "@scwrap/domain": "workspace:*",
-    "effect-playwright": "0.8.0",
-    "playwright": "1.63.0"
+    "@scwrap/domain": "workspace:*"
   },
   "devDependencies": {
     "@effect/vitest": "4.0.5",

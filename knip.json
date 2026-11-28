@@ -24,6 +24,12 @@
         "src/anti-slop/index.ts",
         "src/anti-slop/effect/index.ts"
       ]
+    },
+    "packages/browser": {
+      "ignoreDependencies": ["cloudflare"]
+    },
+    "packages/platform-apify": {
+      "ignoreDependencies": ["cloudflare"]
     }
   },
   "ignoreDependencies": ["@effect/language-service"]

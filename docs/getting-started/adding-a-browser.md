@@ -1,34 +1,30 @@
 ---
 title: Adding a browser
-description: Write a second Implementation that reads JavaScript-rendered pages through the Browser Capability, and release it into the instance's Runner.
+description: Write a second Implementation that reads JavaScript-rendered pages through the Browser Capability, test it in a local Chromium and release it as a Worker release on Cloudflare Browser Run.
 ---
 
 Some pages have no data until their JavaScript has run. An HTTP client sees an empty shell. For those pages a Scraper needs a real browser.
 
-quotes.toscrape.com has such a variant at [`/js/`](https://quotes.toscrape.com/js/). The quotes are drawn by a script, so `Download.text` finds none. This guide adds an Implementation that reads the rendered pages, tests it in a local Chromium and releases it as a **Node release**.
+quotes.toscrape.com has such a variant at [`/js/`](https://quotes.toscrape.com/js/). The quotes are drawn by a script, so `Download.text` finds none. This guide adds an Implementation that reads the rendered pages, tests it in a local Chromium and releases it as a **Worker release** whose browser is [Cloudflare Browser Run](https://developers.cloudflare.com/browser-run/).
 
 The Definition still does not change. `Quotes` gets a third Implementation, and callers keep the same input and the same `Quote` items.
 
 ## The Capability
 
-`Browser` from `@scwrap/browser` has one method:
+`Browser` from `@scwrap/domain` opens a page:
 
 ```ts
-readonly open: (options?: BrowserOptions) =>
-  Effect.Effect<Playwright.BrowserContext, Playwright.PlaywrightError, Scope.Scope>
+Browser.open({ timeout: "15 seconds" })
+// Effect<Page, BrowserError, Scope | Browser>
 ```
 
-`open` gives you a fresh browser context from [effect-playwright](https://github.com/Jobflow-io/effect-playwright), which wraps Playwright's API in Effects. The context closes when its `Scope` closes. Where the browser runs, on your machine or in a hosted session, is up to whoever provides the Capability.
+The `Page` has four methods, `goto`, `evaluate`, `click` and `waitFor`, and each fails with `BrowserError` ([The page](../browser/browser.md#the-page)). The page closes when its `Scope` closes. Where the browser runs, in Cloudflare, at a hosted vendor or on your machine, is up to whoever provides the Capability.
 
-Add the dependencies to `packages/quotes/package.json` and run `pnpm install`:
+`Browser` is part of the domain SDK, so the Scraper needs no new dependency to run. Its tests drive a local Chromium, so add these dev dependencies to `packages/quotes/package.json` and run `pnpm install`:
 
 ```json
-"dependencies": {
-  "@scwrap/browser": "0.1.0"
-},
 "devDependencies": {
-  "@scwrap/platform-apify": "0.1.0",
-  "effect-playwright": "0.8.0",
+  "@scwrap/browser": "0.1.0",
   "playwright": "1.63.0"
 }
 ```
@@ -44,15 +40,16 @@ The code that runs inside the page uses `document`, so add the DOM types to `pac
 **Example** (`src/browser.ts`)
 
 ```ts
-import { Browser, navigate } from "@scwrap/browser";
 import {
+  Browser,
   decodeScrapedRecord,
+  navigate,
   SchemaDrift,
   Scraper,
   UpstreamDown,
 } from "@scwrap/domain";
+import type { Page } from "@scwrap/domain";
 import { Effect, Option, Schema, Stream } from "effect";
-import type { Playwright } from "effect-playwright";
 
 import { quotesOrigin } from "./api.js";
 import { Quotes } from "./definition.js";
@@ -64,7 +61,7 @@ const Rendered = Schema.Struct({
 });
 
 const readRendered = Effect.fn("Quotes.readRendered")(function* readRendered(
-  page: Playwright.Page,
+  page: Page,
   number: number
 ) {
   const url = `${quotesOrigin}/js/page/${number}/`;
@@ -73,9 +70,7 @@ const readRendered = Effect.fn("Quotes.readRendered")(function* readRendered(
   yield* navigate(page, url, "Quotes");
 
   yield* page
-    .locator(".quote")
-    .first()
-    .waitFor({ timeout: 15_000 })
+    .waitFor(() => document.querySelector(".quote") !== null)
     .pipe(
       Effect.mapError(
         () =>
@@ -103,9 +98,7 @@ const readRendered = Effect.fn("Quotes.readRendered")(function* readRendered(
 export const QuotesBrowserLive = Scraper.layer(Quotes, ({ maxPages }) =>
   Stream.unwrap(
     Effect.gen(function* openPage() {
-      const browser = yield* Browser;
-      const context = yield* browser.open();
-      const page = yield* context.newPage;
+      const page = yield* Browser.open({ timeout: "15 seconds" });
 
       return Stream.paginate(1, (number) =>
         readRendered(page, number).pipe(
@@ -119,10 +112,10 @@ export const QuotesBrowserLive = Scraper.layer(Quotes, ({ maxPages }) =>
       );
     })
   ).pipe(
-    Stream.catchTag("PlaywrightError", ({ cause }) =>
+    Stream.catchTag("BrowserError", ({ operation, reason }) =>
       Stream.fail(
         new UpstreamDown({
-          reason: `Browser operation failed: ${String(cause)}`,
+          reason: `Browser ${operation} failed: ${reason}`,
         })
       )
     )
@@ -132,13 +125,13 @@ export const QuotesBrowserLive = Scraper.layer(Quotes, ({ maxPages }) =>
 
 The shape is the same as the HTTP Implementation: read one page, paginate, emit quotes. Four things are specific to browsers.
 
-**Open the browser inside the stream.** `browser.open()` runs inside `Stream.unwrap`, so nothing starts until a Run asks for items, and the context closes when the stream ends, fails or is interrupted. A browser is expensive. Never open one when the Layer is built.
+**Open the browser inside the stream.** `Browser.open` runs inside `Stream.unwrap`, so nothing starts until a Run asks for items, and the page closes when the stream ends, fails or is interrupted. A browser is expensive. Never open one when the Layer is built.
 
-**Wait for content, not for navigation.** A successful navigation says nothing about a page that renders later. The code waits until the first `.quote` exists. If none appears, the page changed, and the Run fails with `SchemaDrift`.
+**Wait for content, not for navigation.** A successful navigation says nothing about a page that renders later. `page.waitFor` waits until the first `.quote` exists, at most the page's 15-second timeout. If none appears, the page changed, and the Run fails with `SchemaDrift`.
 
 **Decode what comes out of the page.** The function passed to `page.evaluate` runs in the browser, outside your types. `decodeScrapedRecord(Rendered)` checks its answer and turns a mismatch into `SchemaDrift` with a sample.
 
-**Map browser failures to declared errors.** `PlaywrightError` is not in the Definition's error union, so the code would not compile if it could escape. `Stream.catchTag` turns it into `UpstreamDown`. `navigate` opens the page and maps its HTTP status the same way `Download` does.
+**Map browser failures to declared errors.** `BrowserError` is not in the Definition's error union, so the code would not compile if it could escape. `Stream.catchTag` turns it into `UpstreamDown`. `navigate` opens the page and maps its HTTP status the same way `Download` does.
 
 The requirement is now a browser:
 
@@ -152,32 +145,23 @@ Export it from `src/index.ts`:
 export { QuotesBrowserLive } from "./browser.js";
 ```
 
-## Provide a browser
+## Run it in a local Chromium
 
-`scopedBrowserLayer` turns any Playwright connection into a `Browser`. You tell it how to get a Chromium, and it opens and closes contexts for you.
-
-The Chromium is always yours: one you launch, or a hosted session you connect to. Apify supplies no browsers. `scopedBrowserLayer` lives in `@scwrap/platform-apify` because that package maps a context's [proxy route](#proxy-routes-in-a-browser) to Apify Proxy. A context opened without a route never touches Apify.
-
-**Example** (A local Chromium)
-
-```ts
-import { scopedBrowserLayer } from "@scwrap/platform-apify";
-
-const localChromium = scopedBrowserLayer((chromium) =>
-  chromium.launch({ args: ["--no-sandbox"], headless: true })
-);
-```
-
-This needs a Chromium that Playwright can find. Install one with `pnpm --filter @scwrap/quotes exec playwright install chromium`, or pass `executablePath` to `launch`.
+`nodeBrowser` from `@scwrap/browser/node` provides `Browser` with a Chromium launched on your machine ([nodeBrowser](../browser/providing-a-browser.md#nodebrowser)). It needs a Chromium that Playwright can find: install one with `pnpm --filter @scwrap/quotes exec playwright install chromium`.
 
 Run the Scraper with it, as in the first guide:
 
 ```ts
+import { nodeBrowser } from "@scwrap/browser/node";
+import { Scraper } from "@scwrap/domain";
+import { Quotes, QuotesBrowserLive } from "@scwrap/quotes";
+import { Console, Effect, Layer, Stream } from "effect";
+
 await Effect.runPromise(
   Scraper.run(Quotes, { maxPages: 2 }).pipe(
     Stream.runCollect,
     Effect.flatMap((quotes) => Console.log(quotes.length, quotes[0])),
-    Effect.provide(QuotesBrowserLive.pipe(Layer.provide(localChromium)))
+    Effect.provide(QuotesBrowserLive.pipe(Layer.provide(nodeBrowser())))
   )
 );
 ```
@@ -194,14 +178,14 @@ The same twenty quotes as the API Implementation, read from rendered pages.
 
 ## Test it in a real browser
 
-Browser tests run a real Chromium against pages the test serves itself. Playwright's `route` answers every request from memory, so the test never reaches the live site.
+Browser tests run a real Chromium against pages the test serves itself. `nodeBrowser`'s `prepare` hands the test each Playwright context before the page opens, and Playwright's `route` answers every request from memory, so the test never reaches the live site.
 
 **Example** (`test/browser.test.ts`)
 
 ```ts
 import { expect, it } from "@effect/vitest";
+import { nodeBrowser } from "@scwrap/browser/node";
 import { Scraper } from "@scwrap/domain";
-import { scopedBrowserLayer } from "@scwrap/platform-apify";
 import { Effect, Layer, Stream } from "effect";
 
 import { Quotes, QuotesBrowserLive } from "../src/index.js";
@@ -218,30 +202,16 @@ const rendered = (number: number, next: boolean) => `<!doctype html>
 </script>`;
 
 const fixtureBrowser = (pages: Readonly<Record<string, string>>) =>
-  scopedBrowserLayer(async (chromium) => {
-    const browser = await chromium.launch({
-      args: ["--no-sandbox"],
-      headless: true,
-    });
+  nodeBrowser({
+    prepare: async (context) => {
+      await context.route("**/*", async (route) => {
+        const body = pages[route.request().url()];
 
-    return {
-      close: async () => {
-        await browser.close();
-      },
-      newContext: async (options) => {
-        const context = await browser.newContext(options);
-
-        await context.route("**/*", async (route) => {
-          const body = pages[route.request().url()];
-
-          await (body === undefined
-            ? route.fulfill({ status: 404 })
-            : route.fulfill({ body, contentType: "text/html" }));
-        });
-
-        return context;
-      },
-    };
+        await (body === undefined
+          ? route.fulfill({ status: 404 })
+          : route.fulfill({ body, contentType: "text/html" }));
+      });
+    },
   });
 
 it.effect("reads rendered quotes page by page", () =>
@@ -276,53 +246,32 @@ The fixture's callbacks are `async` functions, which the Effect checks normally 
 // @effect-diagnostics asyncFunction:off -- Fixture callbacks bridge Playwright's Promise API.
 ```
 
-## Release it into the Runner
+## Release it as a Worker release
 
-A Worker cannot run Playwright. Code that needs Node is a **Node release**: the instance's Worker keeps the Definition and checks the items, and the code itself runs in the instance's **Runner**, a Container.
+The Scraper's code runs in the instance's Worker; only Chromium runs in Browser Run. `browserRun` from `@scwrap/browser/browser-run` provides `Browser` through the release Worker's `BROWSER` binding. Add `@scwrap/browser` `0.1.0` to `releases/package.json`.
 
-A Node release has two modules. Add `@scwrap/platform-apify` `0.1.0` to `releases/package.json` for the node entry.
-
-**Example** (`releases/src/quotes-browser.ts`, the Release)
+**Example** (`releases/src/quotes-browser.ts`)
 
 ```ts
+import { browserRun } from "@scwrap/browser/browser-run";
 import { Deployment } from "@scwrap/deploy";
-import { Quotes } from "@scwrap/quotes/schema";
-
-export default Deployment.node({
-  module: import.meta.url,
-  runner: import("./quotes-browser-node.ts"),
-  scraper: Quotes,
-});
-```
-
-The Release imports the Definition from `./schema` and names its node entry with `runner`. The Worker's bundle leaves the entry out, so it contains no browser code.
-
-**Example** (`releases/src/quotes-browser-node.ts`, the node entry)
-
-```ts
-import { Deployment } from "@scwrap/deploy";
-import { cdpBrowserLayer } from "@scwrap/platform-apify";
 import { Quotes, QuotesBrowserLive } from "@scwrap/quotes";
 
-export default Deployment.runner({
+export default Deployment.worker({
   implementation: QuotesBrowserLive,
+  module: import.meta.url,
   scraper: Quotes,
-  services: cdpBrowserLayer,
+  services: browserRun,
 });
 ```
 
-The node entry is the node-side counterpart of a Worker release: the same three fields, and the same compile-time check that `services` provides every Capability.
-
-- `services` is a function here. The Runner opens a browser for the Run and calls it with the session's `endpoint`, a Chrome DevTools Protocol URL. `cdpBrowserLayer` turns that session into a `Browser`, connected over CDP instead of launched locally.
-- By default the Runner starts a fresh hosted [Browser Use](https://browser-use.com) session for the Run and stops it afterwards. `browser: "browser-run"` in the node entry uses a Cloudflare Browser Run session instead ([Providing a browser](../browser/providing-a-browser.md#on-an-instance)). The browser runs remotely; Playwright and your code run in the Runner.
-- A node entry whose `services` is a plain Layer gets no browser, and the Runner opens no session for it.
-- The Runner reads the items one by one. When it stops reading, the Stream closes and the browser with it.
+It is the same `Deployment.worker` as in [Deploying to a Worker](deploying-to-a-worker.md), with a browser where `FetchHttpClient.layer` was. Each Run that opens a page gets a fresh Browser Run Chromium, closed when the Run's stream ends.
 
 Only the provider changed between your machine and the instance. `QuotesBrowserLive` is the same code in both.
 
 ## One Scraper ID, one Release
 
-A Release's ID is its Definition's ID, and an instance holds one Release per ID. The Worker release and the Node release both have the ID `quotes`, so the catalog can contain only one of them:
+A Release's ID is its Definition's ID, and an instance holds one Release per ID. The Release in `releases/src/quotes.ts` and the browser release both have the ID `quotes`, so the catalog can contain only one of them:
 
 ```ts
 import QuotesBrowserRelease from "./quotes-browser.ts";
@@ -332,7 +281,7 @@ const catalog = [QuotesBrowserRelease];
 export default catalog;
 ```
 
-Deploying it replaces the Worker release. Callers keep calling `quotes` with the same input and get the same `Quote` items. Only the digest on their result records changes.
+Deploying it replaces the installed `quotes` Release. Callers keep calling `quotes` with the same input and get the same `Quote` items. Only the digest on their result records changes.
 
 Deploy it the same way as before:
 
@@ -342,18 +291,39 @@ pnpm --filter '{./releases}^...' build
 pnpm scwrap deploy quotes
 ```
 
-> [!NOTE]
-> Each Node Scraper has its own Runner Container, and its Runs share it, also at the same time. See [Runner](../instance/runner.md#one-container-per-scraper).
+## A browser in a country
 
-## Proxy routes in a browser
-
-A browser Implementation states its proxy route when it opens the context:
+A browser Implementation states where its page must be opened, the same fact a [proxy route](adding-a-proxy.md) states for HTTP:
 
 ```ts
-const context = yield* browser.open({ proxyRoute: { country: "FR" } });
+const page = yield* Browser.openIn({
+  location: "FR",
+  timezoneId: "Europe/Paris",
+});
 ```
 
-The route is again a fact about the site, and the provider decides how to satisfy it. `scopedBrowserLayer`, and so `cdpBrowserLayer` in the Runner, maps it to [Apify Proxy](../providers/apify-proxy.md).
+The requirement becomes `Browser<"FR">`. Browser Run cannot open a page in a country, so a Release that gives this Implementation, say `QuotesFranceLive`, `browserRun` fails to type-check at its `implementation:` line:
+
+```text
+Missing 'Browser<"FR">' in the expected Layer context. effect(missingLayerContext)
+```
+
+[`browserUse`](../browser/providing-a-browser.md#browseruse) covers every country. It opens each page in a [Browser Use](https://browser-use.com) Chromium whose traffic leaves from the location's country:
+
+```ts
+import { browserUse } from "@scwrap/browser/browser-use";
+import { Deployment } from "@scwrap/deploy";
+import { Quotes, QuotesFranceLive } from "@scwrap/quotes";
+
+export default Deployment.worker({
+  implementation: QuotesFranceLive,
+  module: import.meta.url,
+  scraper: Quotes,
+  services: browserUse,
+});
+```
+
+It needs the instance's `BROWSER_USE_API_KEY` secret ([Infrastructure](../instance/infrastructure.md#bindings)).
 
 ## Where to go from here
 
@@ -361,9 +331,9 @@ You have built one Scraper three ways:
 
 | Implementation | Capability | Release |
 | --- | --- | --- |
-| `QuotesApiLive` | `HttpClient` | Worker release |
-| `QuotesProxiedLive` | `ProxiedHttpClient<"US">` | Node release with `apifyProxy` |
-| `QuotesBrowserLive` | `Browser` | Node release |
+| `QuotesApiLive` | `HttpClient` | Worker release with `FetchHttpClient.layer` |
+| `QuotesProxiedLive` | `ProxiedHttpClient<"US">` | Worker release with `apifyProxy` |
+| `QuotesBrowserLive` | `Browser` | Worker release with `browserRun` |
 
 The Definition, the tests' shape and the callers stayed the same throughout. More Capabilities follow the same pattern:
 

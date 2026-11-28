@@ -3,7 +3,7 @@ title: Runner
 description: A Runner is a Container for one Node Scraper. It runs that Scraper's Node Runs, several at a time, gives a Run a browser when its Release asks for one and streams the items back to the Worker.
 ---
 
-A Cloudflare Worker cannot run Playwright. A **Runner** is the part of an instance that can: a Cloudflare Container running Node, started by a Durable Object in the instance's Worker. Each Node Scraper has its own.
+A **Runner** is the part of an instance that runs Node: a Cloudflare Container, started by a Durable Object in the instance's Worker. Each Node Scraper has its own. Browser Scrapers do not need it: a Worker release opens its browser with [`browserRun` or `browserUse`](../browser/providing-a-browser.md).
 
 It runs [Node releases](../deploy/releases.md#deployment-node). Worker releases never touch it.
 
@@ -75,9 +75,9 @@ Sessions request French egress and that five-minute timeout for every Node relea
 
 ### Browser Run sessions
 
-The endpoint is the account's Browser Run CDP URL with the token as a bearer header. Connecting starts the session and closing the connection ends it, so `cdpBrowserLayer` closes it when the Run's scope ends. A session that loses its connection closes after Browser Run's 60-second idle timeout.
+The endpoint is the account's Browser Run CDP URL with the token as a bearer header. Connecting starts the session and closing the connection ends it, so the node entry's browser closes it when the Run's scope ends. A session that loses its connection closes after Browser Run's 60-second idle timeout.
 
-Browser Run sends requests from Cloudflare's IP ranges with headers that identify it as a bot, and it refuses a per-context proxy. A release that opens a context with a `proxyRoute` therefore fails on Browser Run; choose it only for sites that accept that traffic without a country.
+Browser Run sends requests from Cloudflare's IP ranges with headers that identify it as a bot, and it refuses a per-context proxy. A node entry that opens a context with a proxy therefore fails on Browser Run; choose it only for sites that accept that traffic without a country.
 
 Both providers supply only Chromium. Playwright and the Scraper run in the Container.
 

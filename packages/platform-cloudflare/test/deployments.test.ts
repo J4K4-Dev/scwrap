@@ -185,7 +185,7 @@ const artifact = Effect.fn("artifact")(function* artifact(
     effectVersion: "4.0.5",
     id,
     revision,
-    sdkVersion: "0.1.0",
+    sdkVersion: "0.2.0",
   };
 });
 

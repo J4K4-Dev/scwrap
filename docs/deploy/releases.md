@@ -17,7 +17,7 @@ A Scraper package never imports this SDK. Releases are declared by the repositor
 
 ## Deployment.worker
 
-Use a Worker release for an Implementation that only needs what a Cloudflare Worker has, which usually means `fetch`.
+Use a Worker release for every new Release. Its Capabilities come from Layers that run in a Cloudflare Worker: `FetchHttpClient.layer` for `fetch`, [`apifyProxy`](../providers/apify-proxy.md) for a proxy route, and [`browserRun` or `browserUse`](../browser/providing-a-browser.md) for a browser.
 
 **Example** (`apps/infra/src/instance-earthquakes.ts`)
 
@@ -57,13 +57,30 @@ Missing 'HttpClient' in the expected Layer context. effect(missingLayerContext)
 
 To provide more than one Capability, merge Layers with `Layer.mergeAll` and pass the result.
 
+**Example** (A browser Scraper on Cloudflare Browser Run, from [Adding a browser](../getting-started/adding-a-browser.md))
+
+```ts
+import { browserRun } from "@scwrap/browser/browser-run";
+import { Deployment } from "@scwrap/deploy";
+import { Quotes, QuotesBrowserLive } from "@scwrap/quotes";
+
+export default Deployment.worker({
+  implementation: QuotesBrowserLive,
+  module: import.meta.url,
+  scraper: Quotes,
+  services: browserRun,
+});
+```
+
+A provider that does not cover a country the Implementation opens its page in, or routes to, fails the same check at the `implementation:` line ([The location is part of the type](../browser/browser.md#the-location-is-part-of-the-type)).
+
 ## Deployment.node
 
-Use a Node release for code that needs Node: today, anything that drives a browser with Playwright or needs a proxy route.
+A Node release runs its code in the instance's Runner Container, for code that needs Node itself. Browsers and proxy routes do not: give them a Worker release.
 
 A Node release has two modules. The Release module stays small, because the Worker loads it. The node entry carries the real code and runs in the Runner.
 
-**Example** (`releases/src/quotes-browser.ts`, from [Adding a browser](../getting-started/adding-a-browser.md))
+**Example** (`releases/src/quotes-node.ts`)
 
 ```ts
 import { Deployment } from "@scwrap/deploy";
@@ -71,24 +88,24 @@ import { Quotes } from "@scwrap/quotes/schema";
 
 export default Deployment.node({
   module: import.meta.url,
-  runner: import("./quotes-browser-node.ts"),
+  runner: import("./quotes-node-entry.ts"),
   scraper: Quotes,
 });
 ```
 
 `runner` is the import of the node entry. The entry's default export must be a `Deployment.runner` for the same Scraper, or the Release does not compile. The Worker module is built without the entry, so it stays free of the Scraper's code.
 
-Import the Definition from the Scraper's `./schema` entry point. The Worker needs the Definition to check input and items, and must not bundle the browser code.
+Import the Definition from the Scraper's `./schema` entry point. The Worker needs the Definition to check input and items, and must not bundle the Scraper's code.
 
 ### Deployment.runner
 
 The node entry's default export is a `Deployment.runner`. It takes the same `scraper`, `implementation` and `services` as `Deployment.worker`, with the same check: `services` must provide every Capability the Implementation needs.
 
-**Example** (A node entry for `QuotesProxiedLive` from [Adding a proxy](../getting-started/adding-a-proxy.md), without a browser)
+**Example** (`releases/src/quotes-node-entry.ts`, a node entry for `QuotesProxiedLive` from [Adding a proxy](../getting-started/adding-a-proxy.md), without a browser)
 
 ```ts
 import { Deployment } from "@scwrap/deploy";
-import { apifyProxy } from "@scwrap/platform-apify";
+import { apifyProxy } from "@scwrap/platform-apify/node";
 import { Quotes, QuotesProxiedLive } from "@scwrap/quotes";
 
 export default Deployment.runner({
@@ -107,25 +124,9 @@ An Implementation that needs several Capabilities, such as a proxy route and a `
 | A Layer | Runs the Scraper without a browser. It opens no browser session for the Run. |
 | A function from the Run's browser session to a Layer | Opens a browser for the Run and calls the function with `{ endpoint, headers? }`. |
 
-`endpoint` is a Chrome DevTools Protocol URL for this Run's browser, and `headers` are optional headers for that connection. `cdpBrowserLayer` from `@scwrap/platform-apify` is such a function: it provides a `Browser` connected to the session.
+`endpoint` is a Chrome DevTools Protocol URL for this Run's browser, and `headers` are optional headers for that connection. With a function, the optional `browser` chooses the provider: `"browser-use"`, the default, or `"browser-run"` for Cloudflare Browser Run ([Runner](../instance/runner.md#browsers)). A new browser Scraper is a [Worker release](#deployment-worker) with `browserRun` or `browserUse` instead.
 
-With a function, the optional `browser` chooses the provider: `"browser-use"`, the default, or `"browser-run"` for Cloudflare Browser Run. [Providing a browser](../browser/providing-a-browser.md#on-an-instance) compares them.
-
-**Example** (`releases/src/quotes-browser-node.ts`)
-
-```ts
-import { Deployment } from "@scwrap/deploy";
-import { cdpBrowserLayer } from "@scwrap/platform-apify";
-import { Quotes, QuotesBrowserLive } from "@scwrap/quotes";
-
-export default Deployment.runner({
-  implementation: QuotesBrowserLive,
-  scraper: Quotes,
-  services: cdpBrowserLayer,
-});
-```
-
-Items leave the Runner as they are produced, so a large result is never held in memory. When the Runner stops reading, the Scraper's Stream closes and releases its browser.
+Items leave the Runner as they are produced, so a large result is never held in memory. When the Runner stops reading, the Scraper's Stream closes and releases its resources.
 
 The Worker checks every item the Runner returns against the Definition before storing it. A Node release cannot bypass the output schema.
 

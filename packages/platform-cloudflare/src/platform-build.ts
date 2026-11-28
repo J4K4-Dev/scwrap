@@ -138,7 +138,7 @@ export const buildPlatform = Effect.fn("Platform.build")(
       assets: [{ content, digest: runtimeDigest }],
       metadata: {
         compatibility_date: "2026-11-12",
-        compatibility_flags: [],
+        compatibility_flags: ["nodejs_compat"],
         main_module: "main.mjs",
       },
       modules: [{ content: main, name: "main.mjs" }, shared],

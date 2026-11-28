@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 
-export const sdkVersion = "0.1.0";
+export const sdkVersion = "0.2.0";
 
 export const effectVersion = "4.0.5";
 

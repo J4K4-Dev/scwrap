@@ -481,7 +481,7 @@ export default { definition: {}, stream: undefined, revision: "v1", used: ${impo
 );
 
 it.effect(
-  "links a Worker release that imports Browser against the shared module",
+  "links a Worker release that imports Browser, HttpApi and deep Effect modules against the shared module",
   () =>
     Effect.gen(function* browserRelease() {
       const fs = yield* FileSystem.FileSystem;
@@ -490,8 +490,12 @@ it.effect(
 
       yield* fs.writeFileString(
         module,
-        `import { Browser } from "@scwrap/browser";
-export default { definition: {}, stream: undefined, revision: "v1", used: Browser.key };`
+        `import { Browser } from "@scwrap/domain";
+import * as Effect from "effect/Effect";
+import * as DecisionModel from "effect/ai/DecisionModel";
+import * as HttpClient from "effect/http/HttpClient";
+import { HttpApiClient } from "effect/http-api";
+export default { definition: [Browser.key, Effect.gen, DecisionModel.DecisionModel, HttpClient.make, HttpApiClient.make], stream: undefined, revision: "v1" };`
       );
 
       const { artifact } = yield* createDeployer({
@@ -521,6 +525,39 @@ export default { definition: {}, stream: undefined, revision: "v1", used: Browse
       });
 
       expect(linked.errors).toHaveLength(0);
+
+      yield* fs.writeFileString(
+        `${directory}/linked.mjs`,
+        linked.outputFiles[0]?.text ?? ""
+      );
+
+      const loaded: unknown = yield* Effect.promise(
+        // oxlint-disable-next-line typescript/promise-function-async -- import() is the module loading boundary.
+        () => import(`${directory}/linked.mjs`)
+      );
+
+      const { definition } = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({ definition: Schema.Array(Schema.Unknown) })
+      )(loaded);
+
+      expect(definition.every((value) => value !== undefined)).toBe(true);
+
+      yield* fs.writeFileString(
+        module,
+        `import { RpcGroup } from "effect/rpc";
+export default { definition: RpcGroup.make, stream: undefined, revision: "v1" };`
+      );
+
+      const unshared = yield* Effect.flip(
+        createDeployer({
+          instance: "https://instance.example",
+          token: Redacted.make("unused"),
+        }).prepare({ id: "rpc", module: `file://${module}`, revision: "v1" })
+      );
+
+      expect(String(unshared)).toContain(
+        "Unsupported shared SDK import: effect/rpc"
+      );
     }).pipe(Effect.provide(NodeServices.layer))
 );
 

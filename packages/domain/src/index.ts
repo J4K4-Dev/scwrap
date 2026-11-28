@@ -38,6 +38,12 @@ export { UpstreamDown } from "./upstream-down.js";
 
 export { ProxiedHttpClient } from "./proxied-http-client.js";
 
+export { Browser, clickUntilChanged, navigate } from "./browser.js";
+
+export { BrowserError } from "./browser-error.js";
+
+export type { BrowserOptions, Page } from "./browser.js";
+
 export { CountryCode } from "./proxied-http-client.js";
 
 export type { ProxyRoute } from "./proxied-http-client.js";

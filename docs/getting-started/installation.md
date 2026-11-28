@@ -27,11 +27,11 @@ The SDKs are published on npm under the `@scwrap` scope, each with a provenance 
 
 | Package | Job |
 | --- | --- |
-| `@scwrap/domain` | Definitions, `Scraper.layer`, `Scraper.run`, Shared errors, HTTP helpers, and the test kit at `@scwrap/domain/testing`. |
-| `@scwrap/browser` | The `Browser` Capability. |
+| `@scwrap/domain` | Definitions, `Scraper.layer`, `Scraper.run`, Shared errors, HTTP helpers, the Capability ports, and the test kit at `@scwrap/domain/testing`. |
+| `@scwrap/browser` | The `Browser` providers: Cloudflare Browser Run, Browser Use and a local Chromium. |
 | `@scwrap/deploy` | `Deployment.worker`, `Deployment.node`, `Deployment.runner` and the `scwrap` CLI. |
 | `@scwrap/client` | The typed instance client. |
-| `@scwrap/platform-apify` | Apify Proxy and the Playwright browser providers. |
+| `@scwrap/platform-apify` | Apify Proxy, for Workers and for Node. |
 | `@scwrap/captcha-templates` | The local template captcha solver. |
 | `@scwrap/ai-cloudflare` | Workers AI through AI Gateway. |
 

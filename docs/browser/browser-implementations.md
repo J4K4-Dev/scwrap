@@ -7,17 +7,15 @@ A browser Implementation has the same shape as an HTTP one: take the input, read
 
 ## Open inside the stream
 
-Ask for the `Browser` and open a context inside the handler, never while the Layer is built.
+Open the page inside the handler, never while the Layer is built.
 
-**Example** (`QuotesBrowserLive` from [Adding a browser](../getting-started/adding-a-browser.md) opens a context per Run, shortened)
+**Example** (`QuotesBrowserLive` from [Adding a browser](../getting-started/adding-a-browser.md) opens a page per Run, shortened)
 
 ```ts
 export const QuotesBrowserLive = Scraper.layer(Quotes, ({ maxPages }) =>
   Stream.unwrap(
     Effect.gen(function* openPage() {
-      const browser = yield* Browser;
-      const context = yield* browser.open();
-      const page = yield* context.newPage;
+      const page = yield* Browser.open({ timeout: "15 seconds" });
 
       // …return a Stream that reads page after page
     })
@@ -25,13 +23,13 @@ export const QuotesBrowserLive = Scraper.layer(Quotes, ({ maxPages }) =>
 );
 ```
 
-`browser.open()` needs a `Scope`. A handler that returns an Effect gets the Run's, so the context closes when the Run ends, fails or is interrupted. A handler that returns a Stream opens the context inside `Stream.unwrap`, which uses the Stream's own scope.
+`Browser.open()` needs a `Scope`. A handler that returns an Effect gets the Run's, so the page and its browser close when the Run ends, fails or is interrupted. A handler that returns a Stream opens the page inside `Stream.unwrap`, which uses the Stream's own scope.
 
-Opening a context while the Layer is built would start a browser for every deployment and never close it.
+Opening a page while the Layer is built would start a browser for every deployment and never close it.
 
 ## Check the navigation status
 
-effect-playwright's `page.goto` does not return the response. When the HTTP status decides the outcome, open the page with [`navigate`](browser.md#page-helpers), which reads the status and fails with a Shared error unless it is 2xx.
+`page.goto` returns the HTTP status and accepts any. When the status decides the outcome, open the page with [`navigate`](browser.md#page-helpers), which fails with a Shared error unless it is 2xx.
 
 ```ts
 yield* navigate(page, url, "Quotes");
@@ -47,9 +45,7 @@ A page that finished loading may not have rendered its data. Wait for the thing 
 
 ```ts
 yield* page
-  .locator(".quote")
-  .first()
-  .waitFor({ timeout: 15_000 })
+  .waitFor(() => document.querySelector(".quote") !== null)
   .pipe(
     Effect.mapError(
       () =>
@@ -61,7 +57,7 @@ yield* page
   );
 ```
 
-For a source with an explicit empty state, wait for a selector that matches either the rows or that state.
+For a source with an explicit empty state, wait for a predicate that is true for either the rows or that state.
 
 Decide what a timeout means for this source and map it:
 
@@ -71,7 +67,7 @@ Decide what a timeout means for this source and map it:
 | The layout changed and the selector no longer matches | `SchemaDrift` |
 | The site never answered | `UpstreamDown` |
 
-Set a default timeout on the page so no single step can hang the Run: `page.setDefaultTimeout(15_000)`.
+Every page operation, waits included, is bounded by the `timeout` the page was opened with, so no single step can hang the Run: `Browser.open({ timeout: "15 seconds" })`.
 
 ## Read with evaluate, then decode
 
@@ -112,19 +108,19 @@ new SchemaDrift({
 
 When a click loads nothing, [`clickUntilChanged`](browser.md#page-helpers) fails with the error its `onStall` returns.
 
-A click that fails is not a stall. It stays a `PlaywrightError` and reaches the [catch](#map-playwrighterror) at the outside.
+A click that fails is not a stall. It stays a `BrowserError` and reaches the [catch](#map-browsererror) at the outside.
 
 A caller can raise the limit through the input. A caller cannot recover rows it never knew were missing.
 
-## Map PlaywrightError
+## Map BrowserError
 
-`PlaywrightError` is not a declared error, so it must not escape the handler. Catch it once, at the outside of the browser step.
+[`BrowserError`](browser.md#browsererror) is not a declared error, so it must not escape the handler. Catch it once, at the outside of the browser step.
 
 ```ts
-Effect.catchTag("PlaywrightError", ({ cause }) =>
-  Effect.fail(
+Stream.catchTag("BrowserError", ({ operation, reason }) =>
+  Stream.fail(
     new UpstreamDown({
-      reason: `Browser operation failed: ${String(cause)}`,
+      reason: `Browser ${operation} failed: ${reason}`,
     })
   )
 )
@@ -144,9 +140,9 @@ Choose deliberately: emit early when rows are final, emit at the end when later 
 
 ## Test in a real browser
 
-Browser tests run a real Chromium against HTML the test serves through Playwright's `route`. They cover what a unit test cannot: late rendering, stalls, cycles and the step limit. Keep the pages a test serves in `test/fixtures/`, apart from the test code. See [Adding a browser](../getting-started/adding-a-browser.md#test-it-in-a-real-browser) for a small harness.
+Browser tests run a real Chromium, [`nodeBrowser`](providing-a-browser.md#nodebrowser), against HTML the test serves through Playwright's `route`. They cover what a unit test cannot: late rendering, stalls, cycles and the step limit. Keep the pages a test serves in `test/fixtures/`, apart from the test code. See [Adding a browser](../getting-started/adding-a-browser.md#test-it-in-a-real-browser) for a small harness.
 
 ## Source
 
-- [page.ts](../../packages/browser/src/page.ts): `navigate` and `clickUntilChanged`
-- [browser.ts](../../packages/platform-apify/src/browser.ts): `scopedBrowserLayer`, which the test harness uses
+- [browser.ts](../../packages/domain/src/browser.ts): `Page`, `navigate` and `clickUntilChanged`
+- [node.ts](../../packages/browser/src/node.ts): `nodeBrowser`, which the test harness uses

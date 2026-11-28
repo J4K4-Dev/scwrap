@@ -1,7 +1,7 @@
-import { NodeHttpClient } from "@effect/platform-node";
 import { ProxiedHttpClient } from "@scwrap/domain";
 import type { ProxyRoute } from "@scwrap/domain";
-import { Config, Effect, Layer, Option, Redacted, Schema } from "effect";
+import { Config, Effect, Layer, Option, Schema } from "effect";
+import type { Redacted, Scope } from "effect";
 import { HttpClient } from "effect/http";
 
 const ProxySettings = Config.all({
@@ -20,7 +20,7 @@ const ProxySettings = Config.all({
   shared: Config.String("ACTOR_RUN_ID").pipe(Config.withDefault("local")),
 });
 
-export const proxyConfiguration = Effect.fn("ApifyProxy.configuration")(
+const proxyConfiguration = Effect.fn("ApifyProxy.configuration")(
   function* proxyConfiguration(proxyRoute: ProxyRoute) {
     const { groups, hostname, password, port, run, shared } =
       yield* ProxySettings;
@@ -54,28 +54,25 @@ export const proxyConfiguration = Effect.fn("ApifyProxy.configuration")(
   }
 );
 
-const route = Effect.fn("ApifyProxy.route")(function* route(
-  proxyRoute: ProxyRoute
-) {
-  const { egress, password, server, username } = yield* proxyConfiguration(
-    proxyRoute
-  ).pipe(Effect.orDie);
+export const apifyProxyVia = (
+  clientFor: (proxy: {
+    readonly server: string;
+    readonly username: string;
+    readonly password: Redacted.Redacted;
+  }) => Effect.Effect<HttpClient.HttpClient, never, Scope.Scope>
+) =>
+  Layer.succeed(ProxiedHttpClient, {
+    route: Effect.fn("ApifyProxy.route")(function* route(
+      proxyRoute: ProxyRoute
+    ) {
+      const { egress, ...proxy } = yield* proxyConfiguration(proxyRoute).pipe(
+        Effect.orDie
+      );
 
-  const proxy = new URL(server);
-  proxy.username = username;
-  proxy.password = Redacted.value(password);
+      const client = yield* clientFor(proxy);
 
-  const agent = yield* NodeHttpClient.makeAgent({
-    proxyEnv: { HTTPS_PROXY: proxy.href, HTTP_PROXY: proxy.href },
+      return HttpClient.transform(client, (response) =>
+        Effect.andThen(Effect.annotateCurrentSpan(egress), response)
+      );
+    }),
   });
-
-  const client = yield* NodeHttpClient.makeNodeHttp.pipe(
-    Effect.provideService(NodeHttpClient.HttpAgent, agent)
-  );
-
-  return HttpClient.transform(client, (response) =>
-    Effect.andThen(Effect.annotateCurrentSpan(egress), response)
-  );
-});
-
-export const apifyProxy = Layer.succeed(ProxiedHttpClient, { route });

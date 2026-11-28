@@ -114,13 +114,13 @@ The test proves two things at run time: the Scraper still returns quotes, and it
 
 ## Provide a real proxy
 
-A provider is a Layer for `ProxiedHttpClient`. The SDKs include one: `apifyProxy` from `@scwrap/platform-apify`, which routes through [Apify Proxy](../providers/apify-proxy.md) and covers every country.
+A provider is a Layer for `ProxiedHttpClient`. The SDKs include one, `apifyProxy`, which routes through [Apify Proxy](../providers/apify-proxy.md) and covers every country. `@scwrap/platform-apify` exports it for Workers, and `@scwrap/platform-apify/node` for Node.
 
 **Example** (Running through Apify Proxy from Node)
 
 ```ts
 import { Scraper } from "@scwrap/domain";
-import { apifyProxy } from "@scwrap/platform-apify";
+import { apifyProxy } from "@scwrap/platform-apify/node";
 import { Quotes, QuotesProxiedLive } from "@scwrap/quotes";
 import { Console, Effect, Layer, Stream } from "effect";
 
@@ -132,7 +132,7 @@ await Effect.runPromise(
 );
 ```
 
-`apifyProxy` reads the proxy password from `APIFY_PROXY_PASSWORD` and, optionally, the proxy groups from `SCWRAP_PROXY_GROUPS`, for example `RESIDENTIAL`. It runs in Node only.
+`apifyProxy` reads the proxy password from `APIFY_PROXY_PASSWORD` and, optionally, the proxy groups from `SCWRAP_PROXY_GROUPS`, for example `RESIDENTIAL`.
 
 ## Releasing it
 
@@ -145,18 +145,32 @@ Missing 'ProxiedHttpClient' in the expected Layer context. effect(missingLayerCo
 
 That error is the system working. The Scraper says it needs a proxy route to the United States, and a Release that cannot give it one, or provides a proxy for other countries only, is rejected before anything is deployed.
 
-> [!WARNING]
-> **A Worker release cannot provide a `ProxiedHttpClient` today.** The instance has no proxy provider for Workers, and `apifyProxy` needs Node. This is a [known gap](../instance/known-gaps.md) of the instance.
->
-> A Scraper that needs a proxy route on an instance therefore runs as a **Node release** in the Runner, whose node entry provides `apifyProxy`. The next guide builds a Node release.
+Provide `apifyProxy` from `@scwrap/platform-apify` instead. Add `@scwrap/platform-apify` `0.1.0` to `releases/package.json`.
+
+**Example** (`releases/src/quotes.ts`)
+
+```ts
+import { Deployment } from "@scwrap/deploy";
+import { apifyProxy } from "@scwrap/platform-apify";
+import { Quotes, QuotesProxiedLive } from "@scwrap/quotes";
+
+export default Deployment.worker({
+  implementation: QuotesProxiedLive,
+  module: import.meta.url,
+  scraper: Quotes,
+  services: apifyProxy,
+});
+```
+
+In the release Worker, `apifyProxy` opens a TCP connection to Apify Proxy with Cloudflare's `connect()`, tunnels to the site with HTTP `CONNECT` and upgrades the connection to TLS. Its requests speak HTTP/1.1 ([Apify Proxy](../providers/apify-proxy.md#apifyproxy)). Check [known gaps](../instance/known-gaps.md#capabilities) for where its settings come from on an instance.
 
 ## What you have now
 
 | Implementation | Needs | Runs as |
 | --- | --- | --- |
 | `QuotesApiLive` | `HttpClient` | A Worker release, deployed in the previous guide. |
-| `QuotesProxiedLive` | `ProxiedHttpClient<"US">` | In tests and in Node. On an instance, a Node release that provides `apifyProxy`. |
+| `QuotesProxiedLive` | `ProxiedHttpClient<"US">` | In tests, in Node with `apifyProxy` from `@scwrap/platform-apify/node`, and as a Worker release with `apifyProxy`. |
 
 ## Next
 
-[Adding a browser](adding-a-browser.md) writes a third Implementation for pages that only render with JavaScript, and releases it into the instance's Runner.
+[Adding a browser](adding-a-browser.md) writes a third Implementation for pages that only render with JavaScript, and releases it as a Worker release with a browser.

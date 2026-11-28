@@ -15,20 +15,24 @@ So the instance has exactly one copy, in a module called `scwrap-sdk.mjs`, and e
 
 | Imported by your code | In a Worker release it becomes |
 | --- | --- |
-| `effect`, `effect/http`, `effect/encoding`, `effect/observability`, `effect/ai` | An import from `scwrap-sdk.mjs` |
+| `effect`, `effect/http`, `effect/http-api`, `effect/encoding`, `effect/observability`, `effect/ai` | An import from `scwrap-sdk.mjs` |
+| A module of those, such as `effect/Effect`, `effect/http/HttpClient` or `effect/ai/DecisionModel` | An import from `scwrap-sdk.mjs` |
 | `@scwrap/domain` | An import from `scwrap-sdk.mjs` |
-| Your Scraper package and its other dependencies | Bundled into the Release |
+| `cloudflare:*` and `node:*` | Left as imports, which the release Worker provides at runtime (it runs with `nodejs_compat`) |
+| Your Scraper package and its other dependencies, such as `@scwrap/browser` or `@scwrap/platform-apify` | Bundled into the Release |
 
 This is why the `quotes` Worker release from the guide is about 2 KB: it contains the schemas and the handler, and nothing of Effect.
 
+The bundler resolves packages with the `workerd`, `worker` and `browser` export conditions, so a dependency with a Worker build gets that build.
+
 ### Unsupported Effect imports fail the build
 
-`scwrap-sdk.mjs` shares `@scwrap/domain`, `Browser` from `@scwrap/browser`, `effect`, `effect/http`, `effect/encoding`, four names from `effect/ai` and two from `effect/observability`. A Worker release that imports another Effect subpath, such as `effect/rpc`, or another name from `effect/ai` or `effect/observability`, cannot use the shared copy.
+`scwrap-sdk.mjs` shares all of `@scwrap/domain`, `effect`, `effect/http`, `effect/http-api` and `effect/encoding`; `AiError`, `DecisionModel`, `McpProtocol`, `McpServer`, `Model`, `Tool` and `Toolkit` from `effect/ai`; and `OtlpSerialization` and `OtlpTracer` from `effect/observability`. A deep import of one of those modules, such as `effect/Effect` or `effect/ai/DecisionModel`, links against the same shared copy. A Worker release that imports another Effect subpath, such as `effect/rpc`, or another name from `effect/ai` or `effect/observability`, cannot use the shared copy.
 
 The bundler does not quietly embed a second copy. It fails:
 
 ```text
-Unsupported shared SDK import: effect/rpc
+Unsupported shared SDK import: effect/rpc/Rpc
 ```
 
 A second check catches Effect arriving another way, for example through a dependency that brings its own copy:

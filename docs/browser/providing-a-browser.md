@@ -1,170 +1,149 @@
 ---
 title: Providing a Browser
-description: scopedBrowserLayer turns any Playwright connection into a Browser - a local Chromium for scripts and tests, a CDP endpoint in the instance's Runner.
+description: "@scwrap/browser provides the Browser Capability: browserRun and browserUse in a Worker release, nodeBrowser for tests and scripts, and playwrightBrowser for any other Playwright connection."
 ---
 
-A browser Implementation requires `Browser`. Something has to provide it. In every case that something is the same function with a different connection.
+A browser Implementation requires `Browser`, or `Browser<Country>` when it opens pages in a country. Its Release provides one from `@scwrap/browser`.
 
-| Where | Connection | Provided by |
-| --- | --- | --- |
-| A script on your machine | A Chromium you launch | You, with `scopedBrowserLayer` |
-| A test | A launched Chromium with routed fixture pages | The test, with `scopedBrowserLayer` |
-| An instance | A CDP endpoint the Runner hands to the node entry | The Release's node entry, with `cdpBrowserLayer` |
+| Provider | Import from | Runs in | Covers |
+| --- | --- | --- | --- |
+| [`browserRun`](#browserrun) | `@scwrap/browser/browser-run` | A Worker release | No location: `Browser` only. |
+| [`browserUse`](#browseruse), `browserUseWith` | `@scwrap/browser/browser-use` | A Worker release | Every country. |
+| [`nodeBrowser`](#nodebrowser) | `@scwrap/browser/node` | Node: tests and scripts | No location. |
+| [`playwrightBrowser`](#playwrightbrowser) | `@scwrap/browser` | Wherever its connection works | The countries you name. |
 
-## scopedBrowserLayer
+Every provider opens a new browser connection and context for each `Browser.open` or `Browser.openIn` call, and closes both when the caller's `Scope` closes.
+
+A browser Scraper on an instance is a [Worker release](../deploy/releases.md#deployment-worker) with `services: browserRun` or `services: browserUse`. The Scraper's code runs in the release Worker; only Chromium runs elsewhere.
+
+## browserRun
+
+`browserRun` opens pages in [Cloudflare Browser Run](https://developers.cloudflare.com/browser-run/), through the release Worker's `BROWSER` binding ([Bindings](../instance/infrastructure.md#bindings)). Each call launches a fresh Chromium with `@cloudflare/playwright`, inside the Worker.
+
+**Example** (A Worker release for `QuotesBrowserLive` from [Adding a browser](../getting-started/adding-a-browser.md))
 
 ```ts
-import { scopedBrowserLayer } from "@scwrap/platform-apify";
+import { browserRun } from "@scwrap/browser/browser-run";
+import { Deployment } from "@scwrap/deploy";
+import { Quotes, QuotesBrowserLive } from "@scwrap/quotes";
 
-scopedBrowserLayer(connect)
+export default Deployment.worker({
+  implementation: QuotesBrowserLive,
+  module: import.meta.url,
+  scraper: Quotes,
+  services: browserRun,
+});
 ```
 
-`connect` receives Playwright's `chromium` and returns a connected browser: anything with `newContext` and `close`. `scopedBrowserLayer` returns a Layer for `Browser`.
+Browser Run needs no key of its own: the binding belongs to the instance's account.
 
-For every `Browser.open` call it:
+`browserRun` provides `Browser`, which is `Browser<never>`. Browser Run sends requests from Cloudflare's network with headers that identify it as a bot, and it cannot open a page in a country. A Scraper that calls `Browser.openIn` does not compile with it ([The location is part of the type](browser.md#the-location-is-part-of-the-type)). Use it for public pages that accept that traffic.
 
-1. Connects with your function.
-2. Translates the Scraper's `BrowserOptions` into Playwright context options. A `proxyRoute` becomes proxy settings (see [below](#proxy-routes)).
-3. Opens a new context and wraps it for effect-playwright.
-4. Closes the context and the connection when the caller's `Scope` closes.
+## browserUse
 
-Playwright itself is imported only when a browser is opened, so a process that never opens one does not load it.
+`browserUse` opens pages in a [Browser Use](https://browser-use.com) cloud Chromium, connected over the Chrome DevTools Protocol. It covers every country: for `Browser.openIn({ location })` it asks Browser Use for a proxy in that country (`proxyCountryCode`, with `GB` sent as `uk`), and for `Browser.open` it asks for none.
 
-## A local Chromium
-
-**Example** (Launching Chromium for a script)
+**Example** (A Worker release for a Scraper that opens pages in France)
 
 ```ts
-const localChromium = scopedBrowserLayer((chromium) =>
-  chromium.launch({ args: ["--no-sandbox"], headless: true })
-);
+import { browserUse } from "@scwrap/browser/browser-use";
+import { Deployment } from "@scwrap/deploy";
+import { Quotes, QuotesFranceLive } from "@scwrap/quotes";
 
+export default Deployment.worker({
+  implementation: QuotesFranceLive,
+  module: import.meta.url,
+  scraper: Quotes,
+  services: browserUse,
+});
+```
+
+For each open, `browserUse`:
+
+1. Reads `BROWSER_USE_API_KEY`, the release Worker's optional secret ([Bindings](../instance/infrastructure.md#bindings)). Without it, opening fails with `BrowserError` and the reason `Browser Use is not configured`.
+2. Creates a session with the location's proxy country and a timeout. Creation that fails or takes more than 30 seconds fails the open with `BrowserError`; it is not retried.
+3. Annotates the current span with `browserUse.location` (the country, or `any`) and `browserUse.session.id`.
+4. Connects to the session with `@cloudflare/playwright` and opens the page.
+5. When the scope closes, stops the session and reads back that it is `stopped`, retrying twice.
+
+`browserUse` gives each session a 10-minute timeout at Browser Use, its last resort against a session that was never stopped. `browserUseWith({ timeoutMinutes })` builds the same provider with another timeout:
+
+```ts
+browserUseWith({ timeoutMinutes: 5 })
+```
+
+## nodeBrowser
+
+`nodeBrowser` launches a local Chromium with Playwright, for acceptance tests and scripts. It uses Playwright's own Chromium when one is installed (`pnpm --filter <package> exec playwright install chromium`), and `/usr/bin/google-chrome` otherwise. It covers no location.
+
+`prepare` receives each Playwright `BrowserContext` before the page opens. A test uses it to answer every request from fixture pages with `context.route`:
+
+**Example** (`packages/browser/test/node.test.ts`)
+
+```ts
+const served = (status: number) =>
+  nodeBrowser({
+    prepare: async (context) => {
+      await context.route("**/*", async (route) => {
+        await route.fulfill({ body: page, contentType: "text/html", status });
+      });
+    },
+  });
+```
+
+A `prepare` that rejects fails the open with `BrowserError`.
+
+`nodeBrowser` needs `playwright` installed next to `@scwrap/browser`; it is an optional peer dependency. Without `prepare`, the same provider runs a Scraper from a script:
+
+```ts
 await Effect.runPromise(
   Scraper.run(Quotes, { maxPages: 2 }).pipe(
     Stream.runCollect,
-    Effect.provide(QuotesBrowserLive.pipe(Layer.provide(localChromium)))
+    Effect.provide(QuotesBrowserLive.pipe(Layer.provide(nodeBrowser())))
   )
 );
 ```
 
-Playwright needs a Chromium it can find. Install one with `pnpm --filter <package> exec playwright install chromium`, or pass an `executablePath` to `launch`.
+## playwrightBrowser
 
-Set `headless: false` while you write an Implementation. Watching the page is the fastest way to see why a wait never finishes.
-
-## A test fixture
-
-A test wraps the launched browser so that every context answers from memory. The object `connect` returns only needs `newContext` and `close`, so the test can decorate both.
-
-**Example** (Serving fixture pages through Playwright's `route`)
+`playwrightBrowser` builds a provider from any Playwright connection. `browserRun` and `nodeBrowser` are built with it, and `browserUse` opens its pages the same way.
 
 ```ts
-const fixtureBrowser = (pages: Readonly<Record<string, string>>) =>
-  scopedBrowserLayer(async (chromium) => {
-    const browser = await chromium.launch({
-      args: ["--no-sandbox"],
-      headless: true,
-    });
-
-    return {
-      close: async () => {
-        await browser.close();
-      },
-      newContext: async (options) => {
-        const context = await browser.newContext(options);
-
-        await context.route("**/*", async (route) => {
-          const body = pages[route.request().url()];
-
-          await (body === undefined
-            ? route.fulfill({ status: 404 })
-            : route.fulfill({ body, contentType: "text/html" }));
-        });
-
-        return context;
-      },
-    };
-  });
+playwrightBrowser<Country>({ connect, prepare? })
 ```
 
-A test can also look for an installed Chrome and pass its `executablePath` to `launch`, so it runs in CI without a Playwright download.
-
-## On an instance
-
-A Node release runs in the instance's Runner. When the release's node entry passes a function as `services`, the Runner opens a browser for the Run and calls the function with the session: `{ endpoint, headers? }`, where `endpoint` is a Chrome DevTools Protocol URL.
-
-`cdpBrowserLayer(session)` is that function. It is `scopedBrowserLayer` connected to the session over CDP, with a 20-second connection timeout.
-
-**Example** (The `quotes` node entry from [Adding a browser](../getting-started/adding-a-browser.md))
-
-```ts
-import { Deployment } from "@scwrap/deploy";
-import { cdpBrowserLayer } from "@scwrap/platform-apify";
-import { Quotes, QuotesBrowserLive } from "@scwrap/quotes";
-
-export default Deployment.runner({
-  implementation: QuotesBrowserLive,
-  scraper: Quotes,
-  services: cdpBrowserLayer,
-});
-```
-
-The entry's `browser` option chooses where the session comes from:
-
-| `browser` | The session is |
+| Option | Meaning |
 | --- | --- |
-| `"browser-use"` (the default) | A fresh [Browser Use](https://browser-use.com) Chromium with French egress, created for this Run and stopped when the Run's items end. Use it for sites that need French or residential traffic. |
-| `"browser-run"` | A fresh [Cloudflare Browser Run](https://developers.cloudflare.com/browser-run/) Chromium, closed with the Run's scope. It egresses from Cloudflare's network, identifies itself as a bot and accepts no `proxyRoute`. Use it for public pages that accept that. |
+| `connect(location)` | Returns a Promise of a connected Playwright `Browser`. It receives the location of `openIn`, or `undefined` for `open`. |
+| `prepare(context)` | Optional. An Effect run on each new `BrowserContext` before the page opens. |
+| `Country` | The countries the provider covers. It defaults to `never`, no location. |
 
-**Example** (The same node entry on Browser Run)
+For each open it connects, creates a context with the `timezoneId` and `userAgent` options, runs `prepare`, opens a page and sets the page's default timeout to the `timeout` option, 10 seconds when unset. Every Playwright failure becomes a `BrowserError` with the step's `operation`.
+
+**Example** (A vendor that serves browsers in Germany and France)
 
 ```ts
-export default Deployment.runner({
-  browser: "browser-run",
-  implementation: QuotesBrowserLive,
-  scraper: Quotes,
-  services: cdpBrowserLayer,
+import { playwrightBrowser } from "@scwrap/browser";
+import { chromium } from "playwright";
+
+export const vendorBrowser = playwrightBrowser<"DE" | "FR">({
+  connect: (location) =>
+    chromium.connectOverCDP(
+      `wss://browsers.example/session?country=${location ?? "any"}`
+    ),
 });
 ```
 
-With Browser Use, the Runner creates the session, hands it to the entry's `services`, and stops the session when the item stream completes, fails or is closed early. A session that cannot be verified as stopped fails the Run, so a leaked paid session is never silent. [Runner](../instance/runner.md) has the details.
+Name only the countries the connection really serves. A provider that covers a country it ignores makes a Scraper appear to work from an address the site will later refuse.
 
-The Scraper's code runs in the Runner's Container. Only Chromium is remote.
+## Node releases
 
-## Proxy routes
-
-When a Scraper opens a context with a `proxyRoute`, `scopedBrowserLayer` routes that context through [Apify Proxy](../providers/apify-proxy.md).
-
-```ts
-const context = yield* browser.open({ proxyRoute: { country: "FR" } });
-```
-
-The provider reads the proxy settings from the environment:
-
-| Variable | Meaning |
-| --- | --- |
-| `APIFY_PROXY_PASSWORD` | The proxy password. Required as soon as a Scraper asks for a route. |
-| `SCWRAP_PROXY_GROUPS` | Optional proxy groups, for example `RESIDENTIAL`. |
-| `SCWRAP_RUN_ID` | Optional. Names the session of one Run, so it keeps one exit address. The instance Runner sets it per Run. |
-| `ACTOR_RUN_ID` | Optional. Names the session of routes with `session: "shared"`, and every session when `SCWRAP_RUN_ID` is unset. |
-
-On an instance these reach the Runner through the `RUNNER_ENV` secret. If a Scraper asks for a route and the password is missing, `open` fails with a `PlaywrightError`, and the Run fails instead of silently going out without a proxy.
-
-The proxy applies to the browser context, not to the connection to the browser. A Browser Use Chromium whose context opens with a `proxyRoute` sends the page's traffic through Apify Proxy, for example a French residential address.
-
-## Writing another provider
-
-`Browser` is a plain service. A provider for another browser vendor is a Layer that implements `open` and returns an effect-playwright context:
-
-```ts
-Layer.succeed(Browser, {
-  open: (options) => openContextSomewhere(options),
-});
-```
-
-Honour every option or fail. A provider that ignores `proxyRoute` makes a Scraper appear to work from an address the site will later refuse.
+Installed [Node releases](../deploy/releases.md#deployment-node) run in the instance's Runner, which hands their node entry a browser session from Browser Use or Browser Run ([Runner](../instance/runner.md#browsers)). A new browser Scraper is a Worker release with `browserRun` or `browserUse`.
 
 ## Source
 
-- [browser.ts](../../packages/platform-apify/src/browser.ts): `scopedBrowserLayer` and `cdpBrowserLayer`
-- [proxy.ts](../../packages/platform-apify/src/proxy.ts): the Apify Proxy settings
-- [index.ts](../../packages/deploy/src/index.ts): `Deployment.runner` and its `browser` option
+- [browser-run.ts](../../packages/browser/src/browser-run.ts): `browserRun`
+- [browser-use.ts](../../packages/browser/src/browser-use.ts): `browserUse` and `browserUseWith`
+- [node.ts](../../packages/browser/src/node.ts): `nodeBrowser`
+- [playwright.ts](../../packages/browser/src/playwright.ts): `playwrightBrowser` and the `Page` over Playwright
+- [node.test.ts](../../packages/browser/test/node.test.ts): a real Chromium through the `Page` API

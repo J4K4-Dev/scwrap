@@ -1,15 +1,26 @@
+// @effect-diagnostics asyncFunction:off -- The Node socket adapter implements the Promise-based TcpSocket the client consumes.
 // @effect-diagnostics nodeBuiltinImport:off -- A raw node:http server plays the forward proxy and reads its absolute-form request line.
 import { createServer } from "node:http";
+import { connect as tcpConnect } from "node:net";
+import { Duplex } from "node:stream";
 
 import { describe, expect, it } from "@effect/vitest";
-import { Browser } from "@scwrap/browser";
 import { ProxiedHttpClient } from "@scwrap/domain";
 import type { ProxyRoute } from "@scwrap/domain";
-import { ConfigProvider, Effect, Layer, Option, Schema } from "effect";
+import {
+  ConfigProvider,
+  Effect,
+  Layer,
+  Option,
+  Redacted,
+  Schema,
+} from "effect";
 import { HttpClient } from "effect/http";
 
-import { scopedBrowserLayer } from "../src/browser.js";
-import { apifyProxy } from "../src/proxy.js";
+import { apifyProxy as nodeProxy } from "../src/node.js";
+import { apifyProxyVia } from "../src/proxy.js";
+import { socketHttpClient } from "../src/socket-http.js";
+import type { TcpSocket } from "../src/socket-http.js";
 
 interface ProxiedRequest {
   readonly url: string | undefined;
@@ -29,7 +40,7 @@ const fakeProxy = Effect.acquireRelease(
     const server = createServer((request, response) => {
       const header = request.headers["proxy-authorization"] ?? "";
 
-      if (header === "") {
+      if (header === "" && request.url?.startsWith("/") !== true) {
         response.writeHead(407, { "Proxy-Authenticate": 'Basic realm="test"' });
         response.end();
 
@@ -45,6 +56,20 @@ const fakeProxy = Effect.acquireRelease(
       });
       userAgents.push(request.headers["user-agent"] ?? "");
       response.end("proxied");
+    });
+
+    server.on("connect", (request, socket) => {
+      const header = request.headers["proxy-authorization"] ?? "";
+
+      requests.push({
+        credentials: Buffer.from(
+          header.replace(/^Basic /u, ""),
+          "base64"
+        ).toString("utf-8"),
+        url: `CONNECT ${request.url ?? ""}`,
+      });
+      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      server.emit("connection", socket);
     });
 
     server.listen(0, "127.0.0.1", () => {
@@ -75,11 +100,57 @@ const fakeProxy = Effect.acquireRelease(
   (proxy) => Effect.sync(proxy.close)
 );
 
-const proxiedGet = (route: ProxyRoute, settings: Record<string, string>) =>
+const plainTcp = (address: {
+  readonly hostname: string;
+  readonly port: number;
+}): TcpSocket => {
+  const socket = tcpConnect(address.port, address.hostname);
+  const { readable, writable } = Duplex.toWeb(socket);
+
+  return {
+    close: async () => {
+      await Promise.resolve(socket.destroy());
+    },
+    readable,
+    startTls: () => plainTcp(address),
+    writable,
+  };
+};
+
+const reusedTcp = (address: {
+  readonly hostname: string;
+  readonly port: number;
+}): TcpSocket => {
+  const socket = plainTcp(address);
+
+  return { ...socket, startTls: () => socket };
+};
+
+const socketProxy = apifyProxyVia(({ password, server, username }) =>
+  Effect.succeed(
+    socketHttpClient(reusedTcp, {
+      authorization: `Basic ${Buffer.from(`${username}:${Redacted.value(password)}`).toString("base64")}`,
+      hostname: new URL(server).hostname,
+      port: Number(new URL(server).port),
+    })
+  )
+);
+
+const providers = [
+  ["Node", nodeProxy],
+  ["Worker sockets", socketProxy],
+] as const;
+
+const proxiedGet = (
+  route: ProxyRoute,
+  settings: Record<string, string>,
+  apifyProxy: typeof nodeProxy = nodeProxy,
+  url = "http://upstream.test/schedule"
+) =>
   Effect.gen(function* getThroughProxy() {
     const proxy = yield* fakeProxy;
 
-    const body = yield* HttpClient.get("http://upstream.test/schedule").pipe(
+    const body = yield* HttpClient.get(url).pipe(
       Effect.flatMap((response) => response.text),
       Effect.provide(
         ProxiedHttpClient.layerHttpClient(route).pipe(
@@ -103,82 +174,20 @@ const proxiedGet = (route: ProxyRoute, settings: Record<string, string>) =>
   });
 
 describe("Apify Proxy route", () => {
-  it.effect(
-    "routes Browser navigation through the authenticated country and Run session",
-    () =>
-      Effect.gen(function* browserProxy() {
-        const proxy = yield* fakeProxy;
+  it.effect.each(providers)(
+    "%s routes through the proxy with the Run's session only",
+    ([, provider]) =>
+      Effect.gen(function* sessionOnly() {
+        const { body, requests } = yield* proxiedGet({}, {}, provider);
 
-        // oxlint-disable-next-line typescript/promise-function-async -- Playwright exposes a native Promise launch boundary.
-        const host = scopedBrowserLayer((chromium) =>
-          chromium.launch({
-            args: ["--no-sandbox"],
-            channel: "chrome",
-            headless: true,
-          })
-        );
-
-        const result = yield* Effect.gen(function* navigate() {
-          const browser = yield* Browser;
-
-          const context = yield* browser.open({
-            proxyRoute: { country: "FR" },
-            userAgent: "Scwrap-browser-test",
-          });
-
-          const page = yield* context.newPage;
-
-          const response = yield* page.use(
-            // oxlint-disable-next-line typescript/promise-function-async -- effect-playwright's goto drops the response this test reads.
-            (raw) =>
-              raw.goto("http://upstream.test/schedule", { timeout: 10_000 })
-          );
-
-          return response?.status();
-        }).pipe(
-          Effect.scoped,
-          Effect.provide([
-            host,
-            ConfigProvider.layer(
-              ConfigProvider.fromUnknown({
-                ACTOR_RUN_ID: "browser-7.Ab",
-                APIFY_PROXY_HOSTNAME: "127.0.0.1",
-                APIFY_PROXY_PASSWORD: "p@ss:word",
-                APIFY_PROXY_PORT: String(proxy.port),
-                SCWRAP_PROXY_GROUPS: "RESIDENTIAL",
-              })
-            ),
-          ])
-        );
-
-        expect(result).toBe(200);
-        expect(proxy.userAgents).toContain("Scwrap-browser-test");
-        expect(
-          proxy.requests.filter(
-            (request) => request.url === "http://upstream.test/schedule"
-          )
-        ).toEqual([
+        expect(body).toBe("proxied");
+        expect(requests).toEqual([
           {
-            credentials:
-              "groups-RESIDENTIAL,session-browser7Ab,country-FR:p@ss:word",
+            credentials: "session-run7Ab:p@ss:word",
             url: "http://upstream.test/schedule",
           },
         ]);
       })
-  );
-
-  it.effect("routes through the proxy with the Run's session only", () =>
-    Effect.gen(function* sessionOnly() {
-      const { body, requests } = yield* proxiedGet({}, {});
-
-      expect(body).toBe("proxied");
-      expect(requests).toEqual([
-        {
-          credentials: "session-run7Ab:p@ss:word",
-          url: "http://upstream.test/schedule",
-        },
-      ]);
-    })
   );
 
   it.effect.each([
@@ -210,5 +219,27 @@ describe("Apify Proxy route", () => {
         "groups-RESIDENTIAL,session-run7Ab,country-BR:p@ss:word",
       ]);
     })
+  );
+
+  it.effect(
+    "Worker sockets tunnel HTTPS through CONNECT with the route's credentials",
+    () =>
+      Effect.gen(function* tunnel() {
+        const { body, requests } = yield* proxiedGet(
+          { country: "FR" },
+          { SCWRAP_PROXY_GROUPS: "RESIDENTIAL", SCWRAP_RUN_ID: "run-1" },
+          socketProxy,
+          "https://upstream.test:8443/schedule?week=2"
+        );
+
+        expect(body).toBe("proxied");
+        expect(requests).toEqual([
+          {
+            credentials: "groups-RESIDENTIAL,session-run1,country-FR:p@ss:word",
+            url: "CONNECT upstream.test:8443",
+          },
+          { credentials: "", url: "/schedule?week=2" },
+        ]);
+      })
   );
 });

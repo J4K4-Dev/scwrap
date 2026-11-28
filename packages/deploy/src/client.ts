@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Build entrypoints are local file URLs; this client never enters execution bundles.
 import { fileURLToPath } from "node:url";
 
-import { Effect, Redacted, Schema } from "effect";
+import { Effect, Predicate, Redacted, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type { HttpClientResponse } from "effect/http";
 import effectPackage from "effect/package.json" with { type: "json" };
@@ -28,32 +28,55 @@ import {
   deprecatedSharedExports,
   sharedNamedExports,
   sharedSource,
+  sharedWholeModules,
 } from "./shared.js";
 
-const sharedSpecifiers = new Set([
+const sharedSpecifiers = new Set<string>([
   "@scwrap/domain",
-  "@scwrap/browser",
-  "effect",
-  "effect/encoding",
-  "effect/http",
+  ...sharedWholeModules,
 ]);
 
 const sharedNames = new Map<string, readonly string[]>(
   Object.entries(sharedNamedExports)
 );
 
+const sharedNamespace = (path: string) => {
+  const slash = path.lastIndexOf("/");
+  const parent = path.slice(0, slash);
+  const name = path.slice(slash + 1);
+
+  return sharedSpecifiers.has(parent) ||
+    sharedNames.get(parent)?.includes(name) === true
+    ? name
+    : undefined;
+};
+
 export const sharedImports: Plugin = {
   name: "scwrap-shared-sdk",
   setup: (builder) => {
     builder.onResolve(
-      { filter: /^(?:effect(?:\/.*)?|@scwrap\/(?:domain|browser))$/u },
-      ({ path }) => {
+      { filter: /^(?:effect(?:\/.*)?|@scwrap\/domain)$/u },
+      // @effect-diagnostics-next-line asyncFunction:off -- esbuild plugin callbacks are Promise-based; this one checks the parent module exports the namespace.
+      async ({ path }) => {
         if (sharedSpecifiers.has(path)) {
           return { external: true, path: sharedModule };
         }
 
-        return sharedNames.has(path)
-          ? { namespace: "scwrap-shared", path }
+        if (sharedNames.has(path)) {
+          return { namespace: "scwrap-shared", path };
+        }
+
+        const namespace = sharedNamespace(path);
+
+        const parent: unknown =
+          namespace === undefined
+            ? undefined
+            : await import(path.slice(0, path.lastIndexOf("/")));
+
+        return namespace !== undefined &&
+          Predicate.isObject(parent) &&
+          Object.hasOwn(parent, namespace)
+          ? { namespace: "scwrap-shared-module", path }
           : { errors: [{ text: `Unsupported shared SDK import: ${path}` }] };
       }
     );
@@ -67,6 +90,29 @@ export const sharedImports: Plugin = {
         contents: `export { ${(sharedNames.get(path) ?? []).join(", ")} } from ${JSON.stringify(sharedModule)};`,
         loader: "js",
       })
+    );
+    builder.onLoad(
+      { filter: /./u, namespace: "scwrap-shared-module" },
+      // @effect-diagnostics-next-line asyncFunction:off -- esbuild plugin callbacks are Promise-based; this one reads a module's export names.
+      async ({ path }) => {
+        const loaded: unknown = await import(path);
+
+        const members = (
+          Predicate.isObject(loaded) ? Object.keys(loaded) : []
+        ).filter((member) => member !== "default");
+
+        return {
+          contents: [
+            `import { ${sharedNamespace(path) ?? ""} as shared } from ${JSON.stringify(sharedModule)};`,
+            ...members.map(
+              (member, index) =>
+                `const m${index} = shared[${JSON.stringify(member)}];`
+            ),
+            `export { ${members.map((member, index) => `m${index} as ${member}`).join(", ")} };`,
+          ].join("\n"),
+          loader: "js",
+        };
+      }
     );
   },
 };
@@ -102,7 +148,6 @@ const bundle = (options: BuildOptions) =>
 export const buildSharedModule = () =>
   bundle({
     alias: {
-      "@scwrap/browser": fileURLToPath(import.meta.resolve("@scwrap/browser")),
       "@scwrap/domain": fileURLToPath(import.meta.resolve("@scwrap/domain")),
     },
     platform: "browser",
@@ -140,6 +185,8 @@ const prepare = Effect.fn("Deployment.prepare")(function* prepare(
   const source = fileURLToPath(release.module);
 
   const worker = yield* bundle({
+    conditions: ["workerd", "worker", "browser"],
+    external: ["cloudflare:*", "node:*"],
     platform: "browser",
     plugins:
       release.runner === undefined

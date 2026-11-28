@@ -61,8 +61,8 @@ There are two kinds:
 
 | Kind | Runs in | Use it for |
 | --- | --- | --- |
-| Worker release | The instance's Worker | Code that only needs `fetch`. |
-| Node release | The instance's Runner Container | Code that needs Node, such as a Playwright browser. |
+| Worker release | The instance's Worker | Every Scraper: `fetch`, a proxy route or a browser. |
+| Node release | The instance's Runner Container | Code that needs Node itself. |
 
 ## The instance
 

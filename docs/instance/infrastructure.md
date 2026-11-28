@@ -53,7 +53,7 @@ A Worker's name, hostname, zone and bucket cannot be moved to another instance. 
 
 ## Bindings
 
-The release Worker is configured through these bindings.
+The release Worker runs with the `nodejs_compat` compatibility flag and is configured through these bindings.
 
 | Binding | Value |
 | --- | --- |
@@ -65,7 +65,8 @@ The release Worker is configured through these bindings.
 | `RUN_TOKENS` | The named run tokens as a JSON array of name, digest and optional Scraper IDs ([Named tokens](#named-tokens)). |
 | `INSTANCE_TOKEN` | Secret, production only. A retired bearer from the first install. No route accepts it, and new instances do not get it. |
 | `RUNNER_TOKEN` | Secret. Authenticates the Worker and the Runner to each other. |
-| `BROWSER_USE_API_KEY` | Optional secret. Gives each Run of a Node release that chooses Browser Use its own session. |
+| `BROWSER` | The account's [Browser Run](https://developers.cloudflare.com/browser-run/), which `browserRun` launches Chromium through in Worker releases ([Providing a Browser](../browser/providing-a-browser.md#browserrun)). |
+| `BROWSER_USE_API_KEY` | Optional secret. The Browser Use key: `browserUse` in a Worker release reads it, and each Run of a Node release that chooses Browser Use gets its own session with it. |
 | `RUNNER_ENV` | Optional secret. A JSON object of extra environment strings for the Runner. |
 | `TRACES_TOKEN` | Secrets Store secret `scwrap-instance-<stage>-traces-token`, the ingest-only Axiom token. Unlike the secrets above, applying the Stack updates it. |
 | `BROWSER_RUN_TOKEN` | Secrets Store secret `scwrap-instance-<stage>-browser-run-token`, a Cloudflare token with only Browser Run Write. Applying the Stack updates it. |

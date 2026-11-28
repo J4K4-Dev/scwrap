@@ -88,11 +88,9 @@ The Implementation then requires `ProxiedHttpClient<"BR">`, and the client and i
 
 | Provider | Where it runs | Route support |
 | --- | --- | --- |
-| `apifyProxy` from [`@scwrap/platform-apify`](../providers/apify-proxy.md) | Node | Every country, as `ProxiedHttpClient`. |
+| `apifyProxy` from [`@scwrap/platform-apify`](../providers/apify-proxy.md) | A Cloudflare Worker, such as a Worker release | Every country, as `ProxiedHttpClient`. |
+| `apifyProxy` from [`@scwrap/platform-apify/node`](../providers/apify-proxy.md#in-node) | Node | Every country, as `ProxiedHttpClient`. |
 | A fake in a test | Anywhere | Whatever the test checks. |
-
-> [!WARNING]
-> An instance has no `ProxiedHttpClient` for Worker releases. A Scraper that requires one cannot be released as a Worker release today; it is released as a Node release that provides `apifyProxy`. See [known gaps](../instance/known-gaps.md).
 
 ### Write a fake for tests
 
@@ -106,15 +104,15 @@ const proxy = ProxiedHttpClient.layer<"BR">((route) =>
 
 Assert on the recorded routes. A test that only checks the items passes even if the Scraper bypasses the proxy.
 
-## Browsers use the same route
+## Browsers use the same countries
 
-A browser Implementation does not use `ProxiedHttpClient`. It passes the same `ProxyRoute` to `Browser.open`, and the browser's provider applies it to the browser's traffic:
+A browser Implementation does not use `ProxiedHttpClient`. It opens its page in a country with `Browser.openIn`, and the requirement names the country in the same way, `Browser<"FR">`:
 
 ```ts
-const context = yield* browser.open({ proxyRoute: { country: "FR" } });
+const page = yield* Browser.openIn({ location: "FR" });
 ```
 
-See [The Browser Capability](../browser/browser.md).
+See [The Browser Capability](../browser/browser.md#the-location-is-part-of-the-type).
 
 ## Source
 

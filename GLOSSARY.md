@@ -12,7 +12,7 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 **Capability**: A service an Implementation requires and its Release provides, such as an HTTP client, a Proxied HTTP client, a Browser or a Captcha solver. _Avoid_: Dependency, plugin, driver
 
-**Proxied HTTP client**: A Capability that hands out an HTTP client for a Proxy route, so the Scraper decides where its requests must leave from and whoever provides the Capability decides how: `ProxiedHttpClient`. A Worker release cannot provide one yet; a Node release provides `apifyProxy`. _Avoid_: Egress client, proxy client, country client
+**Proxied HTTP client**: A Capability that hands out an HTTP client for a Proxy route, so the Scraper decides where its requests must leave from and whoever provides the Capability decides how: `ProxiedHttpClient`. Releases provide it with `apifyProxy` from `@scwrap/platform-apify`. _Avoid_: Egress client, proxy client, country client
 
 **Proxy route**: Where a Scraper's requests must leave from: an optional ISO 3166-1 alpha-2 country code such as `BR`, typed so a provider that cannot reach the country cannot satisfy the Scraper. It belongs to the Scraper because it is a fact about the site, not deployment configuration. _Avoid_: Egress, proxy country, region
 

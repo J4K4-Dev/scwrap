@@ -1,3 +1,5 @@
-export { cdpBrowserLayer, scopedBrowserLayer } from "./browser.js";
+export { apifyProxy } from "./worker.js";
 
-export { apifyProxy } from "./proxy.js";
+export { socketHttpClient } from "./socket-http.js";
+
+export type { Connect, ForwardProxy, TcpSocket } from "./socket-http.js";

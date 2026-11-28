@@ -24,7 +24,7 @@ One Definition can have several Implementations, such as an official API and a b
 
 ## Principles
 
-- **Native Effect first.** Use `effect/rpc`, `effect/persistence`, `effect/ai`, `effect/cli`, Workflow, `Schedule` and `Schema.TaggedError` before writing an abstraction. Scwrap builds only what Effect and its ecosystem lack: the `ProxiedHttpClient` and `TextCaptchaSolver` ports, a `Browser` port that adds a proxy route to effect-playwright, and the instance runtime.
+- **Native Effect first.** Use `effect/rpc`, `effect/persistence`, `effect/ai`, `effect/cli`, Workflow, `Schedule` and `Schema.TaggedError` before writing an abstraction. Scwrap builds only what Effect and its ecosystem lack: the `ProxiedHttpClient`, `Browser` and `TextCaptchaSolver` ports, their providers, and the instance runtime.
 - **Everything is pluggable.** Storage and execution stay out of Scraper packages. The domain SDK is platform-neutral, so a Scraper runs the same in a test, a script or an instance.
 - **Everything is declared.** An instance's infrastructure is the `ScwrapInstance` Stack. Its Scrapers are the Releases of the catalogs deployed to it, one catalog module per repository.
 - **Failures are typed.** Each Scraper declares its errors. Shared errors are the ones a caller can react to: retry on `RateLimited`, stop on `Blocked`, repair on `SchemaDrift`.
@@ -32,5 +32,5 @@ One Definition can have several Implementations, such as an official API and a b
 
 ## Next
 
-1. Close the instance's [known gaps](../instance/known-gaps.md), in this order: Runner secrets scoped per Release, then a `ProxiedHttpClient` for Worker releases once one needs a proxy.
+1. Close the instance's [known gaps](../instance/known-gaps.md), in this order: Runner secrets scoped per Release, then the Apify Proxy settings for Worker releases once one needs a proxy.
 2. Operations on top of Runs: Canaries that detect breakage before callers do, Incidents from failure patterns, and Repair tasks handed to agents.
