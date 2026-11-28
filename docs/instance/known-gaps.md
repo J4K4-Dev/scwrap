@@ -12,7 +12,6 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 | The controller's `DEPLOY_API_TOKEN` has Workers Scripts Write and Secrets Store Edit for the whole account. Cloudflare cannot limit either to one Worker, and it requires Edit to upload a Worker that binds `TRACES_TOKEN`. A platform upload chooses the release Worker's bindings. | Release code cannot reach the token, but a holder of the deployer token can reach it indirectly through a platform upload. That upload could bind any secret in the account's Secrets Store, including other projects' secrets and the Alchemy state stores' tokens, and its code could read the value. The token can also replace any Worker in the account, including the Alchemy state store Workers. Give the deployer token only to CI and the owner. |
 | Releases share the release Worker's isolate and secrets: `RUNNER_TOKEN`, `BROWSER_USE_API_KEY` and `RUNNER_ENV`, and every Node container gets all of `RUNNER_ENV`. | Deploy only code you trust. |
 | Every caller shares one run token, and every deployer one deployer token. | There are no per-user or per-Scraper tokens. |
-| The docs pages rely on Cloudflare Access alone. | The Worker serves `docs/` to any request that reaches it. Deleting the Access application makes the docs public. |
 
 ## Capabilities
 
@@ -41,7 +40,6 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 | --- | --- |
 | `pnpm infra:instance:*` loads an instance's credentials only from an OpenBao KV document, logging in with an Amp orb identity as the role `personal-manager` ([`with-openbao.ts`](../../apps/infra/src/with-openbao.ts)). | Another owner needs an OpenBao with that login, or must change the wrapper, before planning or deploying an instance. |
 | CI's deploy job reads `scwrap/instances/production` from the maintainer's OpenBao through the GitHub OIDC role `scwrap-production`. | A copy of the repository keeps the check and test jobs, but its deploy job needs its own credential source. |
-| The docs' Access application admits `SCWRAP_OPERATOR_EMAIL` and every `@heimspiel.de` address, written into [`alchemy.instance.ts`](../../apps/infra/alchemy.instance.ts). | Another instance edits that policy before deploying. |
 | Setting up a new instance with the controller Worker is untested. | The controller is uploaded with a service binding to a release Worker that does not exist yet; Cloudflare may refuse that. Production moved to the controller with both Workers in place. |
 | The release Worker's secrets cannot be rotated, it gets no new Durable Object classes after its first install, and there is no rollback. | A rotated Runner token, Browser Use key or `RUNNER_ENV`, or a bad platform version, needs a manual Cloudflare procedure. The controller's `DEPLOY_API_TOKEN` and the run and deployer tokens rotate by applying the Stack. |
 | A platform upgrade keeps the installed Releases, and CI upgrades the platform before it deploys Releases. | Removing an export from `scwrap-sdk.mjs` that an installed Release still imports fails the upgrade. Deploy the rebuilt Releases by hand first, then let CI upgrade the platform. |

@@ -122,9 +122,9 @@ curl -sS "$SCWRAP_INSTANCE_URL/results/<resultId>/items" \
 
 Every line has passed the Definition's output schema. For a `failed` result, the lines are the items checked before the failure. For a `running` result, they are a snapshot.
 
-## Docs and Access
+## Docs
 
-Any other `GET` is answered from the docs site stored in the bucket. On production the hostname sits behind Cloudflare Access, which admits the owner and every `@heimspiel.de` address. The API paths (`/scrapers`, `/results`, `/mcp`, `/deployments`, `/platform-deployments`, `/internal`) bypass Access and rely on their bearer tokens.
+Any other `GET` is answered from the docs site stored in the bucket, without a token. The docs are public, like the repository they are built from. The API paths (`/scrapers`, `/results`, `/mcp`, `/deployments`, `/platform-deployments`, `/internal`) each require their bearer token and answer `401` without it.
 
 ## Source
 

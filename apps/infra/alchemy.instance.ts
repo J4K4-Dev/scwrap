@@ -33,15 +33,6 @@ import {
   instanceWorkerProvider,
 } from "./src/instance-worker.js";
 
-const bearerPaths = [
-  "deployments",
-  "internal",
-  "mcp",
-  "platform-deployments",
-  "results",
-  "scrapers",
-] as const;
-
 export default Alchemy.Stack(
   "ScwrapInstance",
   {
@@ -189,38 +180,6 @@ export default Alchemy.Stack(
       digest: yield* instanceDocsDigest(docsDirectory).pipe(Effect.orDie),
       directory: docsDirectory,
     });
-
-    const operatorEmail = yield* Config.String("SCWRAP_OPERATOR_EMAIL");
-
-    yield* Cloudflare.Access.Application("DocsAccess", {
-      appLauncherVisible: false,
-      domain: address.hostname,
-      name: `Scwrap ${stage}`,
-      policies: [
-        {
-          decision: "allow",
-          include: [{ email: operatorEmail }],
-          name: "Owner",
-        },
-        {
-          decision: "allow",
-          include: [{ emailDomain: "heimspiel.de" }],
-          name: "Heimspiel",
-        },
-      ],
-      type: "self_hosted",
-    });
-
-    for (const path of bearerPaths) {
-      yield* Cloudflare.Access.Application(`BearerAccess${path}`, {
-        appLauncherVisible: false,
-        domain: `${address.hostname}/${path}`,
-        policies: [
-          { decision: "bypass", include: ["everyone"], name: "Bearer token" },
-        ],
-        type: "self_hosted",
-      });
-    }
 
     const captchaGateway = yield* Cloudflare.AI.Gateway("CaptchaGateway", {
       authentication: true,

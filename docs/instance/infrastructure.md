@@ -1,6 +1,6 @@
 ---
 title: Infrastructure
-description: The ScwrapInstance Stack declares an instance's two Workers, Runner Container, buckets, hostname and Access rules. Each instance has its own credentials.
+description: The ScwrapInstance Stack declares an instance's two Workers, Runner Container, buckets, docs and hostname. Each instance has its own credentials.
 ---
 
 An instance's infrastructure is one Alchemy Stack, `ScwrapInstance`, in [`apps/infra/alchemy.instance.ts`](../../apps/infra/alchemy.instance.ts). Each stage of the Stack is one instance, with its own state, resources and credentials.
@@ -33,9 +33,8 @@ The Stack creates resources in this order.
 2. **The controller Worker.** The `Controller` resource uploads `scwrap-instance-<stage>-controller` with the Cloudflare API, `DEPLOY_API_TOKEN` included, and attaches the instance hostname to it as its Custom Domain. It refuses a hostname that another Worker serves, then waits for the controller to answer `GET /deployments`. workers.dev and preview routes are disabled. Both are retained on teardown.
 3. **The release Worker.** The `SharedWorker` resource builds the platform and calls [`installInstance`](deployment-service.md#installing-and-upgrading-the-platform), which uploads it through the controller. It has no route of its own: the controller forwards every request that is not a deployment request to it through a service binding. `installInstance` turns off its workers.dev and preview URLs on every apply.
 4. **The docs.** The VitePress build in `apps/docs/.vitepress/dist` is uploaded to the `Results` bucket under `docs/`. A changed build is uploaded again and stale files are deleted.
-5. **Access.** One Cloudflare Access application for the hostname admits `SCWRAP_OPERATOR_EMAIL` and every `@heimspiel.de` address. Bypass applications for `/scrapers`, `/results`, `/mcp`, `/deployments`, `/platform-deployments` and `/internal` leave those paths to their bearer tokens.
-6. **The AI Gateway.** `scwrap-captcha-<stage>`, authenticated, with logs and no cache, which Clef captcha calls from Node releases go through with the AI token ([Workers AI](../providers/workers-ai.md)).
-7. **The Container application.** Created with `scheduling_policy: "durable_object"` and attached to the Worker's `Runner` class.
+5. **The AI Gateway.** `scwrap-captcha-<stage>`, authenticated, with logs and no cache, which Clef captcha calls from Node releases go through with the AI token ([Workers AI](../providers/workers-ai.md)).
+6. **The Container application.** Created with `scheduling_policy: "durable_object"` and attached to the Worker's `Runner` class.
 
 The Runner is a Durable Object class of the release Worker. The deployment controller is a Durable Object class of the controller Worker, which release code cannot reach: it shares no isolate with the release Worker, and the release Worker has no binding to it.
 
@@ -122,7 +121,6 @@ Production's document is `scwrap/instances/production` (KV v2 API path `scwrap/d
 | `SCWRAP_INSTANCE_BROWSER_RUN_TOKEN_ID` | Its Cloudflare token ID, for revoking it. |
 | `SCWRAP_INSTANCE_AI_TOKEN_ID` | The ID of the AI token inside `RUNNER_ENV`, for revoking it. |
 | `BROWSER_USE_API_KEY` | Optional. The Browser Use key. |
-| `SCWRAP_OPERATOR_EMAIL` | The owner, who may read the docs through Access alongside `@heimspiel.de` addresses. |
 
 Every name is declared in `.env.schema`.
 
@@ -146,7 +144,7 @@ A stage selects state, not credentials. Before you plan, check that the account,
 
 1. **Choose a stage and a hostname** in a zone you control. The stage becomes the Worker name `scwrap-instance-<stage>`. Do not use `e2e`: stale Stack records exist for it.
 2. **Create the account-owned Cloudflare tokens.**
-   - Infrastructure token: Account Settings Read, Secrets Store Read/Write, Workers Containers Write, Workers R2 Storage Write, Workers Scripts Write, Access: Apps and Policies Write (account and zone), and AI Gateway Write.
+   - Infrastructure token: Account Settings Read, Secrets Store Read/Write, Workers Containers Write, Workers R2 Storage Write, Workers Scripts Write and AI Gateway Write.
    - Deployment token: Workers Scripts Write and Secrets Store Edit (Cloudflare requires Edit to upload a Worker that binds a Secrets Store secret).
    - In Axiom, a dataset `scwrap-traces-<stage>` of kind `otel:traces:v1` and an API token with only ingest on that dataset.
    - Browser Run token: only Browser Run Write, for Node releases that choose Browser Run.
