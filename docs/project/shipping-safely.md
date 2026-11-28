@@ -51,6 +51,10 @@ The first two jobs hold no credentials. The deploy job reads the production docu
 
 Fix a red `main` before anything else.
 
+## Publishing the SDKs
+
+The seven SDK packages are published to npm by the **Publish SDKs** workflow (`.github/workflows/publish.yml`), started by hand from `main`. It builds and tests them, packs them with `pnpm sdk:pack`, and publishes each version npm does not have yet, with provenance. It holds no npm token: npm trusts that workflow in the `npm` environment of this repository through GitHub OIDC (trusted publishing). To release, raise the `version` of the packages that changed, push, and start the workflow.
+
 ## What needs sign-off
 
 | Work | Approval |
