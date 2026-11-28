@@ -1,13 +1,13 @@
 ---
 title: Installation
-description: Your Scrapers live in a repository of your own. Build the SDK tarballs from the Scwrap repository, vendor them, and set up the workspace.
+description: Your Scrapers live in a repository of your own. Install the SDKs from npm and set up the workspace.
 ---
 
 Two repositories work together:
 
 | Repository | Holds | You use it to |
 | --- | --- | --- |
-| The Scwrap repository | The instance's Stack, the SDKs, the `scwrap` CLI and one example Scraper | Install and upgrade your instance ([Setting up a new instance](../instance/infrastructure.md#setting-up-a-new-instance)) and build the SDK tarballs. |
+| The Scwrap repository | The instance's Stack, the SDKs, the `scwrap` CLI and one example Scraper | Install and upgrade your instance ([Setting up a new instance](../instance/infrastructure.md#setting-up-a-new-instance)) and release the SDKs to npm. |
 | Your Scraper repository | Your Scraper packages and their Releases | Write, test and deploy your Scrapers to the instance. |
 
 This guide sets up the second one. The rest of Getting Started builds the `quotes` Scraper inside it.
@@ -19,11 +19,11 @@ This guide sets up the second one. The rest of Getting Started builds the `quote
 | Node.js | `>=24.18.0` |
 | pnpm | `11.3.0` |
 
-Do not install with npm or Bun. The workspace relies on pnpm's overrides and exact pins.
+Do not install with npm or Bun. The workspace relies on pnpm's settings and exact pins.
 
 ## Get the SDKs
 
-The SDKs are not on npm yet. They are built as tarballs from the Scwrap repository, and your repository vendors those tarballs.
+The SDKs are published on npm under the `@scwrap` scope, each with a provenance statement that ties it to the Scwrap repository's Publish SDKs workflow.
 
 | Package | Job |
 | --- | --- |
@@ -35,22 +35,14 @@ The SDKs are not on npm yet. They are built as tarballs from the Scwrap reposito
 | `@scwrap/captcha-templates` | The local template captcha solver. |
 | `@scwrap/ai-cloudflare` | Workers AI through AI Gateway. |
 
-All are version `0.1.0` and MIT-licensed. In a checkout of the Scwrap repository at the commit your instance runs, build them and pack them into your repository's `vendor/scwrap`:
-
-```sh
-pnpm install
-pnpm turbo run build
-pnpm sdk:pack /path/to/your-scrapers/vendor/scwrap
-```
-
-`sdk:pack` writes one tarball per package, such as `scwrap-domain-0.1.0.tgz`. Commit them in your repository. When you replace them with newer tarballs, run `pnpm install --fix-lockfile` in your repository: the lockfile records each tarball's hash, and a frozen install refuses a changed one.
+All are version `0.1.0` and MIT-licensed. Depend on them with exact versions, such as `"@scwrap/domain": "0.1.0"`, and use the versions your instance runs.
 
 > [!IMPORTANT]
-> The SDKs and the instance share exactly one `effect`, `4.0.5`. Every artifact records the SDK version and the Effect version it was built with, and the instance accepts only its own ([How Releases are built](../deploy/how-releases-are-built.md#versions-an-instance-accepts)). When an upgrade of your instance changes either, build and vendor the tarballs again.
+> The SDKs and the instance share exactly one `effect`, `4.0.5`. Every artifact records the SDK version and the Effect version it was built with, and the instance accepts only its own ([How Releases are built](../deploy/how-releases-are-built.md#versions-an-instance-accepts)). When an upgrade of your instance changes either, move your SDK dependencies to the versions it runs.
 
 ## The workspace file
 
-Map every SDK package to its tarball with pnpm overrides.
+The workspace file lists the packages and pins what the instance's Runner provides.
 
 **Example** (`pnpm-workspace.yaml`)
 
@@ -62,16 +54,7 @@ packages:
 allowBuilds:
   esbuild: true
 
-blockExoticSubdeps: false
-
 overrides:
-  "@scwrap/ai-cloudflare": "file:vendor/scwrap/scwrap-ai-cloudflare-0.1.0.tgz"
-  "@scwrap/browser": "file:vendor/scwrap/scwrap-browser-0.1.0.tgz"
-  "@scwrap/captcha-templates": "file:vendor/scwrap/scwrap-captcha-templates-0.1.0.tgz"
-  "@scwrap/client": "file:vendor/scwrap/scwrap-client-0.1.0.tgz"
-  "@scwrap/deploy": "file:vendor/scwrap/scwrap-deploy-0.1.0.tgz"
-  "@scwrap/domain": "file:vendor/scwrap/scwrap-domain-0.1.0.tgz"
-  "@scwrap/platform-apify": "file:vendor/scwrap/scwrap-platform-apify-0.1.0.tgz"
   "@effect/platform-node-shared": "4.0.5"
   "playwright-core": "1.63.0"
 
@@ -90,8 +73,7 @@ Why the less obvious lines are there:
 | Setting | Reason |
 | --- | --- |
 | `allowBuilds: esbuild` | The `scwrap` CLI bundles Releases with esbuild, which installs its binary in a build script. |
-| `blockExoticSubdeps: false` | The SDK tarballs depend on each other. Without it, pnpm rejects file dependencies below the top level. |
-| `minimumReleaseAgeExclude` | pnpm's release-age check looks the names up on npm, where they do not exist yet. |
+| `minimumReleaseAgeExclude` | pnpm installs a version only once it is a day old. The exclusions let you move to an SDK release on the day it is published. |
 | `@effect/platform-node-shared`, `playwright-core` | Their ranges would otherwise resolve to versions newer than the instance's Runner and its `effect`. The Runner provides `effect`, `effect-playwright` and `playwright` to Node releases at run time. |
 
 ## The root package.json
@@ -138,9 +120,8 @@ pnpm install
 ```text
 your-scrapers/
   package.json          the tools and the scwrap script
-  pnpm-workspace.yaml   the tarball overrides
+  pnpm-workspace.yaml   the workspace packages and pins
   tsconfig.base.json    copied from the Scwrap repository
-  vendor/scwrap/        the SDK tarballs from pnpm sdk:pack
   packages/
     quotes/             one package per Scraper
       package.json      exports "." and "./schema"

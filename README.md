@@ -8,7 +8,7 @@ This repository is what you deploy. It holds:
 - **The SDKs**: `@scwrap/domain` to write a Scraper, `@scwrap/browser` for browser Scrapers, `@scwrap/deploy` and its `scwrap` CLI to deploy Releases, and `@scwrap/client` to call them. Capability providers add proxies (Apify Proxy), captcha solving and Workers AI.
 - **An example Scraper**: a USGS earthquake feed, the template for your own. The Getting Started guide grows a second one from a JSON API to a proxy route and a browser.
 
-You deploy an instance once from this repository. Your Scrapers live in a repository of your own: you write them with an agent, deploy each one as a Release with `scwrap deploy`, and call it with `@scwrap/client`, plain HTTPS or the instance's MCP server. The SDKs are not on npm yet: `pnpm sdk:pack <directory>` builds their tarballs, and your repository installs those ([Installation](docs/getting-started/installation.md)).
+You deploy an instance once from this repository. Your Scrapers live in a repository of your own: you write them with an agent, deploy each one as a Release with `scwrap deploy`, and call it with `@scwrap/client`, plain HTTPS or the instance's MCP server. The SDKs are on npm as `@scwrap/*` ([Installation](docs/getting-started/installation.md)).
 
 ## What it is not
 

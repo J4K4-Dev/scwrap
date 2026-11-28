@@ -21,7 +21,6 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 | No `ProxiedHttpClient` for Worker releases. | A Worker release cannot send requests through a proxy route. A Node release can: its node entry provides `apifyProxy`, or `cdpBrowserLayer` routes its browser context through Apify Proxy. |
 | `scwrap-sdk.mjs` shares only `@scwrap/domain`, `Browser`, `effect`, `effect/http`, `effect/encoding`, four `effect/ai` names and `OtlpSerialization` and `OtlpTracer` from `effect/observability`. | A Worker release that imports another Effect subpath, or another `effect/ai` or `effect/observability` name such as the `DecisionModel` behind `TextCaptchaSolver.fromDecisionModel`, fails to build. |
 | Browser Use sessions have fixed settings, French egress and a five-minute timeout, for every Node release that chooses Browser Use. Browser Run sessions egress from Cloudflare's network and accept no proxy. | A Node release chooses a provider, not its browser's region or lifetime. |
-| The SDKs are not on npm yet. | A Scraper repository vendors the tarballs that `pnpm sdk:pack` builds in the Scwrap repository and maps the packages to them with pnpm overrides ([Installation](../getting-started/installation.md#get-the-sdks)). It must build and vendor them again when the instance's `sdkVersion` or `effect` changes. |
 
 ## Runs and results
 
