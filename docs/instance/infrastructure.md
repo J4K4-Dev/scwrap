@@ -117,7 +117,7 @@ A name is lowercase letters, digits and hyphens, and not `default`. A token is a
 | A token limited to some Scrapers | Gets |
 | --- | --- |
 | Run token | Only those Scrapers in `GET /scrapers` and MCP `list_scrapers`. Every other Scraper's run, runs list, results and items answer 404, as if it were not installed, on HTTP and MCP alike. |
-| Deployer token | `GET /deployments` and deployment status. Deploying or removing only those Scrapers; any other command, a platform upgrade and `PUT /secrets` answer 403. |
+| Deployer token | `GET /deployments` and deployment status. Deploying or removing only those Scrapers; any other command, a platform upgrade and `PUT` or `DELETE /secrets` answer 403. |
 
 A token without `scrapers` reaches every Scraper, and only an unlimited deployer token can upgrade the platform or rotate secrets. Each result record carries `tokenName`, and every request's span carries `scwrap.token.name` ([Tracing](tracing.md)).
 

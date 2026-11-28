@@ -126,7 +126,12 @@ const harness = Effect.fn("harness")(function* harness() {
       }),
     putSecret: (name, value) =>
       Effect.sync(() => {
-        remote.secrets.set(name, value);
+        if (value === null) {
+          remote.secrets.delete(name);
+        } else {
+          remote.secrets.set(name, value);
+        }
+
         remote.uploads += 1;
         remote.current = `secret-version-${remote.uploads}`;
       }),
@@ -211,12 +216,31 @@ describe("deploy service", () => {
             tokens
           );
 
+        const remove = (name: string) =>
+          serveDeploymentRequest(
+            h.service,
+            new Request(`https://instance.example/secrets/${name}`, {
+              headers: { authorization: "Bearer owner-token" },
+              method: "DELETE",
+            }),
+            tokens
+          );
+
         expect((yield* rotate("RUNNER_TOKEN", "new", "run-token")).status).toBe(
           401
         );
         expect((yield* rotate("DEPLOY_API_TOKEN", "new")).status).toBe(404);
         expect((yield* rotate("RUNNER_TOKEN", "")).status).toBe(400);
+        expect((yield* remove("RUNNER_TOKEN")).status).toBe(404);
+        expect((yield* rotate("BROWSER_HEADERS", "{}")).status).toBe(404);
         expect(h.remote.secrets.size).toBe(0);
+
+        h.remote.secrets.set("BROWSER_HEADERS", "retired");
+
+        const removed = yield* remove("BROWSER_HEADERS");
+
+        expect(removed.status).toBe(200);
+        expect(h.remote.secrets.has("BROWSER_HEADERS")).toBe(false);
 
         const rotated = yield* rotate("RUNNER_TOKEN", "rotated-runner-token");
 

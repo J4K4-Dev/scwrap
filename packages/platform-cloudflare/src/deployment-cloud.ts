@@ -185,13 +185,17 @@ export const deploymentCloud = Effect.fn("deploymentCloud")(
         ).pipe(Effect.asVoid),
       putSecret: (name, value) =>
         request(
-          HttpClientRequest.put(`${base}/secrets`).pipe(
-            HttpClientRequest.bodyJsonUnsafe({
-              name,
-              text: value,
-              type: "secret_text",
-            })
-          )
+          value === null
+            ? HttpClientRequest.delete(
+                `${base}/secrets/${encodeURIComponent(name)}`
+              )
+            : HttpClientRequest.put(`${base}/secrets`).pipe(
+                HttpClientRequest.bodyJsonUnsafe({
+                  name,
+                  text: value,
+                  type: "secret_text",
+                })
+              )
         ).pipe(Effect.asVoid),
       upload: (platform, modules, tag) =>
         json(

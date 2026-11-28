@@ -91,7 +91,7 @@ export interface DeploymentCloud<R = never> {
   ) => Effect.Effect<void, DeploymentError, R>;
   readonly putSecret: (
     name: string,
-    value: string
+    value: string | null
   ) => Effect.Effect<void, DeploymentError, R>;
 }
 
@@ -101,6 +101,8 @@ const rotatableSecrets = [
   "RUNNER_ENV",
   "RUNNER_TOKEN",
 ] as const;
+
+const retiredSecrets = ["BROWSER_ENDPOINT", "BROWSER_HEADERS"] as const;
 
 const PlatformDeploymentCommand = Schema.Struct({
   deploymentId: Schema.String,
@@ -933,11 +935,17 @@ export const deploymentService = Effect.fn("deploymentService")(
 
     const rotate = Effect.fn("Deployment.rotate")(function* rotate(
       name: string,
-      value: string
+      value: string | null
     ) {
-      if (!rotatableSecrets.some((secret) => secret === name)) {
+      if (
+        value === null
+          ? !retiredSecrets.some((secret) => secret === name)
+          : !rotatableSecrets.some((secret) => secret === name)
+      ) {
         return yield* invalid(
-          `Only ${rotatableSecrets.join(", ")} can be rotated`,
+          value === null
+            ? `Only ${retiredSecrets.join(", ")} can be deleted`
+            : `Only ${rotatableSecrets.join(", ")} can be rotated`,
           404
         );
       }
@@ -1026,7 +1034,7 @@ export const deploymentService = Effect.fn("deploymentService")(
           })
         ),
       deploy: (body: string) => lock.withPermit(deploy(body)),
-      rotate: (name: string, value: string) =>
+      rotate: (name: string, value: string | null) =>
         lock.withPermit(rotate(name, value)),
       status: (id: string) =>
         lock.withPermit(

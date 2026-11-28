@@ -57,7 +57,15 @@ const rotateSecret = Effect.fn("rotateSecret")(
     const name = /^\/secrets\/(?<name>[A-Z][A-Z0-9_]{0,63})$/u.exec(path)
       ?.groups?.name;
 
-    if (name === undefined || request.method !== "PUT") {
+    if (name === undefined) {
+      return new Response(null, { status: 404 });
+    }
+
+    if (request.method === "DELETE") {
+      return Response.json(yield* service.rotate(name, null));
+    }
+
+    if (request.method !== "PUT") {
       return new Response(null, { status: 404 });
     }
 
