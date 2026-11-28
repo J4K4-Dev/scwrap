@@ -4,6 +4,7 @@ export type { DeploymentTarget } from "./deployment-cloud.js";
 
 export {
   bootstrapInstance,
+  checkPlatformCompatibility,
   installInstance,
   serveDeploymentRequest,
 } from "./deployment-http.js";

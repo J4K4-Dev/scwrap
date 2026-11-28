@@ -43,6 +43,8 @@ const harness = Effect.fn("harness")(function* harness() {
     current: "bootstrap",
     loseActivation: false,
     loseUpload: false,
+    migrationTag: "v1",
+    migrations: new Array<Schema.Json>(),
     secrets: new Map<string, string>(),
     stale: "bootstrap",
     staleReads: 0,
@@ -106,6 +108,22 @@ const harness = Effect.fn("harness")(function* harness() {
       return remote.stale;
     }),
     find: (tag) => Effect.sync(() => versions.get(tag)?.id ?? null),
+    migrate: (_platform, modules, tag, migration) =>
+      Effect.suspend(() => {
+        if (migration.old_tag !== remote.migrationTag) {
+          return Effect.fail(
+            new DeploymentError({ message: "Wrong old_tag", status: 400 })
+          );
+        }
+
+        remote.uploads += 1;
+        remote.current = `version-${remote.uploads}`;
+        remote.migrationTag = migration.new_tag;
+        remote.migrations.push(migration);
+        versions.set(tag, { id: remote.current, modules });
+
+        return Effect.void;
+      }),
     putSecret: (name, value) =>
       Effect.sync(() => {
         remote.secrets.set(name, value);
@@ -156,9 +174,10 @@ const harness = Effect.fn("harness")(function* harness() {
 
 const artifact = Effect.fn("artifact")(function* artifact(
   id: string,
-  revision: string
+  revision: string,
+  imports: readonly string[] = []
 ) {
-  const code = `export const revision=${JSON.stringify(revision)};`;
+  const code = `${imports.length === 0 ? "" : `import{${imports.map((name, index) => `${name} as i${index}`).join(",")}}from"scwrap-sdk.mjs";`}export const revision=${JSON.stringify(revision)};`;
 
   return {
     code,
@@ -724,14 +743,16 @@ describe("deploy service", () => {
   );
 
   it.effect(
-    "uploads immutable versions with inherited secrets and initial migrations only at bootstrap",
+    "uploads immutable versions with inherited secrets, and migrations only at bootstrap or through a non-versioned deploy",
     () =>
       Effect.gen(function* uploadMetadata() {
         const bodies: Schema.Json[] = [];
+        const calls: string[] = [];
 
         const client = HttpClient.make((request) =>
           Effect.gen(function* transport() {
             expect(request.headers.authorization).toBe("Bearer cloud-token");
+            calls.push(`${request.method} ${request.url}`);
 
             if (!Predicate.isTagged(request.body, "FormData")) {
               return yield* Effect.die("Expected multipart Worker upload");
@@ -763,6 +784,9 @@ describe("deploy service", () => {
           token: Redacted.make("cloud-token"),
           workerName: "isolated",
         }).pipe(Effect.provideService(HttpClient.HttpClient, client));
+
+        const scripts =
+          "https://api.cloudflare.com/client/v4/accounts/account/workers/scripts/isolated";
 
         const metadata = {
           bindings: [
@@ -805,6 +829,36 @@ describe("deploy service", () => {
         });
         expect(bodies[1]).not.toHaveProperty("migrations");
         expect(JSON.stringify(bodies[1])).not.toContain("owner-secret");
+
+        const migration = {
+          new_tag: "v2",
+          old_tag: "v1",
+          steps: [{ new_sqlite_classes: ["Extra"] as const }],
+        };
+
+        yield* cloud.migrate(
+          {
+            ...platform,
+            metadata: {
+              ...metadata,
+              migrations: [{ new_sqlite_classes: ["Extra"], tag: "v2" }],
+            },
+          },
+          platform.modules,
+          "add-class",
+          migration
+        );
+        expect(bodies[2]).toMatchObject({
+          annotations: { "workers/tag": "add-class" },
+          keep_bindings: ["secret_text"],
+          migrations: migration,
+        });
+        expect(JSON.stringify(bodies[2])).not.toContain("owner-secret");
+        expect(calls.map((call) => call.split("?")[0])).toEqual([
+          `PUT ${scripts}`,
+          `POST ${scripts}/versions`,
+          `PUT ${scripts}`,
+        ]);
       })
   );
 
@@ -1196,6 +1250,321 @@ describe("deploy service", () => {
           )).status
         ).toBe(400);
         expect([...h.artifacts.values()].join("")).not.toContain("never-store");
+      })
+  );
+});
+
+const sdkPlatform = (names: readonly string[]) => ({
+  ...platform,
+  modules: [
+    { content: "export default {}", name: "main.mjs" },
+    {
+      content: `var shared=1;export{${names.map((name) => `shared as ${name}`).join(",")}};`,
+      name: "scwrap-sdk.mjs",
+    },
+  ],
+});
+
+const installedOf = (
+  h: Effect.Success<ReturnType<typeof harness>>,
+  versionId: string | null
+) =>
+  [...h.versions.values()]
+    .find((version) => version.id === versionId)
+    ?.modules.find((module) => module.name === "installed-releases.mjs")
+    ?.content ?? "";
+
+describe("rollback and platform compatibility", () => {
+  it.effect(
+    "rolls a Release back to the identity it replaced, then to a named revision, and refuses one never installed",
+    () =>
+      Effect.gen(function* rollback() {
+        const h = yield* harness();
+        const first = yield* artifact("alpha", "v1");
+        const second = yield* artifact("alpha", "v2");
+        const other = yield* artifact("beta", "v1");
+        let { generation } = h.initial.manifest;
+
+        for (const [index, next] of [first, other, second].entries()) {
+          ({
+            manifest: { generation },
+          } = yield* h.service.deploy(
+            JSON.stringify({
+              artifact: next,
+              deploymentId: `deploy-${index}`,
+              expectedGeneration: generation,
+            })
+          ));
+        }
+
+        const back = yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "back",
+            expectedGeneration: generation,
+            rollback: "alpha",
+          })
+        );
+
+        expect((yield* h.service.catalog()).releases).toEqual([
+          { digest: first.digest, id: "alpha", revision: "v1" },
+          { digest: other.digest, id: "beta", revision: "v1" },
+        ]);
+        expect(installedOf(h, back.manifest.versionId)).toContain(
+          `"digest":"${first.digest}"`
+        );
+        expect(installedOf(h, back.manifest.versionId)).not.toContain(
+          second.digest
+        );
+
+        const forward = yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "forward",
+            expectedGeneration: back.manifest.generation,
+            revision: "v2",
+            rollback: "alpha",
+          })
+        );
+
+        expect((yield* h.service.catalog()).releases[0]).toEqual({
+          digest: second.digest,
+          id: "alpha",
+          revision: "v2",
+        });
+
+        const unknown = yield* Effect.flip(
+          h.service.deploy(
+            JSON.stringify({
+              deploymentId: "unknown",
+              expectedGeneration: forward.manifest.generation,
+              revision: "v9",
+              rollback: "alpha",
+            })
+          )
+        );
+
+        expect(unknown.status).toBe(404);
+        expect(unknown.message).toContain("recorded revisions: v2, v1");
+
+        const fresh = yield* Effect.flip(
+          h.service.deploy(
+            JSON.stringify({
+              deploymentId: "fresh",
+              expectedGeneration: forward.manifest.generation,
+              rollback: "beta",
+            })
+          )
+        );
+
+        expect(fresh.status).toBe(404);
+        expect((yield* h.service.catalog()).generation).toBe(
+          forward.manifest.generation
+        );
+      })
+  );
+
+  it.effect(
+    "rolls the platform back to the one it replaced and keeps every installed Release",
+    () =>
+      Effect.gen(function* platformRollback() {
+        const h = yield* harness();
+        const release = yield* artifact("alpha", "v1");
+
+        const installed = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: release,
+            deploymentId: "alpha",
+            expectedGeneration: h.initial.manifest.generation,
+          })
+        );
+
+        const before = (yield* h.service.catalog()).platformDigest;
+
+        const upgraded = yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "upgrade",
+            expectedGeneration: installed.manifest.generation,
+            platform: sdkPlatform(["Effect"]),
+          })
+        );
+
+        expect((yield* h.service.catalog()).platformDigest).not.toBe(before);
+
+        yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "platform-back",
+            expectedGeneration: upgraded.manifest.generation,
+            rollbackPlatform: null,
+          })
+        );
+
+        expect(yield* h.service.catalog()).toMatchObject({
+          pendingDeploymentId: null,
+          platformDigest: before,
+          releases: [{ digest: release.digest, id: "alpha", revision: "v1" }],
+        });
+      })
+  );
+
+  it.effect(
+    "stops a platform that drops a name an installed Release imports, names the Release, and changes nothing",
+    () =>
+      Effect.gen(function* incompatiblePlatform() {
+        const h = yield* harness();
+
+        const started = yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "sdk-v1",
+            expectedGeneration: h.initial.manifest.generation,
+            platform: sdkPlatform(["Effect", "Schema", "Stream"]),
+          })
+        );
+
+        const release = yield* artifact("alpha", "v4", ["Schema", "Stream"]);
+
+        const installed = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: release,
+            deploymentId: "alpha",
+            expectedGeneration: started.manifest.generation,
+          })
+        );
+
+        const before = yield* h.service.catalog();
+        const { uploads } = h.remote;
+        const narrower = sdkPlatform(["Effect", "Schema"]);
+
+        expect(
+          yield* h.service.check(narrower.modules[1]?.content ?? "")
+        ).toEqual([
+          {
+            digest: release.digest,
+            id: "alpha",
+            missing: ["Stream"],
+            revision: "v4",
+          },
+        ]);
+
+        const refused = yield* Effect.flip(
+          h.service.deploy(
+            JSON.stringify({
+              deploymentId: "sdk-v2",
+              expectedGeneration: installed.manifest.generation,
+              platform: narrower,
+            })
+          )
+        );
+
+        expect(refused.status).toBe(409);
+        expect(refused.message).toContain(
+          `alpha v4 (${release.digest.slice(0, 12)}) imports Stream`
+        );
+        expect(h.remote.uploads).toBe(uploads);
+        expect(yield* h.service.catalog()).toEqual(before);
+
+        const unlinked = yield* Effect.flip(
+          h.service.deploy(
+            JSON.stringify({
+              artifact: yield* artifact("beta", "v1", ["Missing"]),
+              deploymentId: "beta",
+              expectedGeneration: installed.manifest.generation,
+            })
+          )
+        );
+
+        expect(unlinked.status).toBe(409);
+        expect(unlinked.message).toContain("beta v1");
+        expect(
+          yield* h.service.check(
+            sdkPlatform(["Effect", "Schema", "Stream", "Extra"]).modules[1]
+              ?.content ?? ""
+          )
+        ).toEqual([]);
+      })
+  );
+});
+
+describe("Durable Object classes", () => {
+  it.effect(
+    "adds a declared class once through a non-versioned deploy, then uploads versions again and refuses a rollback across it",
+    () =>
+      Effect.gen(function* durableObjectClass() {
+        const h = yield* harness();
+        const initialDigest = (yield* h.service.catalog()).platformDigest;
+
+        const withClass = (main: string) => ({
+          ...platform,
+          metadata: {
+            ...platform.metadata,
+            migrations: [{ new_sqlite_classes: ["Extra"], tag: "v2" }],
+          },
+          modules: [
+            { content: main, name: "main.mjs" },
+            platform.modules[1] ?? { content: "", name: "scwrap-sdk.mjs" },
+          ],
+        });
+
+        const added = yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "add-class",
+            expectedGeneration: h.initial.manifest.generation,
+            platform: withClass("export class Extra {}"),
+          })
+        );
+
+        expect(h.remote.migrations).toEqual([
+          {
+            new_tag: "v2",
+            old_tag: "v1",
+            steps: [{ new_sqlite_classes: ["Extra"] }],
+          },
+        ]);
+        expect(h.remote.current).toBe(added.manifest.versionId);
+        expect(added.phase).toBe("active");
+
+        const release = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: yield* artifact("alpha", "v1"),
+            deploymentId: "alpha",
+            expectedGeneration: added.manifest.generation,
+          })
+        );
+
+        const upgraded = yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "same-classes",
+            expectedGeneration: release.manifest.generation,
+            platform: withClass("export class Extra {} export const v=2;"),
+          })
+        );
+
+        expect(h.remote.migrations).toHaveLength(1);
+        expect(h.remote.current).toBe(upgraded.manifest.versionId);
+
+        const back = yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "back-to-added",
+            expectedGeneration: upgraded.manifest.generation,
+            rollbackPlatform: null,
+          })
+        );
+
+        expect(h.remote.migrations).toHaveLength(1);
+
+        const across = yield* Effect.flip(
+          h.service.deploy(
+            JSON.stringify({
+              deploymentId: "across",
+              expectedGeneration: back.manifest.generation,
+              rollbackPlatform: initialDigest,
+            })
+          )
+        );
+
+        expect(across.status).toBe(409);
+        expect(across.message).toContain("migration v2");
+        expect((yield* h.service.catalog()).generation).toBe(
+          back.manifest.generation
+        );
       })
   );
 });

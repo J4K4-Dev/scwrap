@@ -21,6 +21,7 @@ const catalog = {
 
 const service: DeploymentService = {
   catalog: () => Effect.succeed(catalog),
+  check: () => Effect.die("Unexpected check"),
   deploy: () => Effect.die("Unexpected deploy"),
   rotate: () => Effect.die("Unexpected rotation"),
   status: () => Effect.die("Unexpected status"),
@@ -349,13 +350,19 @@ it.effect(
       expect(
         yield* send("alpha-ci-secret", "/deployments", { remove: "alpha" })
       ).toBe(200);
+      expect(
+        yield* send("alpha-ci-secret", "/deployments", { rollback: "alpha" })
+      ).toBe(200);
 
       for (const [path, body, method] of [
         ["/deployments", artifact("beta"), "POST"],
         ["/deployments", { remove: "beta" }, "POST"],
         ["/deployments", { ...artifact("alpha"), remove: "beta" }, "POST"],
         ["/deployments", { ...artifact("alpha"), platform: {} }, "POST"],
+        ["/deployments", { rollback: "beta" }, "POST"],
         ["/platform-deployments", { platform: {} }, "POST"],
+        ["/platform-deployments", { rollbackPlatform: null }, "POST"],
+        ["/platform-deployments/check", {}, "POST"],
         ["/secrets/BROWSER_USE_API_KEY", {}, "PUT"],
       ] as const) {
         expect(
@@ -364,7 +371,7 @@ it.effect(
         ).toBe(403);
       }
 
-      expect(yield* Ref.get(accepted)).toHaveLength(2);
+      expect(yield* Ref.get(accepted)).toHaveLength(3);
       expect(
         yield* send("deployer-secret", "/platform-deployments", {
           platform: {},

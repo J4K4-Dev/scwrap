@@ -38,6 +38,10 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 **Generation**: The Instance's opaque identity of its whole installed set, the platform plus every Release. A deploy names the generation it expects and fails with 409 when another deploy got there first. _Avoid_: Version, revision
 
+**Rollback**: A deploy that reinstalls a Release identity or a platform that a later deploy replaced, from the artifacts the Instance keeps by digest, without a rebuild: `scwrap rollback` and `scwrap platform rollback`. It lasts until the next deploy of the same Scraper or platform. _Avoid_: Revert, undo, downgrade
+
+**SDK contract**: The names `scwrap-sdk.mjs` exports, which every installed Worker module imports at load time. Listed in `sdk-contract.json`; a name is deprecated for one `@scwrap/deploy` version before it is removed, and the Instance refuses a deploy that would leave a Release importing a missing name. _Avoid_: Shared exports, SDK surface
+
 **Runner**: The Instance's Container for one Node Scraper. It runs that Scraper's Node Runs, several at a time, and returns their items to the Worker for checking. _Avoid_: Worker, sandbox
 
 ## Runs

@@ -1,3 +1,8 @@
+import sdkContract from "./sdk-contract.json" with { type: "json" };
+
+export const deprecatedSharedExports: Readonly<Record<string, string>> =
+  sdkContract.deprecated;
+
 export const sharedNamedExports = {
   "effect/ai": ["McpProtocol", "McpServer", "Tool", "Toolkit"],
   "effect/observability": ["OtlpSerialization", "OtlpTracer"],

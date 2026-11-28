@@ -1,10 +1,15 @@
 import {
   DeploymentCommand as ScraperDeploymentCommand,
+  PlatformRollbackCommand,
   RemovalCommand,
   ReleaseIdentity,
+  RollbackCommand,
   digest,
+  missingSharedImports,
+  sharedExportsOf,
+  sharedModule,
 } from "@scwrap/deploy/protocol";
-import { Effect, Schedule, Schema, Semaphore } from "effect";
+import { Effect, Option, Schedule, Schema, Semaphore } from "effect";
 import { Base64, Hex } from "effect/encoding";
 
 const Module = Schema.Struct({ content: Schema.String, name: Schema.String });
@@ -18,6 +23,23 @@ export const PlatformRelease = Schema.Struct({
   metadata: Schema.Record(Schema.String, Schema.Json),
   modules: Schema.Array(Module),
 });
+
+const MigrationStep = Schema.Struct({
+  new_sqlite_classes: Schema.NonEmptyArray(Schema.NonEmptyString),
+  tag: Schema.NonEmptyString,
+});
+
+const Migration = Schema.Struct({
+  new_tag: Schema.NonEmptyString,
+  old_tag: Schema.NonEmptyString,
+  steps: Schema.Array(
+    Schema.Struct({
+      new_sqlite_classes: Schema.NonEmptyArray(Schema.NonEmptyString),
+    })
+  ),
+});
+
+const bootstrapMigrationTag = "v1";
 
 export class DeploymentError extends Schema.TaggedError<DeploymentError>()(
   "DeploymentError",
@@ -58,6 +80,12 @@ export interface DeploymentCloud<R = never> {
     modules: readonly (typeof Module.Type)[],
     tag: string
   ) => Effect.Effect<string, DeploymentError, R>;
+  readonly migrate: (
+    platform: typeof PlatformRelease.Type,
+    modules: readonly (typeof Module.Type)[],
+    tag: string,
+    migration: typeof Migration.Type
+  ) => Effect.Effect<void, DeploymentError, R>;
   readonly activate: (
     versionId: string
   ) => Effect.Effect<void, DeploymentError, R>;
@@ -83,10 +111,13 @@ const DeploymentCommand = Schema.Union([
   ScraperDeploymentCommand,
   PlatformDeploymentCommand,
   RemovalCommand,
+  RollbackCommand,
+  PlatformRollbackCommand,
 ]);
 
 const Manifest = Schema.Struct({
   generation: Schema.NullOr(Schema.String),
+  migrationTag: Schema.optionalKey(Schema.NonEmptyString),
   platformKey: Schema.String,
   releases: Schema.Array(ReleaseIdentity),
   versionId: Schema.NullOr(Schema.String),
@@ -96,6 +127,7 @@ const Intent = Schema.Struct({
   deploymentId: Schema.String,
   fingerprint: Schema.String,
   manifest: Manifest,
+  migration: Schema.optionalKey(Migration),
   phase: Schema.Literals([
     "prepared",
     "uploading",
@@ -155,11 +187,37 @@ export const normalizePlatform = Effect.fn("normalizePlatform")(
       );
     }
 
+    const migrations = yield* Schema.decodeUnknownEffect(
+      Schema.Array(MigrationStep)
+    )(platform.metadata.migrations ?? []).pipe(
+      Effect.mapError(() => invalid("Invalid platform migrations"))
+    );
+
+    const tags = [bootstrapMigrationTag, ...migrations.map(({ tag }) => tag)];
+
+    if (new Set(tags).size !== tags.length) {
+      return yield* invalid(
+        `Platform migration tags must be unique and not ${bootstrapMigrationTag}`
+      );
+    }
+
     const metadata = { ...platform.metadata, keep_bindings: ["secret_text"] };
 
     Reflect.deleteProperty(metadata, "migrations");
 
-    return { ...platform, metadata };
+    return {
+      ...platform,
+      metadata:
+        migrations.length === 0
+          ? metadata
+          : {
+              ...metadata,
+              migrations: migrations.map((step) => ({
+                new_sqlite_classes: [...step.new_sqlite_classes],
+                tag: step.tag,
+              })),
+            },
+    };
   }
 );
 
@@ -256,6 +314,138 @@ const verifiedArtifact = Effect.fn("verifiedArtifact")(
 const platformDigestOf = (platformKey: string) =>
   platformKey.slice("platform/".length, -".json".length);
 
+const historyLimit = 20;
+
+const releaseHistoryKey = (id: string) => `history/releases/${id}`;
+
+const platformHistoryKey = "history/platform";
+
+const sameIdentity = (
+  a: typeof ReleaseIdentity.Type,
+  b: typeof ReleaseIdentity.Type | undefined
+) =>
+  b !== undefined &&
+  a.id === b.id &&
+  a.digest === b.digest &&
+  a.revision === b.revision &&
+  a.nodeDigest === b.nodeDigest;
+
+const appendHistory = <A>(
+  entries: readonly A[],
+  entry: A,
+  same: (a: A, b: A) => boolean
+) =>
+  [...entries.filter((candidate) => !same(candidate, entry)), entry].slice(
+    -historyLimit
+  );
+
+const incompatibilities = Effect.fn("incompatibilities")(
+  function* incompatibilities<R>(
+    artifacts: DeploymentStore<R>,
+    sdk: string,
+    releases: readonly (typeof ReleaseIdentity.Type)[]
+  ) {
+    const exports = sharedExportsOf(sdk);
+
+    if (exports === null) {
+      return [];
+    }
+
+    const broken = [];
+
+    for (const release of releases) {
+      const missing = missingSharedImports(
+        yield* verifiedArtifact(
+          artifacts,
+          `releases/${release.digest}.mjs`,
+          release.digest,
+          "Release artifact missing"
+        ),
+        exports
+      );
+
+      if (missing.length > 0) {
+        broken.push({
+          digest: release.digest,
+          id: release.id,
+          missing,
+          revision: release.revision,
+        });
+      }
+    }
+
+    return broken;
+  }
+);
+
+const platformOf = Effect.fn("platformOf")(function* platformOf<R>(
+  artifacts: DeploymentStore<R>,
+  platformKey: string
+) {
+  return yield* decode(
+    PlatformRelease,
+    yield* verifiedArtifact(
+      artifacts,
+      platformKey,
+      platformDigestOf(platformKey),
+      "Platform artifact missing"
+    )
+  );
+});
+
+const sdkOf = (platform: typeof PlatformRelease.Type) =>
+  platform.modules.find((module) => module.name === sharedModule)?.content ??
+  "";
+
+const pendingMigration = (
+  platform: typeof PlatformRelease.Type,
+  applied: string
+) => {
+  const steps = Schema.decodeUnknownOption(Schema.Array(MigrationStep))(
+    platform.metadata.migrations ?? []
+  ).pipe(Option.getOrElse(() => []));
+
+  const tags = [bootstrapMigrationTag, ...steps.map(({ tag }) => tag)];
+  const index = tags.indexOf(applied);
+  const target = tags.at(-1) ?? bootstrapMigrationTag;
+
+  if (index === -1) {
+    return invalid(
+      `The platform does not declare Durable Object migration ${applied}, which the release Worker has applied; Cloudflare cannot roll a Worker back across a Durable Object class change`,
+      409
+    );
+  }
+
+  return Effect.succeed({
+    migration:
+      index === tags.length - 1
+        ? undefined
+        : {
+            new_tag: target,
+            old_tag: applied,
+            steps: steps.slice(index).map((step) => ({
+              new_sqlite_classes: step.new_sqlite_classes,
+            })),
+          },
+    migrationTag: target,
+  });
+};
+
+export const describeIncompatibilities = (
+  broken: readonly {
+    readonly id: string;
+    readonly revision: string;
+    readonly digest: string;
+    readonly missing: readonly string[];
+  }[]
+) =>
+  broken
+    .map(
+      (release) =>
+        `${release.id} ${release.revision} (${release.digest.slice(0, 12)}) imports ${release.missing.join(", ")}`
+    )
+    .join("; ");
+
 const assembleDeployment = Effect.fn("assembleDeployment")(
   function* assembleDeployment<R>(
     manifest: typeof Manifest.Type,
@@ -338,6 +528,176 @@ export const deploymentService = Effect.fn("deploymentService")(
         })
       );
 
+    const replacedHistory = Effect.fn("Deployment.replacedHistory")(
+      function* replacedHistory(
+        previous: typeof Manifest.Type | undefined,
+        next: typeof Manifest.Type
+      ) {
+        const entries: Record<string, string> = {};
+
+        if (previous === undefined) {
+          return entries;
+        }
+
+        for (const release of previous.releases) {
+          if (next.releases.some((kept) => sameIdentity(kept, release))) {
+            continue;
+          }
+
+          const key = releaseHistoryKey(release.id);
+
+          entries[key] = JSON.stringify(
+            appendHistory(
+              (yield* read(key, Schema.Array(ReleaseIdentity))) ?? [],
+              release,
+              sameIdentity
+            )
+          );
+        }
+
+        if (previous.platformKey !== next.platformKey) {
+          entries[platformHistoryKey] = JSON.stringify(
+            appendHistory(
+              (yield* read(platformHistoryKey, Schema.Array(Schema.String))) ??
+                [],
+              previous.platformKey,
+              (a, b) => a === b
+            )
+          );
+        }
+
+        return entries;
+      }
+    );
+
+    const rolledBackRelease = Effect.fn("Deployment.rolledBackRelease")(
+      function* rolledBackRelease(
+        id: string,
+        revision: string | undefined,
+        current: typeof ReleaseIdentity.Type | undefined
+      ) {
+        const history =
+          (yield* read(releaseHistoryKey(id), Schema.Array(ReleaseIdentity))) ??
+          [];
+
+        const target = history
+          .toReversed()
+          .find(
+            (candidate) =>
+              !sameIdentity(candidate, current) &&
+              (revision === undefined || candidate.revision === revision)
+          );
+
+        if (target === undefined) {
+          const recorded = [
+            ...new Set(history.map((entry) => entry.revision)),
+          ].join(", ");
+
+          return yield* invalid(
+            `No earlier ${id}${revision === undefined ? "" : ` revision ${revision}`} is recorded${recorded === "" ? "" : `; recorded revisions: ${recorded}`}`,
+            404
+          );
+        }
+
+        yield* verifiedArtifact(
+          artifacts,
+          `releases/${target.digest}.mjs`,
+          target.digest,
+          "Release artifact missing"
+        );
+
+        if (target.nodeDigest !== undefined) {
+          yield* verifiedArtifact(
+            artifacts,
+            `releases/${target.nodeDigest}.node.mjs`,
+            target.nodeDigest,
+            "Node artifact missing"
+          );
+        }
+
+        return target;
+      }
+    );
+
+    const rolledBackPlatform = Effect.fn("Deployment.rolledBackPlatform")(
+      function* rolledBackPlatform(
+        platformDigest: string | null,
+        current: string | undefined
+      ) {
+        const history =
+          (yield* read(platformHistoryKey, Schema.Array(Schema.String))) ?? [];
+
+        const platformKey =
+          platformDigest === null
+            ? history.toReversed().find((key) => key !== current)
+            : `platform/${platformDigest}.json`;
+
+        if (platformKey === undefined) {
+          return yield* invalid("No earlier platform is recorded", 404);
+        }
+
+        yield* platformOf(artifacts, platformKey);
+
+        return platformKey;
+      }
+    );
+
+    const plannedPlatform = Effect.fn("Deployment.plannedPlatform")(
+      function* plannedPlatform(
+        command: typeof DeploymentCommand.Type,
+        current: string | undefined
+      ) {
+        if ("platform" in command) {
+          return yield* retainPlatform(command.platform, artifacts);
+        }
+
+        if ("rollbackPlatform" in command) {
+          return yield* rolledBackPlatform(command.rollbackPlatform, current);
+        }
+
+        return current;
+      }
+    );
+
+    const plannedReleases = Effect.fn("Deployment.plannedReleases")(
+      function* plannedReleases(
+        command: typeof DeploymentCommand.Type,
+        installed: readonly (typeof ReleaseIdentity.Type)[]
+      ) {
+        const replacing = (identity: typeof ReleaseIdentity.Type) =>
+          [
+            ...installed.filter((release) => release.id !== identity.id),
+            identity,
+          ].toSorted((a, b) => a.id.localeCompare(b.id));
+
+        if ("artifact" in command) {
+          return replacing(yield* retainRelease(command.artifact, artifacts));
+        }
+
+        if ("remove" in command) {
+          const { remove } = command;
+
+          if (!installed.some((release) => release.id === remove)) {
+            return yield* invalid(`${remove} is not installed`, 404);
+          }
+
+          return installed.filter((release) => release.id !== remove);
+        }
+
+        if ("rollback" in command) {
+          return replacing(
+            yield* rolledBackRelease(
+              command.rollback,
+              command.revision,
+              installed.find((release) => release.id === command.rollback)
+            )
+          );
+        }
+
+        return [...installed];
+      }
+    );
+
     const reconcile = Effect.fn("Deployment.reconcile")(function* reconcile(
       initial: typeof Intent.Type
     ) {
@@ -376,24 +736,43 @@ export const deploymentService = Effect.fn("deploymentService")(
         intent = { ...intent, phase: "uploading" };
         yield* saveIntent(intent);
 
-        const versionId = yield* cloud
-          .upload(assembled.platform, assembled.modules, intent.fingerprint)
-          .pipe(
-            Effect.tapError((error) =>
-              error.status >= 400 &&
-              error.status < 500 &&
-              error.status !== 408 &&
-              error.status !== 429
-                ? state.commit({
-                    [`deployments/${intent.deploymentId}`]: JSON.stringify({
-                      ...intent,
-                      phase: "rejected",
-                    }),
-                    pending: "null",
-                  })
-                : Effect.void
-            )
-          );
+        const { fingerprint, migration } = intent;
+
+        const uploaded =
+          migration === undefined
+            ? cloud.upload(assembled.platform, assembled.modules, fingerprint)
+            : cloud
+                .migrate(
+                  assembled.platform,
+                  assembled.modules,
+                  fingerprint,
+                  migration
+                )
+                .pipe(
+                  Effect.andThen(cloud.find(fingerprint)),
+                  Effect.flatMap((found) =>
+                    found === null
+                      ? invalid("Migrated version not yet visible", 503)
+                      : Effect.succeed(found)
+                  )
+                );
+
+        const versionId = yield* uploaded.pipe(
+          Effect.tapError((error) =>
+            error.status >= 400 &&
+            error.status < 500 &&
+            error.status !== 408 &&
+            error.status !== 429
+              ? state.commit({
+                  [`deployments/${intent.deploymentId}`]: JSON.stringify({
+                    ...intent,
+                    phase: "rejected",
+                  }),
+                  pending: "null",
+                })
+              : Effect.void
+          )
+        );
 
         intent = {
           ...intent,
@@ -440,6 +819,7 @@ export const deploymentService = Effect.fn("deploymentService")(
 
       intent = { ...intent, phase: "active" };
       yield* state.commit({
+        ...(yield* replacedHistory(previous, intent.manifest)),
         active: JSON.stringify(intent.manifest),
         [`deployments/${intent.deploymentId}`]: JSON.stringify(intent),
         pending: "null",
@@ -490,10 +870,7 @@ export const deploymentService = Effect.fn("deploymentService")(
         return yield* invalid("Stale expectedGeneration", 409);
       }
 
-      const platformKey =
-        "platform" in command
-          ? yield* retainPlatform(command.platform, artifacts)
-          : active?.platformKey;
+      const platformKey = yield* plannedPlatform(command, active?.platformKey);
 
       if (platformKey === undefined) {
         return yield* invalid(
@@ -502,38 +879,48 @@ export const deploymentService = Effect.fn("deploymentService")(
         );
       }
 
-      let releases = [...(active?.releases ?? [])];
-      const artifact = "artifact" in command ? command.artifact : undefined;
+      const releases = yield* plannedReleases(command, active?.releases ?? []);
 
-      if (artifact !== undefined) {
-        const identity = yield* retainRelease(artifact, artifacts);
+      const target = yield* platformOf(artifacts, platformKey);
 
-        releases = [
-          ...releases.filter((release) => release.id !== artifact.id),
-          identity,
-        ].toSorted((a, b) => a.id.localeCompare(b.id));
-      }
+      const broken = yield* incompatibilities(
+        artifacts,
+        sdkOf(target),
+        releases
+      );
 
-      if ("remove" in command) {
-        const { remove } = command;
-
-        if (!releases.some((release) => release.id === remove)) {
-          return yield* invalid(`${remove} is not installed`, 404);
-        }
-
-        releases = releases.filter((release) => release.id !== remove);
+      if (broken.length > 0) {
+        return yield* invalid(
+          `Releases incompatible with platform ${platformDigestOf(platformKey).slice(0, 12)}'s ${sharedModule}, nothing changed: ${describeIncompatibilities(broken)}`,
+          409
+        );
       }
 
       const generation = yield* deploymentDigest(
         JSON.stringify([platformKey, releases])
       );
 
-      const intent: typeof Intent.Type = {
+      const { migration, migrationTag } = yield* pendingMigration(
+        target,
+        active?.migrationTag ?? bootstrapMigrationTag
+      );
+
+      const base = { generation, platformKey, releases, versionId: null };
+
+      const manifest: typeof Manifest.Type =
+        migrationTag === bootstrapMigrationTag
+          ? base
+          : { ...base, migrationTag };
+
+      const prepared: typeof Intent.Type = {
         deploymentId: command.deploymentId,
         fingerprint,
-        manifest: { generation, platformKey, releases, versionId: null },
+        manifest,
         phase: "prepared",
       };
+
+      const intent: typeof Intent.Type =
+        migration === undefined ? prepared : { ...prepared, migration };
 
       yield* state.commit({
         [`deployments/${intent.deploymentId}`]: JSON.stringify(intent),
@@ -623,6 +1010,18 @@ export const deploymentService = Effect.fn("deploymentService")(
               platformDigest: active?.platformKey.slice(9, -5) ?? null,
               releases: active?.releases ?? [],
             };
+          })
+        ),
+      check: (sdk: string) =>
+        lock.withPermit(
+          Effect.gen(function* check() {
+            const active = yield* read("active", Manifest);
+
+            return yield* incompatibilities(
+              artifacts,
+              sdk,
+              active?.releases ?? []
+            );
           })
         ),
       deploy: (body: string) => lock.withPermit(deploy(body)),

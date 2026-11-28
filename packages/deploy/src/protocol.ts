@@ -53,6 +53,78 @@ export const RemovalCommand = Schema.Struct({
   remove: Id,
 });
 
+export const RollbackCommand = Schema.Struct({
+  deploymentId: Id,
+  expectedGeneration: Schema.NullOr(Digest),
+  revision: Schema.optionalKey(Schema.NonEmptyString),
+  rollback: Id,
+});
+
+export const PlatformRollbackCommand = Schema.Struct({
+  deploymentId: Id,
+  expectedGeneration: Schema.NullOr(Digest),
+  rollbackPlatform: Schema.NullOr(Digest),
+});
+
+export const Incompatibility = Schema.Struct({
+  digest: Digest,
+  id: Id,
+  missing: Schema.Array(Schema.String),
+  revision: Schema.NonEmptyString,
+});
+
+const quotedSharedModule = String.raw`["']scwrap-sdk\.mjs["']`;
+
+const clauseNames = (clause: string, side: "imported" | "exported") =>
+  clause
+    .split(",")
+    .map((specifier) => specifier.trim())
+    .filter((specifier) => specifier !== "")
+    .map((specifier) => {
+      const [imported = specifier, exported = imported] =
+        specifier.split(/\s+as\s+/u);
+
+      return (side === "imported" ? imported : exported).replaceAll(
+        /^["']|["']$/gu,
+        ""
+      );
+    });
+
+export const sharedImportsOf = (code: string) =>
+  new Set(
+    [
+      ...code.matchAll(
+        new RegExp(
+          String.raw`\b(?:import\s*(?:[\w$]+\s*,\s*)?|export\s*)\{(?<names>[^}]*)\}\s*from\s*${quotedSharedModule}`,
+          "gu"
+        )
+      ),
+    ].flatMap((match) => clauseNames(match.groups?.names ?? "", "imported"))
+  );
+
+export const sharedExportsOf = (code: string) => {
+  if (/\bexport\s*\*/u.test(code)) {
+    return null;
+  }
+
+  return new Set([
+    ...[...code.matchAll(/\bexport\s*\{(?<names>[^}]*)\}/gu)].flatMap((match) =>
+      clauseNames(match.groups?.names ?? "", "exported")
+    ),
+    ...[
+      ...code.matchAll(
+        /\bexport\s+(?:const|let|var|function\*?|async\s+function\*?|class)\s+(?<name>[\w$]+)/gu
+      ),
+    ].map((match) => match.groups?.name ?? ""),
+    ...(/\bexport\s+default\b/u.test(code) ? ["default"] : []),
+  ]);
+};
+
+export const missingSharedImports = (
+  code: string,
+  exports: ReadonlySet<string>
+) => [...sharedImportsOf(code)].filter((name) => !exports.has(name)).toSorted();
+
 export const DeploymentStatus = Schema.Struct({
   deploymentId: Id,
   generation: Schema.NullOr(Digest),

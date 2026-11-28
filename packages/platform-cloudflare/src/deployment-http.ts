@@ -1,6 +1,12 @@
+import { Incompatibility, sharedModule } from "@scwrap/deploy/protocol";
 import type { Redacted } from "effect";
 import { Effect, Option, Predicate, Schedule, Schema } from "effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 
 import { authorizedToken, mayUse } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
@@ -9,6 +15,7 @@ import type { DeploymentTarget } from "./deployment-cloud.js";
 import {
   DeploymentError,
   deploymentDigest,
+  describeIncompatibilities,
   normalizePlatform,
 } from "./deployment-service.js";
 import type {
@@ -77,6 +84,8 @@ const CommandTargets = Schema.Struct({
   artifact: Schema.optionalKey(Schema.Struct({ id: Schema.String })),
   platform: Schema.optionalKey(Schema.Never),
   remove: Schema.optionalKey(Schema.String),
+  rollback: Schema.optionalKey(Schema.String),
+  rollbackPlatform: Schema.optionalKey(Schema.Never),
 });
 
 const withinScope = (
@@ -85,8 +94,8 @@ const withinScope = (
 ) =>
   token.scrapers === undefined ||
   Schema.decodeOption(CommandTargets)(command).pipe(
-    Option.map(({ artifact, remove }) =>
-      [artifact?.id, remove].filter(Predicate.isNotUndefined)
+    Option.map(({ artifact, remove, rollback }) =>
+      [artifact?.id, remove, rollback].filter(Predicate.isNotUndefined)
     ),
     Option.exists(
       (targets) =>
@@ -94,11 +103,71 @@ const withinScope = (
     )
   );
 
+const platformCheckPath = "/platform-deployments/check";
+
 const outOfScope = () =>
   Response.json(
     { error: "This deployer token may not change this" },
     { status: 403 }
   );
+
+const readBody = Effect.fn("readBody")(function* readBody(request: Request) {
+  const reader = request.body?.getReader();
+
+  if (reader === undefined) {
+    return new Response(null, { status: 400 });
+  }
+
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+
+  while (true) {
+    const next = yield* Effect.tryPromise({
+      catch: () =>
+        new DeploymentError({
+          message: "Unreadable deployment body",
+          status: 400,
+        }),
+      try: reader.read.bind(reader),
+    });
+
+    if (next.done) {
+      break;
+    }
+
+    const chunk = yield* Schema.decodeUnknownEffect(Schema.Uint8Array)(
+      next.value
+    ).pipe(
+      Effect.mapError(
+        () =>
+          new DeploymentError({
+            message: "Invalid deployment bytes",
+            status: 400,
+          })
+      )
+    );
+
+    size += chunk.byteLength;
+
+    if (size > 32 * 1024 * 1024) {
+      yield* Effect.promise(reader.cancel.bind(reader));
+
+      return new Response(null, { status: 413 });
+    }
+
+    chunks.push(chunk);
+  }
+
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return new TextDecoder().decode(bytes);
+});
 
 const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
   function* serveDeploymentRoutes<R>(
@@ -124,67 +193,27 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
     }
 
     if (
-      (path !== "/deployments" && path !== "/platform-deployments") ||
+      (path !== "/deployments" &&
+        path !== "/platform-deployments" &&
+        path !== platformCheckPath) ||
       request.method !== "POST"
     ) {
       return new Response(null, { status: 404 });
     }
 
-    const reader = request.body?.getReader();
-
-    if (reader === undefined) {
-      return new Response(null, { status: 400 });
+    if (path === platformCheckPath && token.scrapers !== undefined) {
+      return outOfScope();
     }
 
-    const chunks: Uint8Array[] = [];
-    let size = 0;
+    const body = yield* readBody(request);
 
-    while (true) {
-      const next = yield* Effect.tryPromise({
-        catch: () =>
-          new DeploymentError({
-            message: "Unreadable deployment body",
-            status: 400,
-          }),
-        try: reader.read.bind(reader),
-      });
-
-      if (next.done) {
-        break;
-      }
-
-      const chunk = yield* Schema.decodeUnknownEffect(Schema.Uint8Array)(
-        next.value
-      ).pipe(
-        Effect.mapError(
-          () =>
-            new DeploymentError({
-              message: "Invalid deployment bytes",
-              status: 400,
-            })
-        )
-      );
-
-      size += chunk.byteLength;
-
-      if (size > 32 * 1024 * 1024) {
-        yield* Effect.promise(reader.cancel.bind(reader));
-
-        return new Response(null, { status: 413 });
-      }
-
-      chunks.push(chunk);
+    if (body instanceof Response) {
+      return body;
     }
 
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
+    if (path === platformCheckPath) {
+      return Response.json({ incompatible: yield* service.check(body) });
     }
-
-    const body = new TextDecoder().decode(bytes);
 
     const command = yield* Schema.decodeUnknownEffect(
       Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
@@ -199,7 +228,9 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
     );
 
     const fields =
-      path === "/platform-deployments" ? ["platform"] : ["artifact", "remove"];
+      path === "/platform-deployments"
+        ? ["platform", "rollbackPlatform"]
+        : ["artifact", "remove", "rollback"];
 
     if (!fields.some((field) => Object.hasOwn(command, field))) {
       return Response.json(
@@ -248,6 +279,71 @@ export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
     return yield* rotateSecret(service, path, request);
   }
 );
+
+export const checkPlatformCompatibility = Effect.fn(
+  "checkPlatformCompatibility"
+)(function* checkPlatformCompatibility(options: {
+  readonly instanceUrl: string;
+  readonly deployerToken: Redacted.Redacted;
+  readonly platform: typeof PlatformRelease.Type;
+}) {
+  const sdk = options.platform.modules.find(
+    (module) => module.name === sharedModule
+  );
+
+  if (sdk === undefined) {
+    return yield* new DeploymentError({
+      message: `The platform has no ${sharedModule}`,
+      status: 400,
+    });
+  }
+
+  const response = yield* HttpClient.execute(
+    HttpClientRequest.post(`${options.instanceUrl}${platformCheckPath}`).pipe(
+      HttpClientRequest.bearerToken(options.deployerToken),
+      HttpClientRequest.bodyText(sdk.content, "text/javascript")
+    )
+  ).pipe(
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.option
+  );
+
+  if (Option.isNone(response)) {
+    return "no answer";
+  }
+
+  if (response.value.status === 401 || response.value.status === 403) {
+    return yield* new DeploymentError({
+      message: `The compatibility check returned HTTP ${response.value.status}; use an unlimited deployer token`,
+      status: response.value.status,
+    });
+  }
+
+  if (response.value.status !== 200) {
+    return `HTTP ${response.value.status}`;
+  }
+
+  const { incompatible } = yield* HttpClientResponse.schemaBodyJson(
+    Schema.Struct({ incompatible: Schema.Array(Incompatibility) })
+  )(response.value).pipe(
+    Effect.mapError(
+      () =>
+        new DeploymentError({
+          message: "Invalid compatibility check response",
+          status: 503,
+        })
+    )
+  );
+
+  if (incompatible.length > 0) {
+    return yield* new DeploymentError({
+      message: `The new platform's ${sharedModule} would break installed Releases, so nothing was changed: ${describeIncompatibilities(incompatible)}. Redeploy them built against the new SDK first, or keep exporting those names.`,
+      status: 409,
+    });
+  }
+
+  return "compatible";
+});
 
 export interface BootstrapInstanceOptions extends DeploymentTarget {
   readonly bootstrapSecrets: Readonly<Record<string, Redacted.Redacted>>;

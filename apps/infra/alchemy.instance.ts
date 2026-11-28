@@ -1,3 +1,4 @@
+import { checkPlatformCompatibility } from "@scwrap/platform-cloudflare/deployments";
 import {
   buildController,
   buildPlatform,
@@ -94,10 +95,23 @@ export default Alchemy.Stack(
 
     yield* checkDedicatedAccount(accountId, workerName).pipe(Effect.orDie);
 
-    const sourceDigest = yield* buildPlatform().pipe(
-      Effect.flatMap(instanceSourceDigest),
+    const platform = yield* buildPlatform().pipe(Effect.orDie);
+
+    const sourceDigest = yield* instanceSourceDigest(platform).pipe(
       Effect.orDie
     );
+
+    const compatibility = yield* checkPlatformCompatibility({
+      deployerToken: yield* Config.Redacted("SCWRAP_INSTANCE_DEPLOYER_TOKEN"),
+      instanceUrl: address.origin,
+      platform,
+    }).pipe(Effect.catch((error) => Effect.die(error.message)));
+
+    if (compatibility !== "compatible") {
+      yield* Effect.logWarning(
+        `Skipped the installed Release compatibility check (${compatibility}); the controller still refuses an incompatible platform`
+      );
+    }
 
     const results = yield* Cloudflare.R2.Bucket("Results", {
       forceDestroy: false,

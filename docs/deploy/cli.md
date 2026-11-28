@@ -1,6 +1,6 @@
 ---
 title: The scwrap CLI
-description: scwrap deployments shows what an instance runs, scwrap deploy builds and uploads Releases through a journal, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, and scwrap secrets set rotates a secret.
+description: scwrap deployments shows what an instance runs, scwrap deploy builds and uploads Releases through a journal, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, and scwrap secrets set rotates a secret.
 ---
 
 `scwrap` is the command-line tool for an instance's Releases. It is the bin of `@scwrap/deploy`. A Scraper repository and the Scwrap repository both run it as `pnpm scwrap`, whose script sets the default catalog ([Installation](../getting-started/installation.md#the-root-package-json)).
@@ -10,11 +10,13 @@ scwrap deployments
 scwrap deploy [--changed] [--catalog <module>] [--export <name>] [--journal <dir>] [scraper-id…]
 scwrap retry --journal <dir>
 scwrap remove [--deployment-id <id>] <scraper-id>
+scwrap rollback [--deployment-id <id>] <scraper-id> [revision]
+scwrap platform rollback [--deployment-id <id>] [platform-digest]
 scwrap secrets set <name>
 ```
 
 > [!WARNING]
-> `deploy`, `retry`, `remove` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
+> `deploy`, `retry`, `remove`, `rollback`, `platform rollback` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
 
 ## Connecting to an instance
 
@@ -23,7 +25,7 @@ Every command needs the instance's URL and its deployer token.
 | Flag | Environment variable | Meaning |
 | --- | --- | --- |
 | `--instance` | `SCWRAP_INSTANCE_URL` | The instance's HTTPS origin. |
-| `--token` | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | The deployer token, sent as a bearer token. The run token is refused. A [named deployer token](../instance/infrastructure.md#named-tokens) limited to some Scrapers deploys and removes only those, and cannot upgrade the platform or set secrets. |
+| `--token` | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | The deployer token, sent as a bearer token. The run token is refused. A [named deployer token](../instance/infrastructure.md#named-tokens) limited to some Scrapers deploys, removes and rolls back only those, and cannot upgrade or roll back the platform or set secrets. |
 
 Flags override the environment. Prefer the environment for the token, so it does not end up in your shell history or in the process list.
 
@@ -109,6 +111,12 @@ Then it prints one line per Release, on standard output:
 
 With `--changed`, when nothing is left to deploy, it prints `Every selected release is already deployed` and writes no journal.
 
+A Release that imports a [deprecated name](how-releases-are-built.md#the-shared-module-is-a-versioned-contract) from `scwrap-sdk.mjs` still deploys, with a warning on standard error:
+
+```text
+Warning: quotes imports OldName (deprecated in @scwrap/deploy 0.2.0) from scwrap-sdk.mjs. A later platform removes them; rebuild against the replacement before upgrading.
+```
+
 ### What deploy does
 
 1. **Builds everything first.** Every selected Release is bundled before the first upload. A build error stops the deploy before anything changed.
@@ -125,7 +133,7 @@ A batch is sequential, not atomic. If the third of five Releases fails, the firs
 | --- | --- | --- |
 | `active` | The instance runs this Release. | Nothing. The batch continues. |
 | `pending` | The upload happened, the activation is not confirmed. The batch stops here and the command exits unsuccessfully, naming the `retry` command to run. | Run [`retry`](#scwrap-retry) with the same journal. |
-| HTTP 409 | The instance is at another generation, or another deploy is pending. | Read `scwrap deployments`, then decide. Start a new journal only on purpose. |
+| HTTP 409 | The instance is at another generation, another deploy is pending, or the Release imports a name the platform's `scwrap-sdk.mjs` does not export. Nothing changed. | Read the error and `scwrap deployments`, then decide. Start a new journal only on purpose. |
 | Any other failure | The command exits unsuccessfully. The saved command is unchanged. | Run `retry`. Its outcome on the instance is unknown. |
 
 A failure from the instance prints its HTTP status and the instance's error text, such as `Deployment returned HTTP 409: {"error":"Stale expectedGeneration"}`.
@@ -151,6 +159,44 @@ pnpm scwrap remove quotes
 ```
 
 The instance answers 404 for a Release it does not run. `remove` uses no journal: when the activation is not confirmed, it exits unsuccessfully with the same command plus `--deployment-id`, which resubmits the removal under its original ID. Remove the Release from the catalog too, or the next `deploy --changed` installs it again.
+
+## scwrap rollback
+
+Reinstalls a Release identity that a later deploy replaced: its `revision`, `digest` and `nodeDigest` come back, and so does its exact code, which the instance keeps by digest. It builds nothing and reads no catalog.
+
+```sh
+pnpm scwrap rollback quotes
+pnpm scwrap rollback quotes v3
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `scraper-id` | The Release to roll back. |
+| `revision` | Optional. The most recent replaced identity with this revision. Without it, the most recent replaced identity that differs from the installed one. |
+| `--deployment-id` | Resubmit a pending rollback under its original ID. |
+
+```json
+{"id":"quotes","deploymentId":"…","generation":"…","status":"active"}
+```
+
+The instance records the identity every deploy, removal and rollback replaces, the last 20 per Scraper, so a rollback can be rolled forward again by naming the newer revision, and a removed Release can be reinstalled. Identities replaced before the instance kept this record cannot be rolled back to.
+
+| Answer | Meaning |
+| --- | --- |
+| 404 | No replaced identity matches. The error lists the recorded revisions. |
+| 409 | Another generation or a pending deploy, as for `deploy`; or the identity imports a name the current platform no longer exports. Nothing changed. |
+
+After `scwrap deployments` and `GET /scrapers` show the old identity, fix or revert the Release in its catalog too. The next `deploy --changed`, which CI runs on every push, otherwise installs the catalog's identity again.
+
+## scwrap platform rollback
+
+Reinstalls the platform an upgrade replaced and keeps every installed Release. Without an argument it takes the most recent replaced platform; with a `platform-digest` from an earlier `scwrap deployments`, that retained platform.
+
+```sh
+pnpm scwrap platform rollback
+```
+
+It needs an unlimited deployer token. The instance refuses, with 409 and nothing changed, a platform whose `scwrap-sdk.mjs` lacks a name an installed Release imports, and a platform from before a [Durable Object class](../instance/deployment-service.md#durable-object-classes) the release Worker has since added. [Rolling back the platform](../instance/deployment-service.md#rolling-back) covers what to do afterwards.
 
 ## scwrap secrets set
 

@@ -27,6 +27,8 @@ When you run them by hand:
 
 ## What the Stack creates
 
+Before it creates or changes anything, the Stack builds the platform and asks the running controller to check it against the installed Releases ([Compatibility check](deployment-service.md#compatibility-check)). A platform that would break one stops plan and apply with the Releases named.
+
 The Stack creates resources in this order.
 
 1. **The R2 buckets.** Both private, with no public domain, and retained when the Stack is destroyed. `Results` holds Release artifacts, runtime archives and the docs, with no lifecycle rule; its name predates the split. `RunResults` holds Run records and items, with one lifecycle rule, `delete-results-after-30-days`, that deletes every object 30 days after it was written.

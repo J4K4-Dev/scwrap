@@ -37,8 +37,11 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 
 | Gap | What it means |
 | --- | --- |
-| The release Worker gets no new Durable Object classes after its first install, and there is no rollback. | A bad platform version needs a manual Cloudflare procedure. |
-| A platform upgrade keeps the installed Releases, and CI upgrades the platform before it deploys Releases. | Removing an export from `scwrap-sdk.mjs` that an installed Release still imports fails the upgrade. Deploy the rebuilt Releases by hand first, then let CI upgrade the platform. |
+| A rollback lasts until the next deploy of the same Release or platform, and CI deploys `main` on every push ([Rolling back](deployment-service.md#rolling-back)). | After `scwrap rollback` or `scwrap platform rollback`, revert or fix the change on `main` too, or the next push installs it again. |
+| Rollback history starts with the controller that records it, keeps the last 20 replaced identities per Scraper and platforms, and a platform rollback restores that platform's plain-text bindings. | An identity replaced before then, or more than 20 deploys ago, cannot be rolled back to. A run token rotated or revoked after the restored platform was installed works again until the Stack is applied. |
+| The controller adds Durable Object classes but never removes or renames one, and a Worker cannot roll back across a class it added ([Durable Object classes](deployment-service.md#durable-object-classes)). | Retiring a class needs a separately approved Cloudflare migration. A platform rollback to a version from before a class change answers 409. |
+| The compatibility check covers named imports from `scwrap-sdk.mjs` only. | A Release that reads a missing name through a namespace import, or relies on a name whose behaviour changed, still deploys and fails at run time. |
+| CI upgrades the platform before it deploys Releases. | A platform that drops a name an installed Release imports stops at the compatibility check with that Release named. Deploy the rebuilt Release first, or deprecate the name for one version ([The shared module is a versioned contract](../deploy/how-releases-are-built.md#the-shared-module-is-a-versioned-contract)). |
 
 ## What comes next
 

@@ -523,3 +523,97 @@ export default { definition: {}, stream: undefined, revision: "v1", used: Browse
       expect(linked.errors).toHaveLength(0);
     }).pipe(Effect.provide(NodeServices.layer))
 );
+
+it.effect(
+  "rolls back a Release to a named revision and the platform to the previous one under new deployment IDs",
+  () =>
+    Effect.gen(function* rollbackCommands() {
+      const sent: { url: string; body: Schema.Json }[] = [];
+
+      const http = HttpClient.make((request) =>
+        Effect.gen(function* serveRollback() {
+          if (request.method === "GET") {
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({ generation: initialGeneration, releases: [] })
+            );
+          }
+
+          const body = yield* Schema.decodeEffect(
+            Schema.fromJsonString(Schema.Json)
+          )(
+            Predicate.isTagged(request.body, "Uint8Array")
+              ? new TextDecoder().decode(request.body.body)
+              : "null"
+          ).pipe(Effect.orDie);
+
+          sent.push({ body, url: request.url });
+
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              deploymentId: "accepted",
+              generation: alphaGeneration,
+              status: sent.length === 3 ? "pending" : "active",
+            })
+          );
+        })
+      );
+
+      const execute = (args: readonly string[]) =>
+        run(args).pipe(Effect.provideService(HttpClient.HttpClient, http));
+
+      yield* execute(["rollback", "earthquakes", "v1"]);
+      yield* execute(["platform", "rollback"]);
+
+      const pending = yield* Effect.flip(
+        execute(["rollback", "earthquakes", "--deployment-id", "again"])
+      );
+
+      const generated = sent
+        .slice(0, 2)
+        .map(({ body }) =>
+          Predicate.isObject(body) && "deploymentId" in body
+            ? String(body.deploymentId)
+            : ""
+        );
+
+      for (const id of generated) {
+        expect(id).toMatch(/^[a-f0-9-]{36}$/u);
+      }
+
+      expect(sent).toEqual([
+        {
+          body: {
+            deploymentId: generated[0],
+            expectedGeneration: initialGeneration,
+            revision: "v1",
+            rollback: "earthquakes",
+          },
+          url: "https://instance.example/base/deployments",
+        },
+        {
+          body: {
+            deploymentId: generated[1],
+            expectedGeneration: initialGeneration,
+            rollbackPlatform: null,
+          },
+          url: "https://instance.example/base/platform-deployments",
+        },
+        {
+          body: {
+            deploymentId: "again",
+            expectedGeneration: initialGeneration,
+            rollback: "earthquakes",
+          },
+          url: "https://instance.example/base/deployments",
+        },
+      ]);
+      expect(pending.message).toContain(
+        "scwrap rollback earthquakes --deployment-id again"
+      );
+    }).pipe(
+      Effect.provide(NodeServices.layer),
+      Effect.provideService(ConfigProvider.ConfigProvider, environment)
+    )
+);

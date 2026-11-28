@@ -43,7 +43,8 @@ const workerMultipart = (
   platform: typeof PlatformRelease.Type,
   modules: readonly { readonly name: string; readonly content: string }[],
   tag: string,
-  bootstrapSecrets?: Readonly<Record<string, Redacted.Redacted>>
+  bootstrapSecrets?: Readonly<Record<string, Redacted.Redacted>>,
+  migration?: Schema.Json
 ) => {
   const form = new FormData();
 
@@ -56,6 +57,10 @@ const workerMultipart = (
   if (bootstrapSecrets === undefined) {
     Reflect.deleteProperty(metadata, "migrations");
     Object.assign(metadata, { keep_bindings: ["secret_text"] });
+
+    if (migration !== undefined) {
+      Object.assign(metadata, { migrations: migration });
+    }
   } else {
     const bindings = Schema.decodeUnknownSync(Schema.Array(Schema.Json))(
       platform.metadata.bindings ?? []
@@ -170,6 +175,14 @@ export const deploymentCloud = Effect.fn("deploymentCloud")(
               )?.id ?? null
           )
         ),
+      migrate: (platform, modules, tag, migration) =>
+        request(
+          HttpClientRequest.put(base).pipe(
+            HttpClientRequest.bodyFormData(
+              workerMultipart(platform, modules, tag, undefined, migration)
+            )
+          )
+        ).pipe(Effect.asVoid),
       putSecret: (name, value) =>
         request(
           HttpClientRequest.put(`${base}/secrets`).pipe(

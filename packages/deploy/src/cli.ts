@@ -17,7 +17,13 @@ import { Argument, Command, Flag } from "effect/cli";
 
 import { createDeployer } from "./client.js";
 import type { ReleaseSource } from "./index.js";
-import { Artifact, DeploymentCommand, DeploymentFailure } from "./protocol.js";
+import {
+  Artifact,
+  DeploymentCommand,
+  DeploymentFailure,
+  sharedModule,
+} from "./protocol.js";
+import { deprecatedSharedExports } from "./shared.js";
 
 const Instance = Schema.URLFromString.check(
   Schema.makeFilter(
@@ -308,6 +314,13 @@ const deploy = Command.make(
       return Effect.fromNullishOr(release).pipe(
         Effect.orDie,
         Effect.flatMap(client.prepare),
+        Effect.tap(({ deprecated }) =>
+          deprecated.length === 0
+            ? Effect.void
+            : Console.error(
+                `Warning: ${id} imports ${deprecated.map((name) => `${name} (deprecated in @scwrap/deploy ${deprecatedSharedExports[name] ?? ""})`).join(", ")} from ${sharedModule}. A later platform removes them; rebuild against the replacement before upgrading.`
+              )
+        ),
         Effect.map((prepared) => prepared.artifact)
       );
     })(ids);
@@ -367,47 +380,120 @@ const retry = Command.make(
   )
 );
 
+const resubmission = Flag.optional(
+  Flag.String("deployment-id").pipe(
+    Flag.withDescription(
+      "Resubmit a pending command under its deployment ID instead of starting a new one"
+    )
+  )
+);
+
+const submitOnce = Effect.fn("DeploymentCli.submitOnce")(function* submitOnce(
+  chosen: Option.Option<string>,
+  command: (
+    deploymentId: string,
+    expectedGeneration: typeof DeploymentCommand.Type.expectedGeneration
+  ) => Parameters<ReturnType<typeof createDeployer>["submit"]>[0],
+  label: Readonly<Record<string, string>>,
+  again: string
+) {
+  const { client } = yield* deployer();
+  const crypto = yield* Crypto.Crypto;
+  const { generation } = yield* client.readDeployments();
+
+  const deploymentId = Option.isSome(chosen)
+    ? chosen.value
+    : yield* crypto.randomUUIDv4();
+
+  const status = yield* client.submit(command(deploymentId, generation));
+
+  yield* Console.log(JSON.stringify({ ...label, ...status }));
+
+  if (status.status === "pending") {
+    return yield* new DeploymentFailure({
+      reason: `Pending; run \`${again} --deployment-id ${deploymentId}\` to reconcile it`,
+    });
+  }
+
+  return yield* Effect.void;
+});
+
 const remove = Command.make(
   "remove",
-  {
-    deploymentId: Flag.optional(
-      Flag.String("deployment-id").pipe(
-        Flag.withDescription(
-          "Resubmit a pending removal under its deployment ID instead of starting a new one"
-        )
-      )
-    ),
-    id: Argument.String("scraper-id"),
-  },
-  Effect.fn(function* remove({ deploymentId: chosen, id }) {
-    const { client } = yield* deployer();
-    const crypto = yield* Crypto.Crypto;
-    const { generation } = yield* client.readDeployments();
-
-    const deploymentId = Option.isSome(chosen)
-      ? chosen.value
-      : yield* crypto.randomUUIDv4();
-
-    const status = yield* client.submit({
+  { deploymentId: resubmission, id: Argument.String("scraper-id") },
+  ({ deploymentId, id }) =>
+    submitOnce(
       deploymentId,
-      expectedGeneration: generation,
-      remove: id,
-    });
-
-    yield* Console.log(JSON.stringify({ id, ...status }));
-
-    if (status.status === "pending") {
-      return yield* new DeploymentFailure({
-        reason: `Removal pending; run \`scwrap remove ${id} --deployment-id ${deploymentId}\` to reconcile it`,
-      });
-    }
-
-    return yield* Effect.void;
-  })
+      (submitted, expectedGeneration) => ({
+        deploymentId: submitted,
+        expectedGeneration,
+        remove: id,
+      }),
+      { id },
+      `scwrap remove ${id}`
+    )
 ).pipe(
   Command.withDescription(
     "Remove an installed release from the instance; its stored results stay"
   )
+);
+
+const rollback = Command.make(
+  "rollback",
+  {
+    deploymentId: resubmission,
+    id: Argument.String("scraper-id"),
+    revision: Argument.String("revision").pipe(Argument.optional),
+  },
+  ({ deploymentId, id, revision }) =>
+    submitOnce(
+      deploymentId,
+      (submitted, expectedGeneration) => {
+        const command = {
+          deploymentId: submitted,
+          expectedGeneration,
+          rollback: id,
+        };
+
+        return Option.isSome(revision)
+          ? { ...command, revision: revision.value }
+          : command;
+      },
+      { id },
+      `scwrap rollback ${id}${Option.isSome(revision) ? ` ${revision.value}` : ""}`
+    )
+).pipe(
+  Command.withDescription(
+    "Reinstall the identity of a Release that a later deploy replaced: the latest one, or the latest with the given revision"
+  )
+);
+
+const rollbackPlatform = Command.make(
+  "rollback",
+  {
+    deploymentId: resubmission,
+    platformDigest: Argument.String("platform-digest").pipe(Argument.optional),
+  },
+  ({ deploymentId, platformDigest }) =>
+    submitOnce(
+      deploymentId,
+      (submitted, expectedGeneration) => ({
+        deploymentId: submitted,
+        expectedGeneration,
+        rollbackPlatform: Option.getOrNull(platformDigest),
+      }),
+      { platform: Option.getOrElse(platformDigest, () => "previous") },
+      `scwrap platform rollback${Option.isSome(platformDigest) ? ` ${platformDigest.value}` : ""}`
+    )
+).pipe(
+  Command.withDescription(
+    "Reinstall the platform a later upgrade replaced, or a retained platform by digest, keeping every installed Release"
+  )
+);
+
+const platformCommand = Command.make("platform").pipe(
+  Command.withDescription("Roll back the instance's platform"),
+  Command.withSubcommands([rollbackPlatform])
 );
 
 const setSecret = Command.make(
@@ -445,5 +531,13 @@ const secrets = Command.make("secrets").pipe(
 );
 
 export const command = root.pipe(
-  Command.withSubcommands([list, deploy, retry, remove, secrets])
+  Command.withSubcommands([
+    list,
+    deploy,
+    retry,
+    remove,
+    rollback,
+    platformCommand,
+    secrets,
+  ])
 );

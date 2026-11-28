@@ -11,14 +11,15 @@ This page describes that service: its routes, its guarantees and how it recovers
 
 ## Routes
 
-Every route needs the deployer token. The run token is refused with 401. A [named deployer token](infrastructure.md#named-tokens) limited to some Scrapers reads the catalog and deployment status, and may send only commands that deploy or remove those Scrapers; anything else, including `/platform-deployments` and `PUT /secrets`, answers 403.
+Every route needs the deployer token. The run token is refused with 401. A [named deployer token](infrastructure.md#named-tokens) limited to some Scrapers reads the catalog and deployment status, and may send only commands that deploy, remove or roll back those Scrapers; anything else, including every `/platform-deployments` route and `PUT /secrets`, answers 403.
 
 | Request | Does |
 | --- | --- |
 | `GET /deployments` | Returns the `generation`, the installed `releases`, the `platformDigest` and a `pendingDeploymentId`. Null fields mean the instance is not initialized. |
-| `POST /deployments` | Accepts a deployment command for one Release: `deploymentId`, `expectedGeneration` and either the `artifact` to install or the scraper ID to `remove`. Removing a Release the instance does not run answers 404. |
+| `POST /deployments` | Accepts a deployment command for one Release: `deploymentId`, `expectedGeneration` and either the `artifact` to install, the scraper ID to `remove`, or the scraper ID to `rollback` with an optional `revision` ([Rolling back](#rolling-back)). Removing a Release the instance does not run answers 404. |
 | `GET /deployments/<deploymentId>` | Reconciles that deployment with Cloudflare and returns its status. Unknown IDs answer 404. |
-| `POST /platform-deployments` | Accepts a new version of the instance's own platform code. Keeps every installed Release. |
+| `POST /platform-deployments` | Accepts a new version of the instance's own platform code, `platform`, or `rollbackPlatform`, a retained platform's digest or `null` for the one the last upgrade replaced. Keeps every installed Release. |
+| `POST /platform-deployments/check` | Takes a platform's `scwrap-sdk.mjs` as the body and answers `{ "incompatible": [...] }`: each installed Release that imports a name it lacks, with `id`, `revision`, `digest` and the `missing` names. Changes nothing ([Compatibility check](#compatibility-check)). |
 | `PUT /secrets/<name>` | Sets `RUNNER_TOKEN`, `BROWSER_USE_API_KEY` or `RUNNER_ENV` to the request body and records the resulting Worker version ([Rotating secrets](infrastructure.md#rotating-secrets)). Other names answer 404. |
 
 The command and status schemas are in [`@scwrap/deploy/protocol`](../deploy/deploying-from-code.md#the-protocol).
@@ -32,6 +33,8 @@ The command and status schemas are in [`@scwrap/deploy/protocol`](../deploy/depl
 **Generations detect races.** A command names the generation it expects. If the instance is at another generation, the answer is 409 and nothing changes.
 
 **Repeating is safe.** The same command sent twice returns the saved outcome and deploys once. A known `deploymentId` with different content answers 409.
+
+**An incompatible deploy changes nothing.** A deploy that would leave a Release next to a `scwrap-sdk.mjs` that lacks one of its imports answers 409 before anything is recorded or uploaded ([Compatibility check](#compatibility-check)).
 
 **A rejected upload changes nothing.** If Cloudflare refuses an upload with a 4xx, the previous version stays active and nothing stays pending. Reading the rejected deployment answers 422; sending the same command again, under the same ID, plans and uploads it afresh, so a rejection caused by a token or account setting can be retried once that is fixed. A corrected command can be sent under a new ID.
 
@@ -52,7 +55,9 @@ The controller keeps its state in its Durable Object storage and its artifacts i
 | `runtime/<digest>` | A Runner runtime archive. |
 | `platform/<digest>.json` | A platform manifest. |
 
-Artifacts are named by digest and never overwritten. Old ones are kept. The release Worker can write the same bucket, so the controller checks a platform or Release artifact against its digest every time it assembles a version, and refuses a mismatch with 503.
+Artifacts are named by digest and never overwritten. Old ones are kept, which is what makes a [rollback](#rolling-back) possible without a rebuild. The release Worker can write the same bucket, so the controller checks a platform or Release artifact against its digest every time it assembles a version, and refuses a mismatch with 503.
+
+The Durable Object storage holds the `active` manifest (generation, platform, installed Release identities, Worker version and applied [Durable Object migration](#durable-object-classes)), the `pending` deployment ID, one record per deployment ID, and the rollback history: `history/releases/<scraper-id>`, the last 20 identities a deploy replaced for that Scraper, and `history/platform`, the last 20 replaced platforms.
 
 ## How a version is assembled
 
@@ -67,7 +72,55 @@ Every Worker version the controller uploads is made of:
 
 A submitted artifact cannot replace `installed-releases.mjs` or another Release's module.
 
-Uploads after the first one carry no migrations and keep the Worker's secret bindings. Secret values are never part of a platform manifest.
+Uploads after the first one keep the Worker's secret bindings and carry no migrations, except the one deploy that adds a [Durable Object class](#durable-object-classes). Secret values are never part of a platform manifest.
+
+## Compatibility check
+
+An installed Release imports names from `scwrap-sdk.mjs` ([a versioned contract](../deploy/how-releases-are-built.md#the-shared-module-is-a-versioned-contract)), and Cloudflare refuses a Worker version in which one of those imports is missing. The controller checks this itself before every deploy, upgrade and rollback: it reads the named imports of every Release the new version would contain, and compares them with the names the new version's `scwrap-sdk.mjs` exports. A missing name answers 409, with nothing recorded or uploaded, and names each Release:
+
+```text
+Releases incompatible with platform 3f9a1c2e4b5d's scwrap-sdk.mjs, nothing changed: quotes v3 (a1b2c3d4e5f6) imports OldName
+```
+
+`POST /platform-deployments/check` runs the same check against the installed Releases without deploying. The `ScwrapInstance` Stack calls it before it creates or changes any resource, so an upgrade that would break an installed Release stops at plan and at apply with that list. When the controller does not answer the route, as on an instance that does not exist yet, the Stack skips this early check with a warning; the controller still refuses the upgrade.
+
+Only named imports can fail to link, so only they are checked. To upgrade anyway, first redeploy the Releases built against the new SDK, or keep exporting the names for one more version.
+
+## Rolling back
+
+Every activation records what it replaced: each Release identity that left the installed set, and the previous platform. A rollback is a deployment command like any other, with a deployment ID and an expected generation, so it is serialized, recorded before it uploads, safe to repeat and reconciled the same way.
+
+| Command | Reinstalls |
+| --- | --- |
+| `{ "rollback": "<scraper-id>" }` | The most recent replaced identity of that Scraper that differs from the installed one. A removed Release comes back. |
+| `{ "rollback": "<scraper-id>", "revision": "<revision>" }` | The most recent replaced identity with that revision. This also rolls a rollback forward again. |
+| `{ "rollbackPlatform": null }` | The platform the last upgrade replaced, with every installed Release. |
+| `{ "rollbackPlatform": "<digest>" }` | That retained platform. |
+
+The controller checks the target's artifacts against their digests and runs the compatibility check first. A target that is not recorded answers 404, listing the recorded revisions. [`scwrap rollback`](../deploy/cli.md#scwrap-rollback) and [`scwrap platform rollback`](../deploy/cli.md#scwrap-platform-rollback) send these commands.
+
+A rollback lasts until the next deploy of the same thing. CI deploys the catalog with `--changed` and upgrades the platform from `main` on every push, so after a rollback, revert or fix the change on `main` too; otherwise the next push installs it again. To roll back a bad platform:
+
+1. Run `pnpm scwrap platform rollback` with an unlimited deployer token. The previous platform is active once it prints `"status":"active"`.
+2. Revert the platform change on `main` and push. The Stack then installs the platform `main` builds, which is the one already active unless something else changed.
+
+A platform rollback restores that platform's whole manifest, its plain-text bindings included, and keeps the Worker's secrets. A run token rotated or revoked after that platform was installed works again until the Stack is applied. The controller Worker is not part of a platform rollback: the Stack uploads it, so reverting `main` rolls it back on the next apply.
+
+## Durable Object classes
+
+Cloudflare cannot add a Durable Object class through a Worker version upload: it refuses a version that changes a class's lifecycle, and only a non-versioned deploy applies one ([Cloudflare](https://developers.cloudflare.com/workers/versions-and-deployments/gradual-deployments/with-durable-objects/#durable-object-class-lifecycle-changes)). The controller handles both kinds:
+
+- A platform declares the classes it adds after the bootstrap's `Runner` (tag `v1`) as `migrations` in its metadata, oldest first, each with a new `tag` and its `new_sqlite_classes`. It exports each class and may bind it in the same version.
+
+  ```json
+  "migrations": [{ "tag": "v2", "new_sqlite_classes": ["Scheduler"] }]
+  ```
+
+- The manifest records the tag the release Worker has applied. When a platform declares steps after it, the controller sends that one version as a non-versioned script deploy with `old_tag`, `new_tag` and the pending steps, keeping the secret bindings, then finds the version by its tag and records the new tag. Every other deploy stays a version upload followed by an activation.
+- Cloudflare refuses a migration whose `old_tag` is not the Worker's current tag, so a manifest that disagrees with the Worker changes nothing.
+- A Worker cannot roll back across a class change. A platform that does not declare the applied tag, which includes every platform from before the change, answers 409.
+
+Only additions are supported. Removing or renaming a class deletes or moves its data, so it is not a platform deploy.
 
 ## Interrupted deploys
 
@@ -96,7 +149,7 @@ Until the outcome is known, the deployment is `pending`. `GET /deployments/<depl
 `installInstance` from `@scwrap/platform-cloudflare/deployments` is the one entry point that installs, upgrades and repairs an instance's platform. The `ScwrapInstance` Stack calls it.
 
 - Only a release Worker that does not exist gets a bootstrap upload, with the initial migration for the `Runner` class and the bootstrap secrets. `bootstrapInstance` makes only that upload; the Stack calls it before it uploads the controller, which binds the release Worker.
-- Then the platform goes through the controller like a Release, authenticated with the deployer token.
+- Then the platform goes through the controller like a Release, authenticated with the deployer token. Before any of this, the Stack runs the [compatibility check](#compatibility-check) with `checkPlatformCompatibility`.
 - An unchanged platform is a no-op. An upgrade keeps every installed Release.
 
 Nothing else uploads the release Worker. Alchemy uploads the controller Worker itself and declares the bucket, the hostname and the Container application around them. See [Infrastructure](infrastructure.md).

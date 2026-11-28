@@ -23,7 +23,7 @@ This is why the `quotes` Worker release from the guide is about 2 KB: it contain
 
 ### Unsupported Effect imports fail the build
 
-`scwrap-sdk.mjs` shares `@scwrap/domain`, `Browser` from `@scwrap/browser`, `effect`, `effect/http`, `effect/encoding`, four names from `effect/ai` and two from `effect/observability`. A Worker release that imports another Effect subpath, such as `effect/rpc`, or another name from `effect/ai` or `effect/observability`, cannot use the shared copy. Installed Release modules import their names from `scwrap-sdk.mjs` at runtime, so a name leaves the shared module only after no installed Release imports it; otherwise Cloudflare rejects the platform upload.
+`scwrap-sdk.mjs` shares `@scwrap/domain`, `Browser` from `@scwrap/browser`, `effect`, `effect/http`, `effect/encoding`, four names from `effect/ai` and two from `effect/observability`. A Worker release that imports another Effect subpath, such as `effect/rpc`, or another name from `effect/ai` or `effect/observability`, cannot use the shared copy.
 
 The bundler does not quietly embed a second copy. It fails:
 
@@ -38,6 +38,27 @@ Release embeds Effect instead of the shared SDK module
 ```
 
 If you hit either, the Scraper needs an Effect module the instance does not share yet. That is a change to the instance platform, not to your Scraper. The current list is in [known gaps](../instance/known-gaps.md).
+
+## The shared module is a versioned contract
+
+An installed Release imports its names from `scwrap-sdk.mjs` when the release Worker loads, so the names it exports are a contract between the platform and every Release installed on it. A platform whose `scwrap-sdk.mjs` lacks a name an installed Release imports cannot load that Release, and Cloudflare refuses the whole Worker version.
+
+[`sdk-contract.json`](../../packages/deploy/src/sdk-contract.json) in `@scwrap/deploy` lists every exported name. A test builds `scwrap-sdk.mjs` and fails when its exports differ from that list, so every change to them is an explicit edit of the contract:
+
+| Field | Holds |
+| --- | --- |
+| `exports` | Every name `scwrap-sdk.mjs` exports, deprecated ones included. |
+| `deprecated` | Names still exported that a later version removes, each with the `@scwrap/deploy` version that deprecated it. |
+| `removed` | Names no longer exported, each with the version that deprecated it and the version that removed it. |
+
+A name leaves in two versions:
+
+1. **Deprecate it.** Add it to `deprecated` with the package's current version and keep exporting it. Publish that version. `scwrap deploy` warns about every Release that imports it.
+2. **Remove it** in a later version: drop it from `exports` and `deprecated` and add it to `removed`. The test refuses a removal whose deprecating version is not older than its removing version.
+
+Adding a name only adds it to `exports`. Effect's own exports are part of the contract too, so an Effect upgrade that drops a name follows the same two steps.
+
+The instance enforces the contract as well: it refuses any deploy that would install a Release next to a `scwrap-sdk.mjs` that lacks one of its imports, and names the Release and the names ([Compatibility check](../instance/deployment-service.md#compatibility-check)).
 
 ## What an artifact contains
 
@@ -74,9 +95,10 @@ Both are constants in [`@scwrap/deploy/protocol`](../../packages/deploy/src/prot
 
 ## Trying a build without deploying
 
-`createDeployer(...).prepare(release)` builds an artifact and uploads nothing. It returns the artifact and the list of files that went into it. See [Deploying from code](deploying-from-code.md).
+`createDeployer(...).prepare(release)` builds an artifact and uploads nothing. It returns the artifact, the list of files that went into it, and the deprecated `scwrap-sdk.mjs` names it imports. See [Deploying from code](deploying-from-code.md).
 
 ## Source
 
 - [client.ts](../../packages/deploy/src/client.ts): the bundler and `prepare`
 - [shared.ts](../../packages/deploy/src/shared.ts): what `scwrap-sdk.mjs` exports
+- [sdk-contract.json](../../packages/deploy/src/sdk-contract.json) and [sdk-contract.test.ts](../../packages/deploy/test/sdk-contract.test.ts): the export contract

@@ -15,13 +15,20 @@ import {
   DeploymentFailure,
   DeploymentState,
   DeploymentStatus,
+  PlatformRollbackCommand,
   RemovalCommand,
+  RollbackCommand,
   digest,
   effectVersion,
   sdkVersion,
+  sharedImportsOf,
   sharedModule,
 } from "./protocol.js";
-import { sharedNamedExports, sharedSource } from "./shared.js";
+import {
+  deprecatedSharedExports,
+  sharedNamedExports,
+  sharedSource,
+} from "./shared.js";
 
 const sharedSpecifiers = new Set([
   "@scwrap/domain",
@@ -151,6 +158,10 @@ const prepare = Effect.fn("Deployment.prepare")(function* prepare(
     });
   }
 
+  const deprecated = [...sharedImportsOf(worker.code)].filter((name) =>
+    Object.hasOwn(deprecatedSharedExports, name)
+  );
+
   const base = {
     code: worker.code,
     digest: yield* digest(worker.code),
@@ -165,6 +176,7 @@ const prepare = Effect.fn("Deployment.prepare")(function* prepare(
       artifact: yield* Schema.decodeUnknownEffect(Artifact, {
         onExcessProperty: "error",
       })(base),
+      deprecated,
       inputs: worker.inputs,
     };
   }
@@ -183,6 +195,7 @@ const prepare = Effect.fn("Deployment.prepare")(function* prepare(
     artifact: yield* Schema.decodeUnknownEffect(Artifact, {
       onExcessProperty: "error",
     })({ ...base, nodeCode: node.code, nodeDigest: yield* digest(node.code) }),
+    deprecated,
     inputs: [...worker.inputs, ...node.inputs],
   };
 });
@@ -255,17 +268,31 @@ export const createDeployer = (options: {
   );
 
   const submit = Effect.fn("Deployment.submit")(function* submit(
-    command: typeof DeploymentCommand.Type | typeof RemovalCommand.Type
+    command:
+      | typeof DeploymentCommand.Type
+      | typeof RemovalCommand.Type
+      | typeof RollbackCommand.Type
+      | typeof PlatformRollbackCommand.Type
   ) {
     const checked = yield* Schema.decodeEffect(
-      Schema.Union([DeploymentCommand, RemovalCommand]),
+      Schema.Union([
+        DeploymentCommand,
+        RemovalCommand,
+        RollbackCommand,
+        PlatformRollbackCommand,
+      ]),
       { onExcessProperty: "error" }
     )(command);
 
-    const response = yield* send((url) =>
-      HttpClientRequest.post(url).pipe(
-        HttpClientRequest.bodyText(JSON.stringify(checked), "application/json")
-      )
+    const response = yield* send(
+      (url) =>
+        HttpClientRequest.post(url).pipe(
+          HttpClientRequest.bodyText(
+            JSON.stringify(checked),
+            "application/json"
+          )
+        ),
+      "rollbackPlatform" in checked ? "/platform-deployments" : "/deployments"
     );
 
     if (response.status < 200 || response.status >= 300) {

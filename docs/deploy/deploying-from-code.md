@@ -27,9 +27,9 @@ const deployer = createDeployer({
 
 | Method | Does | Needs |
 | --- | --- | --- |
-| `prepare(release)` | Builds the artifact and returns `{ artifact, inputs }`. Uploads nothing. | Nothing |
+| `prepare(release)` | Builds the artifact and returns `{ artifact, inputs, deprecated }`, where `deprecated` lists the [deprecated](how-releases-are-built.md#the-shared-module-is-a-versioned-contract) `scwrap-sdk.mjs` names it imports. Uploads nothing. | Nothing |
 | `readDeployments()` | Reads the instance's generation and installed Releases. | `HttpClient` |
-| `submit(command)` | Sends one deployment command and returns its status. | `HttpClient` |
+| `submit(command)` | Sends one deployment, removal or rollback command and returns its status. | `HttpClient` |
 | `deploy(release, command)` | `prepare`, then `submit` once. | `HttpClient` |
 
 **Example** (Building a Release without deploying it)
@@ -82,12 +82,16 @@ The CLI's journal exists to keep these two promises across process restarts. If 
 | --- | --- |
 | `Artifact` | A built Release: `id`, `revision`, `code`, `digest`, the SDK and Effect versions, and for a Node release `nodeCode` and `nodeDigest`. |
 | `DeploymentCommand` | `artifact`, `deploymentId`, `expectedGeneration`. |
+| `RemovalCommand` | `remove`, the Scraper ID, plus `deploymentId` and `expectedGeneration`. |
+| `RollbackCommand` | `rollback`, the Scraper ID, an optional `revision`, plus `deploymentId` and `expectedGeneration` ([scwrap rollback](cli.md#scwrap-rollback)). |
+| `PlatformRollbackCommand` | `rollbackPlatform`, a platform digest or `null` for the previous platform, plus `deploymentId` and `expectedGeneration`. Sent to `/platform-deployments`. |
+| `Incompatibility` | A Release a platform would break: `id`, `revision`, `digest` and the `missing` names. |
 | `DeploymentStatus` | `deploymentId`, `status` (`pending` or `active`), `generation`, optional `versionId`. |
 | `DeploymentState` | What `GET /deployments` answers: `generation`, `releases`, `platformDigest`, `pendingDeploymentId`. |
 | `ReleaseIdentity` | `id`, `revision`, `digest`, optional `nodeDigest`. |
 | `DeploymentFailure` | The error every deployer method fails with. |
 
-It also exports `digest`, the SHA-256 function used for artifacts, and the constants `sdkVersion`, `effectVersion` and `sharedModule`.
+It also exports `digest`, the SHA-256 function used for artifacts; `sharedImportsOf`, `sharedExportsOf` and `missingSharedImports`, which read the names a built module imports from and exports to `scwrap-sdk.mjs`; and the constants `sdkVersion`, `effectVersion` and `sharedModule`.
 
 Decode uploads with `{ onExcessProperty: "error" }`. Unknown fields are rejected, and so is a Node artifact with code but no digest.
 
@@ -100,7 +104,7 @@ A generation is an opaque 64-character hexadecimal value the instance computes. 
 - The token is a `Redacted` value, so it does not print in logs or errors.
 - The instance must be an HTTPS URL without credentials, query string or fragment.
 - Redirects are errors, not followed.
-- The token is sent only to `<instance>/deployments`.
+- The token is sent only to `<instance>/deployments`, `<instance>/platform-deployments` for a platform rollback, and `<instance>/secrets/<name>`.
 
 ## Source
 
