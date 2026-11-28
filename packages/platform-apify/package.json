@@ -1,0 +1,56 @@
+{
+  "name": "@scwrap/platform-apify",
+  "version": "0.1.0",
+  "description": "Apify Proxy as a Scwrap proxy provider, for HTTP clients and browsers.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/J4K4-Dev/scwrap.git",
+    "directory": "packages/platform-apify"
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js",
+        "default": "./dist/index.js"
+      }
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.0.5",
+    "@scwrap/browser": "workspace:*",
+    "@scwrap/domain": "workspace:*",
+    "effect-playwright": "0.8.0",
+    "playwright": "1.63.0"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.0.5",
+    "@types/node": "24.13.6",
+    "effect": "4.0.5",
+    "typescript": "7.0.2",
+    "vitest": "5.0.1"
+  },
+  "peerDependencies": {
+    "effect": "4.0.5"
+  }
+}

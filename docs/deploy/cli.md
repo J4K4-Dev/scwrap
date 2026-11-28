@@ -1,0 +1,190 @@
+---
+title: The scwrap CLI
+description: scwrap deployments shows what an instance runs, scwrap deploy builds and uploads Releases through a journal, scwrap retry finishes a pending deploy, and scwrap remove uninstalls a Release.
+---
+
+`scwrap` is the command-line tool for an instance's Releases. It is the bin of `@scwrap/deploy`. A Scraper repository and the Scwrap repository both run it as `pnpm scwrap`, whose script sets the default catalog ([Installation](../getting-started/installation.md#the-root-package-json)).
+
+```text
+scwrap deployments
+scwrap deploy [--changed] [--catalog <module>] [--export <name>] [--journal <dir>] [scraper-id…]
+scwrap retry --journal <dir>
+scwrap remove [--deployment-id <id>] <scraper-id>
+```
+
+> [!WARNING]
+> `deploy`, `retry` and `remove` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
+
+## Connecting to an instance
+
+Every command needs the instance's URL and its deployer token.
+
+| Flag | Environment variable | Meaning |
+| --- | --- | --- |
+| `--instance` | `SCWRAP_INSTANCE_URL` | The instance's HTTPS origin. |
+| `--token` | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | The deployer token, sent as a bearer token. The run token is refused. |
+
+Flags override the environment. Prefer the environment for the token, so it does not end up in your shell history or in the process list.
+
+The CLI is strict about where it sends the token:
+
+- The URL must be HTTPS, without credentials, query string or fragment.
+- It does not follow redirects.
+- It reads no dotenv file, no repository configuration and no credential file.
+
+## Before you deploy
+
+Build the packages the catalog imports. The bundler reads their compiled output.
+
+```sh
+pnpm --filter '{./releases}^...' build
+```
+
+In the Scwrap repository, the catalog's package is `@scwrap/infra`: `pnpm turbo run build --filter='@scwrap/infra^...'`.
+
+`deploy` also checks the installed `effect`. The SDKs and the instance share exactly one, `4.0.5`, and any other version stops the build:
+
+```text
+Releases build against effect 4.0.6, but the instance shares effect 4.0.5. Install effect 4.0.5 exactly.
+```
+
+## scwrap deployments
+
+Prints what the instance runs.
+
+```sh
+pnpm scwrap deployments
+```
+
+```json
+{
+  "generation": "…",
+  "pendingDeploymentId": null,
+  "platformDigest": "…",
+  "releases": [
+    { "digest": "…", "id": "earthquakes", "revision": "v1" },
+    { "digest": "…", "id": "quotes", "nodeDigest": "…", "revision": "v1" }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `generation` | The identity of everything installed: the platform plus every Release. It changes with every deploy. |
+| `pendingDeploymentId` | A deployment that has not finished, or `null`. |
+| `releases` | The installed Release identities. |
+
+A Node release has two digests: `digest` for its Worker module and `nodeDigest` for its node entry.
+
+## scwrap deploy
+
+Builds the selected Releases, saves them to a journal and submits them one at a time.
+
+```sh
+pnpm scwrap deploy quotes
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `scraper-id…` | The Releases to deploy, by Scraper ID. |
+| `--changed` | Skip every selected Release the instance already runs with the same `id`, `revision`, `digest` and `nodeDigest`. Without Scraper IDs it considers the whole catalog. It never removes an installed Release, so Releases from other catalogs stay. |
+| `--catalog` | A module that exports an array of Releases. It is imported and executed, so use only modules you trust. Defaults to the `SCWRAP_CATALOG` environment variable, which `pnpm scwrap` sets unless it is already set: to `releases/src/catalog.ts` in a Scraper repository, to `apps/infra/src/instance-scrapers.ts` in the Scwrap repository. |
+| `--export` | The name of the exported array. Defaults to the module's default export. |
+| `--journal` | A new directory for this deploy's [journal](#the-journal). It must not exist yet, and its parent must. Without the flag the CLI creates one. |
+
+The CLI first prints the journal's path, on standard error:
+
+```text
+Journal: /home/you/.local/state/scwrap/journals/2026-11-22T16-21-07-512Z-3f9a1c2e
+```
+
+Then it prints one line per Release, on standard output:
+
+```json
+{"digest":"…","id":"quotes","revision":"v1","deploymentId":"…","generation":"…","status":"active"}
+```
+
+`digest` and `revision`, and `nodeDigest` for a Node release, identify the new Release. Every result record it produces carries them.
+
+With `--changed`, when nothing is left to deploy, it prints `Every selected release is already deployed` and writes no journal.
+
+### What deploy does
+
+1. **Builds everything first.** Every selected Release is bundled before the first upload. A build error stops the deploy before anything changed.
+2. **Writes the journal.** `plan.json` holds the instance URL and the built code.
+3. **Reads the generation** the instance is at.
+4. **Submits one Release at a time.** Each command names the generation it expects and a new deployment ID, and is written to the journal before it is sent.
+5. **Uses each answer for the next.** An `active` answer carries the new generation, which the next command expects.
+
+A batch is sequential, not atomic. If the third of five Releases fails, the first two are installed.
+
+### Statuses
+
+| Outcome | Meaning | Do |
+| --- | --- | --- |
+| `active` | The instance runs this Release. | Nothing. The batch continues. |
+| `pending` | The upload happened, the activation is not confirmed. The batch stops here and the command exits unsuccessfully, naming the `retry` command to run. | Run [`retry`](#scwrap-retry) with the same journal. |
+| HTTP 409 | The instance is at another generation, or another deploy is pending. | Read `scwrap deployments`, then decide. Start a new journal only on purpose. |
+| Any other failure | The command exits unsuccessfully. The saved command is unchanged. | Run `retry`. Its outcome on the instance is unknown. |
+
+A failure from the instance prints its HTTP status and the instance's error text, such as `Deployment returned HTTP 409: {"error":"Stale expectedGeneration"}`.
+
+## scwrap retry
+
+Sends a journal's saved commands again and continues the batch.
+
+```sh
+pnpm scwrap retry --journal "$HOME/.local/state/scwrap/journals/2026-11-22T16-21-07-512Z-3f9a1c2e"
+```
+
+`--journal` is required here: it is the path `deploy` printed. `retry` needs only the journal and the connection. It does not read the catalog or the source, and it never rebuilds, replaces a deployment ID or refreshes an expected generation. The instance recognises a repeated command by its ID and answers with the saved outcome instead of deploying twice.
+
+Run it until every Release is `active`.
+
+## scwrap remove
+
+Removes one installed Release from the instance. The controller deploys a new release Worker version without it, so its Definition leaves the catalog, the MCP tools and the run routes. Its stored results stay in the results bucket until they expire.
+
+```sh
+pnpm scwrap remove quotes
+```
+
+The instance answers 404 for a Release it does not run. `remove` uses no journal: when the activation is not confirmed, it exits unsuccessfully with the same command plus `--deployment-id`, which resubmits the removal under its original ID. Remove the Release from the catalog too, or the next `deploy --changed` installs it again.
+
+## The journal
+
+The journal is what makes a deploy safe to repeat.
+
+```text
+2026-11-22T16-21-07-512Z-3f9a1c2e/
+  plan.json     the instance URL and the built artifacts
+  1.json        the first command: artifact, deployment ID, expected generation
+  2.json        the second command, written once the first is active
+```
+
+Without `--journal`, `deploy` creates the directory under `$XDG_STATE_HOME/scwrap/journals`, or under `$HOME/.local/state/scwrap/journals` when `XDG_STATE_HOME` is not set, and names it after the time it started.
+
+Rules:
+
+- **Keep it outside the repository.** It contains executable code. It never contains the token.
+- **One journal per deploy.** `deploy` refuses a directory that exists.
+- **Never start a new journal for a deploy whose outcome is unknown.** A new journal means new deployment IDs, and the instance would treat them as a second deploy. Use `retry`.
+- **Never edit or delete its files.** A changed command no longer matches what the instance saved. A damaged journal fails closed: inspect it before doing anything else.
+- **Keep it until every outcome is known.**
+
+Files are created with mode `0600` and the directory with `0700`.
+
+## In CI
+
+The Scwrap repository's production deploy job runs the same commands after the tests pass, and a Scraper repository's CI can do the same:
+
+```sh
+pnpm scwrap deploy --changed --journal "$journal"
+```
+
+It passes `--journal` because it uploads that directory afterwards. When `deploy` does not finish, it runs `retry` up to five times with the same journal, waiting 15 seconds before the first and 15 seconds longer before each next one, keeps the journal as a workflow artifact, and then checks with `scwrap deployments` that nothing is pending.
+
+## Source
+
+- [cli.ts](../../packages/deploy/src/cli.ts)
+- [ci.yml](../../.github/workflows/ci.yml): the Scwrap repository's deploy job

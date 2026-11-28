@@ -1,0 +1,22 @@
+{
+  "name": "@scwrap/docs",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "vitepress build",
+    "dev": "vitepress dev --port 4100",
+    "preview": "vitepress preview --port 4100",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "mermaid": "12.1.0",
+    "vitepress": "1.6.4",
+    "vue": "3.5.44"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.6",
+    "typescript": "7.0.2"
+  }
+}

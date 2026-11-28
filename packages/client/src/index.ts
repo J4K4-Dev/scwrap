@@ -1,0 +1,292 @@
+import { Scraper } from "@scwrap/domain";
+import type { ScraperDefinition } from "@scwrap/domain";
+import type { Redacted } from "effect";
+import { Effect, Ref, Schedule, Schema, Stream } from "effect";
+import { Ndjson } from "effect/encoding";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
+
+import { ResultRecord, RunList, ScraperCatalog } from "./protocol.js";
+
+export class ClientFailure extends Schema.TaggedError<ClientFailure>()(
+  "ClientFailure",
+  { reason: Schema.String, status: Schema.optionalKey(Schema.Int) }
+) {}
+
+interface Connection {
+  readonly instance: string;
+  readonly token: Redacted.Redacted;
+}
+
+export const createClient = Effect.fn("Client.make")(function* createClient(
+  options: Connection
+) {
+  const url = yield* Effect.try({
+    catch: () => new ClientFailure({ reason: "Invalid instance URL" }),
+    try: () => new URL(options.instance),
+  });
+
+  if (
+    url.protocol !== "https:" ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.pathname !== "/" ||
+    url.search !== "" ||
+    url.hash !== ""
+  ) {
+    return yield* new ClientFailure({
+      reason: "Instance must be an HTTPS origin without credentials",
+    });
+  }
+
+  const send = Effect.fn("Client.request")(function* send(
+    request: HttpClientRequest.HttpClientRequest,
+    accepted?: boolean
+  ) {
+    const response = yield* HttpClient.execute(
+      request.pipe(HttpClientRequest.bearerToken(options.token))
+    ).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      Effect.mapError(
+        () => new ClientFailure({ reason: "HTTP request failed" })
+      )
+    );
+
+    if (response.status !== (accepted === true ? 202 : 200)) {
+      return yield* new ClientFailure({
+        reason: "Instance rejected request",
+        status: response.status,
+      });
+    }
+
+    return response;
+  });
+
+  const scraper = <
+    Tag extends string,
+    Input extends Schema.Top,
+    Output extends Schema.Top,
+    Error extends Schema.Top,
+  >(
+    definition: ScraperDefinition<Tag, Input, Output, Error>
+  ) => {
+    const target = Scraper.rpc(definition);
+
+    const check = Effect.fn("Client.checkResult")(function* check(
+      record: typeof ResultRecord.Type
+    ) {
+      const rpc = yield* target;
+
+      if (record.scraper !== rpc._tag) {
+        return yield* new ClientFailure({ reason: "Result identity mismatch" });
+      }
+
+      return record;
+    });
+
+    const result = Effect.fn("Client.result")(function* result(
+      resultId: string
+    ) {
+      const response = yield* send(
+        HttpClientRequest.get(
+          `${url.origin}/results/${encodeURIComponent(resultId)}`
+        )
+      );
+
+      const record = yield* HttpClientResponse.schemaBodyJson(ResultRecord)(
+        response
+      ).pipe(
+        Effect.mapError(
+          () => new ClientFailure({ reason: "Invalid result record" })
+        )
+      );
+
+      if (record.resultId !== resultId) {
+        return yield* new ClientFailure({ reason: "Result ID mismatch" });
+      }
+
+      return yield* check(record);
+    });
+
+    const start = Effect.fn("Client.start")(function* start(
+      input: Input["Encoded"]
+    ) {
+      const rpc = yield* target;
+
+      const encoded = yield* Schema.decodeUnknownEffect(Schema.Json)(
+        input
+      ).pipe(
+        Effect.mapError(
+          () => new ClientFailure({ reason: "Invalid scraper input" })
+        )
+      );
+
+      const request = yield* HttpClientRequest.post(
+        `${url.origin}/scrapers/${encodeURIComponent(rpc._tag)}/run`
+      ).pipe(
+        HttpClientRequest.bodyJson(encoded),
+        Effect.mapError(
+          () => new ClientFailure({ reason: "Input is not JSON encodable" })
+        )
+      );
+
+      const response = yield* send(request, true);
+
+      const record = yield* HttpClientResponse.schemaBodyJson(ResultRecord)(
+        response
+      ).pipe(
+        Effect.mapError(
+          () => new ClientFailure({ reason: "Invalid result record" })
+        )
+      );
+
+      if (record.status !== "running") {
+        return yield* new ClientFailure({ reason: "Invalid started status" });
+      }
+
+      return yield* check(record);
+    });
+
+    const run = Effect.fn("Client.run")(function* run(input: Input["Encoded"]) {
+      const started = yield* start(input);
+
+      return yield* result(started.resultId).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("2 seconds"),
+          until: ({ status }) => status !== "running",
+        })
+      );
+    });
+
+    const itemsOf = (record: typeof ResultRecord.Type) =>
+      Stream.unwrap(
+        Effect.gen(function* readItems() {
+          const rpc = yield* target;
+          const count = yield* Ref.make(0);
+
+          const response = yield* send(
+            HttpClientRequest.get(
+              `${url.origin}/results/${encodeURIComponent(record.resultId)}/items`
+            )
+          );
+
+          return response.stream.pipe(
+            Stream.pipeThroughChannel(Ndjson.decode()),
+            Stream.mapEffect((item) =>
+              Schema.decodeUnknownEffect(rpc.successSchema.success, {
+                onExcessProperty: "error",
+              })(item)
+            ),
+            Stream.mapError(
+              () => new ClientFailure({ reason: "Invalid item stream" })
+            ),
+            Stream.tap(() => Ref.update(count, (n) => n + 1)),
+            Stream.concat(
+              Stream.fromEffect(
+                Ref.get(count).pipe(
+                  Effect.flatMap((actual) =>
+                    record.status === "running" || actual === record.count
+                      ? Effect.void
+                      : Effect.fail(
+                          new ClientFailure({ reason: "Item count mismatch" })
+                        )
+                  )
+                )
+              ).pipe(Stream.drain)
+            )
+          );
+        })
+      );
+
+    const failed = Effect.fn("Client.failure")(function* failed(
+      record: typeof ResultRecord.Type
+    ) {
+      const rpc = yield* target;
+
+      const error = yield* Schema.decodeUnknownEffect(rpc.successSchema.error)(
+        record.failure
+      ).pipe(
+        Effect.mapError(
+          () => new ClientFailure({ reason: record.error ?? "Run failed" })
+        )
+      );
+
+      return yield* Effect.fail(error);
+    });
+
+    return {
+      items: (resultId: string) =>
+        Stream.unwrap(Effect.map(result(resultId), itemsOf)),
+      result,
+      run,
+      runs: Effect.fn("Client.runs")(function* runs(
+        page: { readonly cursor?: string; readonly limit?: number } = {}
+      ) {
+        const rpc = yield* target;
+        const query = new URLSearchParams({ limit: String(page.limit ?? 50) });
+
+        if (page.cursor !== undefined) {
+          query.set("cursor", page.cursor);
+        }
+
+        const response = yield* send(
+          HttpClientRequest.get(
+            `${url.origin}/scrapers/${encodeURIComponent(rpc._tag)}/runs?${query.toString()}`
+          )
+        );
+
+        const listed = yield* HttpClientResponse.schemaBodyJson(RunList)(
+          response
+        ).pipe(
+          Effect.mapError(
+            () => new ClientFailure({ reason: "Invalid run list" })
+          )
+        );
+
+        if (listed.runs.some((record) => record.scraper !== rpc._tag)) {
+          return yield* new ClientFailure({
+            reason: "Result identity mismatch",
+          });
+        }
+
+        return listed;
+      }),
+      start,
+      stream: (input: Input["Encoded"]) =>
+        Stream.unwrap(
+          run(input).pipe(
+            Effect.map((record) =>
+              itemsOf(record).pipe(
+                Stream.concat(
+                  record.status === "failed"
+                    ? Stream.drain(Stream.fromEffect(failed(record)))
+                    : Stream.empty
+                )
+              )
+            )
+          )
+        ),
+    };
+  };
+
+  return {
+    catalog: Effect.fn("Client.catalog")(function* catalog() {
+      const response = yield* send(
+        HttpClientRequest.get(`${url.origin}/scrapers`)
+      );
+
+      return yield* HttpClientResponse.schemaBodyJson(ScraperCatalog)(
+        response
+      ).pipe(
+        Effect.mapError(
+          () => new ClientFailure({ reason: "Invalid scraper catalog" })
+        )
+      );
+    }),
+    scraper,
+  };
+});

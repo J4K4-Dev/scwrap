@@ -1,0 +1,106 @@
+import { Effect, Ref, Stream } from "effect";
+
+import { runOwner } from "../src/run-owner.js";
+import type { RunOwnerEnvironment } from "../src/run-owner.js";
+import type { InstalledRelease, RuntimeEnvironment } from "../src/runtime.js";
+
+export const resultsIn = (
+  objects: Ref.Ref<Map<string, string>>
+): RuntimeEnvironment["RESULTS"] => ({
+  get: (key) =>
+    Ref.get(objects).pipe(Effect.map((stored) => stored.get(key) ?? null)),
+  list: (prefix, { cursor, limit }) =>
+    Ref.get(objects).pipe(
+      Effect.map((stored) => {
+        const matching = [...stored.keys()]
+          .filter((key) => key.startsWith(prefix) && key > (cursor ?? ""))
+          .toSorted();
+
+        const keys = matching.slice(0, limit);
+
+        return {
+          cursor: matching.length > limit ? (keys.at(-1) ?? null) : null,
+          keys,
+        };
+      })
+    ),
+  put: (key, value) =>
+    Ref.update(objects, (stored) => new Map(stored).set(key, value)),
+});
+
+export const ownersIn = Effect.fnUntraced(function* ownersIn(
+  results: RuntimeEnvironment["RESULTS"],
+  installed: Readonly<Record<string, InstalledRelease>>,
+  options: {
+    readonly immediate?: boolean;
+    readonly runNode?: RunOwnerEnvironment["runNode"];
+  } = {}
+) {
+  const {
+    immediate = false,
+    runNode = () => Stream.die("Unexpected Node call"),
+  } = options;
+
+  const storage = yield* Ref.make(new Map<string, unknown>());
+  const alarms = yield* Ref.make(new Set<string>());
+
+  const owner = (resultId: string) =>
+    runOwner(
+      {
+        clear: Ref.update(storage, (stored) => {
+          const next = new Map(stored);
+
+          next.delete(resultId);
+
+          return next;
+        }).pipe(
+          Effect.andThen(
+            Ref.update(alarms, (set) => {
+              const next = new Set(set);
+
+              next.delete(resultId);
+
+              return next;
+            })
+          )
+        ),
+        read: Ref.get(storage).pipe(
+          Effect.map((stored) => stored.get(resultId))
+        ),
+        setAlarm: () => Ref.update(alarms, (set) => new Set(set).add(resultId)),
+        write: (ownership) =>
+          Ref.update(storage, (stored) =>
+            new Map(stored).set(resultId, ownership)
+          ),
+      },
+      installed,
+      { RESULTS: results, runNode }
+    );
+
+  const fire = (resultId: string) =>
+    Ref.update(alarms, (set) => {
+      const next = new Set(set);
+
+      next.delete(resultId);
+
+      return next;
+    }).pipe(Effect.andThen(owner(resultId).alarm), Effect.orDie);
+
+  const owners: RuntimeEnvironment["owners"] = {
+    settle: (resultId) => owner(resultId).settle(resultId).pipe(Effect.orDie),
+    start: (run, record) =>
+      owner(run.resultId)
+        .start({ record, run })
+        .pipe(
+          Effect.andThen(immediate ? fire(run.resultId) : Effect.void),
+          Effect.orDie
+        ),
+  };
+
+  const drain = Ref.get(alarms).pipe(
+    Effect.flatMap((pending) => Effect.forEach([...pending], fire)),
+    Effect.asVoid
+  );
+
+  return { alarms, drain, fire, owners, storage };
+});

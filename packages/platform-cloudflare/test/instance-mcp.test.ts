@@ -1,0 +1,494 @@
+import { NodeCrypto } from "@effect/platform-node";
+import { expect, it } from "@effect/vitest";
+import { ResultRecord } from "@scwrap/client/protocol";
+import { digest } from "@scwrap/deploy/protocol";
+import { Scraper } from "@scwrap/domain";
+import { Effect, Fiber, Ref, Schema, Stream } from "effect";
+import { TestClock } from "effect/testing";
+
+import { serveInstanceMcp } from "../src/instance-mcp.js";
+import { abandonedReason } from "../src/run-owner.js";
+import type { InstalledRelease, RuntimeEnvironment } from "../src/runtime.js";
+import { ownersIn, resultsIn } from "./results.js";
+
+const definition = Scraper.make("shop", {
+  error: Schema.Never,
+  input: Schema.Struct({ multiplier: Schema.Int }),
+  output: Schema.Struct({ price: Schema.FiniteFromString, sku: Schema.String }),
+});
+
+const message = (
+  method: string,
+  params: { readonly arguments?: Schema.Json; readonly name?: string },
+  name?: string
+) => {
+  const headers = new Headers({
+    accept: "application/json, text/event-stream",
+    authorization: "Bearer test-token",
+    "content-type": "application/json",
+    "mcp-method": method,
+    "mcp-protocol-version": "2026-07-28",
+  });
+
+  if (name !== undefined) {
+    headers.set("mcp-name", name);
+  }
+
+  return new Request("https://instance.test/mcp", {
+    body: JSON.stringify({
+      id: 1,
+      jsonrpc: "2.0",
+      method,
+      params: {
+        ...params,
+        _meta: {
+          "io.modelcontextprotocol/clientCapabilities": {},
+          "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        },
+      },
+    }),
+    headers,
+    method: "POST",
+  });
+};
+
+const reply = Effect.fnUntraced(function* reply(response: Response) {
+  const text = yield* Effect.tryPromise(response.text.bind(response));
+  expect(response.status, text).toBe(200);
+
+  const data = text
+    .split("\n")
+    .find((line) => line.startsWith("data: "))
+    ?.slice(6);
+
+  return yield* Schema.decodeUnknownEffect(
+    Schema.fromJsonString(Schema.Struct({ result: Schema.JsonObject }))
+  )(data ?? text).pipe(Effect.map((parsed) => parsed.result));
+});
+
+const Page = Schema.Struct({
+  items: Schema.Array(Schema.Json),
+  nextCursor: Schema.NullOr(Schema.String),
+  result: ResultRecord,
+});
+
+type Reply = Effect.Success<ReturnType<typeof reply>>;
+
+const harness = Effect.gen(function* harness() {
+  const objects = yield* Ref.make(new Map<string, string>());
+
+  const installed = {
+    shop: {
+      identity: { digest: "release-one", id: "shop", revision: "v1" },
+      release: {
+        definition,
+        stream: (input) =>
+          Stream.fromEffect(
+            Schema.decodeUnknownEffect(
+              Schema.Struct({ multiplier: Schema.Int })
+            )(input).pipe(
+              Effect.map(({ multiplier }) => ({
+                price: String(multiplier * 17),
+                sku: "bravo",
+              }))
+            )
+          ),
+      },
+    },
+  } satisfies Readonly<Record<string, InstalledRelease>>;
+
+  const results = resultsIn(objects);
+
+  const env: RuntimeEnvironment = {
+    RESULTS: results,
+    owners: (yield* ownersIn(results, installed, { immediate: true })).owners,
+    runTokenDigests: [yield* digest("test-token")],
+  };
+
+  const withRelease = Effect.fnUntraced(function* withRelease(
+    release: Readonly<Record<string, InstalledRelease>>,
+    immediate: boolean
+  ) {
+    const owning = yield* ownersIn(results, release, { immediate });
+
+    return { ...owning, env: { ...env, owners: owning.owners } };
+  });
+
+  const fetch = (request: Request) =>
+    serveInstanceMcp(installed, "generation-one", request, env);
+
+  const call = (name: string, args: Schema.Json = {}) =>
+    fetch(message("tools/call", { arguments: args, name }, name)).pipe(
+      Effect.flatMap(reply)
+    );
+
+  return { call, env, fetch, installed, objects, withRelease };
+});
+
+it.effect("discovers dynamic schemas and reads a connected run by ID", () =>
+  Effect.gen(function* connectedRun() {
+    const { call, fetch } = yield* harness;
+
+    const listed = yield* fetch(message("tools/list", {})).pipe(
+      Effect.flatMap(reply),
+      Effect.flatMap(
+        Schema.decodeUnknownEffect(
+          Schema.Struct({
+            tools: Schema.Array(
+              Schema.Struct({
+                annotations: Schema.Struct({ readOnlyHint: Schema.Boolean }),
+                name: Schema.String,
+              })
+            ),
+          })
+        )
+      )
+    );
+
+    expect(listed.tools.map((tool) => tool.name).toSorted()).toEqual([
+      "get_run",
+      "get_run_items",
+      "get_scraper",
+      "list_runs",
+      "list_scrapers",
+      "run_scraper",
+    ]);
+    expect(
+      listed.tools.find((tool) => tool.name === "run_scraper")?.annotations
+        .readOnlyHint
+    ).toBe(false);
+
+    expect((yield* call("list_scrapers")).structuredContent).toMatchObject({
+      generation: "generation-one",
+      scrapers: [{ id: "shop", revision: "v1" }],
+    });
+    expect(
+      (yield* call("get_scraper", { scraperId: "shop" })).structuredContent
+    ).toMatchObject({
+      inputSchema: { schema: { required: ["multiplier"] } },
+      outputSchema: { schema: { properties: { price: { type: "string" } } } },
+    });
+
+    const ran = yield* call("run_scraper", {
+      input: { multiplier: 3 },
+      scraperId: "shop",
+    }).pipe(
+      Effect.flatMap((value) =>
+        Schema.decodeUnknownEffect(Page)(value.structuredContent)
+      )
+    );
+
+    const { result } = ran;
+
+    expect(ran).toEqual({
+      items: [{ price: "51", sku: "bravo" }],
+      nextCursor: null,
+      result,
+    });
+    expect(result.status).toBe("completed");
+    expect(result.count).toBe(1);
+    expect(
+      (yield* call("get_run", { resultId: result.resultId })).structuredContent
+    ).toEqual(result);
+    expect(
+      (yield* call("get_run_items", { resultId: result.resultId }))
+        .structuredContent
+    ).toEqual(ran);
+  }).pipe(Effect.provide(NodeCrypto.layer))
+);
+
+it.effect(
+  "rejects unauthorized, cross-origin and mismatched calls before execution",
+  () =>
+    Effect.gen(function* rejectedCalls() {
+      const { call, fetch, objects } = yield* harness;
+
+      for (const [header, value, status] of [
+        ["authorization", "Bearer wrong", 401],
+        ["origin", "https://attacker.test", 403],
+      ] as const) {
+        const request = message("tools/list", {});
+        request.headers.set(header, value);
+        expect((yield* fetch(request)).status).toBe(status);
+      }
+
+      const mismatch = yield* call("run_scraper", {
+        input: { multiplier: "three" },
+        scraperId: "shop",
+      });
+
+      expect(mismatch.isError).toBe(true);
+      expect(
+        yield* Schema.decodeUnknownEffect(
+          Schema.Struct({
+            content: Schema.Tuple([
+              Schema.Struct({ text: Schema.fromJsonString(Schema.Json) }),
+            ]),
+          })
+        )(mismatch)
+      ).toMatchObject({
+        content: [
+          {
+            text: {
+              inputSchema: {
+                schema: { properties: { multiplier: { type: "integer" } } },
+              },
+              status: 400,
+            },
+          },
+        ],
+      });
+      expect(
+        (yield* call("run_scraper", { input: {}, scraperId: "missing" }))
+          .isError
+      ).toBe(true);
+      expect((yield* Ref.get(objects)).size).toBe(0);
+      expect((yield* call("get_run", { resultId: "missing" })).isError).toBe(
+        true
+      );
+    }).pipe(Effect.provide(NodeCrypto.layer))
+);
+
+const stock = (count: number, note = "") =>
+  Array.from({ length: count }, (_, index) => ({
+    price: String(index),
+    sku: `sku-${index}${note}`,
+  }));
+
+const pagesOf = Effect.fnUntraced(function* pagesOf<E, R>(
+  call: (name: string, args: Schema.Json) => Effect.Effect<Reply, E, R>,
+  first: typeof Page.Type,
+  limit?: number
+) {
+  const pages = [first];
+
+  while (pages.at(-1)?.nextCursor !== null && pages.length < 50) {
+    const next = yield* call("get_run_items", {
+      cursor: pages.at(-1)?.nextCursor ?? "",
+      ...(limit === undefined ? undefined : { limit }),
+      resultId: first.result.resultId,
+    });
+
+    pages.push(yield* Schema.decodeUnknownEffect(Page)(next.structuredContent));
+  }
+
+  return pages;
+});
+
+it.effect(
+  "returns a Run's first page and pages the rest in order, across stored chunks",
+  () =>
+    Effect.gen(function* pagedRun() {
+      const { call, installed, withRelease } = yield* harness;
+      const rows = stock(250);
+
+      const release = {
+        shop: {
+          ...installed.shop,
+          release: {
+            ...installed.shop.release,
+            stream: () => Stream.fromIterable(rows),
+          },
+        },
+      };
+
+      const { env } = yield* withRelease(release, true);
+
+      const run = (args: Schema.Json) =>
+        serveInstanceMcp(
+          release,
+          "generation-one",
+          message(
+            "tools/call",
+            { arguments: args, name: "run_scraper" },
+            "run_scraper"
+          ),
+          env
+        ).pipe(
+          Effect.flatMap(reply),
+          Effect.flatMap((value) =>
+            Schema.decodeUnknownEffect(Page)(value.structuredContent)
+          )
+        );
+
+      const first = yield* run({ input: { multiplier: 1 }, scraperId: "shop" });
+
+      expect(first.result.count).toBe(250);
+      expect(first.items).toEqual(rows.slice(0, 100));
+      expect(first.nextCursor).toBe("100");
+
+      const whole = yield* pagesOf(call, first);
+
+      expect(whole.map((page) => page.items.length)).toEqual([100, 100, 50]);
+      expect(whole.flatMap((page) => page.items)).toEqual(rows);
+
+      const narrow = yield* pagesOf(
+        call,
+        yield* run({ input: { multiplier: 1 }, limit: 70, scraperId: "shop" }),
+        70
+      );
+
+      expect(narrow.map((page) => page.items.length)).toEqual([70, 70, 70, 40]);
+      expect(narrow.map((page) => page.nextCursor)).toEqual([
+        "70",
+        "140",
+        "210",
+        null,
+      ]);
+      expect(narrow.flatMap((page) => page.items)).toEqual(rows);
+      expect(
+        (yield* call("get_run_items", {
+          cursor: "250",
+          resultId: first.result.resultId,
+        })).structuredContent
+      ).toEqual({ items: [], nextCursor: null, result: first.result });
+    }).pipe(Effect.provide(NodeCrypto.layer))
+);
+
+it.effect("keeps a page within 64 KiB and returns partial output", () =>
+  Effect.gen(function* boundedPages() {
+    const { call, env, installed, withRelease } = yield* harness;
+
+    const base = {
+      count: 4,
+      digest: "old-release",
+      endedAt: 2,
+      error: "Schema drift",
+      implementationDigest: "old-release",
+      input: {},
+      resultId: "old-result",
+      revision: "old",
+      scraper: "retired-shop",
+      startedAt: 1,
+      status: "failed" as const,
+    };
+
+    const heavy = [
+      ...stock(2, "x".repeat(30_000)),
+      { price: "2", sku: "y".repeat(70_000) },
+      ...stock(1),
+    ];
+
+    yield* env.RESULTS.put(
+      "runs/old-result/metadata",
+      JSON.stringify({ ...base, chunkEnds: [1, 2, 3, 4] })
+    );
+
+    for (const [index, row] of heavy.entries()) {
+      yield* env.RESULTS.put(
+        `runs/old-result/chunks/${index}`,
+        `${JSON.stringify(row)}\n`
+      );
+    }
+
+    const first = yield* call("get_run_items", {
+      resultId: "old-result",
+    }).pipe(
+      Effect.flatMap((value) =>
+        Schema.decodeUnknownEffect(Page)(value.structuredContent)
+      )
+    );
+
+    const pages = yield* pagesOf(call, first);
+
+    expect(first.result).toEqual(base);
+    expect(pages.map((page) => page.items.length)).toEqual([2, 1, 1]);
+    expect(pages.flatMap((page) => page.items)).toEqual(heavy);
+
+    yield* env.RESULTS.put(
+      "runs/old-result/metadata",
+      JSON.stringify({ ...base, status: "running" })
+    );
+    expect(
+      (yield* call("get_run_items", { resultId: "old-result" }))
+        .structuredContent
+    ).toMatchObject({
+      result: { error: abandonedReason, status: "failed" },
+    });
+    expect(
+      (yield* call("get_run_items", { resultId: "missing" })).isError
+    ).toBe(true);
+
+    const failed = {
+      ...installed.shop,
+      release: {
+        ...installed.shop.release,
+        stream: () =>
+          Stream.make(
+            { price: "23", sku: "valid" },
+            { price: false, sku: "bad" }
+          ),
+      },
+    };
+
+    const response = yield* serveInstanceMcp(
+      { shop: failed },
+      "generation-one",
+      message(
+        "tools/call",
+        {
+          arguments: { input: { multiplier: 1 }, scraperId: "shop" },
+          name: "run_scraper",
+        },
+        "run_scraper"
+      ),
+      (yield* withRelease({ shop: failed }, true)).env
+    ).pipe(Effect.flatMap(reply));
+
+    expect(response.structuredContent).toMatchObject({
+      items: [{ price: "23", sku: "valid" }],
+      nextCursor: null,
+      result: { count: 1, status: "failed" },
+    });
+  }).pipe(Effect.provide(NodeCrypto.layer))
+);
+
+it.effect(
+  "answers a long run with its running record and keeps it going after the call ends",
+  () =>
+    Effect.gen(function* longRun() {
+      const { call, installed, withRelease } = yield* harness;
+      const owned = yield* withRelease(installed, false);
+
+      const running = yield* serveInstanceMcp(
+        installed,
+        "generation-one",
+        message(
+          "tools/call",
+          {
+            arguments: { input: { multiplier: 5 }, scraperId: "shop" },
+            name: "run_scraper",
+          },
+          "run_scraper"
+        ),
+        owned.env
+      ).pipe(
+        Effect.flatMap(reply),
+        Effect.flatMap((value) =>
+          Schema.decodeUnknownEffect(Page)(value.structuredContent)
+        ),
+        Effect.forkChild
+      );
+
+      for (let second = 0; second <= 20; second += 1) {
+        yield* TestClock.withLive(Effect.sleep("5 millis"));
+        yield* TestClock.adjust("1 second");
+      }
+
+      const page = yield* Fiber.join(running);
+
+      expect(page.items).toEqual([]);
+      expect(page.result.status).toBe("running");
+
+      yield* owned.drain;
+
+      expect(
+        (yield* call("get_run_items", { resultId: page.result.resultId }))
+          .structuredContent
+      ).toMatchObject({
+        items: [{ price: "85", sku: "bravo" }],
+        result: { count: 1, status: "completed" },
+      });
+    }).pipe(Effect.provide(NodeCrypto.layer))
+);

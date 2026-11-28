@@ -1,0 +1,33 @@
+import { Schema } from "effect";
+
+export const ReleaseIdentity = Schema.Struct({
+  digest: Schema.String,
+  id: Schema.String,
+  nodeDigest: Schema.optional(Schema.String),
+  revision: Schema.String,
+});
+
+export const ScraperCatalog = Schema.Struct({
+  generation: Schema.NullOr(Schema.String),
+  scrapers: Schema.Array(ReleaseIdentity),
+});
+
+export const ResultRecord = Schema.Struct({
+  count: Schema.Int,
+  digest: Schema.String,
+  endedAt: Schema.NullOr(Schema.Finite),
+  error: Schema.NullOr(Schema.String),
+  failure: Schema.optionalKey(Schema.Json),
+  implementationDigest: Schema.String,
+  input: Schema.Json,
+  resultId: Schema.String,
+  revision: Schema.String,
+  scraper: Schema.String,
+  startedAt: Schema.Finite,
+  status: Schema.Literals(["running", "completed", "failed"]),
+});
+
+export const RunList = Schema.Struct({
+  nextCursor: Schema.NullOr(Schema.String),
+  runs: Schema.Array(ResultRecord),
+});

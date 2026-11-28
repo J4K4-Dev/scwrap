@@ -1,0 +1,19 @@
+node_modules/
+dist/
+.turbo/
+coverage/
+**/.alchemy/
+apps/docs/.vitepress/.temp/
+apps/docs/.vitepress/cache/
+apps/docs/.vitepress/dist/
+.agent_sources/github.com/
+*.log
+.DS_Store
+
+# varlock: keep .env.schema, exclude local values and generated types
+.env
+.env.local
+.env.*.local
+env.d.ts
+.amp/portals/
+.amp/paused/

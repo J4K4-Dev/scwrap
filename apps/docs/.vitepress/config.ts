@@ -1,0 +1,159 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- VitePress loads this config in Node at build time, outside any Effect program
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+import { defineConfig } from "vitepress";
+
+import { resolveGuideImportsFromApp } from "./guide-imports.js";
+import { mermaidFromDist } from "./mermaid-dist.js";
+import { mermaidFences } from "./mermaid-fences.js";
+import { repositoryLinks } from "./repository-links.js";
+
+const docsDirectory = new URL("../../../docs/", import.meta.url);
+
+const pageTitle = /^(?:title:\s*|# )(?<title>.+)$/mu;
+
+const page = (path: string) => ({
+  link: `/${path}`,
+  text:
+    pageTitle.exec(readFileSync(new URL(`${path}.md`, docsDirectory), "utf-8"))
+      ?.groups?.title ?? path,
+});
+
+const section = (directory: string, names: readonly string[]) =>
+  names.map((name) => page(`${directory}/${name}`));
+
+export default defineConfig({
+  cleanUrls: true,
+  description:
+    "Write Scrapers with Effect, deploy them into a private Cloudflare instance and call them over HTTPS or MCP.",
+  markdown: {
+    config: (md) => {
+      md.use(repositoryLinks(fileURLToPath(docsDirectory))).use(mermaidFences);
+    },
+  },
+  rewrites: { "README.md": "index.md" },
+  srcDir: "../../docs",
+  srcExclude: ["**/_*.md"],
+  themeConfig: {
+    nav: [
+      {
+        link: "/getting-started/how-scwrap-works",
+        text: "Getting Started",
+      },
+      { link: "/domain/overview", text: "Packages" },
+      { link: "/instance/overview", text: "Instance" },
+      { link: "/catalog/scrapers", text: "Example Scraper" },
+    ],
+    outline: [2, 3],
+    search: { provider: "local" },
+    sidebar: [
+      {
+        items: [
+          { link: "/", text: "Introduction" },
+          ...section("getting-started", [
+            "how-scwrap-works",
+            "installation",
+            "your-first-scraper",
+            "testing-your-scraper",
+            "deploying-to-a-worker",
+            "calling-your-scraper",
+            "adding-a-proxy",
+            "adding-a-browser",
+            "effect-essentials",
+          ]),
+        ],
+        text: "Getting Started",
+      },
+      {
+        collapsed: false,
+        items: section("domain", [
+          "overview",
+          "scraper",
+          "errors",
+          "http",
+          "testing",
+          "proxied-http-client",
+          "captcha-solving",
+        ]),
+        text: "Domain",
+      },
+      {
+        collapsed: false,
+        items: section("browser", [
+          "browser",
+          "browser-implementations",
+          "providing-a-browser",
+        ]),
+        text: "Browser",
+      },
+      {
+        collapsed: false,
+        items: section("deploy", [
+          "releases",
+          "cli",
+          "how-releases-are-built",
+          "deploying-from-code",
+        ]),
+        text: "Deploy",
+      },
+      {
+        collapsed: false,
+        items: section("client", ["client"]),
+        text: "Client",
+      },
+      {
+        collapsed: false,
+        items: section("instance", [
+          "overview",
+          "http-api",
+          "mcp",
+          "runner",
+          "tracing",
+          "deployment-service",
+          "infrastructure",
+          "known-gaps",
+        ]),
+        text: "Instance",
+      },
+      {
+        collapsed: false,
+        items: section("providers", [
+          "apify-proxy",
+          "captcha-templates",
+          "workers-ai",
+        ]),
+        text: "Capability providers",
+      },
+      {
+        collapsed: false,
+        items: section("catalog", ["scrapers"]),
+        text: "Example Scraper",
+      },
+      {
+        collapsed: false,
+        items: section("project", [
+          "vision",
+          "shipping-safely",
+          "database-stack",
+        ]),
+        text: "Project",
+      },
+    ],
+    socialLinks: [
+      { icon: "github", link: "https://github.com/J4K4-Dev/scwrap" },
+    ],
+  },
+  title: "Scwrap docs",
+  vite: {
+    plugins: [
+      mermaidFromDist(),
+      resolveGuideImportsFromApp(
+        fileURLToPath(docsDirectory),
+        import.meta.filename
+      ),
+    ],
+    server: { allowedHosts: [".onamp.dev"] },
+    ssr: { external: ["mermaid"] },
+  },
+});

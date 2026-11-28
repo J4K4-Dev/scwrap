@@ -1,0 +1,14 @@
+{
+  "path": ["apps", "packages"],
+  "format": ["typescript", "tsx"],
+  "minTokens": 50,
+  "threshold": 2,
+  "gitignore": true,
+  "ignore": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/.next/**",
+    "**/.alchemy/**"
+  ],
+  "reporters": ["console"]
+}

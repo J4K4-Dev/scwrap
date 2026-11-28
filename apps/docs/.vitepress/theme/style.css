@@ -1,0 +1,16 @@
+.scwrap-mermaid {
+  display: flex;
+  justify-content: center;
+  margin: 24px 0;
+  overflow-x: auto;
+}
+
+.scwrap-page-title p {
+  color: var(--vp-c-text-2);
+  font-size: 1.125rem;
+}
+
+.vp-doc .scwrap-mermaid p {
+  line-height: inherit;
+  margin: 0;
+}

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+pnpm_version="$(node -p "require('./package.json').packageManager.split('@')[1]")"
+
+if [[ "$(cd /tmp && pnpm --version 2>/dev/null || true)" != "$pnpm_version" ]]; then
+  echo "setup: installing pnpm ${pnpm_version}"
+  sudo npm install --global --force "pnpm@${pnpm_version}"
+fi
+
+if ! command -v /usr/lib/postgresql/18/bin/pg_dump >/dev/null; then
+  echo "setup: installing the PostgreSQL 18 client for apps/infra/database/verify.sh"
+  sudo apt-get install -y -q postgresql-common
+  sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+  sudo apt-get install -y -q postgresql-client-18
+fi
+
+echo "setup: pnpm install"
+time pnpm install --frozen-lockfile
+
+if [[ ! -x /opt/google/chrome/chrome ]]; then
+  echo "setup: installing Google Chrome for the pre-commit test suite"
+  pnpm --filter @scwrap/platform-apify exec playwright install --with-deps chrome
+fi
+
+# BEGIN setting-up-tailscale-orbs
+.agents/tailscale/setup
+# END setting-up-tailscale-orbs

@@ -1,0 +1,65 @@
+{
+  "name": "scwrap",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Typed scrapers written with Effect, deployed to your own Cloudflare instance and called over HTTPS or MCP.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "turbo run build",
+    "check": "turbo run check ${AMP_ORB:+--concurrency=1}",
+    "env:check": "varlock load",
+    "fix": "oxlint --fix && oxfmt .",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "infra:database:deploy": "pnpm --filter @scwrap/infra database:deploy",
+    "infra:database:plan": "pnpm --filter @scwrap/infra database:plan",
+    "infra:database:verify": "pnpm --filter @scwrap/infra database:verify",
+    "infra:instance:deploy": "pnpm --filter @scwrap/infra instance:deploy",
+    "infra:instance:plan": "pnpm --filter @scwrap/infra instance:plan",
+    "lint": "oxlint && oxfmt --check . && pnpm run slop",
+    "prepare": "effect-tsgo patch && lefthook install ${AMP_ORB:+--force}",
+    "scwrap": "SCWRAP_CATALOG=\"${SCWRAP_CATALOG:-apps/infra/src/instance-scrapers.ts}\" node packages/deploy/bin/scwrap.mjs",
+    "sdk:pack": "pnpm --filter \"./packages/{domain,browser,deploy,client,platform-apify,captcha-templates,ai-cloudflare}\" pack --pack-destination",
+    "slop": "knip && jscpd --silent && sherif",
+    "test": "turbo run test ${AMP_ORB:+--concurrency=1}",
+    "typecheck": "turbo run typecheck",
+    "typecheck-scripts": "tsc --noEmit -p tsconfig.json",
+    "vendor:agent-sources": "./scripts/vendor-agent-sources.sh",
+    "verify": "turbo run check test build ${AMP_ORB:+--concurrency=1}"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "0.45.0",
+    "@scwrap/oxlint-rules": "workspace:*",
+    "@types/node": "24.13.6",
+    "effect": "4.0.5",
+    "jscpd": "5.4.1",
+    "knip": "6.41.0",
+    "lefthook": "2.1.14",
+    "oxfmt": "0.68.0",
+    "oxlint": "1.83.0",
+    "oxlint-tsgolint": "7.0.2002",
+    "sherif": "1.13.0",
+    "turbo": "2.11.2",
+    "typescript": "7.0.2",
+    "varlock": "1.20.0",
+    "vitest": "5.0.1"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "11.3.0",
+      "onFail": "error"
+    },
+    "runtime": {
+      "name": "node",
+      "version": ">=24.18.0",
+      "onFail": "warn"
+    }
+  },
+  "engines": {
+    "node": ">=24.18.0",
+    "pnpm": ">=11.1.2"
+  },
+  "packageManager": "pnpm@11.3.0"
+}

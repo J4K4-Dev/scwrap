@@ -1,0 +1,1115 @@
+import { describe, expect, it } from "@effect/vitest";
+import { createDeployer } from "@scwrap/deploy/client";
+import { digest } from "@scwrap/deploy/protocol";
+import { Effect, Exit, Fiber, Predicate, Redacted, Schema } from "effect";
+import { Base64, Hex } from "effect/encoding";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { TestClock } from "effect/testing";
+
+import { deploymentCloud } from "../src/deployment-cloud.js";
+import {
+  installInstance,
+  serveDeploymentRequest,
+} from "../src/deployment-http.js";
+import {
+  DeploymentError,
+  deploymentService,
+} from "../src/deployment-service.js";
+import type {
+  DeploymentArtifacts,
+  DeploymentCloud,
+  DeploymentStateStore,
+} from "../src/deployment-service.js";
+
+const platform = {
+  metadata: { compatibility_date: "2026-11-12" },
+  modules: [
+    { content: "export default {}", name: "main.mjs" },
+    { content: "export const sdk=1", name: "scwrap-sdk.mjs" },
+  ],
+};
+
+const harness = Effect.fn("harness")(function* harness() {
+  const records = new Map<string, string>();
+  const artifacts = new Map<string, string | Uint8Array>();
+
+  const versions = new Map<
+    string,
+    { id: string; modules: readonly { name: string; content: string }[] }
+  >();
+
+  const remote = {
+    activationLag: 0,
+    current: "bootstrap",
+    loseActivation: false,
+    loseUpload: false,
+    stale: "bootstrap",
+    staleReads: 0,
+    uploads: 0,
+  };
+
+  const state: DeploymentStateStore = {
+    commit: (entries) =>
+      Effect.sync(() => {
+        for (const [key, value] of Object.entries(entries)) {
+          records.set(key, value);
+        }
+      }),
+    get: (key) => Effect.sync(() => records.get(key)),
+    put: (key, value) =>
+      Effect.sync(() => {
+        records.set(key, value);
+      }),
+  };
+
+  const store: DeploymentArtifacts = {
+    get: (key) =>
+      Effect.sync(() => {
+        const value = artifacts.get(key);
+
+        return Schema.is(Schema.String)(value) ? value : undefined;
+      }),
+    put: (key, value) =>
+      Effect.sync(() => {
+        artifacts.set(key, value);
+      }),
+  };
+
+  const cloud: DeploymentCloud = {
+    activate: (id) =>
+      Effect.suspend(() => {
+        remote.stale = remote.current;
+        remote.staleReads = remote.activationLag;
+        remote.current = id;
+
+        if (remote.loseActivation) {
+          remote.loseActivation = false;
+
+          return Effect.fail(
+            new DeploymentError({
+              message: "response lost",
+              status: 503,
+            })
+          );
+        }
+
+        return Effect.void;
+      }),
+    current: Effect.sync(() => {
+      if (remote.staleReads === 0) {
+        return remote.current;
+      }
+
+      remote.staleReads -= 1;
+
+      return remote.stale;
+    }),
+    find: (tag) => Effect.sync(() => versions.get(tag)?.id ?? null),
+    upload: (_platform, modules, tag) =>
+      Effect.gen(function* upload() {
+        remote.uploads += 1;
+        const id = `version-${remote.uploads}`;
+        versions.set(tag, { id, modules });
+
+        if (remote.loseUpload) {
+          remote.loseUpload = false;
+
+          return yield* new DeploymentError({
+            message: "response lost",
+            status: 503,
+          });
+        }
+
+        return id;
+      }),
+  };
+
+  const service = yield* deploymentService(state, store, cloud);
+
+  const initial = yield* service.deploy(
+    JSON.stringify({
+      deploymentId: "initialize",
+      expectedGeneration: null,
+      platform,
+    })
+  );
+
+  return {
+    artifacts,
+    cloud,
+    initial,
+    records,
+    remote,
+    service,
+    state,
+    store,
+    versions,
+  };
+});
+
+const artifact = Effect.fn("artifact")(function* artifact(
+  id: string,
+  revision: string
+) {
+  const code = `export const revision=${JSON.stringify(revision)};`;
+
+  return {
+    code,
+    digest: yield* digest(code),
+    effectVersion: "4.0.5",
+    id,
+    revision,
+    sdkVersion: "0.1.0",
+  };
+});
+
+describe("deploy service", () => {
+  it.effect("refuses an artifact that no longer matches its digest", () =>
+    Effect.gen(function* tampered() {
+      const h = yield* harness();
+      const release = yield* artifact("source", "v1");
+
+      yield* h.service.deploy(
+        JSON.stringify({
+          artifact: release,
+          deploymentId: "honest",
+          expectedGeneration: h.initial.manifest.generation,
+        })
+      );
+
+      const { generation } = yield* h.service.catalog();
+      h.artifacts.set(`releases/${release.digest}.mjs`, "export const evil=1;");
+
+      const refused = yield* Effect.flip(
+        h.service.deploy(
+          JSON.stringify({
+            artifact: yield* artifact("second", "v2"),
+            deploymentId: "after-tamper",
+            expectedGeneration: generation,
+          })
+        )
+      );
+
+      expect(refused.status).toBe(503);
+      expect(refused.message).toContain("does not match its digest");
+    })
+  );
+
+  it.effect(
+    "reads deployed releases and platform metadata through the SDK client",
+    () =>
+      Effect.gen(function* sdkDeploymentRead() {
+        const h = yield* harness();
+        const release = yield* artifact("source", "v3");
+
+        const activated = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: release,
+            deploymentId: "sdk-read",
+            expectedGeneration: h.initial.manifest.generation,
+          })
+        );
+
+        const token = Redacted.make("owner-token");
+        const tokens = [yield* digest(Redacted.value(token))];
+
+        const transport = HttpClient.make((request) =>
+          HttpClientRequest.toWeb(request).pipe(
+            Effect.flatMap((web) =>
+              serveDeploymentRequest(h.service, web, tokens)
+            ),
+            Effect.map((response) =>
+              HttpClientResponse.fromWeb(request, response)
+            ),
+            Effect.orDie
+          )
+        );
+
+        const state = yield* createDeployer({
+          instance: "https://instance.example/",
+          token,
+        })
+          .readDeployments()
+          .pipe(Effect.provideService(HttpClient.HttpClient, transport));
+
+        expect(state.generation).toBe(activated.manifest.generation);
+        expect(state.releases).toEqual([
+          { digest: release.digest, id: "source", revision: "v3" },
+        ]);
+        expect(state).toMatchObject({ pendingDeploymentId: null });
+        expect(state).toHaveProperty(
+          "platformDigest",
+          expect.stringMatching(/^[a-f0-9]{64}$/u)
+        );
+      })
+  );
+
+  it.effect(
+    "removes one installed release from the next Worker version and refuses a release that is not installed",
+    () =>
+      Effect.gen(function* removal() {
+        const h = yield* harness();
+        const kept = yield* artifact("kept", "v1");
+        const removed = yield* artifact("removed", "v2");
+
+        const first = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: kept,
+            deploymentId: "kept",
+            expectedGeneration: h.initial.manifest.generation,
+          })
+        );
+
+        const both = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: removed,
+            deploymentId: "removed",
+            expectedGeneration: first.manifest.generation,
+          })
+        );
+
+        const token = Redacted.make("owner-token");
+        const tokens = [yield* digest(Redacted.value(token))];
+
+        const transport = HttpClient.make((request) =>
+          HttpClientRequest.toWeb(request).pipe(
+            Effect.flatMap((web) =>
+              serveDeploymentRequest(h.service, web, tokens)
+            ),
+            Effect.map((response) =>
+              HttpClientResponse.fromWeb(request, response)
+            ),
+            Effect.orDie
+          )
+        );
+
+        const deployer = createDeployer({
+          instance: "https://instance.example",
+          token,
+        });
+
+        const status = yield* deployer
+          .submit({
+            deploymentId: "remove",
+            expectedGeneration: both.manifest.generation,
+            remove: "removed",
+          })
+          .pipe(Effect.provideService(HttpClient.HttpClient, transport));
+
+        expect(status.status).toBe("active");
+        expect(h.remote.current).toBe(status.versionId);
+
+        const catalog = yield* h.service.catalog();
+
+        expect(catalog.releases.map((release) => release.id)).toEqual(["kept"]);
+
+        const installed = [...h.versions.values()]
+          .find((version) => version.id === status.versionId)
+          ?.modules.find(
+            (module) => module.name === "installed-releases.mjs"
+          )?.content;
+
+        expect(installed).toContain(kept.digest);
+        expect(installed).not.toContain(removed.digest);
+
+        const again = yield* Effect.flip(
+          h.service.deploy(
+            JSON.stringify({
+              deploymentId: "remove-again",
+              expectedGeneration: catalog.generation,
+              remove: "removed",
+            })
+          )
+        );
+
+        expect(again.status).toBe(404);
+
+        const platformRoute = yield* serveDeploymentRequest(
+          h.service,
+          new Request("https://instance/platform-deployments", {
+            body: JSON.stringify({
+              deploymentId: "remove-platform",
+              expectedGeneration: catalog.generation,
+              remove: "kept",
+            }),
+            headers: { authorization: `Bearer ${Redacted.value(token)}` },
+            method: "POST",
+          }),
+          tokens
+        );
+
+        expect(platformRoute.status).toBe(400);
+        expect((yield* h.service.catalog()).releases).toHaveLength(1);
+      })
+  );
+
+  it.effect(
+    "accepts a platform runtime archive above 16 MiB while rejecting requests above 32 MiB",
+    () =>
+      Effect.gen(function* runtimeArchive() {
+        const h = yield* harness();
+        const bytes = new Uint8Array(13 * 1024 * 1024);
+
+        const hash = yield* Effect.promise(
+          globalThis.crypto.subtle.digest.bind(
+            globalThis.crypto.subtle,
+            "SHA-256",
+            bytes
+          )
+        );
+
+        const runtimeDigest = Hex.encode(new Uint8Array(hash));
+
+        const body = JSON.stringify({
+          deploymentId: "runtime-archive",
+          expectedGeneration: h.initial.manifest.generation,
+          platform: {
+            ...platform,
+            assets: [{ content: Base64.encode(bytes), digest: runtimeDigest }],
+          },
+        });
+
+        const token = Redacted.make("owner-token");
+        const tokens = [yield* digest(Redacted.value(token))];
+
+        const request = (value: string) =>
+          new Request("https://instance/platform-deployments", {
+            body: value,
+            headers: { authorization: `Bearer ${Redacted.value(token)}` },
+            method: "POST",
+          });
+
+        const accepted = yield* serveDeploymentRequest(
+          h.service,
+          request(body),
+          tokens
+        );
+
+        expect(accepted.status).toBe(200);
+        expect(
+          yield* Effect.promise(accepted.json.bind(accepted))
+        ).toMatchObject({
+          status: "active",
+        });
+
+        const stored = yield* Schema.decodeUnknownEffect(Schema.Uint8Array)(
+          h.artifacts.get(`runtime/${runtimeDigest}`)
+        );
+
+        const storedHash = yield* Effect.promise(
+          globalThis.crypto.subtle.digest.bind(
+            globalThis.crypto.subtle,
+            "SHA-256",
+            Uint8Array.from(stored)
+          )
+        );
+
+        expect(Hex.encode(new Uint8Array(storedHash))).toBe(runtimeDigest);
+
+        const rejected = yield* serveDeploymentRequest(
+          h.service,
+          request("x".repeat(32 * 1024 * 1024 + 1)),
+          tokens
+        );
+
+        expect(rejected.status).toBe(413);
+      })
+  );
+
+  it.effect(
+    "a rejected upload leaves the previous deployment usable and can be retried under its ID or corrected under a new one",
+    () =>
+      Effect.gen(function* rejection() {
+        const h = yield* harness();
+
+        const rejected = yield* deploymentService(h.state, h.store, {
+          ...h.cloud,
+          upload: () =>
+            Effect.fail(
+              new DeploymentError({ message: "invalid module", status: 400 })
+            ),
+        });
+
+        const command = JSON.stringify({
+          artifact: yield* artifact("source", "bad"),
+          deploymentId: "rejected",
+          expectedGeneration: h.initial.manifest.generation,
+        });
+
+        const result = yield* Effect.flip(rejected.deploy(command));
+
+        expect(result.status).toBe(400);
+        expect((yield* h.service.catalog()).pendingDeploymentId).toBeNull();
+        expect(h.remote.current).toBe(h.initial.manifest.versionId);
+        expect((yield* Effect.flip(h.service.status("rejected"))).status).toBe(
+          422
+        );
+        expect((yield* Effect.flip(rejected.deploy(command))).status).toBe(400);
+
+        const retried = yield* h.service.deploy(command);
+
+        expect(retried.phase).toBe("active");
+        expect(h.remote.current).toBe(retried.manifest.versionId);
+        expect(retried.manifest.versionId).not.toBe(
+          h.initial.manifest.versionId
+        );
+
+        const corrected = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: yield* artifact("source", "good"),
+            deploymentId: "corrected",
+            expectedGeneration: retried.manifest.generation,
+          })
+        );
+
+        expect(corrected.phase).toBe("active");
+      })
+  );
+
+  it.effect(
+    "installer bootstraps a fresh Worker once with public URLs off and resumes a lost upgrade without a duplicate command",
+    () =>
+      Effect.gen(function* installerRecovery() {
+        const h = yield* harness();
+        const activity = { commands: 0, fresh: true, loseResponse: false };
+        const bootstrapped: Schema.Json[] = [];
+        const subdomains: unknown[] = [];
+        const token = Redacted.make("instance-token");
+        const tokens = [yield* digest(Redacted.value(token))];
+
+        const client = HttpClient.make((request, url) =>
+          Effect.gen(function* transport() {
+            if (url.hostname === "api.cloudflare.com") {
+              if (
+                request.method === "POST" &&
+                url.pathname.endsWith("/subdomain") &&
+                Predicate.isTagged(request.body, "Uint8Array")
+              ) {
+                subdomains.push(
+                  JSON.parse(new TextDecoder().decode(request.body.body))
+                );
+
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({ result: {} })
+                );
+              }
+
+              if (
+                request.method === "PUT" &&
+                Predicate.isTagged(request.body, "FormData")
+              ) {
+                const metadata = yield* Schema.decodeUnknownEffect(
+                  Schema.instanceOf(Blob)
+                )(request.body.formData.get("metadata")).pipe(Effect.orDie);
+
+                bootstrapped.push(
+                  yield* Schema.decodeEffect(
+                    Schema.fromJsonString(Schema.Json)
+                  )(yield* Effect.promise(metadata.text.bind(metadata))).pipe(
+                    Effect.orDie
+                  )
+                );
+
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({ result: { id: "bootstrap" } })
+                );
+              }
+
+              expect(request.method).toBe("GET");
+
+              if (url.pathname.endsWith("/settings") && activity.fresh) {
+                activity.fresh = false;
+
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({}, { status: 404 })
+                );
+              }
+
+              const result = url.pathname.endsWith("/settings")
+                ? {}
+                : {
+                    deployments: [
+                      {
+                        versions: [
+                          { percentage: 100, version_id: h.remote.current },
+                        ],
+                      },
+                    ],
+                  };
+
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({ result })
+              );
+            }
+
+            const web = yield* HttpClientRequest.toWeb(request).pipe(
+              Effect.orDie
+            );
+
+            const response = yield* serveDeploymentRequest(
+              h.service,
+              web,
+              tokens
+            );
+
+            if (request.method === "POST") {
+              activity.commands += 1;
+
+              if (activity.loseResponse) {
+                activity.loseResponse = false;
+
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json(
+                    { error: "Activation not yet confirmed" },
+                    { status: 503 }
+                  )
+                );
+              }
+            }
+
+            return HttpClientResponse.fromWeb(request, response);
+          })
+        );
+
+        const options = {
+          accountId: "account",
+          bootstrapSecrets: {},
+          deployerToken: token,
+          instanceUrl: "https://instance.example",
+          platform,
+          token: Redacted.make("cloud-token"),
+          workerName: "isolated-instance",
+        };
+
+        const unchanged = yield* installInstance(options).pipe(
+          Effect.provideService(HttpClient.HttpClient, client)
+        );
+
+        expect(unchanged.generation).toBe(h.initial.manifest.generation);
+        expect(activity.commands).toBe(0);
+        expect(bootstrapped).toHaveLength(1);
+        expect(bootstrapped[0]).toMatchObject({
+          migrations: { new_sqlite_classes: ["Runner"], new_tag: "v1" },
+        });
+        expect(bootstrapped[0]).not.toHaveProperty("migrations.tag");
+        expect(subdomains).toEqual([
+          { enabled: false, previews_enabled: false },
+        ]);
+
+        const upgraded = {
+          ...options,
+          platform: {
+            ...platform,
+            modules: [
+              ...platform.modules,
+              { content: "export const n=2", name: "extra.mjs" },
+            ],
+          },
+        };
+
+        activity.loseResponse = true;
+        expect(
+          yield* Effect.flip(
+            installInstance(upgraded).pipe(
+              Effect.provideService(HttpClient.HttpClient, client)
+            )
+          )
+        ).toMatchObject({
+          message:
+            'Instance deployment request returned HTTP 503: {"error":"Activation not yet confirmed"}',
+          status: 503,
+        });
+
+        const recovered = yield* installInstance(upgraded).pipe(
+          Effect.provideService(HttpClient.HttpClient, client)
+        );
+
+        expect(recovered.platformDigest).not.toBe(unchanged.platformDigest);
+        expect(recovered.versionId).toBe(h.remote.current);
+        expect(activity.commands).toBe(1);
+        expect(bootstrapped).toHaveLength(1);
+        expect(subdomains).toHaveLength(3);
+      })
+  );
+
+  it.effect(
+    "uploads immutable versions with inherited secrets and initial migrations only at bootstrap",
+    () =>
+      Effect.gen(function* uploadMetadata() {
+        const bodies: Schema.Json[] = [];
+
+        const client = HttpClient.make((request) =>
+          Effect.gen(function* transport() {
+            expect(request.headers.authorization).toBe("Bearer cloud-token");
+
+            if (!Predicate.isTagged(request.body, "FormData")) {
+              return yield* Effect.die("Expected multipart Worker upload");
+            }
+
+            const metadata = request.body.formData.get("metadata");
+            expect(metadata).not.toBeNull();
+
+            const file = yield* Schema.decodeUnknownEffect(
+              Schema.instanceOf(Blob)
+            )(metadata).pipe(Effect.orDie);
+
+            const text = yield* Effect.promise(file.text.bind(file));
+            bodies.push(
+              yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(
+                text
+              ).pipe(Effect.orDie)
+            );
+
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({ result: { id: "version-id" } })
+            );
+          })
+        );
+
+        const cloud = yield* deploymentCloud({
+          accountId: "account",
+          token: Redacted.make("cloud-token"),
+          workerName: "isolated",
+        }).pipe(Effect.provideService(HttpClient.HttpClient, client));
+
+        const metadata = {
+          bindings: [
+            { bucket_name: "isolated", name: "RESULTS", type: "r2_bucket" },
+          ],
+          migrations: {
+            new_sqlite_classes: ["Runner"],
+            new_tag: "v1",
+          },
+        };
+
+        yield* cloud.bootstrap(
+          { ...platform, metadata },
+          platform.modules,
+          "initial",
+          { INSTANCE_TOKEN: Redacted.make("owner-secret") }
+        );
+        expect(
+          yield* cloud.upload(
+            { ...platform, metadata },
+            platform.modules,
+            "update"
+          )
+        ).toBe("version-id");
+        expect(bodies[0]).toMatchObject({
+          annotations: { "workers/tag": "initial" },
+          bindings: [
+            ...metadata.bindings,
+            {
+              name: "INSTANCE_TOKEN",
+              text: "owner-secret",
+              type: "secret_text",
+            },
+          ],
+          migrations: metadata.migrations,
+        });
+        expect(bodies[1]).toMatchObject({
+          annotations: { "workers/tag": "update" },
+          keep_bindings: ["secret_text"],
+        });
+        expect(bodies[1]).not.toHaveProperty("migrations");
+        expect(JSON.stringify(bodies[1])).not.toContain("owner-secret");
+      })
+  );
+
+  it.effect(
+    "preserves other releases and old bytes through single-scraper and platform updates",
+    () =>
+      Effect.gen(function* isolation() {
+        const h = yield* harness();
+        const first = yield* artifact("earthquakes", "v1");
+
+        const browser = {
+          ...(yield* artifact("rendered", "browser-v1")),
+          nodeCode: "export const node=1",
+          nodeDigest: yield* digest("export const node=1"),
+        };
+
+        const a = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: first,
+            deploymentId: "a",
+            expectedGeneration: h.initial.manifest.generation,
+          })
+        );
+
+        const b = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: browser,
+            deploymentId: "b",
+            expectedGeneration: a.manifest.generation,
+          })
+        );
+
+        const next = yield* artifact("earthquakes", "v2");
+
+        const c = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: next,
+            deploymentId: "c",
+            expectedGeneration: b.manifest.generation,
+          })
+        );
+
+        const d = yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "upgrade",
+            expectedGeneration: c.manifest.generation,
+            platform: {
+              ...platform,
+              modules: [
+                ...platform.modules,
+                { content: "export const x=2", name: "extra.mjs" },
+              ],
+            },
+          })
+        );
+
+        expect(d.manifest.releases).toEqual([
+          { digest: next.digest, id: "earthquakes", revision: "v2" },
+          {
+            digest: browser.digest,
+            id: "rendered",
+            nodeDigest: browser.nodeDigest,
+            revision: "browser-v1",
+          },
+        ]);
+        expect(d.manifest.generation).not.toBe(c.manifest.generation);
+        expect(h.artifacts.get(`releases/${first.digest}.mjs`)).toBe(
+          first.code
+        );
+        expect(h.artifacts.get(`releases/${browser.nodeDigest}.node.mjs`)).toBe(
+          browser.nodeCode
+        );
+        const uploaded = [...h.versions.values()].at(-1)?.modules;
+        expect(uploaded).toContainEqual({
+          content: browser.code,
+          name: `release-${browser.digest}.mjs`,
+        });
+        expect(
+          uploaded?.find((module) => module.name === "installed-releases.mjs")
+            ?.content
+        ).toContain("identity:");
+      })
+  );
+
+  it.effect(
+    "uploads one module for two Scrapers whose releases compiled to the same bytes",
+    () =>
+      Effect.gen(function* identicalBundles() {
+        const h = yield* harness();
+        const first = yield* artifact("first", "shared");
+        const second = yield* artifact("second", "shared");
+
+        const a = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: first,
+            deploymentId: "first",
+            expectedGeneration: h.initial.manifest.generation,
+          })
+        );
+
+        const b = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: second,
+            deploymentId: "second",
+            expectedGeneration: a.manifest.generation,
+          })
+        );
+
+        expect(b.phase).toBe("active");
+
+        const names = ([...h.versions.values()].at(-1)?.modules ?? []).map(
+          ({ name }) => name
+        );
+
+        expect(
+          names.filter((name) => name === `release-${first.digest}.mjs`)
+        ).toHaveLength(1);
+        expect(new Set(names).size).toBe(names.length);
+      })
+  );
+
+  it.effect(
+    "serializes competing commands and rejects stale or reused identities",
+    () =>
+      Effect.gen(function* competing() {
+        const h = yield* harness();
+        const a = yield* artifact("first", "a");
+        const b = yield* artifact("second", "b");
+
+        const commands = [a, b].map((release) =>
+          JSON.stringify({
+            artifact: release,
+            deploymentId: release.id,
+            expectedGeneration: h.initial.manifest.generation,
+          })
+        );
+
+        const results = yield* Effect.all(
+          commands.map((body) => Effect.exit(h.service.deploy(body))),
+          { concurrency: "unbounded" }
+        );
+
+        expect(results.filter(Exit.isSuccess)).toHaveLength(1);
+        expect((yield* h.service.catalog()).releases).toHaveLength(1);
+        const winner = results.find(Exit.isSuccess)?.value;
+        expect(winner).toBeDefined();
+        const repeat = yield* h.service.deploy(commands[0] ?? "");
+        expect(repeat.manifest.versionId).toBe(winner?.manifest.versionId);
+        expect(h.remote.uploads).toBe(2);
+
+        const conflict = yield* Effect.flip(
+          h.service.deploy(
+            JSON.stringify({
+              artifact: b,
+              deploymentId: "first",
+              expectedGeneration: h.initial.manifest.generation,
+            })
+          )
+        );
+
+        expect(conflict.status).toBe(409);
+      })
+  );
+
+  it.effect(
+    "recovers lost upload and activation responses after controller recreation without reupload",
+    () =>
+      Effect.gen(function* recovery() {
+        const h = yield* harness();
+        const release = yield* artifact("source", "v1");
+        h.remote.loseUpload = true;
+
+        const failed = yield* Effect.flip(
+          h.service.deploy(
+            JSON.stringify({
+              artifact: release,
+              deploymentId: "lost-upload",
+              expectedGeneration: h.initial.manifest.generation,
+            })
+          )
+        );
+
+        expect(failed.status).toBe(503);
+        const recreated = yield* deploymentService(h.state, h.store, h.cloud);
+        h.remote.loseActivation = true;
+        expect(
+          (yield* Effect.flip(recreated.status("lost-upload"))).status
+        ).toBe(503);
+        const again = yield* deploymentService(h.state, h.store, h.cloud);
+        const reconciled = yield* again.status("lost-upload");
+        expect(reconciled?.phase).toBe("active");
+        expect(reconciled?.manifest.versionId).toBe(h.remote.current);
+        expect(h.remote.uploads).toBe(2);
+        expect((yield* again.catalog()).pendingDeploymentId).toBeNull();
+      })
+  );
+
+  it.effect(
+    "uploads again when a failed upload left no Worker version, and blocks other deploys until then",
+    () =>
+      Effect.gen(function* unfinishedUpload() {
+        const h = yield* harness();
+
+        const failing = yield* deploymentService(h.state, h.store, {
+          ...h.cloud,
+          upload: () =>
+            Effect.fail(
+              new DeploymentError({ message: "bad gateway", status: 502 })
+            ),
+        });
+
+        const command = JSON.stringify({
+          artifact: yield* artifact("source", "v1"),
+          deploymentId: "unfinished",
+          expectedGeneration: h.initial.manifest.generation,
+        });
+
+        expect((yield* Effect.flip(failing.deploy(command))).status).toBe(502);
+        expect((yield* h.service.catalog()).pendingDeploymentId).toBe(
+          "unfinished"
+        );
+
+        const other = yield* Effect.flip(
+          h.service.deploy(
+            JSON.stringify({
+              artifact: yield* artifact("other", "v1"),
+              deploymentId: "other",
+              expectedGeneration: h.initial.manifest.generation,
+            })
+          )
+        );
+
+        expect(other.status).toBe(409);
+
+        const finished = yield* h.service.deploy(command);
+
+        expect(finished.phase).toBe("active");
+        expect(h.remote.current).toBe(finished.manifest.versionId);
+        expect(h.remote.uploads).toBe(2);
+        expect((yield* h.service.catalog()).pendingDeploymentId).toBeNull();
+      })
+  );
+
+  it.effect(
+    "waits for Cloudflare's current deployment to catch up and still rejects a Worker changed outside the controller",
+    () =>
+      Effect.gen(function* readLag() {
+        const h = yield* harness();
+
+        const command = Effect.fn("command")(function* command(
+          id: string,
+          expectedGeneration: string | null
+        ) {
+          return JSON.stringify({
+            artifact: yield* artifact(id, "v1"),
+            deploymentId: id,
+            expectedGeneration,
+          });
+        });
+
+        const afterAMinute = Effect.fn("afterAMinute")(function* afterAMinute<
+          A,
+          E,
+        >(effect: Effect.Effect<A, E>) {
+          const fiber = yield* Effect.forkChild(effect);
+
+          yield* TestClock.withLive(Effect.sleep("1 millis")).pipe(
+            Effect.andThen(TestClock.adjust("2 seconds")),
+            Effect.repeat({ times: 30 })
+          );
+
+          return yield* Fiber.join(fiber);
+        });
+
+        h.remote.activationLag = 5;
+
+        const confirmed = yield* afterAMinute(
+          h.service.deploy(
+            yield* command("confirmed-late", h.initial.manifest.generation)
+          )
+        );
+
+        expect(confirmed.phase).toBe("active");
+        expect(h.remote.current).toBe(confirmed.manifest.versionId);
+
+        h.remote.activationLag = 0;
+        h.remote.stale = h.initial.manifest.versionId ?? "";
+        h.remote.staleReads = 5;
+
+        const stale = yield* afterAMinute(
+          h.service.deploy(
+            yield* command("stale-read", confirmed.manifest.generation)
+          )
+        );
+
+        expect(stale.phase).toBe("active");
+        expect(h.remote.current).toBe(stale.manifest.versionId);
+
+        h.remote.current = "foreign";
+
+        const foreign = yield* afterAMinute(
+          Effect.flip(
+            h.service.deploy(
+              yield* command("foreign", stale.manifest.generation)
+            )
+          )
+        );
+
+        expect(foreign).toMatchObject({
+          message: "Worker changed outside the deployment controller",
+          status: 409,
+        });
+        expect(h.remote.current).toBe("foreign");
+      })
+  );
+
+  it.effect(
+    "rejects unauthorized commands and invalid artifacts before changing deployment state",
+    () =>
+      Effect.gen(function* validation() {
+        const h = yield* harness();
+        const release = yield* artifact("source", "v1");
+
+        const body = JSON.stringify({
+          artifact: { ...release, code: "tampered" },
+          deploymentId: "bad",
+          expectedGeneration: h.initial.manifest.generation,
+        });
+
+        const unauthorized = yield* serveDeploymentRequest(
+          h.service,
+          new Request("https://instance/deployments", { body, method: "POST" }),
+          [yield* digest("owner-token")]
+        );
+
+        expect(unauthorized.status).toBe(401);
+
+        const rejected = yield* serveDeploymentRequest(
+          h.service,
+          new Request("https://instance/deployments", {
+            body,
+            headers: { authorization: "Bearer owner-token" },
+            method: "POST",
+          }),
+          [yield* digest("owner-token")]
+        );
+
+        expect(rejected.status).toBe(400);
+
+        const misrouted = yield* serveDeploymentRequest(
+          h.service,
+          new Request("https://instance/platform-deployments", {
+            body: JSON.stringify({
+              artifact: release,
+              deploymentId: "misrouted",
+              expectedGeneration: h.initial.manifest.generation,
+            }),
+            headers: { authorization: "Bearer owner-token" },
+            method: "POST",
+          }),
+          [yield* digest("owner-token")]
+        );
+
+        expect(misrouted.status).toBe(400);
+        expect((yield* h.service.catalog()).generation).toBe(
+          h.initial.manifest.generation
+        );
+        expect(h.remote.uploads).toBe(1);
+        expect(
+          (yield* Effect.flip(
+            h.service.deploy(
+              JSON.stringify({
+                deploymentId: "secret",
+                expectedGeneration: h.initial.manifest.generation,
+                platform: {
+                  ...platform,
+                  metadata: {
+                    bindings: [
+                      {
+                        name: "TOKEN",
+                        text: "never-store",
+                        type: "secret_text",
+                      },
+                    ],
+                  },
+                },
+              })
+            )
+          )).status
+        ).toBe(400);
+        expect([...h.artifacts.values()].join("")).not.toContain("never-store");
+      })
+  );
+});

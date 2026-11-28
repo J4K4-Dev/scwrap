@@ -1,0 +1,48 @@
+# Scwrap
+
+Scwrap ("scraper wrapper") is a way to build scrapers with [Effect](https://effect.website) and AI agents, and run them on your own Cloudflare account. Each Scraper is a typed Definition (input, output and error schemas) plus an Implementation, and every item a caller sees has passed the Definition's output schema.
+
+This repository is what you deploy. It holds:
+
+- **The instance**: the `ScwrapInstance` Alchemy Stack, which installs a release Worker, a controller Worker that deploys Releases into it, Runner Containers for Node and browser code, and R2 buckets, all in one Cloudflare account you own.
+- **The SDKs**: `@scwrap/domain` to write a Scraper, `@scwrap/browser` for browser Scrapers, `@scwrap/deploy` and its `scwrap` CLI to deploy Releases, and `@scwrap/client` to call them. Capability providers add proxies (Apify Proxy), captcha solving and Workers AI.
+- **An example Scraper**: a USGS earthquake feed, the template for your own. The Getting Started guide grows a second one from a JSON API to a proxy route and a browser.
+
+You deploy an instance once from this repository. Your Scrapers live in a repository of your own: you write them with an agent, deploy each one as a Release with `scwrap deploy`, and call it with `@scwrap/client`, plain HTTPS or the instance's MCP server. The SDKs are not on npm yet: `pnpm sdk:pack <directory>` builds their tarballs, and your repository installs those ([Installation](docs/getting-started/installation.md)).
+
+## What it is not
+
+- Not a data provider. You choose the sources, and you are responsible for being allowed to scrape them.
+- Not hosted. Your instance runs in your Cloudflare account, and you pay for it and for any proxy or browser vendor it uses.
+- No scheduler. Something outside the instance starts every Run.
+
+[Known gaps](docs/instance/known-gaps.md) lists what an instance does not do yet, including what still ties a new instance to the maintainer's setup.
+
+## Quick start
+
+Node `>=24.18.0` and pnpm `11.3.0`, from the repository root:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm verify
+pnpm scwrap --help
+```
+
+The tests need no cloud credentials.
+
+## Where to read
+
+| Need | Read |
+| --- | --- |
+| What Scwrap is and how to read the docs | [Introduction](docs/README.md), [glossary](GLOSSARY.md) |
+| Write, test, deploy and call a Scraper, step by step | [Getting Started](docs/getting-started/how-scwrap-works.md) |
+| Set up your own instance | [Infrastructure](docs/instance/infrastructure.md#setting-up-a-new-instance) |
+| The SDKs | [Domain](docs/domain/overview.md), [Browser](docs/browser/browser.md), [Deploy](docs/deploy/releases.md), [Client](docs/client/client.md) |
+| The instance, its API, MCP server and Runner | [Instance](docs/instance/overview.md) |
+| The example Scraper | [Example Scraper](docs/catalog/scrapers.md) |
+| Rules for agents working in this repository | [AGENTS.md](AGENTS.md) |
+| Checks and CI | [Shipping safely](docs/project/shipping-safely.md) |
+
+## Licence
+
+Scwrap is released under the [MIT License](LICENSE). [PROVENANCE.md](PROVENANCE.md) lists borrowed code and its licences.

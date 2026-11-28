@@ -1,0 +1,109 @@
+---
+title: Deploying from code
+description: createDeployer builds and submits Releases from your own program, and @scwrap/deploy/protocol holds the schemas of the deployment API.
+---
+
+The [`scwrap` CLI](cli.md) is the usual way to deploy. It is a thin layer over `createDeployer`, which you can call yourself when a deploy is part of a larger program.
+
+`@scwrap/deploy` has three entry points:
+
+| Import | Contains |
+| --- | --- |
+| `@scwrap/deploy` | `Deployment.worker`, `Deployment.node`, `Deployment.runner`. Safe to import anywhere. |
+| `@scwrap/deploy/client` | `createDeployer` and the bundler. Node only. |
+| `@scwrap/deploy/protocol` | The schemas of the deployment API. Depends only on `effect`. |
+
+## createDeployer
+
+```ts
+import { createDeployer } from "@scwrap/deploy/client";
+import { Redacted } from "effect";
+
+const deployer = createDeployer({
+  instance: "https://scwrap.example.com",
+  token: Redacted.make(deployerToken),
+});
+```
+
+| Method | Does | Needs |
+| --- | --- | --- |
+| `prepare(release)` | Builds the artifact and returns `{ artifact, inputs }`. Uploads nothing. | Nothing |
+| `readDeployments()` | Reads the instance's generation and installed Releases. | `HttpClient` |
+| `submit(command)` | Sends one deployment command and returns its status. | `HttpClient` |
+| `deploy(release, command)` | `prepare`, then `submit` once. | `HttpClient` |
+
+**Example** (Building a Release without deploying it)
+
+```ts
+import { createDeployer } from "@scwrap/deploy/client";
+import { Console, Effect, Redacted } from "effect";
+
+import QuotesRelease from "./quotes.ts";
+
+const deployer = createDeployer({
+  instance: "https://scwrap.example.com",
+  token: Redacted.make("unused"),
+});
+
+const program = Effect.gen(function* inspect() {
+  const { artifact, inputs } = yield* deployer.prepare(QuotesRelease);
+
+  yield* Console.log(artifact.id, artifact.digest, artifact.code.length);
+  yield* Console.log(inputs);
+});
+```
+
+`inputs` lists every file that went into the bundle. It is the quickest way to see why a Release grew, or which dependency pulled in something unexpected.
+
+## You own the command
+
+A deployment command has three parts.
+
+| Field | Meaning |
+| --- | --- |
+| `artifact` | What `prepare` built. |
+| `deploymentId` | An ID you generate for this deployment. |
+| `expectedGeneration` | The generation the instance must be at, from `readDeployments()`. `null` for an instance with nothing installed. |
+
+The deployer invents neither the ID nor the generation, and it never retries. That is on purpose: only the caller knows whether a second attempt is the same deployment or a new one.
+
+Two rules follow:
+
+- **Repeat the same command when the outcome is unknown.** The instance recognises the ID and answers with the saved result. A new ID would be a second deployment.
+- **`pending` is not `active`.** Send the same command again until the status is `active`.
+
+The CLI's journal exists to keep these two promises across process restarts. If you deploy from code, persist each command before you send it.
+
+## The protocol
+
+`@scwrap/deploy/protocol` exports the schemas both sides decode with.
+
+| Schema | Describes |
+| --- | --- |
+| `Artifact` | A built Release: `id`, `revision`, `code`, `digest`, the SDK and Effect versions, and for a Node release `nodeCode` and `nodeDigest`. |
+| `DeploymentCommand` | `artifact`, `deploymentId`, `expectedGeneration`. |
+| `DeploymentStatus` | `deploymentId`, `status` (`pending` or `active`), `generation`, optional `versionId`. |
+| `DeploymentState` | What `GET /deployments` answers: `generation`, `releases`, `platformDigest`, `pendingDeploymentId`. |
+| `ReleaseIdentity` | `id`, `revision`, `digest`, optional `nodeDigest`. |
+| `DeploymentFailure` | The error every deployer method fails with. |
+
+It also exports `digest`, the SHA-256 function used for artifacts, and the constants `sdkVersion`, `effectVersion` and `sharedModule`.
+
+Decode uploads with `{ onExcessProperty: "error" }`. Unknown fields are rejected, and so is a Node artifact with code but no digest.
+
+A generation is an opaque 64-character hexadecimal value the instance computes. Clients compare it and never calculate it.
+
+## Safety
+
+`createDeployer` refuses to send the token anywhere it should not go:
+
+- The token is a `Redacted` value, so it does not print in logs or errors.
+- The instance must be an HTTPS URL without credentials, query string or fragment.
+- Redirects are errors, not followed.
+- The token is sent only to `<instance>/deployments`.
+
+## Source
+
+- [client.ts](../../packages/deploy/src/client.ts): `createDeployer`
+- [protocol.ts](../../packages/deploy/src/protocol.ts): the schemas
+- [Deployment service](../instance/deployment-service.md): the other side of this API

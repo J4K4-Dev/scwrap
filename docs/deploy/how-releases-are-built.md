@@ -1,0 +1,82 @@
+---
+title: How Releases are built
+description: A Release is bundled into one small module that shares a single copy of Effect with the instance, and is identified by the digest of its bytes.
+---
+
+When you run `scwrap deploy`, each Release is bundled with esbuild into an **artifact**: the code the instance installs, plus its digest. This page explains what goes into an artifact and why.
+
+You rarely need this to write a Scraper. You need it when a build fails with a message about Effect, or when you wonder why a Release is only a few kilobytes.
+
+## One shared copy of Effect
+
+An instance's Worker holds many Releases at once. If every Release bundled its own Effect, the Worker would carry many copies, and worse, they would not work together. Effect finds services by identity, and a service from one copy is invisible to another.
+
+So the instance has exactly one copy, in a module called `scwrap-sdk.mjs`, and every Worker release imports from it.
+
+| Imported by your code | In a Worker release it becomes |
+| --- | --- |
+| `effect`, `effect/http`, `effect/encoding`, `effect/observability`, `effect/ai` | An import from `scwrap-sdk.mjs` |
+| `@scwrap/domain` | An import from `scwrap-sdk.mjs` |
+| Your Scraper package and its other dependencies | Bundled into the Release |
+
+This is why the `quotes` Worker release from the guide is about 2 KB: it contains the schemas and the handler, and nothing of Effect.
+
+### Unsupported Effect imports fail the build
+
+`scwrap-sdk.mjs` shares `@scwrap/domain`, `Browser` from `@scwrap/browser`, `effect`, `effect/http`, `effect/encoding`, four names from `effect/ai` and two from `effect/observability`. A Worker release that imports another Effect subpath, such as `effect/rpc`, or another name from `effect/ai` or `effect/observability`, cannot use the shared copy. Installed Release modules import their names from `scwrap-sdk.mjs` at runtime, so a name leaves the shared module only after no installed Release imports it; otherwise Cloudflare rejects the platform upload.
+
+The bundler does not quietly embed a second copy. It fails:
+
+```text
+Unsupported shared SDK import: effect/rpc
+```
+
+A second check catches Effect arriving another way, for example through a dependency that brings its own copy:
+
+```text
+Release embeds Effect instead of the shared SDK module
+```
+
+If you hit either, the Scraper needs an Effect module the instance does not share yet. That is a change to the instance platform, not to your Scraper. The current list is in [known gaps](../instance/known-gaps.md).
+
+## What an artifact contains
+
+**A Worker release** is one ES module that exports three things: the `definition`, the `stream` function that runs a Run, and the `revision`.
+
+**A Node release** has two modules:
+
+| Module | Runs in | Contains |
+| --- | --- | --- |
+| The Worker module | The Worker | The Definition and the revision. It has no `stream`, and the node entry is left out of it. |
+| The node module | The Runner | The node entry's `Deployment.runner`, exported as `run`, `browser` and `scraper`, with the Scraper, the domain SDK and the browser port bundled in. |
+
+The node module leaves four things external: `effect` and its subpaths, `effect-playwright` and `playwright`. The Runner's Container installs those at the exact pinned versions, and the node module uses that one installed copy.
+
+Build tools, the upload client and credentials never enter an artifact.
+
+## Digests
+
+An artifact's `digest` is the SHA-256 of its module's exact bytes. A Node release also has a `nodeDigest` for its node module.
+
+The digest is the Release's real identity:
+
+- The same source built twice gives the same digest, and `scwrap deploy --changed` skips it.
+- Any change to the Scraper's code, or to a dependency that is bundled in, gives a new digest.
+- Every result record carries the digest of the Release that produced it.
+
+`revision` is the label people read. The digest is what `--changed` compares.
+
+## Versions an instance accepts
+
+Every artifact records the SDK version and the Effect version it was built with. The instance accepts an artifact only when both match its own, so a Release built against another Effect version is refused instead of failing at run time.
+
+Both are constants in [`@scwrap/deploy/protocol`](../../packages/deploy/src/protocol.ts): `sdkVersion` and `effectVersion`.
+
+## Trying a build without deploying
+
+`createDeployer(...).prepare(release)` builds an artifact and uploads nothing. It returns the artifact and the list of files that went into it. See [Deploying from code](deploying-from-code.md).
+
+## Source
+
+- [client.ts](../../packages/deploy/src/client.ts): the bundler and `prepare`
+- [shared.ts](../../packages/deploy/src/shared.ts): what `scwrap-sdk.mjs` exports

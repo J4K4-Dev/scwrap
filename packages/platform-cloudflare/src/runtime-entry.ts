@@ -1,0 +1,149 @@
+export const runtimeEntry = `
+import { DurableObject } from "cloudflare:workers";
+import { installed, runtimeGeneration } from "installed-releases.mjs";
+import { Crypto, Effect, Exit, Layer, Option, Redacted, Scope, Stream, HttpTraceContext } from "scwrap-sdk.mjs";
+import { serveRuntimeRequest, ResultStorageFailure } from "./runtime.js";
+import { runOwner, RunOwnerFailure } from "./run-owner.js";
+import { serveInstanceMcp } from "./instance-mcp.js";
+import { readRunnerItems, RunnerFailure } from "./runner-protocol.js";
+import { makeRunner } from "./runner-lifecycle.js";
+import { traceExport } from "./tracing.js";
+import { accessTokens, acceptsSecret } from "./bearer.js";
+
+const cryptoService = Crypto.make({
+  randomBytes: size => crypto.getRandomValues(new Uint8Array(size)),
+  digest: (algorithm, bytes) => Effect.promise(() => crypto.subtle.digest(algorithm, bytes).then(value => new Uint8Array(value))),
+});
+const run = effect => Effect.runPromise(effect.pipe(Effect.provideService(Crypto.Crypto, cryptoService)));
+const traced = async (env, ctx, effect, settle = closing => ctx.waitUntil(closing)) => {
+  const token = env.TRACES_TOKEN ? await env.TRACES_TOKEN.get().catch(() => null) : null;
+  if (!token) return run(effect);
+  const scope = Scope.makeUnsafe();
+  const tracer = await run(Layer.buildWithScope(traceExport({url:env.TRACES_URL,dataset:env.TRACES_DATASET,token:Redacted.make(token)},'scwrap-instance'),scope));
+  try { return await run(effect.pipe(Effect.provideContext(tracer))) }
+  finally { await settle(run(Scope.close(scope,Exit.void))) }
+};
+export class DeploymentController extends DurableObject {
+  async fetch() {
+    return new Response('Deployments are served by the controller Worker',{status:410});
+  }
+}
+
+const bootstrap = \
+"const fs=require('node:fs');const cp=require('node:child_process');const crypto=require('node:crypto');(async()=>{const r=await fetch(process.env.ORIGIN+'/internal/runtime/'+process.env.RUNTIME_DIGEST,{headers:{authorization:'Bearer '+process.env.RUNNER_TOKEN}});if(!r.ok)throw Error('Runtime download '+r.status);const data=Buffer.from(await r.arrayBuffer());if(crypto.createHash('sha256').update(data).digest('hex')!==process.env.RUNTIME_DIGEST)throw Error('Runtime digest mismatch');fs.mkdirSync('/app',{recursive:true});fs.writeFileSync('/app/runtime.tar.gz',data);cp.execFileSync('tar',['xzf','/app/runtime.tar.gz','-C','/app']);process.chdir('/app');await import('/app/runner.mjs')})().catch(e=>{console.error('Runner bootstrap failed: '+String(e&&e.message||e));process.exit(1)})";
+
+const resultsOf = env => ({
+  get:key=>Effect.tryPromise({try:async()=>{const object=await env.RESULTS.get(key);return object===null?null:object.text()},catch:()=>new ResultStorageFailure({operation:'get'})}),
+  put:(key,value)=>Effect.tryPromise({try:()=>env.RESULTS.put(key,value),catch:()=>new ResultStorageFailure({operation:'put'})}).pipe(Effect.asVoid),
+  list:(prefix,{cursor,limit})=>Effect.tryPromise({try:async()=>{const page=await env.RESULTS.list({prefix,limit,...(cursor?{cursor}:{})});return {keys:page.objects.map(object=>object.key),cursor:page.truncated?page.cursor:null}},catch:()=>new ResultStorageFailure({operation:'list'})}),
+});
+const runNodeOf = env => (spec,input,runId) => Stream.unwrap(Effect.flatMap(Effect.option(Effect.currentSpan),span=>Effect.tryPromise(async()=>{
+  const object=await env.ARTIFACTS.get('releases/'+spec.identity.nodeDigest+'.node.mjs');
+  if(!object) throw Error('Missing Node release');
+  const runner=env.RUNNER.get(env.RUNNER.idFromName('runtime-'+__RUNTIME_DIGEST__+'-'+spec.identity.id));
+  const response=await runner.fetch(new Request('http://container/run',{method:'POST',headers:{authorization:'Bearer '+env.RUNNER_TOKEN,'content-type':'application/json',...(Option.isSome(span)?HttpTraceContext.toHeaders(span.value):{})},body:JSON.stringify({input,runId,code:await object.text(),digest:spec.identity.nodeDigest})}));
+  return readRunnerItems(response);
+})));
+const ownerCall = (env, resultId, path, body) => Effect.tryPromise({
+  try: async () => {
+    const owner=env.RUNNER.get(env.RUNNER.idFromName('run-'+resultId));
+    const response=await owner.fetch(new Request('http://owner'+path,{method:'POST',headers:{authorization:'Bearer '+env.RUNNER_TOKEN,'content-type':'application/json'},body:JSON.stringify(body)}));
+    if(!response.ok) throw Error('Run owner returned '+response.status);
+  },
+  catch: () => new RunOwnerFailure({reason:'Run owner unavailable'}),
+});
+const ownersOf = env => ({
+  start:(start,record)=>ownerCall(env,start.resultId,'/start',{run:start,record}),
+  settle:resultId=>ownerCall(env,resultId,'/settle',{resultId}),
+});
+
+export class Runner extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    const failure = reason => () => new RunnerFailure({reason});
+    const port = () => ctx.container.getTcpPort(8080);
+    this.runner = run(makeRunner({
+      running: Effect.sync(() => ctx.container.running),
+      start: Effect.tryPromise({try: async () => {
+        const tracesToken = env.TRACES_TOKEN ? await env.TRACES_TOKEN.get().catch(() => null) : null;
+        const browserRunToken = env.BROWSER_RUN_TOKEN ? await env.BROWSER_RUN_TOKEN.get().catch(() => null) : null;
+        await ctx.container.start({image:'cloudflare/debian-trixie',instance:'lite',enableInternet:true,entrypoint:['node','-e',bootstrap],env:{...JSON.parse(env.RUNNER_ENV??'{}'),...(env.BROWSER_USE_API_KEY?{BROWSER_USE_API_KEY:env.BROWSER_USE_API_KEY}:{}),...(browserRunToken?{BROWSER_RUN_TOKEN:browserRunToken,BROWSER_RUN_ACCOUNT_ID:env.BROWSER_RUN_ACCOUNT_ID}:{}),...(tracesToken?{TRACES_TOKEN:tracesToken,TRACES_URL:env.TRACES_URL,TRACES_DATASET:env.TRACES_DATASET}:{}),ORIGIN:env.INSTANCE_URL,RUNNER_TOKEN:env.RUNNER_TOKEN,RUNTIME_DIGEST:__RUNTIME_DIGEST__}});
+      }, catch: failure('Runner start failed')}),
+      probe: Effect.tryPromise(()=>port().fetch('http://container/health')).pipe(Effect.filterOrFail(response=>response.ok,()=>new Error('Runner not ready')),Effect.mapError(failure('Runner not ready')),Effect.asVoid),
+      forward: request => Effect.tryPromise({try: () => port().fetch(request), catch: failure('Runner request failed')}),
+      destroy: Effect.tryPromise({try: () => ctx.container.destroy(), catch: failure('Runner stop failed')}),
+      keepAlive: Effect.tryPromise({try: () => ctx.storage.setAlarm(Date.now()+120000), catch: failure('Runner alarm failed')}),
+    }));
+  }
+  owner() {
+    const ctx = this.ctx;
+    const io = operation => Effect.tryPromise({try: operation, catch: () => new ResultStorageFailure({operation:'owner'})});
+    return this.runOwner ??= runOwner({
+      read: io(() => ctx.storage.get('run')),
+      write: ownership => io(() => ctx.storage.put('run', ownership)),
+      clear: io(() => ctx.storage.delete('run').then(() => ctx.storage.deleteAlarm())).pipe(Effect.asVoid),
+      setAlarm: at => io(() => ctx.storage.setAlarm(at)),
+    }, installed, {RESULTS:resultsOf(this.env),runNode:runNodeOf(this.env)});
+  }
+  async fetch(request) {
+    if (!(await run(acceptsSecret(request.headers.get('authorization'), this.env.RUNNER_TOKEN)))) return new Response(null,{status:401});
+    const url = new URL(request.url);
+    if (url.host === 'owner') {
+      const body = await request.json();
+      const owner = this.owner();
+      await run(url.pathname === '/start' ? owner.start(body) : owner.settle(String(body.resultId)));
+      return new Response(null,{status:204});
+    }
+    const parent = HttpTraceContext.fromHeaders(Object.fromEntries(request.headers));
+    const serve = (await this.runner).serve(request);
+    return traced(this.env, this.ctx, Option.isSome(parent) ? serve.pipe(Effect.withParentSpan(parent.value)) : serve);
+  }
+  async alarm() {
+    if (await this.ctx.storage.get('run') !== undefined) return traced(this.env, this.ctx, this.owner().alarm, closing => closing);
+    await run((await this.runner).alarm);
+  }
+}
+
+const apiPaths = ['/scrapers','/results','/mcp','/internal'];
+const docsKeys = pathname => {
+  let key;
+  try { key = 'docs'+decodeURIComponent(pathname) } catch { return [] }
+  if (key.split('/').some(segment => segment === '..' || segment === '.')) return [];
+  return key.endsWith('/') ? [key+'index.html'] : [key, key+'.html', key+'/index.html'];
+};
+const serveDocs = async (bucket, pathname, method) => {
+  for (const key of docsKeys(pathname)) {
+    const object = await bucket.get(key);
+    if (object) return docsResponse(object, 200, method);
+  }
+  const missing = await bucket.get('docs/404.html');
+  return missing ? docsResponse(missing, 404, method) : new Response('Not found',{status:404});
+};
+const docsResponse = (object, status, method) => {
+  const headers = new Headers();
+  object.writeHttpMetadata(headers);
+  headers.set('etag', object.httpEtag);
+  headers.set('cache-control', object.key.startsWith('docs/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
+  return new Response(method==='HEAD'?null:object.body,{status,headers});
+};
+
+export default {
+  async fetch(request, env, ctx) {
+    if (!env.RUNNER_TOKEN) return new Response('Instance not initialized',{status:503});
+    const url = new URL(request.url);
+    if (url.pathname === '/internal/runtime/'+__RUNTIME_DIGEST__) {
+      if (!(await run(acceptsSecret(request.headers.get('authorization'), env.RUNNER_TOKEN)))) return new Response(null,{status:401});
+      const asset=await env.ARTIFACTS.get('runtime/'+__RUNTIME_DIGEST__);
+      return asset?new Response(asset.body):new Response(null,{status:404});
+    }
+    if ((request.method==='GET'||request.method==='HEAD') && !apiPaths.some(path=>url.pathname===path||url.pathname.startsWith(path+'/'))) {
+      return serveDocs(env.ARTIFACTS, url.pathname, request.method);
+    }
+    const runtimeEnv = {RESULTS:resultsOf(env),runTokenDigests:accessTokens(env).run,owners:ownersOf(env)};
+    if (url.pathname === '/mcp') {
+      return traced(env, ctx, serveInstanceMcp(installed,runtimeGeneration,request,runtimeEnv));
+    }
+    return traced(env, ctx, serveRuntimeRequest(installed,runtimeGeneration,request,runtimeEnv));
+  },
+};
+`;

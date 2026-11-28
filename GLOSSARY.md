@@ -1,0 +1,69 @@
+# Scwrap
+
+Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scraper is a typed contract plus Implementations, deployed as a Release into a private Cloudflare Instance and called over HTTPS or MCP. Scrapers are the whole model: there is no selling, pricing or fallback layer on top.
+
+## Scrapers
+
+**Scraper**: A named job that turns one input into a stream of items from the web. It is a Definition plus at least one Implementation. _Avoid_: Actor, crawler, bot
+
+**Definition**: A Scraper's contract: its tag and its input, output and error schemas, written as an `effect/rpc` streaming Rpc. JSON Schema, client types and MCP tool schemas are derived from it. _Avoid_: Spec, interface, manifest
+
+**Implementation**: An Effect Layer that fulfils a Definition and declares the Capabilities it requires in its type. One Definition can have several Implementations; a Release uses one of them. _Avoid_: Handler, backend
+
+**Capability**: A service an Implementation requires and its Release provides, such as an HTTP client, a Proxied HTTP client, a Browser or a Captcha solver. _Avoid_: Dependency, plugin, driver
+
+**Proxied HTTP client**: A Capability that hands out an HTTP client for a Proxy route, so the Scraper decides where its requests must leave from and whoever provides the Capability decides how: `ProxiedHttpClient`. A Worker release cannot provide one yet; a Node release provides `apifyProxy`. _Avoid_: Egress client, proxy client, country client
+
+**Proxy route**: Where a Scraper's requests must leave from: an optional ISO 3166-1 alpha-2 country code such as `BR`, typed so a provider that cannot reach the country cannot satisfy the Scraper. It belongs to the Scraper because it is a fact about the site, not deployment configuration. _Avoid_: Egress, proxy country, region
+
+**Proxy provider**: Who supplies the proxies behind a Proxied HTTP client or a Browser: maps a Proxy route and a Proxy session to a proxy host, port and credentials, or refuses the route. Apify Proxy is the one in use. _Avoid_: Proxy vendor, upstream, pool
+
+**Proxy session**: The ID that keeps a Run's proxied requests on one exit IP. _Avoid_: Sticky IP, proxy session key
+
+**Captcha solver**: A Capability that reads one kind of captcha, such as `TextCaptchaSolver` for text captchas. Implementations range from a local template engine to a Decision model, and `firstConfident` chains them by confidence. _Avoid_: Captcha service, bypass, cracker
+
+**Glyph model**: The serializable letter templates and image settings a site trains from server-verified captchas for the template engine. It ships as data next to the site's Scraper. _Avoid_: OCR model, weights
+
+**Decision model**: A Capability that answers fixed questions about an input, such as choosing one label or estimating a probability, each with a confidence. Effect's own `DecisionModel`; Clef is one provider. _Avoid_: Classifier, judge, LLM
+
+## Instances
+
+**Instance**: A private Scwrap installation in one Cloudflare account: a release Worker that runs every Release, a controller Worker that deploys it, Runner Containers and two R2 buckets, one for artifacts and docs and one for Run results, with its own run token and deployer token. Scrapers are deployed into it as Releases and called over HTTPS or MCP. _Avoid_: Tenant, environment, stage
+
+**Run token**: The Instance's bearer for callers: it runs Scrapers and reads Results over HTTP, MCP and `@scwrap/client`, and nothing else. _Avoid_: API key, instance token
+
+**Deployer token**: The Instance's bearer for deploys: the only token its deployment routes and the `scwrap` CLI accept. Not the Cloudflare token the Instance deploys itself with. _Avoid_: admin token, deploy token
+
+**Release**: One immutable build of one Scraper installed on an Instance, identified by scraper ID, a chosen revision label and the digest of its Worker module (plus its Node module for a Node release). Declared with `Deployment.worker` or `Deployment.node`. _Avoid_: Scraper deployment, version, artifact
+
+**Generation**: The Instance's opaque identity of its whole installed set, the platform plus every Release. A deploy names the generation it expects and fails with 409 when another deploy got there first. _Avoid_: Version, revision
+
+**Runner**: The Instance's Container for one Node Scraper. It runs that Scraper's Node Runs, several at a time, and returns their items to the Worker for checking. _Avoid_: Worker, sandbox
+
+## Runs
+
+**Run**: One execution of a Scraper for one input. On an Instance, its Result is its record. _Avoid_: Job, execution, request
+
+**Run owner**: The Durable Object on an Instance that executes one Run after its caller has gone and stores its items and final record. A Run whose owner dies ends `failed`, abandoned. _Avoid_: Job, worker
+
+**Partial Run**: A Run that failed or was interrupted after delivering some items. Delivered items stay delivered. _Avoid_: Degraded Run
+
+**Result**: A Run's stored record on an Instance: its ID, status (`running`, `completed` or `failed`), Release, item count and error, plus its checked items. _Avoid_: Snapshot, output, Dataset
+
+## Failures
+
+**Shared error**: A failure type every Scraper may declare and the platform knows how to react to: Blocked, Rate limited, Upstream down, Quota exhausted, Schema drift, or Invalid input. Scrapers declare their own `Schema.TaggedError`s beside them. _Avoid_: Error code, status
+
+**Schema drift**: Source data that no longer matches what the Implementation expects, or output that no longer matches the Definition, usually because the target site changed. _Avoid_: Breakage, parse error
+
+**Invalid input**: Input that fails the Definition's input schema, or that an Implementation reports it cannot serve. The caller must change it; retrying will not help. _Avoid_: Bad request, validation error
+
+**Defect**: A failure nobody anticipated, such as a thrown exception. It is not in a Definition's error union and ends the Run as failed. _Avoid_: Crash, bug
+
+## Operations (planned)
+
+**Canary**: A recurring Run on a known-good input that detects breakage before callers do. _Avoid_: Smoke test, health check
+
+**Incident**: A classified failure pattern across Runs of one Scraper and Implementation that triggers a reaction. _Avoid_: Alert, outage, issue
+
+**Repair task**: An Incident handed to an agent to fix the Implementation and propose a change. _Avoid_: Ticket, bug report

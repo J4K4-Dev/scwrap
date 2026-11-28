@@ -1,0 +1,43 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "globalDependencies": ["tsconfig.base.json", "pnpm-workspace.yaml"],
+  "tasks": {
+    "typecheck": {
+      "dependsOn": ["^typecheck"],
+      "outputs": []
+    },
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"]
+    },
+    "@scwrap/docs#build": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/**"],
+      "outputs": [".vitepress/dist/**"]
+    },
+    "test": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "outputs": []
+    },
+    "//#lint": {
+      "cache": false,
+      "outputs": []
+    },
+    "//#typecheck-scripts": {
+      "outputs": []
+    },
+    "//#env:check": {
+      "cache": false,
+      "outputs": []
+    },
+    "check": {
+      "dependsOn": [
+        "typecheck",
+        "//#lint",
+        "//#typecheck-scripts",
+        "//#env:check"
+      ],
+      "outputs": []
+    }
+  }
+}

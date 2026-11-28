@@ -1,0 +1,294 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Build entrypoints are local file URLs; this client never enters execution bundles.
+import { fileURLToPath } from "node:url";
+
+import { Effect, Schema } from "effect";
+import type { Redacted } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import type { HttpClientResponse } from "effect/http";
+import effectPackage from "effect/package.json" with { type: "json" };
+import { build } from "esbuild";
+import type { BuildOptions, Plugin } from "esbuild";
+
+import type { ReleaseSource } from "./index.js";
+import {
+  Artifact,
+  DeploymentCommand,
+  DeploymentFailure,
+  DeploymentState,
+  DeploymentStatus,
+  RemovalCommand,
+  digest,
+  effectVersion,
+  sdkVersion,
+  sharedModule,
+} from "./protocol.js";
+import { sharedNamedExports, sharedSource } from "./shared.js";
+
+const sharedSpecifiers = new Set([
+  "@scwrap/domain",
+  "@scwrap/browser",
+  "effect",
+  "effect/encoding",
+  "effect/http",
+]);
+
+const sharedNames = new Map<string, readonly string[]>(
+  Object.entries(sharedNamedExports)
+);
+
+export const sharedImports: Plugin = {
+  name: "scwrap-shared-sdk",
+  setup: (builder) => {
+    builder.onResolve(
+      { filter: /^(?:effect(?:\/.*)?|@scwrap\/(?:domain|browser))$/u },
+      ({ path }) => {
+        if (sharedSpecifiers.has(path)) {
+          return { external: true, path: sharedModule };
+        }
+
+        return sharedNames.has(path)
+          ? { namespace: "scwrap-shared", path }
+          : { errors: [{ text: `Unsupported shared SDK import: ${path}` }] };
+      }
+    );
+    builder.onResolve({ filter: /^scwrap-sdk\.mjs$/u }, ({ path }) => ({
+      external: true,
+      path,
+    }));
+    builder.onLoad(
+      { filter: /./u, namespace: "scwrap-shared" },
+      ({ path }) => ({
+        contents: `export { ${(sharedNames.get(path) ?? []).join(", ")} } from ${JSON.stringify(sharedModule)};`,
+        loader: "js",
+      })
+    );
+  },
+};
+
+const bundle = (options: BuildOptions) =>
+  Effect.tryPromise({
+    catch: (cause) => new DeploymentFailure({ reason: String(cause) }),
+    try: build.bind(undefined, {
+      bundle: true,
+      format: "esm",
+      metafile: true,
+      minify: true,
+      target: "es2022",
+      treeShaking: true,
+      write: false,
+      ...options,
+    }),
+  }).pipe(
+    Effect.flatMap((result) => {
+      const output = result.outputFiles?.[0];
+
+      return output === undefined
+        ? Effect.fail(
+            new DeploymentFailure({ reason: "Build emitted no module" })
+          )
+        : Effect.succeed({
+            code: output.text,
+            inputs: Object.keys(result.metafile?.inputs ?? {}),
+          });
+    })
+  );
+
+export const buildSharedModule = () =>
+  bundle({
+    alias: {
+      "@scwrap/browser": fileURLToPath(import.meta.resolve("@scwrap/browser")),
+      "@scwrap/domain": fileURLToPath(import.meta.resolve("@scwrap/domain")),
+    },
+    platform: "browser",
+    stdin: {
+      contents: sharedSource,
+      loader: "js",
+      resolveDir: fileURLToPath(new URL("../", import.meta.url)),
+    },
+  }).pipe(Effect.map(({ code }) => ({ content: code, name: sharedModule })));
+
+const withoutRunner = (releaseModule: string): Plugin => ({
+  name: "scwrap-runner-stays-out",
+  setup: (builder) => {
+    builder.onResolve({ filter: /./u }, ({ importer, kind, path }) =>
+      kind === "dynamic-import" && importer === releaseModule
+        ? { namespace: "scwrap-runner", path }
+        : undefined
+    );
+    builder.onLoad({ filter: /./u, namespace: "scwrap-runner" }, () => ({
+      contents: "export default undefined;",
+      loader: "js",
+    }));
+  },
+});
+
+const prepare = Effect.fn("Deployment.prepare")(function* prepare(
+  release: ReleaseSource
+) {
+  if (effectPackage.version !== effectVersion) {
+    return yield* new DeploymentFailure({
+      reason: `Releases build against effect ${effectPackage.version}, but the instance shares effect ${effectVersion}. Install effect ${effectVersion} exactly.`,
+    });
+  }
+
+  const source = fileURLToPath(release.module);
+
+  const worker = yield* bundle({
+    platform: "browser",
+    plugins:
+      release.runner === undefined
+        ? [sharedImports]
+        : [withoutRunner(source), sharedImports],
+    stdin: {
+      contents: `import release from ${JSON.stringify(source)}; export const definition=release.definition; export const stream=release.stream; export const revision=release.revision;`,
+      loader: "js",
+      resolveDir: fileURLToPath(new URL(".", release.module)),
+    },
+  });
+
+  if (worker.inputs.some((input) => /node_modules\/.*effect\//u.test(input))) {
+    return yield* new DeploymentFailure({
+      reason: "Release embeds Effect instead of the shared SDK module",
+    });
+  }
+
+  const base = {
+    code: worker.code,
+    digest: yield* digest(worker.code),
+    effectVersion,
+    id: release.id,
+    revision: release.revision,
+    sdkVersion,
+  };
+
+  if (release.runner === undefined) {
+    return {
+      artifact: yield* Schema.decodeUnknownEffect(Artifact, {
+        onExcessProperty: "error",
+      })(base),
+      inputs: worker.inputs,
+    };
+  }
+
+  const node = yield* bundle({
+    external: ["effect", "effect/*", "effect-playwright", "playwright"],
+    platform: "node",
+    stdin: {
+      contents: `import release from ${JSON.stringify(source)}; const { default: runner } = await release.runner; export const run = runner.run; export const browser = runner.browser; export const scraper = runner.scraper;`,
+      loader: "js",
+      resolveDir: fileURLToPath(new URL(".", release.module)),
+    },
+  });
+
+  return {
+    artifact: yield* Schema.decodeUnknownEffect(Artifact, {
+      onExcessProperty: "error",
+    })({ ...base, nodeCode: node.code, nodeDigest: yield* digest(node.code) }),
+    inputs: [...worker.inputs, ...node.inputs],
+  };
+});
+
+const rejected = (
+  action: string,
+  response: HttpClientResponse.HttpClientResponse
+) =>
+  response.text.pipe(
+    Effect.orElseSucceed(() => ""),
+    Effect.flatMap((body) =>
+      Effect.fail(
+        new DeploymentFailure({
+          reason: `${action} returned HTTP ${response.status}${body === "" ? "" : `: ${body.slice(0, 500)}`}`,
+        })
+      )
+    )
+  );
+
+export const createDeployer = (options: {
+  readonly instance: string;
+  readonly token: Redacted.Redacted;
+}) => {
+  const send = Effect.fn("Deployment.send")(function* send(
+    request: (url: string) => HttpClientRequest.HttpClientRequest
+  ) {
+    const url = yield* Effect.try({
+      catch: () => new DeploymentFailure({ reason: "Invalid instance URL" }),
+      try: () => new URL(options.instance),
+    });
+
+    if (
+      url.protocol !== "https:" ||
+      url.username !== "" ||
+      url.password !== "" ||
+      url.search !== "" ||
+      url.hash !== ""
+    ) {
+      return yield* new DeploymentFailure({
+        reason: "Instance must be an HTTPS URL without credentials",
+      });
+    }
+
+    return yield* HttpClient.execute(
+      request(`${url.href.replace(/\/$/u, "")}/deployments`).pipe(
+        HttpClientRequest.bearerToken(options.token)
+      )
+    ).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" })
+    );
+  });
+
+  const readDeployments = Effect.fn("Deployment.readDeployments")(
+    function* readDeployments() {
+      const response = yield* send(HttpClientRequest.get);
+
+      if (response.status < 200 || response.status >= 300) {
+        return yield* rejected("Reading deployments", response);
+      }
+
+      return yield* response.json.pipe(
+        Effect.flatMap(
+          Schema.decodeUnknownEffect(DeploymentState, {
+            onExcessProperty: "error",
+          })
+        )
+      );
+    }
+  );
+
+  const submit = Effect.fn("Deployment.submit")(function* submit(
+    command: typeof DeploymentCommand.Type | typeof RemovalCommand.Type
+  ) {
+    const checked = yield* Schema.decodeEffect(
+      Schema.Union([DeploymentCommand, RemovalCommand]),
+      { onExcessProperty: "error" }
+    )(command);
+
+    const response = yield* send((url) =>
+      HttpClientRequest.post(url).pipe(
+        HttpClientRequest.bodyText(JSON.stringify(checked), "application/json")
+      )
+    );
+
+    if (response.status < 200 || response.status >= 300) {
+      return yield* rejected("Deployment", response);
+    }
+
+    return yield* response.json.pipe(
+      Effect.flatMap(
+        Schema.decodeUnknownEffect(DeploymentStatus, {
+          onExcessProperty: "error",
+        })
+      )
+    );
+  });
+
+  const deploy = Effect.fn("Deployment.deploy")(function* deploy(
+    release: ReleaseSource,
+    command: Omit<typeof DeploymentCommand.Type, "artifact">
+  ) {
+    const { artifact, inputs } = yield* prepare(release);
+
+    return { inputs, status: yield* submit({ ...command, artifact }) };
+  });
+
+  return { deploy, prepare, readDeployments, submit };
+};

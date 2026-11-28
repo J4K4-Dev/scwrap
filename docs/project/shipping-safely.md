@@ -1,0 +1,87 @@
+---
+title: Shipping safely
+description: Run the gate, push to main, and change a live instance only with the owner's approval.
+---
+
+This page covers the Scwrap repository itself. Code reaches its `main` after the checks pass. Every push to `main` then deploys the maintainer's production instance and every Release of this repository's catalog that changed; Releases other repositories deployed to the instance stay installed. There are no pull requests. A copy of the repository that deploys its own instance keeps the gate and replaces the deploy job's credentials ([Known gaps](../instance/known-gaps.md#deploys-and-operations)).
+
+```mermaid
+flowchart TB
+    A["Local gate<br/>check, test, build"]:::core --> B["Push to main"]:::infra
+    B --> C["CI: lint, typecheck, build"]:::infra
+    C --> D["CI: tests"]:::infra
+    D --> E["Deploy production<br/>Stack, then changed Releases"]:::host
+    E --> F["Check the deployed catalog"]:::host
+    classDef core fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef host fill:#dcfce7,stroke:#16a34a,color:#052e16
+    classDef infra fill:#ffedd5,stroke:#ea580c,color:#431407
+```
+
+## The gate
+
+Run it before you call a change ready:
+
+```sh
+pnpm verify
+```
+
+It runs `turbo run check test build`. In an Amp orb (`AMP_ORB` set) it runs one task at a time, as `pnpm check` and `pnpm test` do there, so the gate peaks under 3 GB and fits an `a1.small` orb (4 GB); in parallel it peaks above 5 GB.
+
+| Check | What it catches |
+| --- | --- |
+| TypeScript with the Effect language service | Type errors and Effect mistakes, such as a missing Capability or an undeclared error. |
+| Oxlint | Package boundaries, code comments, module-level mutable state, Effects run by hand in tests. |
+| Oxfmt | Formatting. |
+| knip, jscpd, sherif | Unused files, exports and dependencies; duplication; `package.json` hygiene. |
+| varlock | Environment variables that are not declared in `.env.schema`. Run `pnpm env:check` after editing it. |
+| Tests | Behaviour, through each package's public interface. |
+| Builds | Every package's `dist/` and this docs site. A dead link fails the docs build. |
+
+Lefthook runs `pnpm check` and `pnpm test` before every commit. Never pass `--no-verify`. If a check fails, fix the cause.
+
+## What CI does
+
+| Job | Runs |
+| --- | --- |
+| Lint, typecheck, and build | `pnpm turbo run check build`, `pnpm scwrap --help`, and the `@scwrap/deploy` and `@scwrap/infra` tests. It archives the build outputs. |
+| Test | Two parallel suites alongside the build job, each building its own prerequisites: Captcha (`@scwrap/captcha-templates`) and Other packages. |
+| Deploy production | Waits for every job above. Deploys the `ScwrapInstance/production` Stack, up to four attempts 20, 40 and 60 seconds apart, then runs `pnpm scwrap deploy --changed` for the catalog, then checks the deployed catalog. It keeps the journal as a workflow artifact. |
+
+The first two jobs hold no credentials. The deploy job reads the production document from OpenBao through GitHub OIDC ([Infrastructure](../instance/infrastructure.md#credentials)).
+
+Fix a red `main` before anything else.
+
+## What needs sign-off
+
+| Work | Approval |
+| --- | --- |
+| Code and tests in this repository's existing packages, docs, glossary terms | Within the requested scope. |
+| A new package, dependency, pin, vendor or credential, or a weaker check | Owner sign-off. |
+| A push to `main` | Owner sign-off. It includes the automatic production deploy. |
+| A Release deployed by hand with `pnpm scwrap deploy` | Owner sign-off naming the instance and the Releases. |
+| Instance infrastructure, a new instance, tokens or OpenBao documents | Owner sign-off naming the instance and its hostname. |
+
+> [!WARNING]
+> Get approval before a live change. A guard flag such as `--yes` is not approval.
+
+## Deploying by hand
+
+CI deploys production. Deploy by hand only for another instance, or when the owner asks.
+
+- **Releases:** build, run `pnpm scwrap deploy <scraper-id>`, then `pnpm scwrap retry` with the journal it printed until every Release is `active` ([The scwrap CLI](../deploy/cli.md)).
+- **Infrastructure:** `CI=1 pnpm infra:instance:plan --stage <stage> --no-input` shows the diff and changes nothing. `infra:instance:deploy` applies it ([Infrastructure](../instance/infrastructure.md)).
+- **Afterwards:** check the catalog, start one Run and read its items ([Calling your Scraper](../getting-started/calling-your-scraper.md)).
+
+## Credentials
+
+Credentials come only from personal OpenBao. An infra command in an orb exchanges the Amp project's workload identity for a short-lived token through [with-openbao.ts](../../apps/infra/src/with-openbao.ts). Nothing is stored in Amp settings, repository files or shell arguments.
+
+## Names
+
+Deployed identifiers are Scwrap's: the `ScwrapInstance` Stack and the `scwrap-instance-<stage>` Workers. Renaming a Stack changes its state identity and recreates everything in it. Renaming a physical name usually replaces that resource. Both are deploys and need sign-off.
+
+## Source
+
+- [lefthook.yml](../../lefthook.yml): the pre-commit checks
+- [ci.yml](../../.github/workflows/ci.yml): the three CI jobs
+- [AGENTS.md](../../AGENTS.md): the rules of the repository

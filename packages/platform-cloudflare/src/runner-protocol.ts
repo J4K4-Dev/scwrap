@@ -1,0 +1,122 @@
+import { Cause, Effect, Option, Predicate, Ref, Schema, Stream } from "effect";
+
+export const describeFailure = (cause: Cause.Cause<unknown>) => {
+  const error = Cause.squash(cause);
+  const text = Cause.pretty(cause);
+
+  return (
+    Predicate.hasProperty(error, "reason")
+      ? `${String(error.reason)}\n${text}`
+      : text
+  ).slice(0, 2000);
+};
+
+export class RunnerFailure extends Schema.TaggedError<RunnerFailure>()(
+  "RunnerFailure",
+  {
+    failure: Schema.optionalKey(Schema.Json),
+    reason: Schema.String,
+  }
+) {}
+
+export const encodedFailure = (
+  schema: Schema.Codec<unknown, unknown>,
+  cause: Cause.Cause<unknown>
+) => {
+  const found = Cause.findErrorOption(cause);
+
+  const encoded =
+    Option.isSome(found) && Schema.is(RunnerFailure)(found.value)
+      ? found.value.failure
+      : Option.getOrUndefined(
+          found.pipe(Option.flatMap(Schema.encodeUnknownOption(schema)))
+        );
+
+  return Schema.is(Schema.toEncoded(schema))(encoded) &&
+    Schema.is(Schema.Json)(encoded)
+    ? encoded
+    : undefined;
+};
+
+export const cancelBody = (body: ReadableStream | null) =>
+  body === null
+    ? Effect.void
+    : Effect.ignore(Effect.tryPromise(body.cancel.bind(body)));
+
+const Frame = Schema.Union([
+  Schema.Struct({ item: Schema.Json }),
+  Schema.Struct({ done: Schema.Literal(true) }),
+  Schema.Struct({
+    error: Schema.String,
+    failure: Schema.optionalKey(Schema.Json),
+  }),
+]);
+
+export const readRunnerItems = (response: Response) =>
+  Stream.unwrap(
+    Effect.gen(function* readResponse() {
+      const { body } = response;
+
+      if (!response.ok || body === null) {
+        yield* cancelBody(body);
+
+        return yield* new RunnerFailure({
+          reason: `Runner returned ${response.status}`,
+        });
+      }
+
+      const done = yield* Ref.make(false);
+
+      const frames = Stream.fromReadableStream({
+        evaluate: () => body,
+        onError: (error) => new RunnerFailure({ reason: String(error) }),
+      }).pipe(
+        Stream.decodeText,
+        Stream.splitLines,
+        Stream.mapEffect((line) =>
+          Effect.gen(function* readFrame() {
+            if (line.length > 1024 * 1024 || (yield* Ref.get(done))) {
+              return yield* new RunnerFailure({
+                reason: "Invalid Runner frame size or data after completion",
+              });
+            }
+
+            const frame = yield* Schema.decodeUnknownEffect(
+              Schema.fromJsonString(Frame)
+            )(line);
+
+            if ("item" in frame) {
+              return [frame.item];
+            }
+
+            if ("error" in frame) {
+              const { error, ...failure } = frame;
+
+              return yield* new RunnerFailure({ ...failure, reason: error });
+            }
+
+            yield* Ref.set(done, true);
+
+            return [];
+          })
+        ),
+        Stream.flatMap(Stream.fromIterable)
+      );
+
+      const ending = Stream.fromEffect(
+        Ref.get(done).pipe(
+          Effect.flatMap((completed) =>
+            completed
+              ? Effect.void
+              : Effect.fail(
+                  new RunnerFailure({
+                    reason: "Runner response interrupted before completion",
+                  })
+                )
+          )
+        )
+      ).pipe(Stream.drain);
+
+      return Stream.concat(frames, ending);
+    })
+  );

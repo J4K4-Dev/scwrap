@@ -1,0 +1,242 @@
+import {
+  buildController,
+  buildPlatform,
+} from "@scwrap/platform-cloudflare/platform-build";
+import * as Alchemy from "alchemy";
+import { AlchemyContext } from "alchemy/AlchemyContext";
+import * as Cloudflare from "alchemy/Cloudflare";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
+import { Stage } from "alchemy/Stage";
+import { Config, Effect, Layer, Schema } from "effect";
+
+import {
+  InstanceContainer,
+  instanceContainerProvider,
+} from "./src/instance-container.js";
+import {
+  InstanceController,
+  instanceControllerProvider,
+} from "./src/instance-controller.js";
+import {
+  InstanceDocs,
+  instanceDocsDigest,
+  instanceDocsProvider,
+} from "./src/instance-docs.js";
+import {
+  InstanceSecret,
+  instanceSecretDigest,
+  instanceSecretProvider,
+} from "./src/instance-secret.js";
+import {
+  InstanceWorker,
+  instanceSourceDigest,
+  instanceWorkerProvider,
+} from "./src/instance-worker.js";
+
+const bearerPaths = [
+  "deployments",
+  "internal",
+  "mcp",
+  "platform-deployments",
+  "results",
+  "scrapers",
+] as const;
+
+export default Alchemy.Stack(
+  "ScwrapInstance",
+  {
+    providers: Layer.mergeAll(
+      Cloudflare.providers(),
+      instanceContainerProvider,
+      instanceControllerProvider,
+      instanceDocsProvider,
+      instanceSecretProvider,
+      instanceWorkerProvider
+    ),
+    state: Cloudflare.state(),
+  },
+  Effect.gen(function* instance() {
+    const context = yield* AlchemyContext;
+
+    if (context.dev || context.adopt) {
+      return yield* Effect.die(
+        "Instance infrastructure does not support cloud-backed dev or resource adoption. Use an explicitly approved new instance and stage."
+      );
+    }
+
+    const stage = yield* Stage;
+    const workerName = `scwrap-instance-${stage}`;
+
+    if (!/^scwrap-instance-[a-z0-9-]+$/u.test(workerName)) {
+      return yield* Effect.die(
+        "Instance stages must contain only lowercase letters, digits and hyphens."
+      );
+    }
+
+    const address = yield* Config.schema(
+      Schema.URLFromString,
+      "SCWRAP_INSTANCE_URL"
+    );
+
+    if (
+      address.protocol !== "https:" ||
+      address.username !== "" ||
+      address.password !== "" ||
+      address.search !== "" ||
+      address.hash !== "" ||
+      address.pathname !== "/" ||
+      address.hostname.endsWith(".") ||
+      address.hostname.endsWith(".workers.dev")
+    ) {
+      return yield* Effect.die(
+        "Set SCWRAP_INSTANCE_URL to an approved HTTPS custom-domain origin, not a workers.dev route."
+      );
+    }
+
+    const accountId = yield* Config.String("CLOUDFLARE_ACCOUNT_ID");
+    const zoneId = yield* Config.String("SCWRAP_INSTANCE_ZONE_ID");
+
+    const sourceDigest = yield* buildPlatform().pipe(
+      Effect.flatMap(instanceSourceDigest),
+      Effect.orDie
+    );
+
+    const results = yield* Cloudflare.R2.Bucket("Results", {
+      forceDestroy: false,
+    }).pipe(RemovalPolicy.retain());
+
+    const runResults = yield* Cloudflare.R2.Bucket("RunResults", {
+      forceDestroy: false,
+      lifecycleRules: [
+        {
+          deleteObjectsTransition: {
+            condition: { maxAge: 30 * 24 * 60 * 60, type: "Age" },
+          },
+          id: "delete-results-after-30-days",
+        },
+      ],
+    }).pipe(RemovalPolicy.retain());
+
+    const tracesToken = yield* InstanceSecret("TracesToken", {
+      accountId,
+      digest: yield* instanceSecretDigest("SCWRAP_INSTANCE_TRACES_TOKEN").pipe(
+        Effect.orDie
+      ),
+      secretName: `${workerName}-traces-token`,
+      variable: "SCWRAP_INSTANCE_TRACES_TOKEN",
+    });
+
+    const browserRunToken = yield* InstanceSecret("BrowserRunToken", {
+      accountId,
+      digest: yield* instanceSecretDigest(
+        "SCWRAP_INSTANCE_BROWSER_RUN_TOKEN"
+      ).pipe(Effect.orDie),
+      secretName: `${workerName}-browser-run-token`,
+      variable: "SCWRAP_INSTANCE_BROWSER_RUN_TOKEN",
+    });
+
+    const controller = yield* InstanceController("Controller", {
+      accountId,
+      bucketName: results.bucketName,
+      deployTokenDigest: yield* instanceSecretDigest(
+        "SCWRAP_INSTANCE_DEPLOY_TOKEN"
+      ).pipe(Effect.orDie),
+      deployerTokenDigest: yield* instanceSecretDigest(
+        "SCWRAP_INSTANCE_DEPLOYER_TOKEN"
+      ).pipe(Effect.orDie),
+      instanceUrl: address.origin,
+      releaseWorkerName: workerName,
+      sourceDigest: (yield* buildController().pipe(Effect.orDie)).digest,
+      workerName: `${workerName}-controller`,
+      zoneId,
+    }).pipe(RemovalPolicy.retain());
+
+    const worker = yield* InstanceWorker("SharedWorker", {
+      accountId,
+      browserRun: {
+        secretName: browserRunToken.secretName,
+        storeId: browserRunToken.storeId,
+      },
+      bucketName: results.bucketName,
+      controllerName: controller.workerName,
+      instanceUrl: address.origin,
+      resultsBucketName: runResults.bucketName,
+      runTokenDigest: yield* instanceSecretDigest(
+        "SCWRAP_INSTANCE_RUN_TOKEN"
+      ).pipe(Effect.orDie),
+      sourceDigest,
+      traces: {
+        dataset: `scwrap-traces-${stage}`,
+        secretName: tracesToken.secretName,
+        storeId: tracesToken.storeId,
+        url: "https://us-east-1.aws.edge.axiom.co/v1/traces",
+      },
+      workerName,
+    }).pipe(RemovalPolicy.retain());
+
+    const runner = yield* InstanceContainer("Runner", {
+      accountId,
+      className: "Runner",
+      workerName: worker.workerName,
+    });
+
+    const docsDirectory = new URL("../docs/.vitepress/dist", import.meta.url)
+      .pathname;
+
+    yield* InstanceDocs("Docs", {
+      accountId,
+      bucketName: results.bucketName,
+      digest: yield* instanceDocsDigest(docsDirectory).pipe(Effect.orDie),
+      directory: docsDirectory,
+    });
+
+    const operatorEmail = yield* Config.String("SCWRAP_OPERATOR_EMAIL");
+
+    yield* Cloudflare.Access.Application("DocsAccess", {
+      appLauncherVisible: false,
+      domain: address.hostname,
+      name: `Scwrap ${stage}`,
+      policies: [
+        {
+          decision: "allow",
+          include: [{ email: operatorEmail }],
+          name: "Owner",
+        },
+        {
+          decision: "allow",
+          include: [{ emailDomain: "heimspiel.de" }],
+          name: "Heimspiel",
+        },
+      ],
+      type: "self_hosted",
+    });
+
+    for (const path of bearerPaths) {
+      yield* Cloudflare.Access.Application(`BearerAccess${path}`, {
+        appLauncherVisible: false,
+        domain: `${address.hostname}/${path}`,
+        policies: [
+          { decision: "bypass", include: ["everyone"], name: "Bearer token" },
+        ],
+        type: "self_hosted",
+      });
+    }
+
+    const captchaGateway = yield* Cloudflare.AI.Gateway("CaptchaGateway", {
+      authentication: true,
+      cacheTtl: null,
+      collectLogs: true,
+      id: `scwrap-captcha-${stage}`,
+    });
+
+    return {
+      artifactsBucket: results.bucketName,
+      captchaGatewayId: captchaGateway.gatewayId,
+      containerApplicationId: runner.applicationId,
+      instanceUrl: worker.instanceUrl,
+      resultsBucket: runResults.bucketName,
+      tracesDataset: `scwrap-traces-${stage}`,
+      workerName: worker.workerName,
+    };
+  })
+);

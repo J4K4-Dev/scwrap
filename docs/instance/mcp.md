@@ -1,0 +1,117 @@
+---
+title: MCP server
+description: Every instance serves an MCP server at /mcp, so an agent can list Scrapers, read their schemas, run them and read the items.
+---
+
+An instance serves a [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`. It gives an AI agent the same abilities as the HTTP API, as tools.
+
+## Connect
+
+Add a remote MCP server to your agent:
+
+| Setting | Value |
+| --- | --- |
+| URL | `https://<instance>/mcp`, for production `https://scwrap.j4k4.dev/mcp` |
+| Header | `Authorization: Bearer <run token>` |
+| Transport | Streamable HTTP, sessionless, MCP protocol `2026-07-28` |
+
+The client must support that protocol revision. Give each instance its own server name, so an agent connected to two instances can tell them apart.
+
+## Tools
+
+| Tool | Does | Read-only |
+| --- | --- | --- |
+| `list_scrapers` | Lists the installed Release identities and the generation. | Yes |
+| `get_scraper` | Returns one Release's identity and the input, output and error JSON Schemas of its Definition. | Yes |
+| `run_scraper` | Runs a Scraper and returns its result record with the first page of items. | No |
+| `get_run` | Returns a result record by `resultId`. | Yes |
+| `list_runs` | Lists one Scraper's result records, newest first, up to 50 per page. | Yes |
+| `get_run_items` | Returns one page of a finished result's items. | Yes |
+
+### A typical session
+
+1. `list_scrapers` to see what is installed.
+2. `get_scraper` with a `scraperId` to learn the input the Scraper takes.
+3. `run_scraper` with the input. The answer holds the result record and the first page of items.
+4. `get_run_items` with the `resultId` and the `nextCursor` of the previous answer, until `nextCursor` is `null`.
+
+A result of up to 100 items and 64 KiB is complete after step 3. An agent that already knows the input can start there.
+
+### run_scraper
+
+| Parameter | Meaning |
+| --- | --- |
+| `scraperId` | The Scraper's ID. |
+| `input` | The JSON input. |
+| `limit` | Optional. The most items in the first page, 1 to 100. Defaults to 100. |
+
+The Run continues on the instance whether or not the call stays connected. The call waits up to 20 seconds. A Run that ends by then returns the first [page](#pages) of the result:
+
+```json
+{
+  "items": [{ "…": "…" }],
+  "nextCursor": "100",
+  "result": { "resultId": "…", "status": "completed", "count": 380, "…": "…" }
+}
+```
+
+A failed Run answers the same way, with `status: "failed"` in the record and the items checked before the failure. A longer Run returns its `running` record with no items and `nextCursor: null`: keep `result.resultId`, call `get_run` until `status` is `completed` or `failed`, then read the items with `get_run_items`.
+
+**Which Release ran.** The call runs the installed Release, and the record's `digest` and `revision` name it.
+
+**Input that does not match.** The input is checked against the Definition before anything runs. A mismatch fails with status 400, the reason and the Scraper's input JSON Schema under `inputSchema`, so the agent can correct the input without calling `get_scraper`. No Run is stored.
+
+> [!WARNING]
+> There are no automatic retries. If the answer is lost, the Scraper may already have run. Do not call `run_scraper` again for the same purpose without checking.
+
+### list_runs
+
+| Parameter | Meaning |
+| --- | --- |
+| `scraperId` | The Scraper's ID. |
+| `cursor` | Optional. The `nextCursor` of the previous page. |
+| `limit` | Optional. The most Runs in the page, 1 to 50. Defaults to 50. |
+
+Returns `{ runs, nextCursor }`: the result records with status, `count`, `startedAt` and `endedAt`, newest first. `nextCursor` is `null` on the last page. Results are deleted 30 days after they were written.
+
+### get_run_items
+
+| Parameter | Meaning |
+| --- | --- |
+| `resultId` | The result to read. |
+| `cursor` | Optional. The `nextCursor` of the previous page. Without it the first page is returned. |
+| `limit` | Optional. The most items in the page, 1 to 100. Defaults to 100. |
+
+Returns one [page](#pages), `{ items, nextCursor, result }`, of a `completed` or `failed` result. A `running` result answers with an error that names the HTTP location of its item stream, [`GET /results/<resultId>/items`](http-api.md#get-results-lt-resultid-gt-items).
+
+### Pages
+
+`run_scraper` and `get_run_items` answer with the same shape.
+
+| Field | Meaning |
+| --- | --- |
+| `items` | The items of this page, in the order the Scraper produced them. |
+| `nextCursor` | The `cursor` for the next page, or `null` when this page is the last. |
+| `result` | The result record. Its `count` is the number of items in the whole result. |
+
+A page holds at most **100 items and 64 KiB**, whichever is reached first, and always at least one item: an item larger than 64 KiB is a page of its own. No item is skipped or cut.
+
+A cursor is the number of items before the page, as a string. A stored result never changes, so a cursor stays valid, and reading a page twice returns the same items.
+
+## What MCP cannot do
+
+- Deploy or read deployment state. Deploying stays with the [`scwrap` CLI](../deploy/cli.md) and the deployer token, which MCP does not accept.
+- Cancel a Run.
+
+The run token can run every installed Scraper and read every result, but it cannot deploy: the deployment routes refuse it ([tokens](infrastructure.md#tokens)).
+
+## How it is built
+
+The MCP server runs in the instance's Worker and calls the same handlers as the HTTP API, in process. It has no catalog or state of its own, so the two cannot disagree.
+
+Authentication is checked on every request, and cross-origin browser requests are rejected.
+
+## Source
+
+- [instance-mcp.ts](../../packages/platform-cloudflare/src/instance-mcp.ts)
+- [instance-mcp.test.ts](../../packages/platform-cloudflare/test/instance-mcp.test.ts)

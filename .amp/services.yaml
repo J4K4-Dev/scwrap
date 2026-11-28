@@ -1,0 +1,8 @@
+services:
+  docs:
+    command: pnpm --filter @scwrap/docs exec vitepress dev --port "$PORT"
+    health: /
+    portal:
+      url: /
+      title: Scwrap docs
+      description: Local preview of the docs site rendered from docs/; the production instance serves it at scwrap.j4k4.dev.

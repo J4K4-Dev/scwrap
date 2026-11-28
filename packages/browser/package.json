@@ -1,0 +1,49 @@
+{
+  "name": "@scwrap/browser",
+  "version": "0.1.0",
+  "description": "The Browser Capability for Scwrap Scrapers, on effect-playwright.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/J4K4-Dev/scwrap.git",
+    "directory": "packages/browser"
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js",
+        "default": "./dist/index.js"
+      }
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@scwrap/domain": "workspace:*",
+    "effect-playwright": "0.8.0"
+  },
+  "devDependencies": {
+    "effect": "4.0.5",
+    "typescript": "7.0.2"
+  },
+  "peerDependencies": {
+    "effect": "4.0.5"
+  }
+}

@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+	printf 'Usage: %s <country-or-exit-node> [socks5-port] [http-port]\n' "$0" >&2
+	printf 'Example: %s Brazil   # socks5://127.0.0.1:1055, http://127.0.0.1:1056\n' "$0" >&2
+	exit 2
+}
+
+[[ $# -ge 1 ]] || usage
+target="$1"
+socks_port="${2:-1055}"
+http_port="${3:-1056}"
+
+if [[ -z "${TAILSCALE_CLIENT_ID:-}" || -z "${TAILSCALE_AUDIENCE:-}" ]]; then
+	printf 'exit-proxy: personal Tailscale OIDC settings are unavailable.\n' >&2
+	exit 1
+fi
+
+slug="$(printf '%s' "$target" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | sed 's/-*$//' | cut -c1-20)"
+service="tailscale-exit-${slug}"
+state_dir="${HOME}/.local/state/${service}"
+socket="${state_dir}/tailscaled.sock"
+ts=(tailscale "--socket=${socket}")
+mkdir -p "$state_dir"
+
+if ! "${ts[@]}" status --json >/dev/null 2>&1; then
+	amp orb service start "$service" --command "env TS_ASSUME_NETWORK_UP_FOR_TEST=true /usr/sbin/tailscaled --tun=userspace-networking --statedir=${state_dir} --socket=${socket} --port=0 --socks5-server=127.0.0.1:${socks_port} --outbound-http-proxy-listen=127.0.0.1:${http_port}" >/dev/null
+	timeout 30 bash -c "until tailscale --socket='${socket}' status --json >/dev/null 2>&1; do sleep 1; done"
+fi
+
+if ! "${ts[@]}" status --json | jq -e '.BackendState == "Running"' >/dev/null; then
+	token_file="$(mktemp -p "$state_dir")"
+	trap 'rm -f "$token_file"' EXIT
+	chmod 0600 "$token_file"
+	amp orb id-token --audience "$TAILSCALE_AUDIENCE" --subject-scope workspace >"$token_file"
+	thread_id="${AMP_THREAD_ID:-unknown}"
+	hostname="amp-orb-${thread_id#T-}"
+	hostname="${hostname,,}-${slug}"
+	"${ts[@]}" up \
+		--client-id="${TAILSCALE_CLIENT_ID}?ephemeral=true&preauthorized=true" \
+		--id-token="file:${token_file}" \
+		--advertise-tags=tag:amp-orb \
+		--hostname="${hostname:0:63}"
+	rm -f "$token_file"
+fi
+
+if [[ "$target" == *.* ]]; then
+	exit_node="$target"
+else
+	timeout 60 bash -c "until tailscale --socket='${socket}' exit-node list --filter='${target}' 2>/dev/null | grep -q '\.ts\.net'; do sleep 2; done" || {
+		printf 'exit-proxy: no exit node for %s; is Mullvad granted to tag:amp-orb?\n' "$target" >&2
+		exit 1
+	}
+	exit_node="$("${ts[@]}" exit-node list --filter="$target" | awk '/\.ts\.net/ {print $2}' | sort -u | shuf -n 1)"
+fi
+"${ts[@]}" set --exit-node="$exit_node"
+
+curl -fsS --max-time 20 -x "socks5h://127.0.0.1:${socks_port}" https://ipinfo.io/json |
+	jq -r --arg node "$exit_node" --arg socks "$socks_port" --arg http "$http_port" \
+		'"exit-proxy: \($node) -> \(.ip) \(.city), \(.country); socks5h://127.0.0.1:\($socks) http://127.0.0.1:\($http)"'

@@ -1,0 +1,40 @@
+{
+  "name": "@scwrap/platform-cloudflare",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./platform-build": {
+      "types": "./src/platform-build.ts",
+      "import": "./dist/platform-build.js",
+      "default": "./dist/platform-build.js"
+    },
+    "./deployments": {
+      "types": "./src/deployments.ts",
+      "import": "./dist/deployments.js",
+      "default": "./dist/deployments.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.0.5",
+    "@scwrap/client": "workspace:*",
+    "@scwrap/deploy": "workspace:*",
+    "@scwrap/domain": "workspace:*",
+    "effect": "4.0.5",
+    "effect-playwright": "0.8.0",
+    "esbuild": "0.21.5",
+    "playwright": "1.63.0"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.0.5",
+    "@types/node": "24.13.6",
+    "typescript": "7.0.2",
+    "vitest": "5.0.1"
+  }
+}

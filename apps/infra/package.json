@@ -1,0 +1,31 @@
+{
+  "name": "@scwrap/infra",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test src/database-plan.test.ts",
+    "alchemy:instance": "node src/with-openbao.ts --instance sh -c 'CLOUDFLARE_ACCOUNT_ID=\"${CLOUDFLARE_ACCOUNT_ID:?CLOUDFLARE_ACCOUNT_ID is required}\" CLOUDFLARE_API_TOKEN=\"${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN is required}\" exec alchemy \"$@\" --config alchemy.instance.ts' alchemy",
+    "instance:bundle": "pnpm --filter @scwrap/docs --filter \"@scwrap/platform-cloudflare...\" build",
+    "instance:plan": "pnpm run instance:bundle && pnpm run alchemy:instance plan",
+    "instance:deploy": "pnpm run instance:bundle && pnpm run alchemy:instance deploy",
+    "alchemy:database": "node src/with-openbao.ts --database sh -c 'CLOUDFLARE_ACCOUNT_ID=\"${CLOUDFLARE_ACCOUNT_ID:?CLOUDFLARE_ACCOUNT_ID is required}\" CLOUDFLARE_API_TOKEN=\"${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN is required}\" RAILWAY_API_TOKEN=\"${RAILWAY_API_TOKEN:?RAILWAY_API_TOKEN is required}\" SCWRAP_DATABASE_PASSWORD=\"${SCWRAP_DATABASE_PASSWORD:?SCWRAP_DATABASE_PASSWORD is required}\" exec node src/database.ts \"$@\"' database",
+    "database:plan": "pnpm run alchemy:database plan",
+    "database:deploy": "pnpm run alchemy:database deploy",
+    "database:verify": "node src/with-openbao.ts --database database/session.sh database/verify.sh"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.0.5",
+    "@scwrap/deploy": "workspace:*",
+    "@scwrap/earthquakes": "workspace:*",
+    "@scwrap/platform-cloudflare": "workspace:*",
+    "alchemy": "2.0.0-beta.80",
+    "effect": "4.0.5"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.6",
+    "typescript": "7.0.2"
+  }
+}

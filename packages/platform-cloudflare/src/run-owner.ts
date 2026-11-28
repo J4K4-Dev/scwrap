@@ -1,0 +1,441 @@
+import { SchemaDrift } from "@scwrap/domain";
+import type { Tracer } from "effect";
+import {
+  Clock,
+  Duration,
+  Effect,
+  Exit,
+  Option,
+  Ref,
+  Schema,
+  Stream,
+} from "effect";
+import { Headers, HttpClient, HttpTraceContext } from "effect/http";
+
+import { describeFailure, encodedFailure } from "./runner-protocol.js";
+import type {
+  InstalledRelease,
+  ResultBucket,
+  ResultStorageFailure,
+} from "./runtime.js";
+
+export class RunOwnerFailure extends Schema.TaggedError<RunOwnerFailure>()(
+  "RunOwnerFailure",
+  { reason: Schema.String }
+) {}
+
+export const RunStart = Schema.Struct({
+  digest: Schema.String,
+  input: Schema.Json,
+  resultId: Schema.String,
+  scraper: Schema.String,
+  startedAt: Schema.Finite,
+  trace: Schema.Record(Schema.String, Schema.String),
+});
+
+const StartRequest = Schema.Struct({
+  record: Schema.Json,
+  run: RunStart,
+});
+
+const Ownership = Schema.Struct({
+  attempted: Schema.Boolean,
+  run: RunStart,
+});
+
+export interface RunOwnerStorage {
+  readonly read: Effect.Effect<unknown, ResultStorageFailure>;
+  readonly write: (
+    ownership: typeof Ownership.Encoded
+  ) => Effect.Effect<void, ResultStorageFailure>;
+  readonly clear: Effect.Effect<void, ResultStorageFailure>;
+  readonly setAlarm: (
+    atMillis: number
+  ) => Effect.Effect<void, ResultStorageFailure>;
+}
+
+export interface RunOwnerEnvironment {
+  readonly RESULTS: ResultBucket;
+  readonly runNode: (
+    release: InstalledRelease,
+    input: Schema.Json,
+    resultId: string
+  ) => Stream.Stream<unknown, unknown>;
+}
+
+const newestFirst = 9_999_999_999_999;
+
+const runIndexKey = (scraper: string, startedAt: number, resultId: string) =>
+  `index/${scraper}/${String(newestFirst - startedAt).padStart(13, "0")}-${resultId}`;
+
+const outputLimit = 1024 * 1024;
+
+const tracedWrites = 10;
+
+const chunkItems = 100;
+
+const chunkBytes = 4 * outputLimit;
+
+const chunkAgeMillis = 5000;
+
+const watchdogMillis = 16 * 60 * 1000;
+
+export const abandonedReason =
+  "Run abandoned: its owner stopped before the Run ended";
+
+interface StoreState {
+  readonly buffer: readonly string[];
+  readonly bufferBytes: number;
+  readonly bufferedAt: number;
+  readonly chunkEnds: readonly number[];
+  readonly itemWrites: Duration.Duration;
+  readonly metadataWrites: Duration.Duration;
+  readonly span: Option.Option<Tracer.Span>;
+}
+
+const put = (bucket: ResultBucket, key: string, value: Schema.Json) =>
+  bucket.put(key, JSON.stringify(value));
+
+const StoredMetadata = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.Json)
+);
+
+const abandon = Effect.fn("RunOwner.abandon")(function* abandon(
+  results: ResultBucket,
+  resultId: string
+) {
+  const key = `runs/${resultId}/metadata`;
+  const text = yield* results.get(key);
+
+  if (text === null) {
+    return;
+  }
+
+  const metadata = yield* Schema.decodeUnknownEffect(StoredMetadata)(text);
+
+  if (metadata.status !== "running") {
+    return;
+  }
+
+  yield* Effect.annotateCurrentSpan({ "scwrap.result.id": resultId });
+  yield* put(results, key, {
+    ...metadata,
+    endedAt: yield* Clock.currentTimeMillis,
+    error: abandonedReason,
+    status: "failed",
+  });
+});
+
+const execute = Effect.fn("Runtime.run")(function* execute(
+  spec: InstalledRelease,
+  run: typeof RunStart.Type,
+  env: RunOwnerEnvironment
+) {
+  const rpc = yield* Effect.fromNullishOr(
+    spec.release.definition.requests.values().next().value
+  ).pipe(Effect.orDie);
+
+  const { resultId } = run;
+
+  yield* Effect.annotateCurrentSpan({
+    "scwrap.release.digest": spec.identity.digest,
+    "scwrap.release.revision": spec.identity.revision,
+    "scwrap.result.id": resultId,
+    "scwrap.scraper": spec.identity.id,
+  });
+  const prefix = `runs/${resultId}`;
+
+  const initial = {
+    count: 0,
+    digest: spec.identity.digest,
+    endedAt: null,
+    error: null,
+    implementationDigest: spec.identity.nodeDigest ?? spec.identity.digest,
+    input: run.input,
+    resultId,
+    revision: spec.identity.revision,
+    scraper: spec.identity.id,
+    startedAt: run.startedAt,
+    status: "running" as const,
+  };
+
+  const validate = Schema.decodeUnknownEffect(
+    Schema.toEncoded(rpc.successSchema.success),
+    {
+      onExcessProperty: "error",
+    }
+  );
+
+  const stream =
+    spec.identity.nodeDigest === undefined
+      ? (spec.release.stream?.(run.input) ??
+        Stream.die("Worker release has no stream"))
+      : env.runNode(spec, run.input, resultId);
+
+  const storing = yield* Ref.make<StoreState>({
+    buffer: [],
+    bufferBytes: 0,
+    bufferedAt: 0,
+    chunkEnds: [],
+    itemWrites: Duration.zero,
+    metadataWrites: Duration.zero,
+    span: Option.none<Tracer.Span>(),
+  });
+
+  const write = Effect.fnUntraced(function* write(
+    kind: "itemWrites" | "metadataWrites",
+    chunk: number,
+    effect: Effect.Effect<void, ResultStorageFailure>
+  ) {
+    const { span } = yield* Ref.get(storing);
+
+    const traced =
+      Option.isSome(span) && chunk < tracedWrites
+        ? effect.pipe(
+            Effect.withSpan(
+              kind === "itemWrites"
+                ? "Runtime.writeChunk"
+                : "Runtime.writeMetadata",
+              { attributes: { "scwrap.chunk.index": chunk } }
+            ),
+            Effect.withParentSpan(span.value)
+          )
+        : effect;
+
+    const [duration] = yield* Effect.timed(traced);
+
+    yield* Ref.update(storing, (state) => ({
+      ...state,
+      [kind]: Duration.sum(state[kind], duration),
+    }));
+  });
+
+  const flush = Effect.fnUntraced(function* flush() {
+    const { buffer, chunkEnds } = yield* Ref.get(storing);
+
+    if (buffer.length === 0) {
+      return;
+    }
+
+    const chunk = chunkEnds.length;
+    const ends = [...chunkEnds, (chunkEnds.at(-1) ?? 0) + buffer.length];
+
+    yield* write(
+      "itemWrites",
+      chunk,
+      env.RESULTS.put(`${prefix}/chunks/${chunk}`, `${buffer.join("\n")}\n`)
+    );
+
+    yield* write(
+      "metadataWrites",
+      chunk,
+      put(env.RESULTS, `${prefix}/metadata`, {
+        ...initial,
+        chunkEnds: ends,
+        count: ends.at(-1) ?? 0,
+      })
+    );
+
+    yield* Ref.update(storing, (state) => ({
+      ...state,
+      buffer: [],
+      bufferBytes: 0,
+      chunkEnds: ends,
+    }));
+  });
+
+  const exit = yield* stream.pipe(
+    Stream.runForEach((item) =>
+      Effect.gen(function* storeItem() {
+        if (Option.isNone((yield* Ref.get(storing)).span)) {
+          const span = yield* Effect.makeSpan("Runtime.storeItems");
+          yield* Ref.update(storing, (state) => ({
+            ...state,
+            span: Option.some(span),
+          }));
+        }
+
+        const valid = yield* validate(item).pipe(
+          Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
+          Effect.mapError(
+            (error) =>
+              new SchemaDrift({
+                reason: "Output schema rejected item",
+                sample: String(error).slice(0, 500),
+              })
+          )
+        );
+
+        const encoded = JSON.stringify(valid);
+        const bytes = new TextEncoder().encode(encoded).byteLength;
+
+        if (bytes > outputLimit) {
+          return yield* new SchemaDrift({
+            reason: "Output item exceeds 1 MiB",
+            sample: "Item omitted",
+          });
+        }
+
+        const now = yield* Clock.currentTimeMillis;
+
+        const state = yield* Ref.updateAndGet(storing, (current) => ({
+          ...current,
+          buffer: [...current.buffer, encoded],
+          bufferBytes: current.bufferBytes + bytes,
+          bufferedAt: current.buffer.length === 0 ? now : current.bufferedAt,
+        }));
+
+        return yield* state.buffer.length >= chunkItems ||
+        state.bufferBytes >= chunkBytes ||
+        now - state.bufferedAt >= chunkAgeMillis
+          ? flush()
+          : Effect.void;
+      })
+    ),
+    Effect.scoped,
+    Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+    Effect.exit
+  );
+
+  const flushed = yield* Effect.exit(flush());
+  const outcome = Exit.isFailure(exit) ? exit : flushed;
+  const stored = yield* Ref.get(storing);
+  const storedCount = stored.chunkEnds.at(-1) ?? 0;
+
+  if (Option.isSome(stored.span)) {
+    stored.span.value.attribute("scwrap.store.items", storedCount);
+    stored.span.value.attribute("scwrap.store.chunks", stored.chunkEnds.length);
+    stored.span.value.attribute(
+      "scwrap.store.item_write_ms",
+      Math.round(Duration.toMillis(stored.itemWrites))
+    );
+    stored.span.value.attribute(
+      "scwrap.store.metadata_write_ms",
+      Math.round(Duration.toMillis(stored.metadataWrites))
+    );
+    stored.span.value.end(yield* Clock.currentTimeNanos, outcome);
+  }
+
+  const ended = {
+    ...initial,
+    chunkEnds: stored.chunkEnds,
+    count: storedCount,
+    endedAt: yield* Clock.currentTimeMillis,
+    error: Exit.isFailure(outcome) ? describeFailure(outcome.cause) : null,
+    status: Exit.isSuccess(outcome)
+      ? ("completed" as const)
+      : ("failed" as const),
+  };
+
+  const failure = Exit.isFailure(outcome)
+    ? encodedFailure(rpc.successSchema.error, outcome.cause)
+    : undefined;
+
+  yield* put(
+    env.RESULTS,
+    `${prefix}/metadata`,
+    failure === undefined ? ended : { ...ended, failure }
+  ).pipe(Effect.withSpan("Runtime.storeResult"));
+});
+
+const replaced = Effect.fn("RunOwner.releaseReplaced")(function* replaced(
+  results: ResultBucket,
+  run: typeof RunStart.Type
+) {
+  const key = `runs/${run.resultId}/metadata`;
+  const text = yield* results.get(key);
+
+  if (text === null) {
+    return;
+  }
+
+  yield* put(results, key, {
+    ...(yield* Schema.decodeUnknownEffect(StoredMetadata)(text)),
+    endedAt: yield* Clock.currentTimeMillis,
+    error: `Release ${run.digest} of ${run.scraper} was replaced before the Run started`,
+    status: "failed",
+  });
+});
+
+export const runOwner = (
+  storage: RunOwnerStorage,
+  installed: Readonly<Record<string, InstalledRelease>>,
+  env: RunOwnerEnvironment
+) => {
+  const owned = storage.read.pipe(
+    Effect.flatMap((stored) =>
+      stored === undefined || stored === null
+        ? Effect.succeedNone
+        : Schema.decodeUnknownEffect(Ownership)(stored).pipe(Effect.asSome)
+    )
+  );
+
+  const alarm = Effect.gen(function* alarm() {
+    const ownership = yield* owned;
+
+    if (Option.isNone(ownership)) {
+      return;
+    }
+
+    const { attempted, run } = ownership.value;
+
+    if (attempted) {
+      yield* abandon(env.RESULTS, run.resultId);
+      yield* storage.clear;
+
+      return;
+    }
+
+    yield* storage.write({ attempted: true, run });
+    yield* storage.setAlarm((yield* Clock.currentTimeMillis) + watchdogMillis);
+
+    const spec = Object.hasOwn(installed, run.scraper)
+      ? installed[run.scraper]
+      : undefined;
+
+    const running =
+      spec?.identity.digest === run.digest
+        ? execute(spec, run, env)
+        : replaced(env.RESULTS, run);
+
+    const parent = HttpTraceContext.fromHeaders(Headers.fromInput(run.trace));
+
+    yield* Option.isSome(parent)
+      ? running.pipe(Effect.withParentSpan(parent.value))
+      : running;
+
+    yield* storage.clear;
+  });
+
+  return {
+    alarm,
+    settle: (resultId: string) =>
+      owned.pipe(
+        Effect.flatMap((ownership) =>
+          Option.isSome(ownership)
+            ? Effect.void
+            : abandon(env.RESULTS, resultId)
+        )
+      ),
+    start: (body: Schema.Json) =>
+      Schema.decodeUnknownEffect(StartRequest)(body).pipe(
+        Effect.flatMap(({ record, run }) =>
+          storage
+            .write({ attempted: false, run })
+            .pipe(
+              Effect.andThen(
+                put(env.RESULTS, `runs/${run.resultId}/metadata`, record)
+              ),
+              Effect.andThen(
+                env.RESULTS.put(
+                  runIndexKey(run.scraper, run.startedAt, run.resultId),
+                  ""
+                )
+              )
+            )
+        ),
+        Effect.andThen(Clock.currentTimeMillis),
+        Effect.flatMap(storage.setAlarm)
+      ),
+  };
+};

@@ -1,0 +1,318 @@
+import type { Redacted } from "effect";
+import { Effect, Schedule, Schema } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+
+import { acceptsBearer } from "./bearer.js";
+import { deploymentCloud } from "./deployment-cloud.js";
+import type { DeploymentTarget } from "./deployment-cloud.js";
+import {
+  DeploymentError,
+  deploymentDigest,
+  normalizePlatform,
+} from "./deployment-service.js";
+import type {
+  PlatformRelease,
+  DeploymentService,
+} from "./deployment-service.js";
+
+const Status = Schema.Struct({
+  generation: Schema.NullOr(Schema.String),
+  pendingDeploymentId: Schema.NullOr(Schema.String),
+  platformDigest: Schema.NullOr(Schema.String),
+});
+
+const statusOf = (intent: {
+  readonly deploymentId: string;
+  readonly phase: string;
+  readonly manifest: {
+    readonly generation: string | null;
+    readonly versionId: string | null;
+  };
+}) => {
+  const status = {
+    deploymentId: intent.deploymentId,
+    generation: intent.manifest.generation,
+    status: intent.phase === "active" ? "active" : "pending",
+  };
+
+  return intent.manifest.versionId === null
+    ? status
+    : { ...status, versionId: intent.manifest.versionId };
+};
+
+export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
+  function* serveDeploymentRequest<R>(
+    service: DeploymentService<R>,
+    request: Request,
+    deployerTokenDigests: readonly string[]
+  ): Effect.fn.Return<Response, DeploymentError, R> {
+    if (!(yield* acceptsBearer(request, deployerTokenDigests))) {
+      return new Response(null, { status: 401 });
+    }
+
+    const path = new URL(request.url).pathname;
+
+    if (path === "/deployments" && request.method === "GET") {
+      return Response.json(yield* service.catalog());
+    }
+
+    const id = /^\/deployments\/(?<id>[a-zA-Z0-9_-]{1,100})$/u.exec(path)
+      ?.groups?.id;
+
+    if (id !== undefined && request.method === "GET") {
+      const intent = yield* service.status(id);
+
+      return intent === undefined
+        ? new Response(null, { status: 404 })
+        : Response.json(statusOf(intent));
+    }
+
+    if (
+      (path !== "/deployments" && path !== "/platform-deployments") ||
+      request.method !== "POST"
+    ) {
+      return new Response(null, { status: 404 });
+    }
+
+    const reader = request.body?.getReader();
+
+    if (reader === undefined) {
+      return new Response(null, { status: 400 });
+    }
+
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+
+    while (true) {
+      const next = yield* Effect.tryPromise({
+        catch: () =>
+          new DeploymentError({
+            message: "Unreadable deployment body",
+            status: 400,
+          }),
+        try: reader.read.bind(reader),
+      });
+
+      if (next.done) {
+        break;
+      }
+
+      const chunk = yield* Schema.decodeUnknownEffect(Schema.Uint8Array)(
+        next.value
+      ).pipe(
+        Effect.mapError(
+          () =>
+            new DeploymentError({
+              message: "Invalid deployment bytes",
+              status: 400,
+            })
+        )
+      );
+
+      size += chunk.byteLength;
+
+      if (size > 32 * 1024 * 1024) {
+        yield* Effect.promise(reader.cancel.bind(reader));
+
+        return new Response(null, { status: 413 });
+      }
+
+      chunks.push(chunk);
+    }
+
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    const body = new TextDecoder().decode(bytes);
+
+    const command = yield* Schema.decodeUnknownEffect(
+      Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
+    )(body).pipe(
+      Effect.mapError(
+        () =>
+          new DeploymentError({
+            message: "Invalid deployment command",
+            status: 400,
+          })
+      )
+    );
+
+    const fields =
+      path === "/platform-deployments" ? ["platform"] : ["artifact", "remove"];
+
+    if (!fields.some((field) => Object.hasOwn(command, field))) {
+      return Response.json(
+        { error: `This command is not accepted at ${path}` },
+        { status: 400 }
+      );
+    }
+
+    const intent = yield* service.deploy(body);
+
+    return Response.json(statusOf(intent));
+  },
+  Effect.match({
+    onFailure: (error): Response =>
+      Response.json({ error: error.message }, { status: error.status }),
+    onSuccess: (response): Response => response,
+  })
+);
+
+export interface InstallInstanceOptions extends DeploymentTarget {
+  readonly instanceUrl: string;
+  readonly deployerToken: Redacted.Redacted;
+  readonly bootstrapSecrets: Readonly<Record<string, Redacted.Redacted>>;
+  readonly platform: typeof PlatformRelease.Type;
+}
+
+export const installInstance = Effect.fn("installInstance")(
+  function* installInstance(options: InstallInstanceOptions) {
+    const cloud = yield* deploymentCloud(options);
+    const http = yield* HttpClient.HttpClient;
+    const platform = yield* normalizePlatform(options.platform);
+
+    const platformDigest = yield* deploymentDigest(JSON.stringify(platform));
+
+    if (!(yield* cloud.exists)) {
+      const modules = [
+        ...options.platform.modules,
+        {
+          content:
+            "export const installed={};export const runtimeGeneration=null;",
+          name: "installed-releases.mjs",
+        },
+      ];
+
+      yield* cloud.bootstrap(
+        {
+          ...options.platform,
+          metadata: {
+            ...options.platform.metadata,
+            migrations: { new_sqlite_classes: ["Runner"], new_tag: "v1" },
+          },
+        },
+        modules,
+        platformDigest,
+        options.bootstrapSecrets
+      );
+    }
+
+    yield* cloud.hidePublicUrls;
+
+    const call = (request: HttpClientRequest.HttpClientRequest) =>
+      http
+        .execute(
+          request.pipe(HttpClientRequest.bearerToken(options.deployerToken))
+        )
+        .pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, {
+            redirect: "error",
+          }),
+          Effect.mapError(
+            () =>
+              new DeploymentError({
+                message:
+                  "Instance response lost; resume installation with the same inputs",
+                status: 503,
+              })
+          ),
+          Effect.flatMap(
+            (response): Effect.Effect<Schema.Json, DeploymentError> =>
+              response.status === 200
+                ? response.json.pipe(
+                    Effect.mapError(
+                      () =>
+                        new DeploymentError({
+                          message: "Invalid instance response",
+                          status: 503,
+                        })
+                    )
+                  )
+                : response.text.pipe(
+                    Effect.orElseSucceed(() => ""),
+                    Effect.flatMap((body) =>
+                      Effect.fail(
+                        new DeploymentError({
+                          message: `Instance deployment request returned HTTP ${response.status}${body === "" ? "" : `: ${body.slice(0, 500)}`}`,
+                          status: response.status,
+                        })
+                      )
+                    )
+                  )
+          )
+        );
+
+    const readState = call(
+      HttpClientRequest.get(`${options.instanceUrl}/deployments`)
+    ).pipe(
+      Effect.flatMap((body) =>
+        Schema.decodeUnknownEffect(Status)(body).pipe(
+          Effect.mapError(
+            () =>
+              new DeploymentError({
+                message: "Target is not a readable Scwrap instance",
+                status: 409,
+              })
+          )
+        )
+      ),
+      Effect.retry({
+        schedule: Schedule.exponential("250 millis").pipe(
+          Schedule.upTo({ times: 8 })
+        ),
+        while: (error) => error.status === 503,
+      })
+    );
+
+    let current = yield* readState;
+
+    if (current.pendingDeploymentId !== null) {
+      yield* call(
+        HttpClientRequest.get(
+          `${options.instanceUrl}/deployments/${encodeURIComponent(current.pendingDeploymentId)}`
+        )
+      );
+      current = yield* readState;
+    }
+
+    if (current.platformDigest !== platformDigest) {
+      const deploymentId = `platform-${yield* deploymentDigest(JSON.stringify([platformDigest, current.generation]))}`;
+
+      yield* call(
+        HttpClientRequest.post(
+          `${options.instanceUrl}/platform-deployments`
+        ).pipe(
+          HttpClientRequest.bodyJsonUnsafe({
+            deploymentId,
+            expectedGeneration: current.generation,
+            platform,
+          })
+        )
+      );
+    }
+
+    const confirmed = yield* readState;
+
+    if (
+      confirmed.platformDigest !== platformDigest ||
+      confirmed.pendingDeploymentId !== null
+    ) {
+      return yield* new DeploymentError({
+        message: "Platform activation not yet confirmed",
+        status: 503,
+      });
+    }
+
+    return {
+      generation: confirmed.generation,
+      platformDigest,
+      versionId: yield* cloud.current,
+      workerName: options.workerName,
+    };
+  }
+);

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/*.{ts,js}"],
+      "project": ["scripts/**/*.{ts,js}"],
+      "ignoreDependencies": ["effect", "vitest"]
+    },
+    "apps/infra": {
+      "entry": [
+        "alchemy.database.ts",
+        "alchemy.instance.ts",
+        "src/database.ts",
+        "src/instance-scrapers.ts"
+      ]
+    },
+    "packages/platform-cloudflare": {
+      "entry": ["src/runner-server.ts"]
+    },
+    "packages/oxlint-rules": {
+      "entry": [
+        "src/*.ts",
+        "src/anti-slop/index.ts",
+        "src/anti-slop/effect/index.ts"
+      ]
+    }
+  },
+  "ignoreDependencies": ["@effect/language-service"]
+}

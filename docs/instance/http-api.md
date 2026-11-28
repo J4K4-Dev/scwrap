@@ -1,0 +1,133 @@
+---
+title: HTTP API
+description: Four routes run Scrapers and read results. Every request carries the run token, and a Run answers with its result record.
+---
+
+Any HTTPS client can use an instance. The [typed client](../client/client.md) and the [MCP server](mcp.md) are built on the routes on this page.
+
+## Authentication
+
+Every request carries the run token:
+
+```text
+Authorization: Bearer <run token>
+```
+
+A missing or wrong token answers 401, and so does the deployer token. The run token can run every installed Scraper and read every result, but it cannot deploy. Keep it on servers. [Tokens](infrastructure.md#tokens) lists which token each route takes.
+
+## Routes
+
+| Request | Answer |
+| --- | --- |
+| [`GET /scrapers`](#get-scrapers) | The generation and the installed Release identities. |
+| [`POST /scrapers/<id>/run`](#post-scrapers-lt-id-gt-run) | Runs a Scraper and returns its result record. |
+| [`GET /results/<resultId>`](#get-results-lt-resultid-gt) | A result record. |
+| [`GET /results/<resultId>/items`](#get-results-lt-resultid-gt-items) | A result's items as NDJSON. |
+
+The deployment routes, `/deployments` and `/platform-deployments`, are described in [Deployment service](deployment-service.md).
+
+### GET /scrapers
+
+```json
+{
+  "generation": "…",
+  "scrapers": [
+    { "digest": "…", "id": "earthquakes", "revision": "v1" },
+    { "digest": "…", "id": "quotes", "nodeDigest": "…", "revision": "v1" }
+  ]
+}
+```
+
+`generation` identifies everything installed and changes with every deploy. Every result record carries the `revision` and `digest` of the Release that produced it.
+
+### POST /scrapers/&lt;id&gt;/run
+
+The body is the raw JSON input of the Scraper.
+
+```sh
+curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run" \
+  -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN" \
+  -H "content-type: application/json" \
+  -d '{"minMagnitude": "significant", "period": "week"}'
+```
+
+The answer comes at once: status 202, the `running` result record, and a `location` header naming `/results/<resultId>`. The Run continues on the instance whether or not the caller stays. Read the record until its `status` is `completed` or `failed`, then read the items.
+
+| Status | Meaning |
+| --- | --- |
+| 202 | The Run started. The body is its `running` record. |
+| 503 | The Run could not be handed to its owner. Nothing ran. |
+| 400 | The input does not match the Definition. Nothing ran. |
+| 404 | No Release with this ID is installed. |
+
+> [!WARNING]
+> **Do not retry a Run whose response was lost.** The Run may already have executed, and its result ID is unknown to you. There is no idempotency key.
+
+### GET /scrapers/&lt;id&gt;/runs
+
+The Scraper's stored Runs, newest first by `startedAt`, one page at a time.
+
+```sh
+curl -sS "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/runs?limit=20" \
+  -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN"
+```
+
+| Query | Meaning |
+| --- | --- |
+| `limit` | Optional. 1 to 50 Runs per page. Defaults to 50. Anything else answers 400. |
+| `cursor` | Optional. The `nextCursor` of the previous page. |
+
+The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with `nextCursor: null` on the last page. Each record is the same as `GET /results/<resultId>` answers. A Run whose result has expired is no longer listed.
+
+### GET /results/&lt;resultId&gt;
+
+```json
+{
+  "count": 12,
+  "digest": "…",
+  "endedAt": 1795100000000,
+  "error": null,
+  "implementationDigest": "…",
+  "input": { "minMagnitude": "significant", "period": "week" },
+  "resultId": "…",
+  "revision": "v1",
+  "scraper": "earthquakes",
+  "startedAt": 1795099990000,
+  "status": "completed"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `running`, `completed` or `failed`. |
+| `count` | The number of items checked and stored so far. While running, it trails the Run by up to 100 items or 5 seconds, because items are stored in chunks. |
+| `error` | `null`, or the failure as a string of at most 2,000 characters. |
+| `failure` | Only on a Run that failed with an error from the Definition's error union: that error encoded with the error schema, such as `{ "_tag": "InvalidInput", "reason": "…" }`. |
+| `digest` | The digest of the Release's Worker module. |
+| `implementationDigest` | The digest of the code that ran: the `nodeDigest` for a Node release, otherwise the same as `digest`. |
+| `startedAt`, `endedAt` | Milliseconds since the epoch. `endedAt` is `null` while running. |
+
+A `running` record belongs to a Run that is still executing. Reading it asks the Run's owner; when the owner has died or never existed, the record is first marked `failed` with the error `Run abandoned: its owner stopped before the Run ended`. Its stored items are kept; the items of its last unstored chunk are lost.
+
+An unknown or expired ID answers 404. Results are deleted 30 days after they were written.
+
+### GET /results/&lt;resultId&gt;/items
+
+The items, one JSON document per line (`application/x-ndjson`), in the order they were produced.
+
+```sh
+curl -sS "$SCWRAP_INSTANCE_URL/results/<resultId>/items" \
+  -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN"
+```
+
+Every line has passed the Definition's output schema. For a `failed` result, the lines are the items checked before the failure. For a `running` result, they are a snapshot.
+
+## Docs and Access
+
+Any other `GET` is answered from the docs site stored in the bucket. On production the hostname sits behind Cloudflare Access, which admits the owner and every `@heimspiel.de` address. The API paths (`/scrapers`, `/results`, `/mcp`, `/deployments`, `/platform-deployments`, `/internal`) bypass Access and rely on their bearer tokens.
+
+## Source
+
+- [runtime.ts](../../packages/platform-cloudflare/src/runtime.ts): `serveRuntimeRequest`
+- [protocol.ts](../../packages/client/src/protocol.ts): `ResultRecord`, `ScraperCatalog`
+- [runtime.test.ts](../../packages/platform-cloudflare/test/runtime.test.ts)

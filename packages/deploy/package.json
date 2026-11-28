@@ -1,0 +1,89 @@
+{
+  "name": "@scwrap/deploy",
+  "version": "0.1.0",
+  "description": "Declare Scwrap Releases, build them and deploy them to an instance with the scwrap CLI.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/J4K4-Dev/scwrap.git",
+    "directory": "packages/deploy"
+  },
+  "bin": {
+    "scwrap": "./bin/scwrap.mjs"
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "bin"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./protocol": {
+      "types": "./src/protocol.ts",
+      "import": "./dist/protocol.js",
+      "default": "./dist/protocol.js"
+    },
+    "./client": {
+      "types": "./src/client.ts",
+      "import": "./dist/client.js",
+      "default": "./dist/client.js"
+    },
+    "./shared": {
+      "types": "./src/shared.ts",
+      "import": "./dist/shared.js",
+      "default": "./dist/shared.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js",
+        "default": "./dist/index.js"
+      },
+      "./protocol": {
+        "types": "./dist/protocol.d.ts",
+        "import": "./dist/protocol.js",
+        "default": "./dist/protocol.js"
+      },
+      "./client": {
+        "types": "./dist/client.d.ts",
+        "import": "./dist/client.js",
+        "default": "./dist/client.js"
+      },
+      "./shared": {
+        "types": "./dist/shared.d.ts",
+        "import": "./dist/shared.js",
+        "default": "./dist/shared.js"
+      }
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.0.5",
+    "@scwrap/browser": "workspace:*",
+    "@scwrap/domain": "workspace:*",
+    "esbuild": "0.21.5"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.0.5",
+    "@types/node": "24.13.6",
+    "effect": "4.0.5",
+    "typescript": "7.0.2",
+    "vitest": "5.0.1"
+  },
+  "peerDependencies": {
+    "effect": "4.0.5"
+  }
+}
