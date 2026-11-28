@@ -21,7 +21,7 @@ The Scraper's code executes in the Container. The Worker never trusts it: an ite
 
 ## One Container per Scraper
 
-The Worker addresses the Runner Durable Object named `runtime-<runtime digest>-<scraper ID>`. Each Node Scraper, such as the browser `quotes` release from [Adding a browser](../getting-started/adding-a-browser.md), has its own Runner and its own Container, so Runs of different Scrapers never share a process.
+The Worker addresses the Runner Durable Object named `runtime-<runtime digest>-<secrets digest>-<scraper ID>`, where the secrets digest is a short SHA-256 digest of `RUNNER_TOKEN`, `BROWSER_USE_API_KEY` and `RUNNER_ENV`. Each Node Scraper, such as the browser `quotes` release from [Adding a browser](../getting-started/adding-a-browser.md), has its own Runner and its own Container, so Runs of different Scrapers never share a process.
 
 Runs of the same Scraper share its Container, also when they overlap. The first Run starts the Container and later Runs wait for it to be ready; none of them is turned away. Each Run imports the same node module and calls `run` with its own input, and each Run that needs a browser gets its own session.
 
@@ -47,7 +47,7 @@ The `Runner.start` span of a Run covers waiting for a free place, starting the C
 
 The Container holds no Scraper code of its own. On start it downloads the **runtime archive** from the instance, verified by digest: the Runner server and the pinned `effect`, `effect-playwright` and `playwright` packages. Node modules of Releases arrive with each Run.
 
-Because the Runner's name holds the archive's digest, a new platform version starts fresh Runners with the new runtime.
+Because the Runner's name holds the archive's digest and the secrets digest, a new platform version or a [rotated secret](infrastructure.md#rotating-secrets) starts fresh Runners.
 
 ## Browsers
 

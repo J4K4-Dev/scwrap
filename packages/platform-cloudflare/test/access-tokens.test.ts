@@ -20,6 +20,7 @@ const catalog = {
 const service: DeploymentService = {
   catalog: () => Effect.succeed(catalog),
   deploy: () => Effect.die("Unexpected deploy"),
+  rotate: () => Effect.die("Unexpected rotation"),
   status: () => Effect.die("Unexpected status"),
 };
 

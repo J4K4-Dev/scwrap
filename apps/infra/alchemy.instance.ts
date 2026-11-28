@@ -9,6 +9,7 @@ import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stage } from "alchemy/Stage";
 import { Config, Effect, Layer, Schema } from "effect";
 
+import { checkDedicatedAccount } from "./src/instance-account.js";
 import {
   InstanceContainer,
   instanceContainerProvider,
@@ -89,6 +90,8 @@ export default Alchemy.Stack(
 
     const accountId = yield* Config.String("CLOUDFLARE_ACCOUNT_ID");
     const zoneId = yield* Config.String("SCWRAP_INSTANCE_ZONE_ID");
+
+    yield* checkDedicatedAccount(accountId, workerName).pipe(Effect.orDie);
 
     const sourceDigest = yield* buildPlatform().pipe(
       Effect.flatMap(instanceSourceDigest),

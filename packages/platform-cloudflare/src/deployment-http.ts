@@ -40,8 +40,40 @@ const statusOf = (intent: {
     : { ...status, versionId: intent.manifest.versionId };
 };
 
-export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
-  function* serveDeploymentRequest<R>(
+const rotateSecret = Effect.fn("rotateSecret")(
+  function* rotateSecret<R>(
+    service: DeploymentService<R>,
+    path: string,
+    request: Request
+  ) {
+    const name = /^\/secrets\/(?<name>[A-Z][A-Z0-9_]{0,63})$/u.exec(path)
+      ?.groups?.name;
+
+    if (name === undefined || request.method !== "PUT") {
+      return new Response(null, { status: 404 });
+    }
+
+    const value = yield* Effect.tryPromise({
+      catch: () =>
+        new DeploymentError({ message: "Unreadable secret", status: 400 }),
+      try: request.text.bind(request),
+    });
+
+    if (value.length > 64 * 1024) {
+      return new Response(null, { status: 413 });
+    }
+
+    return Response.json(yield* service.rotate(name, value));
+  },
+  Effect.match({
+    onFailure: (error): Response =>
+      Response.json({ error: error.message }, { status: error.status }),
+    onSuccess: (response): Response => response,
+  })
+);
+
+const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
+  function* serveDeploymentRoutes<R>(
     service: DeploymentService<R>,
     request: Request,
     deployerTokenDigests: readonly string[]
@@ -161,6 +193,30 @@ export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
       Response.json({ error: error.message }, { status: error.status }),
     onSuccess: (response): Response => response,
   })
+);
+
+export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
+  function* serveDeploymentRequest<R>(
+    service: DeploymentService<R>,
+    request: Request,
+    deployerTokenDigests: readonly string[]
+  ): Effect.fn.Return<Response, never, R> {
+    const path = new URL(request.url).pathname;
+
+    if (!path.startsWith("/secrets/")) {
+      return yield* serveDeploymentRoutes(
+        service,
+        request,
+        deployerTokenDigests
+      );
+    }
+
+    if (!(yield* acceptsBearer(request, deployerTokenDigests))) {
+      return new Response(null, { status: 401 });
+    }
+
+    return yield* rotateSecret(service, path, request);
+  }
 );
 
 export interface BootstrapInstanceOptions extends DeploymentTarget {

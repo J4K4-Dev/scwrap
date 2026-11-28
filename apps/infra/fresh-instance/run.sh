@@ -151,19 +151,55 @@ run_once() {
   echo "$items items stored" >&2
 }
 
-deployed() {
-  jq -r --arg f "$1" 'select(.id == "earthquakes") | .[$f]' | tail -n1
+deploy_release() {
+  local field=$1 output
+  shift
+  if ! output=$(cd "$repo" && env "$@" pnpm -s scwrap deploy earthquakes </dev/null); then
+    printf '%s\n' "$output" >&2
+    return 1
+  fi
+  jq -r --arg f "$field" 'select(.id == "earthquakes") | .[$f]' <<<"$output" | tail -n1
 }
 
 step "Installing $stage at $url"
 (cd "$repo" && pnpm infra:instance:deploy --stage "$stage" --no-input --yes </dev/null)
 
+step "Building the example Scraper and the scwrap CLI"
+(cd "$repo" && pnpm --filter "@scwrap/earthquakes..." --filter "@scwrap/deploy..." build >/dev/null)
+
 step "Deploying the Worker release"
-digest=$(cd "$repo" && pnpm -s scwrap deploy earthquakes </dev/null | deployed digest)
+digest=$(deploy_release digest SCWRAP_CATALOG=apps/infra/src/instance-scrapers.ts)
 run_once worker "$digest" digest
 
 step "Deploying the Node release"
-digest=$(cd "$repo" && SCWRAP_CATALOG=apps/infra/src/fresh-instance/node-catalog.ts pnpm -s scwrap deploy earthquakes </dev/null | deployed nodeDigest)
+digest=$(deploy_release nodeDigest SCWRAP_CATALOG=apps/infra/src/fresh-instance/node-catalog.ts)
 run_once node "$digest" nodeDigest
+
+runtime_status() {
+  curl -sS -o /dev/null -w '%{http_code}' -K <(bearer "$1") "$url/internal/runtime/$runtime"
+}
+
+step "Rotating RUNNER_TOKEN through the controller"
+platform=$(cd "$repo" && pnpm -s scwrap deployments </dev/null | jq -r .platformDigest)
+artifacts=$(cloudflare "$api/r2/buckets?per_page=1000" |
+  jq -r --arg p "scwrapinstance-results-$stage-" '.result.buckets[] | select(.name | startswith($p)) | .name')
+runtime=$(cloudflare "$api/r2/buckets/$artifacts/objects/platform%2F$platform.json" | jq -r '.assets[0].digest')
+old_token=$SCWRAP_INSTANCE_RUNNER_TOKEN
+new_token=$(openssl rand -hex 32)
+[ "$(runtime_status "$old_token")" = 200 ] || { echo "The Runner token did not open the runtime archive before rotation" >&2; exit 1; }
+printf '%s' "$new_token" | (cd "$repo" && pnpm -s scwrap secrets set RUNNER_TOKEN) >&2
+for _ in $(seq 1 30); do
+  [ "$(runtime_status "$old_token")" = 401 ] && [ "$(runtime_status "$new_token")" = 200 ] && break
+  sleep 2
+done
+[ "$(runtime_status "$old_token")" = 401 ] || { echo "The old Runner token still works after rotation" >&2; exit 1; }
+[ "$(runtime_status "$new_token")" = 200 ] || { echo "The new Runner token does not work after rotation" >&2; exit 1; }
+echo "Old Runner token refused, new one accepted" >&2
+for attempt in 1 2 3 4 5 6; do
+  run_once node "$digest" nodeDigest && break
+  [ "$attempt" -lt 6 ] || exit 1
+  step "Node Run $attempt after rotation failed; retrying in 15 s"
+  sleep 15
+done
 
 step "Worker and Node releases ran on fresh stage $stage"

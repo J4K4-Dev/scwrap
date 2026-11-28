@@ -8,7 +8,10 @@ import {
   Option,
   Path,
   Predicate,
+  Redacted,
   Schema,
+  Stdio,
+  Stream,
 } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 
@@ -407,6 +410,40 @@ const remove = Command.make(
   )
 );
 
+const setSecret = Command.make(
+  "set",
+  { name: Argument.String("name") },
+  Effect.fn(function* setSecret({ name }) {
+    const { client } = yield* deployer();
+
+    const value = (yield* (yield* Stdio.Stdio).stdin.pipe(
+      Stream.decodeText,
+      Stream.mkString
+    )).replace(/\r?\n$/u, "");
+
+    if (value === "") {
+      return yield* new DeploymentFailure({
+        reason: `Pipe the new value of ${name} to standard input`,
+      });
+    }
+
+    yield* Console.log(
+      JSON.stringify(yield* client.rotateSecret(name, Redacted.make(value)))
+    );
+
+    return yield* Effect.void;
+  })
+).pipe(
+  Command.withDescription(
+    "Replace a secret of the release Worker with the value on standard input"
+  )
+);
+
+const secrets = Command.make("secrets").pipe(
+  Command.withDescription("Rotate the release Worker's secrets"),
+  Command.withSubcommands([setSecret])
+);
+
 export const command = root.pipe(
-  Command.withSubcommands([list, deploy, retry, remove])
+  Command.withSubcommands([list, deploy, retry, remove, secrets])
 );

@@ -37,10 +37,11 @@ const resultsOf = env => ({
   put:(key,value)=>Effect.tryPromise({try:()=>env.RESULTS.put(key,value),catch:()=>new ResultStorageFailure({operation:'put'})}).pipe(Effect.asVoid),
   list:(prefix,{cursor,limit})=>Effect.tryPromise({try:async()=>{const page=await env.RESULTS.list({prefix,limit,...(cursor?{cursor}:{})});return {keys:page.objects.map(object=>object.key),cursor:page.truncated?page.cursor:null}},catch:()=>new ResultStorageFailure({operation:'list'})}),
 });
+const secretsKey = async env => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode([env.RUNNER_TOKEN,env.BROWSER_USE_API_KEY??'',env.RUNNER_ENV??''].join('\\0')))).slice(0,8),byte=>byte.toString(16).padStart(2,'0')).join('');
 const runNodeOf = env => (spec,input,runId) => Stream.unwrap(Effect.flatMap(Effect.option(Effect.currentSpan),span=>Effect.tryPromise(async()=>{
   const object=await env.ARTIFACTS.get('releases/'+spec.identity.nodeDigest+'.node.mjs');
   if(!object) throw Error('Missing Node release');
-  const runner=env.RUNNER.get(env.RUNNER.idFromName('runtime-'+__RUNTIME_DIGEST__+'-'+spec.identity.id));
+  const runner=env.RUNNER.get(env.RUNNER.idFromName('runtime-'+__RUNTIME_DIGEST__+'-'+(await secretsKey(env))+'-'+spec.identity.id));
   const response=await runner.fetch(new Request('http://container/run',{method:'POST',headers:{authorization:'Bearer '+env.RUNNER_TOKEN,'content-type':'application/json',...(Option.isSome(span)?HttpTraceContext.toHeaders(span.value):{})},body:JSON.stringify({input,runId,code:await object.text(),digest:spec.identity.nodeDigest})}));
   return readRunnerItems(response);
 })));

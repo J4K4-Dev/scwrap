@@ -9,7 +9,7 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 
 | Gap | What it means |
 | --- | --- |
-| The controller's `DEPLOY_API_TOKEN` has Workers Scripts Write and Secrets Store Edit for the whole account. Cloudflare cannot limit either to one Worker, and it requires Edit to upload a Worker that binds `TRACES_TOKEN`. A platform upload chooses the release Worker's bindings. | Release code cannot reach the token, but a holder of the deployer token can reach it indirectly through a platform upload. That upload could bind any secret in the account's Secrets Store, including other projects' secrets and the Alchemy state stores' tokens, and its code could read the value. The token can also replace any Worker in the account, including the Alchemy state store Workers. Give the deployer token only to CI and the owner. |
+| The controller's `DEPLOY_API_TOKEN` has Workers Scripts Write and Secrets Store Edit for the whole account, and Cloudflare's per-Worker token scope does not limit the Workers Scripts API ([A dedicated account](infrastructure.md#a-dedicated-account)). | A holder of the deployer token can reach every Worker and Secrets Store secret in the account through a platform upload. Run each instance in a dedicated account, and give the deployer token only to CI and the owner. |
 | Releases share the release Worker's isolate and secrets: `RUNNER_TOKEN`, `BROWSER_USE_API_KEY` and `RUNNER_ENV`, and every Node container gets all of `RUNNER_ENV`. | Deploy only code you trust. |
 | Every caller shares one run token, and every deployer one deployer token. | There are no per-user or per-Scraper tokens. |
 
@@ -27,7 +27,7 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 | --- | --- |
 | Up to four Runs of one Node Scraper share its `lite` Container, 256 MiB and 1/16 vCPU. | Four heavy Runs at once can run out of memory and fail together. Further Runs wait in the Runner, with no timeout of their own. |
 | A cold Container start can be slow. The first start after a deploy took about 57 seconds on 2026-11-22, where earlier starts took about 5. | A Run that starts the Container waits that long before it scrapes. Watch `Runner.start` spans with `scwrap.runner.cold` ([Tracing](tracing.md#finding-slow-container-starts)). |
-| A deploy during a Run resets its owner and ends the Run as `failed`, abandoned. | Retry the Run after the deploy. |
+| A deploy or a secret rotation during a Run resets its owner and ends the Run as `failed`, abandoned. For about a minute after a rotation, a Node Run can also fail with `Runner returned 401`. | Retry the Run after the deploy or rotation. |
 | A finished Run is not pushed to anyone. | Callers poll the result record; MCP `run_scraper` waits at most 20 seconds. |
 | A result record does not link to its trace. | Find a Run's trace in Axiom by its `resultId` ([Tracing](tracing.md#finding-a-runs-trace)). |
 | Results expire 30 days after they were written. | Read or copy a result within 30 days. |
@@ -38,9 +38,9 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 
 | Gap | What it means |
 | --- | --- |
-| The release Worker's secrets cannot be rotated, it gets no new Durable Object classes after its first install, and there is no rollback. | A rotated Runner token, Browser Use key or `RUNNER_ENV`, or a bad platform version, needs a manual Cloudflare procedure. The controller's `DEPLOY_API_TOKEN` and the run and deployer tokens rotate by applying the Stack. |
+| The release Worker gets no new Durable Object classes after its first install, and there is no rollback. | A bad platform version needs a manual Cloudflare procedure. |
 | A platform upgrade keeps the installed Releases, and CI upgrades the platform before it deploys Releases. | Removing an export from `scwrap-sdk.mjs` that an installed Release still imports fails the upgrade. Deploy the rebuilt Releases by hand first, then let CI upgrade the platform. |
 
 ## What comes next
 
-The order these are meant to close in is in the [vision](../project/vision.md#next): secret rotation through the controller, Runner secrets scoped per Release, then a `ProxiedHttpClient` for Worker releases once one needs a proxy.
+The order these are meant to close in is in the [vision](../project/vision.md#next): Runner secrets scoped per Release, then a `ProxiedHttpClient` for Worker releases once one needs a proxy.

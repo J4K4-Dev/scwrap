@@ -19,6 +19,7 @@ Every route needs the deployer token. The run token is refused with 401.
 | `POST /deployments` | Accepts a deployment command for one Release: `deploymentId`, `expectedGeneration` and either the `artifact` to install or the scraper ID to `remove`. Removing a Release the instance does not run answers 404. |
 | `GET /deployments/<deploymentId>` | Reconciles that deployment with Cloudflare and returns its status. Unknown IDs answer 404. |
 | `POST /platform-deployments` | Accepts a new version of the instance's own platform code. Keeps every installed Release. |
+| `PUT /secrets/<name>` | Sets `RUNNER_TOKEN`, `BROWSER_USE_API_KEY` or `RUNNER_ENV` to the request body and records the resulting Worker version ([Rotating secrets](infrastructure.md#rotating-secrets)). Other names answer 404. |
 
 The command and status schemas are in [`@scwrap/deploy/protocol`](../deploy/deploying-from-code.md#the-protocol).
 

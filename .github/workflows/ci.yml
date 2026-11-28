@@ -192,6 +192,7 @@ jobs:
       - name: Deploy the production instance
         env:
           CI: "1"
+          SCWRAP_INSTANCE_SHARED_ACCOUNT: accept
         run: |
           for attempt in 1 2 3 4; do
             pnpm --filter @scwrap/infra exec alchemy deploy --config alchemy.instance.ts --stage production --no-input --yes < /dev/null && exit 0

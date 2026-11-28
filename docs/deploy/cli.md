@@ -1,6 +1,6 @@
 ---
 title: The scwrap CLI
-description: scwrap deployments shows what an instance runs, scwrap deploy builds and uploads Releases through a journal, scwrap retry finishes a pending deploy, and scwrap remove uninstalls a Release.
+description: scwrap deployments shows what an instance runs, scwrap deploy builds and uploads Releases through a journal, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, and scwrap secrets set rotates a secret.
 ---
 
 `scwrap` is the command-line tool for an instance's Releases. It is the bin of `@scwrap/deploy`. A Scraper repository and the Scwrap repository both run it as `pnpm scwrap`, whose script sets the default catalog ([Installation](../getting-started/installation.md#the-root-package-json)).
@@ -10,10 +10,11 @@ scwrap deployments
 scwrap deploy [--changed] [--catalog <module>] [--export <name>] [--journal <dir>] [scraper-id…]
 scwrap retry --journal <dir>
 scwrap remove [--deployment-id <id>] <scraper-id>
+scwrap secrets set <name>
 ```
 
 > [!WARNING]
-> `deploy`, `retry` and `remove` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
+> `deploy`, `retry`, `remove` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
 
 ## Connecting to an instance
 
@@ -150,6 +151,16 @@ pnpm scwrap remove quotes
 ```
 
 The instance answers 404 for a Release it does not run. `remove` uses no journal: when the activation is not confirmed, it exits unsuccessfully with the same command plus `--deployment-id`, which resubmits the removal under its original ID. Remove the Release from the catalog too, or the next `deploy --changed` installs it again.
+
+## scwrap secrets set
+
+Replaces one of the release Worker's secrets, `RUNNER_TOKEN`, `BROWSER_USE_API_KEY` or `RUNNER_ENV`, with the value on standard input. One trailing newline is dropped.
+
+```sh
+openssl rand -hex 32 | pnpm scwrap secrets set RUNNER_TOKEN
+```
+
+It prints the name, the generation and the new Worker version. The controller refuses while a deployment is pending (409). [Rotating secrets](../instance/infrastructure.md#rotating-secrets) describes what a rotation does to Runs and Containers.
 
 ## The journal
 

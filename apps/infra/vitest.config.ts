@@ -2,7 +2,8 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    include: ["src/with-credentials.test.ts"],
+    exclude: ["src/database-plan.test.ts"],
+    include: ["src/*.test.ts"],
     testTimeout: 30_000,
   },
 });

@@ -43,6 +43,7 @@ const harness = Effect.fn("harness")(function* harness() {
     current: "bootstrap",
     loseActivation: false,
     loseUpload: false,
+    secrets: new Map<string, string>(),
     stale: "bootstrap",
     staleReads: 0,
     uploads: 0,
@@ -105,6 +106,12 @@ const harness = Effect.fn("harness")(function* harness() {
       return remote.stale;
     }),
     find: (tag) => Effect.sync(() => versions.get(tag)?.id ?? null),
+    putSecret: (name, value) =>
+      Effect.sync(() => {
+        remote.secrets.set(name, value);
+        remote.uploads += 1;
+        remote.current = `secret-version-${remote.uploads}`;
+      }),
     upload: (_platform, modules, tag) =>
       Effect.gen(function* upload() {
         remote.uploads += 1;
@@ -164,6 +171,70 @@ const artifact = Effect.fn("artifact")(function* artifact(
 });
 
 describe("deploy service", () => {
+  it.effect(
+    "rotates a Worker secret under the deployer token, keeps no copy and keeps deploying after it",
+    () =>
+      Effect.gen(function* rotation() {
+        const h = yield* harness();
+        const tokens = [yield* digest("owner-token")];
+
+        const rotate = (name: string, value: string, bearer = "owner-token") =>
+          serveDeploymentRequest(
+            h.service,
+            new Request(`https://instance.example/secrets/${name}`, {
+              body: value,
+              headers: { authorization: `Bearer ${bearer}` },
+              method: "PUT",
+            }),
+            tokens
+          );
+
+        expect((yield* rotate("RUNNER_TOKEN", "new", "run-token")).status).toBe(
+          401
+        );
+        expect((yield* rotate("DEPLOY_API_TOKEN", "new")).status).toBe(404);
+        expect((yield* rotate("RUNNER_TOKEN", "")).status).toBe(400);
+        expect(h.remote.secrets.size).toBe(0);
+
+        const rotated = yield* rotate("RUNNER_TOKEN", "rotated-runner-token");
+
+        expect(rotated.status).toBe(200);
+        expect(
+          yield* Schema.decodeUnknownEffect(
+            Schema.Struct({ name: Schema.String, versionId: Schema.String })
+          )(yield* Effect.promise(rotated.json.bind(rotated)))
+        ).toStrictEqual({
+          name: "RUNNER_TOKEN",
+          versionId: h.remote.current,
+        });
+        expect(h.remote.secrets.get("RUNNER_TOKEN")).toBe(
+          "rotated-runner-token"
+        );
+        expect(
+          [...h.records.values(), ...h.artifacts.values()].some(
+            (value) =>
+              Schema.is(Schema.String)(value) &&
+              value.includes("rotated-runner-token")
+          )
+        ).toBe(false);
+
+        const deployed = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: yield* artifact("source", "v1"),
+            deploymentId: "after-rotation",
+            expectedGeneration: h.initial.manifest.generation,
+          })
+        );
+
+        expect(deployed.phase).toBe("active");
+        expect(h.remote.current).toBe(deployed.manifest.versionId);
+
+        h.remote.current = "changed-by-hand";
+
+        expect((yield* rotate("RUNNER_ENV", "{}")).status).toBe(409);
+      })
+  );
+
   it.effect("refuses an artifact that no longer matches its digest", () =>
     Effect.gen(function* tampered() {
       const h = yield* harness();

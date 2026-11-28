@@ -61,7 +61,17 @@ export interface DeploymentCloud<R = never> {
   readonly activate: (
     versionId: string
   ) => Effect.Effect<void, DeploymentError, R>;
+  readonly putSecret: (
+    name: string,
+    value: string
+  ) => Effect.Effect<void, DeploymentError, R>;
 }
+
+const rotatableSecrets = [
+  "BROWSER_USE_API_KEY",
+  "RUNNER_ENV",
+  "RUNNER_TOKEN",
+] as const;
 
 const PlatformDeploymentCommand = Schema.Struct({
   deploymentId: Schema.String,
@@ -533,6 +543,69 @@ export const deploymentService = Effect.fn("deploymentService")(
       return yield* reconcile(intent);
     });
 
+    const rotate = Effect.fn("Deployment.rotate")(function* rotate(
+      name: string,
+      value: string
+    ) {
+      if (!rotatableSecrets.some((secret) => secret === name)) {
+        return yield* invalid(
+          `Only ${rotatableSecrets.join(", ")} can be rotated`,
+          404
+        );
+      }
+
+      if (value === "") {
+        return yield* invalid("A secret value cannot be empty");
+      }
+
+      const pending = yield* read("pending", Schema.NullOr(Schema.String));
+
+      if (pending !== undefined && pending !== null) {
+        return yield* invalid(
+          "Another deployment is pending; reconcile it first",
+          409
+        );
+      }
+
+      const active = yield* read("active", Manifest);
+
+      if (active?.versionId === undefined || active.versionId === null) {
+        return yield* invalid(
+          "Initialize platform before rotating secrets",
+          409
+        );
+      }
+
+      const rotating = yield* read("rotating", Schema.NullOr(Schema.String));
+      const previous = rotating ?? active.versionId;
+      const before = yield* cloud.current;
+
+      if (before !== previous && before !== active.versionId) {
+        return yield* invalid(
+          "Worker changed outside the deployment controller",
+          409
+        );
+      }
+
+      yield* state.put("rotating", JSON.stringify(previous));
+      yield* cloud.putSecret(name, value);
+
+      const versionId = yield* currentUntil(
+        (version) => version !== null && version !== previous
+      );
+
+      if (versionId === null || versionId === previous) {
+        return yield* invalid("Rotated version not yet visible", 503);
+      }
+
+      yield* state.commit({
+        active: JSON.stringify({ ...active, versionId }),
+        rotating: "null",
+      });
+
+      return { generation: active.generation, name, versionId };
+    });
+
     return {
       catalog: () =>
         lock.withPermit(
@@ -553,6 +626,8 @@ export const deploymentService = Effect.fn("deploymentService")(
           })
         ),
       deploy: (body: string) => lock.withPermit(deploy(body)),
+      rotate: (name: string, value: string) =>
+        lock.withPermit(rotate(name, value)),
       status: (id: string) =>
         lock.withPermit(
           Effect.gen(function* status() {

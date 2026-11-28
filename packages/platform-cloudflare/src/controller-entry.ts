@@ -34,7 +34,7 @@ export class DeploymentController extends DurableObject {
   }
 }
 
-const controllerPaths = ['/deployments','/platform-deployments'];
+const controllerPaths = ['/deployments','/platform-deployments','/secrets'];
 
 export default {
   async fetch(request, env) {

@@ -80,11 +80,11 @@ The controller Worker is configured through these bindings.
 | `RELEASE` | A service binding to the release Worker, for every request that is not a deployment request. |
 | `DEPLOY_ACCOUNT_ID`, `DEPLOY_WORKER_NAME` | The instance's account and the release Worker's name. |
 | `DEPLOYER_TOKEN_SHA256` | The SHA-256 digest of the deployer token. |
-| `DEPLOY_API_TOKEN` | Secret. The instance's own Cloudflare token with Workers Scripts Write and Secrets Store Edit. The Stack uploads it with every controller upload, so applying the Stack rotates it. |
+| `DEPLOY_API_TOKEN` | Secret. The instance's own Cloudflare token with Workers Scripts Write and Secrets Store Edit ([why it cannot be narrower](#a-dedicated-account)). The Stack uploads it with every controller upload, so applying the Stack rotates it. |
 
 Both Workers use compatibility date `2026-11-12`, without compatibility flags.
 
-The release Worker's secrets are installed once, when it is first created. Later uploads keep them. Applying the Stack again is therefore not a way to rotate them. See [known gaps](known-gaps.md). The run and deployer tokens are not secrets of either Worker, so applying the Stack does rotate them.
+The release Worker's secrets are installed when it is first created, and later uploads keep them, so applying the Stack does not change them. [Rotate them](#rotating-secrets) with `scwrap secrets set`. The run and deployer tokens are not secrets of either Worker, so applying the Stack rotates them.
 
 ## Tokens
 
@@ -174,11 +174,22 @@ The job's `if:` guard names this repository's `github.repository_id`; put your r
 
 A stage selects state, not credentials. Before you plan, check that the account, zone, stage, hostname and state store are the ones you mean.
 
+## A dedicated account
+
+Put each instance in a Cloudflare account of its own. The controller's `DEPLOY_API_TOKEN` can replace any Worker in its account and bind any Secrets Store secret, and a platform upload chooses the release Worker's bindings, so a holder of the deployer token can reach every other Worker and secret in that account.
+
+Cloudflare cannot narrow this token today:
+
+- Workers Scripts Write and Secrets Store Edit are account-wide permissions ([API token permissions](https://developers.cloudflare.com/fundamentals/api/reference/permissions/)). Edit is required to upload a Worker that binds a Secrets Store secret ([Secrets Store access control](https://developers.cloudflare.com/secrets-store/access-control/)).
+- Cloudflare documents an "Individual Workers Editor" token scoped to one Worker ([Roles and permissions](https://developers.cloudflare.com/workers/authorization/)). Tested on 2026-11-28, such a token could still upload to and delete other Workers in the account, create new ones and bind Secrets Store secrets through the Workers Scripts API, so it does not contain the controller.
+
+The Stack checks the account before it plans or deploys. When the account holds Workers or Secrets Store secrets that are not the stage's own or the Alchemy state store's, it stops and lists them. Set `SCWRAP_INSTANCE_SHARED_ACCOUNT=accept` to run in a shared account anyway; it then logs the same list as a warning on every plan and deploy. Production runs in a shared account with that setting.
+
 ## Setting up a new instance
 
 The account needs the Workers Paid plan, for Durable Objects and Containers, with R2 enabled. Secrets Store and AI Gateway are available on it; Browser Run is needed only for Node releases that choose it. Installing takes about a minute and a half, and the first Run of a Node release adds a Container start.
 
-1. **Choose a stage and a hostname** in a zone of the same account. The stage becomes the Worker name `scwrap-instance-<stage>`. Do not use `e2e`: stale Stack records exist for it.
+1. **Choose a dedicated account, a stage and a hostname** in a zone of that account ([A dedicated account](#a-dedicated-account)). The stage becomes the Worker name `scwrap-instance-<stage>`. Do not use `e2e`: stale Stack records exist for it.
 2. **Create the account-owned tokens** listed under [Variables](#variables): the infrastructure token, the deployment token and the Browser Run token in Cloudflare, and in Axiom a dataset `scwrap-traces-<stage>` of kind `otel:traces:v1` with an API token that can only ingest into it. For Node releases that ask Clef, also an AI token with Workers AI Read and AI Gateway Run; its value goes into `RUNNER_ENV` as `CLOUDFLARE_AI_TOKEN`.
 3. **Generate a run token, a deployer token and a Runner token.** Production uses random 256-bit values, such as `openssl rand -hex 32`.
 4. **Store the credentials** in your secret manager under the [variable names above](#variables), or as an OpenBao document. Add `BROWSER_USE_API_KEY` and a `SCWRAP_INSTANCE_RUNNER_ENV` object if Node releases need them.
@@ -197,19 +208,33 @@ Creating tokens, documents or roles needs the owner's approval.
 3. It replaces it with a Node release of the same Scraper ([`fresh-instance/`](../../apps/infra/src/fresh-instance/node-catalog.ts)), runs that once and reads back its items.
 4. It deletes the stage's Workers, Custom Domain, Container application, Secrets Store secrets, buckets, AI Gateway and Alchemy state, and fails if a Worker of the stage is left.
 
-It takes the same variables as the Stack except the three generated tokens and the optional ones, and it refuses a stage name that does not start with `fresh-`. One run takes two to three minutes. The [Fresh instance](../../.github/workflows/fresh-instance.yml) workflow runs it on demand and for every `v*` tag, with the variables as secrets of the GitHub environment `fresh-instance`. Set `SCWRAP_FRESH_KEEP=1` to keep the stage for inspection; remove it by hand afterwards.
+After the Node Run it rotates `RUNNER_TOKEN` with `scwrap secrets set`, checks that the old value no longer opens the Runner's runtime archive and the new one does, and runs the Node release again.
+
+It takes the same variables as the Stack except the three generated tokens and the optional ones, and it refuses a stage name that does not start with `fresh-`. One run takes about three minutes. The [Fresh instance](../../.github/workflows/fresh-instance.yml) workflow runs it on demand and for every `v*` tag, with the variables as secrets of the GitHub environment `fresh-instance`. Set `SCWRAP_FRESH_KEEP=1` to keep the stage for inspection; remove it by hand afterwards.
 
 ### Rules for the URL
 
 The instance URL must be an HTTPS origin without credentials, query, fragment or a path. workers.dev URLs are refused. So are cloud-backed `alchemy dev` and resource adoption.
 
-## Changing a secret on a running instance
+## Rotating secrets
 
-Adding or changing a secret binding after installation is an explicit, owner-approved change. Platform uploads keep existing secrets and do not rotate them.
+| Secret | Rotate it with |
+| --- | --- |
+| `RUNNER_TOKEN`, `BROWSER_USE_API_KEY`, `RUNNER_ENV` | `scwrap secrets set <name>`, below. |
+| Run token, deployer token, `DEPLOY_API_TOKEN` | A new value under its [variable](#variables), then applying the Stack. |
+| `TRACES_TOKEN`, `BROWSER_RUN_TOKEN` | A new value under its variable, then applying the Stack, which updates the Secrets Store secret. |
 
-Cloudflare's own secret update creates and activates a Worker version outside the deployment controller. The controller's outside-change guard then stops the next platform activation. Recover only after verifying that the uploaded version's tag matches the pending deployment's fingerprint: activate that verified version, reconcile the same deployment ID, then apply the Stack again.
+`scwrap secrets set` takes the new value on standard input and the instance and deployer token like every [`scwrap` command](../deploy/cli.md#scwrap-secrets-set):
 
-Never clear pending state or weaken the guard to accept an unknown version.
+```sh
+openssl rand -hex 32 | pnpm scwrap secrets set RUNNER_TOKEN
+```
+
+The controller sets the secret through Cloudflare under its deployment lock, which creates and activates a new version of the release Worker, and records that version as its own. It refuses while a deployment is pending, and refuses when the active version is not the one it last deployed. It keeps no copy of the value. Store the new value under its variable too, so a [fresh install](#testing-a-fresh-install) of the same stage gets it.
+
+A rotation activates a new version, so a Run in progress is treated as in any deploy ([Known gaps](known-gaps.md#runs-and-results)). Until every Cloudflare location serves the new version, usually within a minute, a Node Run can fail with `Runner returned 401`, because the location that starts it still holds the old Runner token; start it again. The Runner's name includes a digest of the three Runner secrets, so the next Node Run of each Scraper starts a new Container with the new values; the old Container stops two minutes after its last Run.
+
+Other changes to the release Worker's secrets, such as Cloudflare's own secret command, create a version the controller did not make. Its outside-change guard then refuses the next deployment. Never clear pending state or weaken the guard to accept an unknown version.
 
 ## The Container application
 

@@ -1,8 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Build entrypoints are local file URLs; this client never enters execution bundles.
 import { fileURLToPath } from "node:url";
 
-import { Effect, Schema } from "effect";
-import type { Redacted } from "effect";
+import { Effect, Redacted, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type { HttpClientResponse } from "effect/http";
 import effectPackage from "effect/package.json" with { type: "json" };
@@ -208,7 +207,8 @@ export const createDeployer = (options: {
   readonly token: Redacted.Redacted;
 }) => {
   const send = Effect.fn("Deployment.send")(function* send(
-    request: (url: string) => HttpClientRequest.HttpClientRequest
+    request: (url: string) => HttpClientRequest.HttpClientRequest,
+    route = "/deployments"
   ) {
     const url = yield* Effect.try({
       catch: () => new DeploymentFailure({ reason: "Invalid instance URL" }),
@@ -228,7 +228,7 @@ export const createDeployer = (options: {
     }
 
     return yield* HttpClient.execute(
-      request(`${url.href.replace(/\/$/u, "")}/deployments`).pipe(
+      request(`${url.href.replace(/\/$/u, "")}${route}`).pipe(
         HttpClientRequest.bearerToken(options.token)
       )
     ).pipe(
@@ -290,5 +290,33 @@ export const createDeployer = (options: {
     return { inputs, status: yield* submit({ ...command, artifact }) };
   });
 
-  return { deploy, prepare, readDeployments, submit };
+  const rotateSecret = Effect.fn("Deployment.rotateSecret")(
+    function* rotateSecret(name: string, value: Redacted.Redacted) {
+      const response = yield* send(
+        (url) =>
+          HttpClientRequest.put(url).pipe(
+            HttpClientRequest.bodyText(Redacted.value(value), "text/plain")
+          ),
+        `/secrets/${encodeURIComponent(name)}`
+      );
+
+      if (response.status < 200 || response.status >= 300) {
+        return yield* rejected(`Rotating ${name}`, response);
+      }
+
+      return yield* response.json.pipe(
+        Effect.flatMap(
+          Schema.decodeUnknownEffect(
+            Schema.Struct({
+              generation: Schema.NullOr(Schema.String),
+              name: Schema.String,
+              versionId: Schema.String,
+            })
+          )
+        )
+      );
+    }
+  );
+
+  return { deploy, prepare, readDeployments, rotateSecret, submit };
 };

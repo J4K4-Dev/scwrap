@@ -32,5 +32,5 @@ One Definition can have several Implementations, such as an official API and a b
 
 ## Next
 
-1. Close the instance's [known gaps](../instance/known-gaps.md), in this order: secret rotation through the controller, Runner secrets scoped per Release, then a `ProxiedHttpClient` for Worker releases once one needs a proxy.
+1. Close the instance's [known gaps](../instance/known-gaps.md), in this order: Runner secrets scoped per Release, then a `ProxiedHttpClient` for Worker releases once one needs a proxy.
 2. Operations on top of Runs: Canaries that detect breakage before callers do, Incidents from failure patterns, and Repair tasks handed to agents.
