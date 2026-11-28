@@ -6,6 +6,7 @@ export const instanceMetadata = (options: {
   readonly resultsBucketName: string;
   readonly instanceUrl: string;
   readonly runTokenDigest: string;
+  readonly runTokens: string;
   readonly traces: {
     readonly dataset: string;
     readonly url: string;
@@ -36,6 +37,7 @@ export const instanceMetadata = (options: {
         text: options.runTokenDigest,
         type: "plain_text",
       },
+      { name: "RUN_TOKENS", text: options.runTokens, type: "plain_text" },
       { name: "TRACES_URL", text: options.traces.url, type: "plain_text" },
       {
         name: "TRACES_DATASET",

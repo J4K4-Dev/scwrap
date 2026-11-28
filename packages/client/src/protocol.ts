@@ -25,6 +25,7 @@ export const ResultRecord = Schema.Struct({
   scraper: Schema.String,
   startedAt: Schema.Finite,
   status: Schema.Literals(["running", "completed", "failed"]),
+  tokenName: Schema.optionalKey(Schema.String),
 });
 
 export const RunList = Schema.Struct({

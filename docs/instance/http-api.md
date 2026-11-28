@@ -15,6 +15,8 @@ Authorization: Bearer <run token>
 
 A missing or wrong token answers 401, and so does the deployer token. The run token can run every installed Scraper and read every result, but it cannot deploy. Keep it on servers. [Tokens](infrastructure.md#tokens) lists which token each route takes.
 
+An instance can also hold [named run tokens](infrastructure.md#named-tokens), each optionally limited to some Scrapers. Such a token sees only those Scrapers: `GET /scrapers` lists only them, and every other Scraper's run, runs list, results and items answer 404, as if it were not installed.
+
 ## Routes
 
 | Request | Answer |
@@ -93,7 +95,8 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
   "revision": "v1",
   "scraper": "earthquakes",
   "startedAt": 1795099990000,
-  "status": "completed"
+  "status": "completed",
+  "tokenName": "default"
 }
 ```
 
@@ -106,6 +109,7 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
 | `digest` | The digest of the Release's Worker module. |
 | `implementationDigest` | The digest of the code that ran: the `nodeDigest` for a Node release, otherwise the same as `digest`. |
 | `startedAt`, `endedAt` | Milliseconds since the epoch. `endedAt` is `null` while running. |
+| `tokenName` | The name of the run token that started the Run: `default` for the instance's run token, or a [named token](infrastructure.md#named-tokens). Records written before named tokens existed have none. |
 
 A `running` record belongs to a Run that is still executing. Reading it asks the Run's owner; when the owner has died or never existed, the record is first marked `failed` with the error `Run abandoned: its owner stopped before the Run ended`. Its stored items are kept; the items of its last unstored chunk are lost.
 

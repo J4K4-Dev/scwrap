@@ -19,9 +19,9 @@ Each instance has its own dataset, `scwrap-traces-<stage>`, and its own ingest-o
 
 | Span | Service | What it is |
 | --- | --- | --- |
-| `Runtime.fetch` | `scwrap-instance` | The Worker's handling of one request. |
+| `Runtime.fetch` | `scwrap-instance` | The Worker's handling of one request. Carries `scwrap.token.name`, the run token that authenticated it ([Named tokens](infrastructure.md#named-tokens)); MCP's `Instance.mcp` span does too. |
 | `Runtime.trigger` | `scwrap-instance` | Starting a Run: checking the input and handing the Run to its owner. |
-| `Runtime.run` | `scwrap-instance` | One Run, executed by its owner after the trigger has answered, a child of `Runtime.trigger`. Carries `scwrap.result.id`, `scwrap.scraper`, `scwrap.release.revision` and `scwrap.release.digest`. |
+| `Runtime.run` | `scwrap-instance` | One Run, executed by its owner after the trigger has answered, a child of `Runtime.trigger`. Carries `scwrap.result.id`, `scwrap.scraper`, `scwrap.release.revision`, `scwrap.release.digest` and `scwrap.token.name`. |
 | `Runtime.storeItems` | `scwrap-instance` | Storing a Run's items, from the first item to the end of the stream, a child of `Runtime.run`. Carries `scwrap.store.items`, `scwrap.store.chunks`, and `scwrap.store.item_write_ms` and `scwrap.store.metadata_write_ms`, the totals over every chunk. |
 | `Runtime.writeChunk`, `Runtime.writeMetadata` | `scwrap-instance` | The two R2 writes of one chunk of up to 100 items, children of `Runtime.storeItems` with `scwrap.chunk.index`. Only the first 10 chunks get them; the totals cover the rest. |
 | `Runtime.storeResult` | `scwrap-instance` | The final write of the result record. |

@@ -23,7 +23,7 @@ Every command needs the instance's URL and its deployer token.
 | Flag | Environment variable | Meaning |
 | --- | --- | --- |
 | `--instance` | `SCWRAP_INSTANCE_URL` | The instance's HTTPS origin. |
-| `--token` | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | The deployer token, sent as a bearer token. The run token is refused. |
+| `--token` | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | The deployer token, sent as a bearer token. The run token is refused. A [named deployer token](../instance/infrastructure.md#named-tokens) limited to some Scrapers deploys and removes only those, and cannot upgrade the platform or set secrets. |
 
 Flags override the environment. Prefer the environment for the token, so it does not end up in your shell history or in the process list.
 

@@ -140,7 +140,7 @@ export default {
     if ((request.method==='GET'||request.method==='HEAD') && !apiPaths.some(path=>url.pathname===path||url.pathname.startsWith(path+'/'))) {
       return serveDocs(env.ARTIFACTS, url.pathname, request.method);
     }
-    const runtimeEnv = {RESULTS:resultsOf(env),runTokenDigests:accessTokens(env).run,owners:ownersOf(env)};
+    const runtimeEnv = {RESULTS:resultsOf(env),runTokens:accessTokens(env).run,owners:ownersOf(env)};
     if (url.pathname === '/mcp') {
       return traced(env, ctx, serveInstanceMcp(installed,runtimeGeneration,request,runtimeEnv));
     }

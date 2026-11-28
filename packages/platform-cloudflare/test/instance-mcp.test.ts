@@ -103,7 +103,19 @@ const harness = Effect.gen(function* harness() {
   const env: RuntimeEnvironment = {
     RESULTS: results,
     owners: (yield* ownersIn(results, installed, { immediate: true })).owners,
-    runTokenDigests: [yield* digest("test-token")],
+    runTokens: [
+      { name: "default", sha256: yield* digest("test-token") },
+      {
+        name: "elsewhere",
+        scrapers: ["warehouse"],
+        sha256: yield* digest("elsewhere-token"),
+      },
+      {
+        name: "shop-team",
+        scrapers: ["shop"],
+        sha256: yield* digest("shop-team-token"),
+      },
+    ],
   };
 
   const withRelease = Effect.fnUntraced(function* withRelease(
@@ -123,8 +135,60 @@ const harness = Effect.gen(function* harness() {
       Effect.flatMap(reply)
     );
 
-  return { call, env, fetch, installed, objects, withRelease };
+  const callAs = (token: string, name: string, args: Schema.Json = {}) => {
+    const request = message("tools/call", { arguments: args, name }, name);
+    request.headers.set("authorization", `Bearer ${token}`);
+
+    return fetch(request).pipe(Effect.flatMap(reply));
+  };
+
+  return { call, callAs, env, fetch, installed, objects, withRelease };
 });
+
+it.effect(
+  "shows a token scoped to other Scrapers none of this Scraper's tools or results",
+  () =>
+    Effect.gen(function* scopedToken() {
+      const { call, callAs } = yield* harness;
+
+      const ran = yield* callAs("shop-team-token", "run_scraper", {
+        input: { multiplier: 2 },
+        scraperId: "shop",
+      }).pipe(
+        Effect.flatMap((value) =>
+          Schema.decodeUnknownEffect(Page)(value.structuredContent)
+        )
+      );
+
+      expect(ran.result).toMatchObject({
+        status: "completed",
+        tokenName: "shop-team",
+      });
+
+      const { resultId } = ran.result;
+
+      expect(
+        (yield* callAs("elsewhere-token", "list_scrapers")).structuredContent
+      ).toEqual({ generation: "generation-one", scrapers: [] });
+
+      for (const [tool, args] of [
+        ["get_scraper", { scraperId: "shop" }],
+        ["run_scraper", { input: { multiplier: 2 }, scraperId: "shop" }],
+        ["list_runs", { scraperId: "shop" }],
+        ["get_run", { resultId }],
+        ["get_run_items", { resultId }],
+      ] as const) {
+        expect(
+          (yield* callAs("elsewhere-token", tool, args)).isError,
+          tool
+        ).toBe(true);
+      }
+
+      expect(
+        (yield* call("get_run", { resultId })).structuredContent
+      ).toMatchObject({ resultId, tokenName: "shop-team" });
+    }).pipe(Effect.provide(NodeCrypto.layer))
+);
 
 it.effect("discovers dynamic schemas and reads a connected run by ID", () =>
   Effect.gen(function* connectedRun() {

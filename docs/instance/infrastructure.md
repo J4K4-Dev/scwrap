@@ -60,6 +60,7 @@ The release Worker is configured through these bindings.
 | `ARTIFACTS` | The `Results` bucket, read for Node release modules, the Runner's runtime archive and the docs. |
 | `INSTANCE_URL` | The instance's public HTTPS origin. |
 | `RUN_TOKEN_SHA256` | The SHA-256 digest of the run token ([Tokens](#tokens)). Plain text: the Worker stores no copy of the token. |
+| `RUN_TOKENS` | The named run tokens as a JSON array of name, digest and optional Scraper IDs ([Named tokens](#named-tokens)). |
 | `INSTANCE_TOKEN` | Secret, production only. A retired bearer from the first install. No route accepts it, and new instances do not get it. |
 | `RUNNER_TOKEN` | Secret. Authenticates the Worker and the Runner to each other. |
 | `BROWSER_USE_API_KEY` | Optional secret. Gives each Run of a Node release that chooses Browser Use its own session. |
@@ -80,6 +81,7 @@ The controller Worker is configured through these bindings.
 | `RELEASE` | A service binding to the release Worker, for every request that is not a deployment request. |
 | `DEPLOY_ACCOUNT_ID`, `DEPLOY_WORKER_NAME` | The instance's account and the release Worker's name. |
 | `DEPLOYER_TOKEN_SHA256` | The SHA-256 digest of the deployer token. |
+| `DEPLOYER_TOKENS` | The named deployer tokens, the same shape as `RUN_TOKENS`. |
 | `DEPLOY_API_TOKEN` | Secret. The instance's own Cloudflare token with Workers Scripts Write and Secrets Store Edit ([why it cannot be narrower](#a-dedicated-account)). The Stack uploads it with every controller upload, so applying the Stack rotates it. |
 
 Both Workers use compatibility date `2026-11-12`, without compatibility flags.
@@ -88,7 +90,7 @@ The release Worker's secrets are installed when it is first created, and later u
 
 ## Tokens
 
-Callers and deployers hold different bearer tokens. Each route group checks only its own.
+Callers and deployers hold different bearer tokens. Each route group checks only its own, and either group can hold several [named tokens](#named-tokens).
 
 | Token | OpenBao field | Accepted on | Held by |
 | --- | --- | --- | --- |
@@ -98,6 +100,26 @@ Callers and deployers hold different bearer tokens. Each route group checks only
 Each token on the other group's routes answers 401, and so does any other bearer. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digest it binds, so a leaked digest does not authenticate. The Runner token is separate from both.
 
 To rotate the run or deployer token, store a new random value under its variable and apply the Stack. The platform upgrade binds the new digest and the old value stops working.
+
+### Named tokens
+
+Besides the one run token and the one deployer token, which are named `default` and reach everything, an instance can hold any number of named tokens, each optionally limited to some Scrapers. Give each caller or team its own, so a leak is contained to that token and its Scrapers, and every Run names the token that started it.
+
+```sh
+SCWRAP_INSTANCE_RUN_TOKENS='{"team-a": {"token": "<random>", "scrapers": ["fff-schedule"]}, "dashboard": {"token": "<random>"}}'
+SCWRAP_INSTANCE_DEPLOYER_TOKENS='{"team-a-ci": {"token": "<random>", "scrapers": ["fff-schedule"]}}'
+```
+
+A name is lowercase letters, digits and hyphens, and not `default`. A token is at least 32 characters, such as `openssl rand -hex 32`, and no two names share one. The Stack refuses anything else and names only the variable, never a value. It binds only the digests, as `RUN_TOKENS` on the release Worker and `DEPLOYER_TOKENS` on the controller.
+
+| A token limited to some Scrapers | Gets |
+| --- | --- |
+| Run token | Only those Scrapers in `GET /scrapers` and MCP `list_scrapers`. Every other Scraper's run, runs list, results and items answer 404, as if it were not installed, on HTTP and MCP alike. |
+| Deployer token | `GET /deployments` and deployment status. Deploying or removing only those Scrapers; any other command, a platform upgrade and `PUT /secrets` answer 403. |
+
+A token without `scrapers` reaches every Scraper, and only an unlimited deployer token can upgrade the platform or rotate secrets. Each result record carries `tokenName`, and every request's span carries `scwrap.token.name` ([Tracing](tracing.md)).
+
+To revoke one token, delete its entry and apply the Stack. The others keep working. In production CI, also add each variable to the deploy job's list of OpenBao keys in `.github/workflows/ci.yml` once its document holds it: the job reads only the keys it lists, and fails on a key the document lacks.
 
 ## Credentials
 
@@ -120,6 +142,7 @@ Either way the wrapper checks that every required variable is present and names 
 | `SCWRAP_INSTANCE_ZONE_ID` | Yes | The zone of its hostname. | |
 | `SCWRAP_INSTANCE_RUN_TOKEN` | Yes | The run token, a random value you generate. Its digest becomes `RUN_TOKEN_SHA256`. | |
 | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | Yes | The deployer token, the `scwrap` CLI's bearer, a random value. Its digest becomes `DEPLOYER_TOKEN_SHA256`. | |
+| `SCWRAP_INSTANCE_RUN_TOKENS`, `SCWRAP_INSTANCE_DEPLOYER_TOKENS` | No | [Named tokens](#named-tokens), each optionally limited to some Scrapers. | |
 | `SCWRAP_INSTANCE_RUNNER_TOKEN` | Yes | The Runner token, a random value. | |
 | `SCWRAP_INSTANCE_DEPLOY_TOKEN` | Yes | The Cloudflare deployment token. Becomes the controller Worker's `DEPLOY_API_TOKEN`. | Workers Scripts Write, Secrets Store Edit |
 | `SCWRAP_INSTANCE_TRACES_TOKEN` | Yes | The Axiom token with only ingest on `scwrap-traces-<stage>`. Becomes `TRACES_TOKEN`. | |

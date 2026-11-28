@@ -5,6 +5,7 @@ import { FetchHttpClient } from "effect/http";
 import { deploymentService, DeploymentError } from "./deployment-service.js";
 import { deploymentCloud } from "./deployment-cloud.js";
 import { serveDeploymentRequest } from "./deployment-http.js";
+import { accessTokens } from "./bearer.js";
 
 const cryptoService = Crypto.make({
   randomBytes: size => crypto.getRandomValues(new Uint8Array(size)),
@@ -29,8 +30,9 @@ export class DeploymentController extends DurableObject {
     }).pipe(Effect.provide(FetchHttpClient.layer)));
   }
   async fetch(request) {
-    if (!this.env.DEPLOYER_TOKEN_SHA256 || !this.env.DEPLOY_API_TOKEN) return new Response('Controller not initialized',{status:503});
-    return run(serveDeploymentRequest(await this.service, request, [this.env.DEPLOYER_TOKEN_SHA256]));
+    const deployers = accessTokens(this.env).deployer;
+    if (deployers.length === 0 || !this.env.DEPLOY_API_TOKEN) return new Response('Controller not initialized',{status:503});
+    return run(serveDeploymentRequest(await this.service, request, deployers));
   }
 }
 

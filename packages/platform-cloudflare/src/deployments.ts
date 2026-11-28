@@ -21,3 +21,5 @@ export type {
   DeploymentStateStore,
   DeploymentStore,
 } from "./deployment-service.js";
+
+export { AccessTokenList, tokenName } from "./bearer.js";

@@ -17,13 +17,14 @@ import type { Scope } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
-import { acceptsBearer } from "./bearer.js";
+import { authorizedToken, mayUse } from "./bearer.js";
 import {
   listRunPage,
   readResultItems,
   readResultRecord,
   scraperCatalog,
   startRun,
+  visibleRelease,
 } from "./runtime.js";
 import type { InstalledRelease, RuntimeEnvironment } from "./runtime.js";
 
@@ -136,19 +137,24 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
     request: Request,
     env: RuntimeEnvironment
   ): Effect.fn.Return<Response, Error, Crypto.Crypto | Scope.Scope> {
-    if (env.runTokenDigests.length === 0) {
+    if (env.runTokens.length === 0) {
       return new Response("Instance not initialized", { status: 503 });
     }
 
-    if (!(yield* acceptsBearer(request, env.runTokenDigests))) {
+    const authorized = yield* authorizedToken(request, env.runTokens);
+
+    if (Option.isNone(authorized)) {
       return new Response("Unauthorized", { status: 401 });
     }
+
+    const token = authorized.value;
 
     const { origin } = new URL(request.url);
     const crypto = yield* Crypto.Crypto;
 
     const record = (id: string) =>
       readResultRecord(env, id).pipe(
+        Effect.map(Option.filter(({ scraper }) => mayUse(token, scraper))),
         Effect.flatMap(
           Option.match({
             onNone: () =>
@@ -168,7 +174,10 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
     ) {
       const stored = yield* readResultItems(env, id, offset);
 
-      if (Option.isNone(stored)) {
+      if (
+        Option.isNone(stored) ||
+        !mayUse(token, stored.value.record.scraper)
+      ) {
         return yield* new McpFailure({
           reason: "Unknown result",
           status: 404,
@@ -218,9 +227,9 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
       id: string,
       input: Schema.Json
     ) {
-      const rpc = Object.hasOwn(installed, id)
-        ? installed[id]?.release.definition.requests.values().next().value
-        : undefined;
+      const rpc = visibleRelease(installed, id, token)
+        ?.release.definition.requests.values()
+        .next().value;
 
       if (rpc === undefined) {
         return;
@@ -252,7 +261,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
         page(id, cursor === undefined ? 0 : Number(cursor), rows).pipe(answer),
       get_scraper: ({ scraperId: id }) =>
         Effect.gen(function* scraper() {
-          const spec = Object.hasOwn(installed, id) ? installed[id] : undefined;
+          const spec = visibleRelease(installed, id, token);
 
           if (spec === undefined) {
             return yield* new McpFailure({
@@ -279,12 +288,17 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
           };
         }).pipe(answer),
       list_runs: ({ cursor, limit: runs, scraperId: id }) =>
-        listRunPage(env, id, { cursor, limit: runs ?? 50 }).pipe(answer),
+        (mayUse(token, id)
+          ? listRunPage(env, id, { cursor, limit: runs ?? 50 })
+          : Effect.fail(
+              new McpFailure({ reason: "Unknown scraper", status: 404 })
+            )
+        ).pipe(answer),
       list_scrapers: () =>
-        Effect.succeed(scraperCatalog(installed, generation)),
+        Effect.succeed(scraperCatalog(installed, generation, token)),
       run_scraper: ({ input, limit: rows, scraperId: id }) =>
         Effect.gen(function* run() {
-          const spec = Object.hasOwn(installed, id) ? installed[id] : undefined;
+          const spec = visibleRelease(installed, id, token);
 
           if (spec === undefined) {
             return yield* new McpFailure({
@@ -295,7 +309,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
 
           yield* checkInput(id, input);
 
-          const result = yield* startRun(spec, input, env).pipe(
+          const result = yield* startRun(spec, input, token, env).pipe(
             Effect.provideService(Crypto.Crypto, crypto)
           );
 

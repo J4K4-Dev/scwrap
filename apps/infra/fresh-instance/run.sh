@@ -26,6 +26,17 @@ SCWRAP_INSTANCE_RUN_TOKEN=$(openssl rand -hex 32)
 SCWRAP_INSTANCE_DEPLOYER_TOKEN=$(openssl rand -hex 32)
 SCWRAP_INSTANCE_RUNNER_TOKEN=$(openssl rand -hex 32)
 export SCWRAP_INSTANCE_RUN_TOKEN SCWRAP_INSTANCE_DEPLOYER_TOKEN SCWRAP_INSTANCE_RUNNER_TOKEN
+team_token=$(openssl rand -hex 32)
+other_token=$(openssl rand -hex 32)
+other_deployer=$(openssl rand -hex 32)
+named_run_tokens() {
+  jq -cn --arg team "$team_token" --arg other "$other_token" \
+    '{team: {token: $team, scrapers: ["earthquakes"]}} + (if $ARGS.positional[0] == "with-other" then {other: {token: $other, scrapers: ["other-scraper"]}} else {} end)' \
+    --args "$1"
+}
+SCWRAP_INSTANCE_RUN_TOKENS=$(named_run_tokens with-other)
+SCWRAP_INSTANCE_DEPLOYER_TOKENS=$(jq -cn --arg t "$other_deployer" '{other: {token: $t, scrapers: ["other-scraper"]}}')
+export SCWRAP_INSTANCE_RUN_TOKENS SCWRAP_INSTANCE_DEPLOYER_TOKENS
 
 url=${SCWRAP_INSTANCE_URL%/}
 api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
@@ -170,6 +181,50 @@ step "Building the example Scraper and the scwrap CLI"
 step "Deploying the Worker release"
 digest=$(deploy_release digest SCWRAP_CATALOG=apps/infra/src/instance-scrapers.ts)
 run_once worker "$digest" digest
+
+as_token() {
+  local token=$1
+  shift
+  curl -sS -o /dev/null -w '%{http_code}' -K <(bearer "$token") "$@"
+}
+
+expect_status() {
+  local expected=$1 what=$2 got
+  shift 2
+  got=$(as_token "$@")
+  [ "$got" = "$expected" ] || { echo "$what answered $got, expected $expected" >&2; return 1; }
+}
+
+step "Checking named, scoped run and deployer tokens"
+scoped=$(curl -fsS -K <(bearer "$team_token") -X POST -H 'content-type: application/json' \
+  -d '{"minMagnitude":"significant","period":"week"}' "$url/scrapers/earthquakes/run")
+scoped_id=$(jq -r .resultId <<<"$scoped")
+[ "$(jq -r .tokenName <<<"$scoped")" = team ] || { echo "The Run record does not name the team token" >&2; exit 1; }
+[ "$(instance "$url/results/$scoped_id" | jq -r .tokenName)" = team ] || { echo "The stored record does not name the team token" >&2; exit 1; }
+[ "$(curl -fsS -K <(bearer "$other_token") "$url/scrapers" | jq '.scrapers | length')" = 0 ] ||
+  { echo "A token scoped to another Scraper sees earthquakes" >&2; exit 1; }
+expect_status 404 "Another Scraper's token running earthquakes" "$other_token" -X POST -H 'content-type: application/json' \
+  -d '{"minMagnitude":"significant","period":"week"}' "$url/scrapers/earthquakes/run"
+expect_status 404 "Another Scraper's token listing earthquakes runs" "$other_token" "$url/scrapers/earthquakes/runs"
+expect_status 404 "Another Scraper's token reading the result" "$other_token" "$url/results/$scoped_id"
+expect_status 404 "Another Scraper's token reading the items" "$other_token" "$url/results/$scoped_id/items"
+expect_status 200 "The team token reading its result" "$team_token" "$url/results/$scoped_id"
+expect_status 403 "A scoped deployer token rotating a secret" "$other_deployer" -X PUT --data-binary x "$url/secrets/RUNNER_ENV"
+expect_status 403 "A scoped deployer token removing earthquakes" "$other_deployer" -X POST -H 'content-type: application/json' \
+  -d '{"deploymentId":"scoped-removal","expectedGeneration":null,"remove":"earthquakes"}' "$url/deployments"
+expect_status 200 "A scoped deployer token reading the catalog" "$other_deployer" "$url/deployments"
+
+step "Revoking the other run token"
+SCWRAP_INSTANCE_RUN_TOKENS=$(named_run_tokens without-other)
+(cd "$repo" && pnpm infra:instance:deploy --stage "$stage" --no-input --yes </dev/null)
+for _ in $(seq 1 30); do
+  [ "$(as_token "$other_token" "$url/scrapers")" = 401 ] && break
+  sleep 2
+done
+expect_status 401 "The revoked token" "$other_token" "$url/scrapers"
+expect_status 200 "The team token after revoking another" "$team_token" "$url/results/$scoped_id"
+expect_status 200 "The default run token after revoking another" "$SCWRAP_INSTANCE_RUN_TOKEN" "$url/results/$scoped_id"
+echo "Scoped tokens see only their Scrapers; revoking one left the others working" >&2
 
 step "Deploying the Node release"
 digest=$(deploy_release nodeDigest SCWRAP_CATALOG=apps/infra/src/fresh-instance/node-catalog.ts)

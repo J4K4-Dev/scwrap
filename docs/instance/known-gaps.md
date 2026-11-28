@@ -9,9 +9,8 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 
 | Gap | What it means |
 | --- | --- |
-| The controller's `DEPLOY_API_TOKEN` has Workers Scripts Write and Secrets Store Edit for the whole account, and Cloudflare's per-Worker token scope does not limit the Workers Scripts API ([A dedicated account](infrastructure.md#a-dedicated-account)). | A holder of the deployer token can reach every Worker and Secrets Store secret in the account through a platform upload. Run each instance in a dedicated account, and give the deployer token only to CI and the owner. |
-| Releases share the release Worker's isolate and secrets: `RUNNER_TOKEN`, `BROWSER_USE_API_KEY` and `RUNNER_ENV`, and every Node container gets all of `RUNNER_ENV`. | Deploy only code you trust. |
-| Every caller shares one run token, and every deployer one deployer token. | There are no per-user or per-Scraper tokens. |
+| The controller's `DEPLOY_API_TOKEN` has Workers Scripts Write and Secrets Store Edit for the whole account, and Cloudflare's per-Worker token scope does not limit the Workers Scripts API ([A dedicated account](infrastructure.md#a-dedicated-account)). | A holder of an unlimited deployer token can reach every Worker and Secrets Store secret in the account through a platform upload. Run each instance in a dedicated account, give unlimited deployer tokens only to CI and the owner, and other deployers a [named token](infrastructure.md#named-tokens) limited to their Scrapers. |
+| Releases share the release Worker's isolate and secrets: `RUNNER_TOKEN`, `BROWSER_USE_API_KEY` and `RUNNER_ENV`, and every Node container gets all of `RUNNER_ENV`. | Deploy only code you trust. A deployer token limited to some Scrapers limits which Releases it changes, not what their code reads: that code can read every secret and every Scraper's results. |
 
 ## Capabilities
 

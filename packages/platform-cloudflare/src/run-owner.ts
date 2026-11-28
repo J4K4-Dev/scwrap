@@ -30,6 +30,9 @@ export const RunStart = Schema.Struct({
   resultId: Schema.String,
   scraper: Schema.String,
   startedAt: Schema.Finite,
+  tokenName: Schema.String.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("default"))
+  ),
   trace: Schema.Record(Schema.String, Schema.String),
 });
 
@@ -142,6 +145,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     "scwrap.release.revision": spec.identity.revision,
     "scwrap.result.id": resultId,
     "scwrap.scraper": spec.identity.id,
+    "scwrap.token.name": run.tokenName,
   });
   const prefix = `runs/${resultId}`;
 
@@ -157,6 +161,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     scraper: spec.identity.id,
     startedAt: run.startedAt,
     status: "running" as const,
+    tokenName: run.tokenName,
   };
 
   const validate = Schema.decodeUnknownEffect(

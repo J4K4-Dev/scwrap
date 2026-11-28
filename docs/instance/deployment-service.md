@@ -11,7 +11,7 @@ This page describes that service: its routes, its guarantees and how it recovers
 
 ## Routes
 
-Every route needs the deployer token. The run token is refused with 401.
+Every route needs the deployer token. The run token is refused with 401. A [named deployer token](infrastructure.md#named-tokens) limited to some Scrapers reads the catalog and deployment status, and may send only commands that deploy or remove those Scrapers; anything else, including `/platform-deployments` and `PUT /secrets`, answers 403.
 
 | Request | Does |
 | --- | --- |

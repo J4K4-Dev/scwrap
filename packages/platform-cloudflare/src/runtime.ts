@@ -3,7 +3,8 @@ import type { PlatformError } from "effect";
 import { Clock, Crypto, Effect, Option, Result, Schema, Stream } from "effect";
 import { HttpTraceContext } from "effect/http";
 
-import { acceptsBearer } from "./bearer.js";
+import { authorizedToken, mayUse } from "./bearer.js";
+import type { AccessToken } from "./bearer.js";
 import type { RunOwnerFailure, RunStart } from "./run-owner.js";
 
 type RuntimeSchema = Schema.Codec<unknown, unknown>;
@@ -66,7 +67,7 @@ interface RunOwners {
 
 export interface RuntimeEnvironment {
   readonly RESULTS: ResultBucket;
-  readonly runTokenDigests: readonly string[];
+  readonly runTokens: readonly AccessToken[];
   readonly owners: RunOwners;
 }
 
@@ -178,6 +179,7 @@ export const readResultItems = Effect.fn("Runtime.readItems")(
 export const startRun = Effect.fn("Runtime.trigger")(function* startRun(
   spec: InstalledRelease,
   input: Schema.Json,
+  token: AccessToken,
   env: Pick<RuntimeEnvironment, "owners">
 ) {
   const resultId = yield* (yield* Crypto.Crypto).randomUUIDv4();
@@ -202,6 +204,7 @@ export const startRun = Effect.fn("Runtime.trigger")(function* startRun(
     scraper: spec.identity.id,
     startedAt,
     status: "running" as const,
+    tokenName: token.name,
   };
 
   const span = yield* Effect.currentSpan.pipe(Effect.option);
@@ -213,6 +216,7 @@ export const startRun = Effect.fn("Runtime.trigger")(function* startRun(
       resultId,
       scraper: spec.identity.id,
       startedAt,
+      tokenName: token.name,
       trace: Option.isSome(span) ? HttpTraceContext.toHeaders(span.value) : {},
     },
     record
@@ -224,6 +228,7 @@ export const startRun = Effect.fn("Runtime.trigger")(function* startRun(
 const invoke = Effect.fnUntraced(function* invoke(
   spec: InstalledRelease,
   request: Request,
+  token: AccessToken,
   env: RuntimeEnvironment
 ) {
   const rpc = yield* Effect.fromNullishOr(
@@ -244,7 +249,7 @@ const invoke = Effect.fnUntraced(function* invoke(
     return Response.json({ error: "invalid input" }, { status: 400 });
   }
 
-  return yield* startRun(spec, input.success, env).pipe(
+  return yield* startRun(spec, input.success, token, env).pipe(
     Effect.map((record) =>
       Response.json(record, {
         headers: { location: `/results/${record.resultId}` },
@@ -261,25 +266,36 @@ const invoke = Effect.fnUntraced(function* invoke(
 
 export const scraperCatalog = (
   installed: Readonly<Record<string, InstalledRelease>>,
-  generation: string | null
+  generation: string | null,
+  token: AccessToken
 ) => ({
   generation,
-  scrapers: Object.values(installed).map(({ identity }) => identity),
+  scrapers: Object.values(installed)
+    .map(({ identity }) => identity)
+    .filter(({ id }) => mayUse(token, id)),
 });
+
+export const visibleRelease = (
+  installed: Readonly<Record<string, InstalledRelease>>,
+  id: string,
+  token: AccessToken
+) =>
+  Object.hasOwn(installed, id) && mayUse(token, id) ? installed[id] : undefined;
 
 const trigger = Effect.fnUntraced(function* trigger(
   installed: Readonly<Record<string, InstalledRelease>>,
   run: string,
   request: Request,
+  token: AccessToken,
   env: RuntimeEnvironment
 ) {
-  const spec = Object.hasOwn(installed, run) ? installed[run] : undefined;
+  const spec = visibleRelease(installed, run, token);
 
   if (spec === undefined) {
     return new Response("Unknown scraper", { status: 404 });
   }
 
-  return yield* invoke(spec, request, env);
+  return yield* invoke(spec, request, token, env);
 });
 
 export const listRunPage = Effect.fn("Runtime.listRuns")(function* listRunPage(
@@ -323,6 +339,35 @@ const listRuns = Effect.fnUntraced(function* listRuns(
   );
 });
 
+const readResult = Effect.fnUntraced(function* readResult(
+  env: RuntimeEnvironment,
+  token: AccessToken,
+  id: string,
+  items: boolean
+) {
+  const stored = yield* openResult(env, id);
+
+  if (Option.isNone(stored) || !mayUse(token, stored.value.record.scraper)) {
+    return new Response("Not found", { status: 404 });
+  }
+
+  const { partEnds, readPart, record } = stored.value;
+
+  if (!items) {
+    return Response.json(record);
+  }
+
+  const lines = Stream.range(0, partEnds.length - 1).pipe(
+    Stream.take(partEnds.length),
+    Stream.mapEffect(readPart),
+    Stream.encodeText
+  );
+
+  return new Response(Stream.toReadableStream(lines), {
+    headers: { "content-type": "application/x-ndjson" },
+  });
+});
+
 const route = Effect.fnUntraced(function* route(
   installed: Readonly<Record<string, InstalledRelease>>,
   generation: string | null,
@@ -336,34 +381,36 @@ const route = Effect.fnUntraced(function* route(
   | PlatformError.PlatformError,
   Crypto.Crypto
 > {
-  if (env.runTokenDigests.length === 0) {
+  if (env.runTokens.length === 0) {
     return new Response("Instance not initialized", { status: 503 });
   }
 
-  if (!(yield* acceptsBearer(request, env.runTokenDigests))) {
+  const authorized = yield* authorizedToken(request, env.runTokens);
+
+  if (Option.isNone(authorized)) {
     return new Response("Unauthorized", { status: 401 });
   }
 
+  const token = authorized.value;
   const url = new URL(request.url);
 
   if (request.method === "GET" && url.pathname === "/scrapers") {
-    return Response.json({
-      generation,
-      scrapers: Object.values(installed).map(({ identity }) => identity),
-    });
+    return Response.json(scraperCatalog(installed, generation, token));
   }
 
   const listed = /^\/scrapers\/(?<id>[^/]+)\/runs$/u.exec(url.pathname)?.groups
     ?.id;
 
   if (request.method === "GET" && listed !== undefined) {
-    return yield* listRuns(env, listed, url.searchParams);
+    return mayUse(token, listed)
+      ? yield* listRuns(env, listed, url.searchParams)
+      : new Response("Not found", { status: 404 });
   }
 
   const run = /^\/scrapers\/(?<id>[^/]+)\/run$/u.exec(url.pathname)?.groups?.id;
 
   if (request.method === "POST" && run !== undefined) {
-    return yield* trigger(installed, run, request, env);
+    return yield* trigger(installed, run, request, token, env);
   }
 
   const result = /^\/results\/(?<id>[\w-]+)(?<items>\/items)?$/u.exec(
@@ -374,27 +421,7 @@ const route = Effect.fnUntraced(function* route(
     return new Response("Not found", { status: 404 });
   }
 
-  const stored = yield* openResult(env, result.id);
-
-  if (Option.isNone(stored)) {
-    return new Response("Not found", { status: 404 });
-  }
-
-  const { partEnds, readPart, record } = stored.value;
-
-  if (result.items === undefined) {
-    return Response.json(record);
-  }
-
-  const items = Stream.range(0, partEnds.length - 1).pipe(
-    Stream.take(partEnds.length),
-    Stream.mapEffect(readPart),
-    Stream.encodeText
-  );
-
-  return new Response(Stream.toReadableStream(items), {
-    headers: { "content-type": "application/x-ndjson" },
-  });
+  return yield* readResult(env, token, result.id, result.items !== undefined);
 });
 
 export const serveRuntimeRequest = Effect.fn("Runtime.fetch")(

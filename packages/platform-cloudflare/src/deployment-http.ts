@@ -1,8 +1,9 @@
 import type { Redacted } from "effect";
-import { Effect, Schedule, Schema } from "effect";
+import { Effect, Option, Predicate, Schedule, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
-import { acceptsBearer } from "./bearer.js";
+import { authorizedToken, mayUse } from "./bearer.js";
+import type { AccessToken } from "./bearer.js";
 import { deploymentCloud } from "./deployment-cloud.js";
 import type { DeploymentTarget } from "./deployment-cloud.js";
 import {
@@ -72,16 +73,39 @@ const rotateSecret = Effect.fn("rotateSecret")(
   })
 );
 
+const CommandTargets = Schema.Struct({
+  artifact: Schema.optionalKey(Schema.Struct({ id: Schema.String })),
+  platform: Schema.optionalKey(Schema.Never),
+  remove: Schema.optionalKey(Schema.String),
+});
+
+const withinScope = (
+  token: AccessToken,
+  command: Readonly<Record<string, Schema.Json>>
+) =>
+  token.scrapers === undefined ||
+  Schema.decodeOption(CommandTargets)(command).pipe(
+    Option.map(({ artifact, remove }) =>
+      [artifact?.id, remove].filter(Predicate.isNotUndefined)
+    ),
+    Option.exists(
+      (targets) =>
+        targets.length > 0 && targets.every((scraper) => mayUse(token, scraper))
+    )
+  );
+
+const outOfScope = () =>
+  Response.json(
+    { error: "This deployer token may not change this" },
+    { status: 403 }
+  );
+
 const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
   function* serveDeploymentRoutes<R>(
     service: DeploymentService<R>,
     request: Request,
-    deployerTokenDigests: readonly string[]
+    token: AccessToken
   ): Effect.fn.Return<Response, DeploymentError, R> {
-    if (!(yield* acceptsBearer(request, deployerTokenDigests))) {
-      return new Response(null, { status: 401 });
-    }
-
     const path = new URL(request.url).pathname;
 
     if (path === "/deployments" && request.method === "GET") {
@@ -184,6 +208,10 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
       );
     }
 
+    if (!withinScope(token, command)) {
+      return outOfScope();
+    }
+
     const intent = yield* service.deploy(body);
 
     return Response.json(statusOf(intent));
@@ -199,20 +227,22 @@ export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
   function* serveDeploymentRequest<R>(
     service: DeploymentService<R>,
     request: Request,
-    deployerTokenDigests: readonly string[]
+    deployerTokens: readonly AccessToken[]
   ): Effect.fn.Return<Response, never, R> {
+    const authorized = yield* authorizedToken(request, deployerTokens);
+
+    if (Option.isNone(authorized)) {
+      return new Response(null, { status: 401 });
+    }
+
     const path = new URL(request.url).pathname;
 
     if (!path.startsWith("/secrets/")) {
-      return yield* serveDeploymentRoutes(
-        service,
-        request,
-        deployerTokenDigests
-      );
+      return yield* serveDeploymentRoutes(service, request, authorized.value);
     }
 
-    if (!(yield* acceptsBearer(request, deployerTokenDigests))) {
-      return new Response(null, { status: 401 });
+    if (authorized.value.scrapers !== undefined) {
+      return outOfScope();
     }
 
     return yield* rotateSecret(service, path, request);

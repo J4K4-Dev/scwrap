@@ -103,7 +103,7 @@ A cursor is the number of items before the page, as a string. A stored result ne
 - Deploy or read deployment state. Deploying stays with the [`scwrap` CLI](../deploy/cli.md) and the deployer token, which MCP does not accept.
 - Cancel a Run.
 
-The run token can run every installed Scraper and read every result, but it cannot deploy: the deployment routes refuse it ([tokens](infrastructure.md#tokens)).
+The run token can run every installed Scraper and read every result, but it cannot deploy: the deployment routes refuse it ([tokens](infrastructure.md#tokens)). A [named run token](infrastructure.md#named-tokens) limited to some Scrapers sees only those: `list_scrapers` lists only them, and every tool answers any other Scraper, or a result of one, as unknown.
 
 ## How it is built
 

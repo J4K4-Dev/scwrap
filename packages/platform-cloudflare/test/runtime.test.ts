@@ -45,7 +45,7 @@ const environment = Effect.gen(function* environment() {
   const env: RuntimeEnvironment = {
     RESULTS: results,
     owners: (yield* ownersIn(results, {})).owners,
-    runTokenDigests: [yield* digest("test-instance")],
+    runTokens: [{ name: "default", sha256: yield* digest("test-instance") }],
   };
 
   const owning = Effect.fnUntraced(function* owning(
@@ -485,6 +485,7 @@ describe("shared runtime", () => {
           "scraper",
           "startedAt",
           "status",
+          "tokenName",
         ]);
         expect(ended).toMatchObject({
           count: stored,
@@ -682,7 +683,9 @@ describe("shared runtime", () => {
         const env: RuntimeEnvironment = {
           RESULTS: results,
           owners,
-          runTokenDigests: [yield* digest("test-instance")],
+          runTokens: [
+            { name: "default", sha256: yield* digest("test-instance") },
+          ],
         };
 
         const { resultId } = yield* serveRuntimeRequest(

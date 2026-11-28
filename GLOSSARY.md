@@ -30,9 +30,9 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 **Instance**: A private Scwrap installation in one Cloudflare account: a release Worker that runs every Release, a controller Worker that deploys it, Runner Containers and two R2 buckets, one for artifacts and docs and one for Run results, with its own run token and deployer token. Scrapers are deployed into it as Releases and called over HTTPS or MCP. _Avoid_: Tenant, environment, stage
 
-**Run token**: The Instance's bearer for callers: it runs Scrapers and reads Results over HTTP, MCP and `@scwrap/client`, and nothing else. _Avoid_: API key, instance token
+**Run token**: A bearer for callers: it runs Scrapers and reads Results over HTTP, MCP and `@scwrap/client`, and nothing else. An Instance has one named `default` and any number of named ones, each optionally limited to some Scrapers. _Avoid_: API key, instance token
 
-**Deployer token**: The Instance's bearer for deploys: the only token its deployment routes and the `scwrap` CLI accept. Not the Cloudflare token the Instance deploys itself with. _Avoid_: admin token, deploy token
+**Deployer token**: A bearer for deploys: the only kind of token the Instance's deployment routes and the `scwrap` CLI accept. Like run tokens, there is a `default` one and optional named ones limited to some Scrapers. Not the Cloudflare token the Instance deploys itself with. _Avoid_: admin token, deploy token
 
 **Release**: One immutable build of one Scraper installed on an Instance, identified by scraper ID, a chosen revision label and the digest of its Worker module (plus its Node module for a Node release). Declared with `Deployment.worker` or `Deployment.node`. _Avoid_: Scraper deployment, version, artifact
 

@@ -94,7 +94,9 @@ describe("remote typed client", () => {
             immediate: true,
             runNode: () => Stream.concat(emitted, ending),
           })).owners,
-          runTokenDigests: [yield* digest("test-instance")],
+          runTokens: [
+            { name: "default", sha256: yield* digest("test-instance") },
+          ],
         };
 
         const client = yield* createClient({

@@ -176,7 +176,10 @@ describe("deploy service", () => {
     () =>
       Effect.gen(function* rotation() {
         const h = yield* harness();
-        const tokens = [yield* digest("owner-token")];
+
+        const tokens = [
+          { name: "default", sha256: yield* digest("owner-token") },
+        ];
 
         const rotate = (name: string, value: string, bearer = "owner-token") =>
           serveDeploymentRequest(
@@ -282,7 +285,10 @@ describe("deploy service", () => {
         );
 
         const token = Redacted.make("owner-token");
-        const tokens = [yield* digest(Redacted.value(token))];
+
+        const tokens = [
+          { name: "default", sha256: yield* digest(Redacted.value(token)) },
+        ];
 
         const transport = HttpClient.make((request) =>
           HttpClientRequest.toWeb(request).pipe(
@@ -340,7 +346,10 @@ describe("deploy service", () => {
         );
 
         const token = Redacted.make("owner-token");
-        const tokens = [yield* digest(Redacted.value(token))];
+
+        const tokens = [
+          { name: "default", sha256: yield* digest(Redacted.value(token)) },
+        ];
 
         const transport = HttpClient.make((request) =>
           HttpClientRequest.toWeb(request).pipe(
@@ -441,7 +450,10 @@ describe("deploy service", () => {
         });
 
         const token = Redacted.make("owner-token");
-        const tokens = [yield* digest(Redacted.value(token))];
+
+        const tokens = [
+          { name: "default", sha256: yield* digest(Redacted.value(token)) },
+        ];
 
         const request = (value: string) =>
           new Request("https://instance/platform-deployments", {
@@ -546,7 +558,10 @@ describe("deploy service", () => {
         const bootstrapped: Schema.Json[] = [];
         const subdomains: unknown[] = [];
         const token = Redacted.make("instance-token");
-        const tokens = [yield* digest(Redacted.value(token))];
+
+        const tokens = [
+          { name: "default", sha256: yield* digest(Redacted.value(token)) },
+        ];
 
         const client = HttpClient.make((request, url) =>
           Effect.gen(function* transport() {
@@ -1122,7 +1137,7 @@ describe("deploy service", () => {
         const unauthorized = yield* serveDeploymentRequest(
           h.service,
           new Request("https://instance/deployments", { body, method: "POST" }),
-          [yield* digest("owner-token")]
+          [{ name: "default", sha256: yield* digest("owner-token") }]
         );
 
         expect(unauthorized.status).toBe(401);
@@ -1134,7 +1149,7 @@ describe("deploy service", () => {
             headers: { authorization: "Bearer owner-token" },
             method: "POST",
           }),
-          [yield* digest("owner-token")]
+          [{ name: "default", sha256: yield* digest("owner-token") }]
         );
 
         expect(rejected.status).toBe(400);
@@ -1150,7 +1165,7 @@ describe("deploy service", () => {
             headers: { authorization: "Bearer owner-token" },
             method: "POST",
           }),
-          [yield* digest("owner-token")]
+          [{ name: "default", sha256: yield* digest("owner-token") }]
         );
 
         expect(misrouted.status).toBe(400);
