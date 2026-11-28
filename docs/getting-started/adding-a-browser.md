@@ -323,7 +323,7 @@ export default Deployment.worker({
 });
 ```
 
-It needs the instance's `BROWSER_USE_API_KEY` secret ([Infrastructure](../instance/infrastructure.md#bindings)).
+It needs `BROWSER_USE_API_KEY` in the instance's `RELEASE_ENV` secret ([Infrastructure](../instance/infrastructure.md#bindings)).
 
 ## Where to go from here
 

@@ -162,7 +162,7 @@ export default Deployment.worker({
 });
 ```
 
-In the release Worker, `apifyProxy` opens a TCP connection to Apify Proxy with Cloudflare's `connect()`, tunnels to the site with HTTP `CONNECT` and upgrades the connection to TLS. Its requests speak HTTP/1.1 ([Apify Proxy](../providers/apify-proxy.md#apifyproxy)). Check [known gaps](../instance/known-gaps.md#capabilities) for where its settings come from on an instance.
+In the release Worker, `apifyProxy` opens a TCP connection to Apify Proxy with Cloudflare's `connect()`, tunnels to the site with HTTP `CONNECT` and upgrades the connection to TLS. Its requests speak HTTP/1.1 ([Apify Proxy](../providers/apify-proxy.md#apifyproxy)). On an instance, it reads its settings from the release Worker's `RELEASE_ENV` secret ([Bindings](../instance/infrastructure.md#bindings)).
 
 ## What you have now
 

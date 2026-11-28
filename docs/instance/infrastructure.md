@@ -66,7 +66,8 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 | `INSTANCE_TOKEN` | Secret, production only. A retired bearer from the first install. No route accepts it, and new instances do not get it. |
 | `RUNNER_TOKEN` | Secret. Authenticates the Worker and the Runner to each other. |
 | `BROWSER` | The account's [Browser Run](https://developers.cloudflare.com/browser-run/), which `browserRun` launches Chromium through in Worker releases ([Providing a Browser](../browser/providing-a-browser.md#browserrun)). |
-| `BROWSER_USE_API_KEY` | Optional secret. The Browser Use key: `browserUse` in a Worker release reads it, and each Run of a Node release that chooses Browser Use gets its own session with it. |
+| `RELEASE_ENV` | Optional secret. A JSON object of strings, the only `Config` a Worker release reads: each Worker Run gets these keys plus its own `SCWRAP_RUN_ID`, its result ID. Production holds the [Apify Proxy settings](../providers/apify-proxy.md#configuration), the [Workers AI](../providers/workers-ai.md) settings for Clef and `BROWSER_USE_API_KEY`. A value that is not such an object fails every Worker Run. |
+| `BROWSER_USE_API_KEY` | Optional secret. The Browser Use key each Run of a Node release that chooses Browser Use gets its own session with. Worker releases read theirs from `RELEASE_ENV`. |
 | `RUNNER_ENV` | Optional secret. A JSON object of extra environment strings for the Runner. |
 | `TRACES_TOKEN` | Secrets Store secret `scwrap-instance-<stage>-traces-token`, the ingest-only Axiom token. Unlike the secrets above, applying the Stack updates it. |
 | `BROWSER_RUN_TOKEN` | Secrets Store secret `scwrap-instance-<stage>-browser-run-token`, a Cloudflare token with only Browser Run Write. Applying the Stack updates it. |
@@ -150,6 +151,7 @@ Either way the wrapper checks that every required variable is present and names 
 | `SCWRAP_INSTANCE_DEPLOY_TOKEN` | Yes | The Cloudflare deployment token. Becomes the controller Worker's `DEPLOY_API_TOKEN`. | Workers Scripts Write, Secrets Store Edit |
 | `SCWRAP_INSTANCE_TRACES_TOKEN` | Yes | The Axiom token with only ingest on `scwrap-traces-<stage>`. Becomes `TRACES_TOKEN`. | |
 | `SCWRAP_INSTANCE_BROWSER_RUN_TOKEN` | Yes | The Cloudflare token for Browser Run. Becomes `BROWSER_RUN_TOKEN`. | Browser Run Write only |
+| `SCWRAP_INSTANCE_RELEASE_ENV` | No | The JSON object that becomes `RELEASE_ENV` on a fresh install. | The AI token inside it: Workers AI Read, AI Gateway Run |
 | `SCWRAP_INSTANCE_RUNNER_ENV` | No | The JSON object that becomes `RUNNER_ENV` ([what production puts there](runner.md#environment)). | The AI token inside it: Workers AI Read, AI Gateway Run |
 | `BROWSER_USE_API_KEY` | No | The Browser Use key. | |
 | `SCWRAP_INSTANCE_TRACES_TOKEN_ID`, `SCWRAP_INSTANCE_BROWSER_RUN_TOKEN_ID`, `SCWRAP_INSTANCE_AI_TOKEN_ID` | No | Token IDs kept for revoking them. No command reads them. | |
@@ -246,7 +248,7 @@ The instance URL must be an HTTPS origin without credentials, query, fragment or
 
 | Secret | Rotate it with |
 | --- | --- |
-| `RUNNER_TOKEN`, `BROWSER_USE_API_KEY`, `RUNNER_ENV` | `scwrap secrets set <name>`, below. |
+| `RUNNER_TOKEN`, `BROWSER_USE_API_KEY`, `RELEASE_ENV`, `RUNNER_ENV` | `scwrap secrets set <name>`, below. |
 | Run token, deployer token, `DEPLOY_API_TOKEN` | A new value under its [variable](#variables), then applying the Stack. |
 | `TRACES_TOKEN`, `BROWSER_RUN_TOKEN` | A new value under its variable, then applying the Stack, which updates the Secrets Store secret. |
 

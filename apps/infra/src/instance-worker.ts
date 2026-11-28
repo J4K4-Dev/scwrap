@@ -117,6 +117,9 @@ const platformFor = Effect.fn("InstanceWorker.platform")(function* platformFor(
       BROWSER_USE_API_KEY: yield* Config.Redacted("BROWSER_USE_API_KEY").pipe(
         Config.withDefault(Redacted.make(""))
       ),
+      RELEASE_ENV: yield* Config.Redacted("SCWRAP_INSTANCE_RELEASE_ENV").pipe(
+        Config.withDefault(Redacted.make("{}"))
+      ),
       RUNNER_ENV: yield* Config.Redacted("SCWRAP_INSTANCE_RUNNER_ENV").pipe(
         Config.withDefault(Redacted.make("{}"))
       ),

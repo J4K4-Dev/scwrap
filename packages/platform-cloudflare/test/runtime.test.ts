@@ -5,6 +5,7 @@ import { digest } from "@scwrap/deploy/protocol";
 import { Scraper } from "@scwrap/domain";
 import {
   Arbitrary,
+  Config,
   ConfigProvider,
   Effect,
   Exit,
@@ -50,13 +51,10 @@ const environment = Effect.gen(function* environment() {
 
   const owning = Effect.fnUntraced(function* owning(
     specs: Readonly<Record<string, InstalledRelease>>,
-    runNode?: RunOwnerEnvironment["runNode"]
+    runNode?: RunOwnerEnvironment["runNode"],
+    releaseEnv?: string
   ) {
-    const owned = yield* ownersIn(
-      results,
-      specs,
-      runNode === undefined ? {} : { runNode }
-    );
+    const owned = yield* ownersIn(results, specs, { releaseEnv, runNode });
 
     return { ...owned, env: { ...env, owners: owned.owners } };
   });
@@ -123,10 +121,11 @@ const readRecord = Effect.fnUntraced(function* readRecord(
 const runToEnd = Effect.fnUntraced(function* runToEnd(
   specs: Readonly<Record<string, InstalledRelease>>,
   input: Request,
-  runNode?: RunOwnerEnvironment["runNode"]
+  runNode?: RunOwnerEnvironment["runNode"],
+  releaseEnv?: string
 ) {
   const { owning } = yield* environment;
-  const { drain, env } = yield* owning(specs, runNode);
+  const { drain, env } = yield* owning(specs, runNode, releaseEnv);
 
   const started = yield* triggered(
     yield* serveRuntimeRequest(specs, "generation-v1", input, env)
@@ -320,6 +319,59 @@ describe("shared runtime", () => {
             .slice(0, 2)
             .map((item) => JSON.stringify(item))
             .join("\n")}\n`
+        );
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "gives a Worker release RELEASE_ENV and its own SCWRAP_RUN_ID as Config, and fails the Run on a malformed RELEASE_ENV",
+    () =>
+      Effect.gen(function* releaseSettings() {
+        const settings = installed(
+          Stream.fromEffect(
+            Config.all({
+              password: Config.String("APIFY_PROXY_PASSWORD"),
+              run: Config.String("SCWRAP_RUN_ID"),
+            })
+          ).pipe(
+            Stream.map(({ password, run }) => ({
+              price: "1",
+              sku: `${password}/${run}`,
+            })),
+            Stream.orDie
+          )
+        );
+
+        const configured = yield* runToEnd(
+          settings,
+          request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
+          undefined,
+          '{"APIFY_PROXY_PASSWORD":"proxy-secret"}'
+        );
+
+        expect(configured.record.status).toBe("completed");
+
+        const output = yield* serveRuntimeRequest(
+          {},
+          "generation-v2",
+          request(`/results/${configured.record.resultId}/items`),
+          configured.env
+        );
+
+        expect(yield* Effect.tryPromise(output.text.bind(output))).toBe(
+          `${JSON.stringify({ price: "1", sku: `proxy-secret/${configured.record.resultId}` })}\n`
+        );
+
+        const malformed = yield* runToEnd(
+          settings,
+          request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
+          undefined,
+          '{"APIFY_PROXY_PASSWORD":1}'
+        );
+
+        expect(malformed.record.status).toBe("failed");
+        expect(JSON.stringify(malformed.answered)).not.toContain(
+          "proxy-secret"
         );
       }).pipe(Effect.provide(NodeCrypto.layer))
   );

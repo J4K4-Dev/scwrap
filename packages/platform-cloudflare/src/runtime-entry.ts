@@ -88,7 +88,7 @@ export class Runner extends DurableObject {
       write: ownership => io(() => ctx.storage.put('run', ownership)),
       clear: io(() => ctx.storage.delete('run').then(() => ctx.storage.deleteAlarm())).pipe(Effect.asVoid),
       setAlarm: at => io(() => ctx.storage.setAlarm(at)),
-    }, installed, {RESULTS:resultsOf(this.env),runNode:runNodeOf(this.env)});
+    }, installed, {RESULTS:resultsOf(this.env),RELEASE_ENV:this.env.RELEASE_ENV,runNode:runNodeOf(this.env)});
   }
   keeper() {
     const ctx = this.ctx;

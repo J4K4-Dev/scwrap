@@ -21,7 +21,7 @@ Both versions of `apifyProxy` read the same settings through Effect's `Config`.
 | --- | --- | --- |
 | `APIFY_PROXY_PASSWORD` | Required | The proxy password of the Apify account. |
 | `SCWRAP_PROXY_GROUPS` | None | Proxy groups, joined with `+`, for example `RESIDENTIAL`. |
-| `SCWRAP_RUN_ID` | None | Names the session of one Run. The instance's Runner sets it to a Node Run's result ID. |
+| `SCWRAP_RUN_ID` | None | Names the session of one Run. An instance sets it to each Run's result ID. |
 | `ACTOR_RUN_ID` | `local` | Names the shared session, and every session when `SCWRAP_RUN_ID` is unset. |
 | `APIFY_PROXY_HOSTNAME` | `proxy.apify.com` | The proxy host. |
 | `APIFY_PROXY_PORT` | `8000` | The proxy port. |
@@ -77,7 +77,7 @@ export default Deployment.worker({
 });
 ```
 
-If the settings are missing, `route` dies instead of returning a client. A Scraper never silently runs without the proxy it asked for. Where an instance's Worker gets the settings is in [known gaps](../instance/known-gaps.md#capabilities).
+If the settings are missing, `route` dies instead of returning a client. A Scraper never silently runs without the proxy it asked for. A Worker release on an instance gets them from the release Worker's `RELEASE_ENV` secret ([Bindings](../instance/infrastructure.md#bindings)).
 
 ### In a Worker
 

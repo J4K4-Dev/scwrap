@@ -60,7 +60,7 @@ export default Deployment.worker({
 
 For each open, `browserUse`:
 
-1. Reads `BROWSER_USE_API_KEY`, the release Worker's optional secret ([Bindings](../instance/infrastructure.md#bindings)). Without it, opening fails with `BrowserError` and the reason `Browser Use is not configured`.
+1. Reads `BROWSER_USE_API_KEY`, which a Worker Run gets from the release Worker's `RELEASE_ENV` secret ([Bindings](../instance/infrastructure.md#bindings)). Without it, opening fails with `BrowserError` and the reason `Browser Use is not configured`.
 2. Creates a session with the location's proxy country and a timeout. Creation that fails or takes more than 30 seconds fails the open with `BrowserError`; it is not retried.
 3. Annotates the current span with `browserUse.location` (the country, or `any`) and `browserUse.session.id`.
 4. Connects to the session with `@cloudflare/playwright` and opens the page.

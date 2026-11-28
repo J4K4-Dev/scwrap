@@ -2,6 +2,7 @@ import { SchemaDrift } from "@scwrap/domain";
 import type { Tracer } from "effect";
 import {
   Clock,
+  ConfigProvider,
   Duration,
   Effect,
   Exit,
@@ -59,12 +60,17 @@ export interface RunOwnerStorage {
 
 export interface RunOwnerEnvironment {
   readonly RESULTS: ResultBucket;
+  readonly RELEASE_ENV?: string | undefined;
   readonly runNode: (
     release: InstalledRelease,
     input: Schema.Json,
     resultId: string
   ) => Stream.Stream<unknown, unknown>;
 }
+
+const ReleaseEnv = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.String)
+);
 
 const newestFirst = 9_999_999_999_999;
 
@@ -173,8 +179,30 @@ const execute = Effect.fn("Runtime.run")(function* execute(
 
   const stream =
     spec.identity.nodeDigest === undefined
-      ? (spec.release.stream?.(run.input) ??
-        Stream.die("Worker release has no stream"))
+      ? Stream.unwrap(
+          Schema.decodeEffect(ReleaseEnv)(env.RELEASE_ENV ?? "{}").pipe(
+            Effect.mapError(
+              () =>
+                new RunOwnerFailure({
+                  reason: "RELEASE_ENV is not a JSON object of strings",
+                })
+            ),
+            Effect.map((settings) =>
+              (
+                spec.release.stream?.(run.input) ??
+                Stream.die("Worker release has no stream")
+              ).pipe(
+                Stream.provideService(
+                  ConfigProvider.ConfigProvider,
+                  ConfigProvider.fromUnknown({
+                    ...settings,
+                    SCWRAP_RUN_ID: resultId,
+                  })
+                )
+              )
+            )
+          )
+        )
       : env.runNode(spec, run.input, resultId);
 
   const storing = yield* Ref.make<StoreState>({

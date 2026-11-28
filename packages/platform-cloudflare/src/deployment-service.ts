@@ -97,6 +97,7 @@ export interface DeploymentCloud<R = never> {
 
 const rotatableSecrets = [
   "BROWSER_USE_API_KEY",
+  "RELEASE_ENV",
   "RUNNER_ENV",
   "RUNNER_TOKEN",
 ] as const;

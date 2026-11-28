@@ -200,7 +200,7 @@ It needs an unlimited deployer token. The instance refuses, with 409 and nothing
 
 ## scwrap secrets set
 
-Replaces one of the release Worker's secrets, `RUNNER_TOKEN`, `BROWSER_USE_API_KEY` or `RUNNER_ENV`, with the value on standard input. One trailing newline is dropped.
+Replaces one of the release Worker's secrets, `RUNNER_TOKEN`, `BROWSER_USE_API_KEY`, `RELEASE_ENV` or `RUNNER_ENV`, with the value on standard input. One trailing newline is dropped.
 
 ```sh
 openssl rand -hex 32 | pnpm scwrap secrets set RUNNER_TOKEN

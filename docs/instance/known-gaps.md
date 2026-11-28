@@ -10,13 +10,12 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 | Gap | What it means |
 | --- | --- |
 | The controller's `DEPLOY_API_TOKEN` has Workers Scripts Write and Secrets Store Edit for the whole account, and Cloudflare's per-Worker token scope does not limit the Workers Scripts API ([A dedicated account](infrastructure.md#a-dedicated-account)). | A holder of an unlimited deployer token can reach every Worker and Secrets Store secret in the account through a platform upload. Run each instance in a dedicated account, give unlimited deployer tokens only to CI and the owner, and other deployers a [named token](infrastructure.md#named-tokens) limited to their Scrapers. |
-| Releases share the release Worker's isolate, its `BROWSER` binding and its secrets: `RUNNER_TOKEN`, `BROWSER_USE_API_KEY` and `RUNNER_ENV`, and every Node container gets all of `RUNNER_ENV`. | Deploy only code you trust. A deployer token limited to some Scrapers limits which Releases it changes, not what their code reads: that code can read every secret and every Scraper's results. |
+| Releases share the release Worker's isolate, its `BROWSER` binding and its secrets: `RUNNER_TOKEN`, `BROWSER_USE_API_KEY`, `RELEASE_ENV` and `RUNNER_ENV`. Every Worker Run gets all of `RELEASE_ENV` as its `Config`, and every Node container gets all of `RUNNER_ENV`. | Deploy only code you trust. A deployer token limited to some Scrapers limits which Releases it changes, not what their code reads: that code can read every secret and every Scraper's results. |
 
 ## Capabilities
 
 | Gap | What it means |
 | --- | --- |
-| The release Worker has no binding for the [Apify Proxy settings](../providers/apify-proxy.md#configuration): `RUNNER_ENV` reaches only Runner Containers, and no Worker Run sets `SCWRAP_RUN_ID`. | A Worker release with `apifyProxy` finds no `APIFY_PROXY_PASSWORD` on an instance, so its first `route` dies. Routes with `session: "run"` would share the `ACTOR_RUN_ID` session across Runs. |
 | `apifyProxy` in a Worker speaks HTTP/1.1 only, over one connection per request. | No HTTP/2 and no connection reuse through the proxy. |
 | Local workerd ignores the `expectedServerHostname` option of `startTls`, which `apifyProxy` sets to the site's hostname. Whether production Workers check it is not verified yet. | A test in local workerd does not prove that the tunnelled TLS connection checks the site's hostname. |
 | `scwrap-sdk.mjs` shares only `@scwrap/domain`, `effect`, `effect/http`, `effect/http-api`, `effect/encoding`, seven `effect/ai` names and `OtlpSerialization` and `OtlpTracer` from `effect/observability` ([How Releases are built](../deploy/how-releases-are-built.md#unsupported-effect-imports-fail-the-build)). | A Worker release that imports another Effect subpath, such as `effect/rpc` or `effect/persistence`, or another `effect/ai` or `effect/observability` name, cannot run on an instance. |
@@ -48,4 +47,4 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 
 ## What comes next
 
-The order these are meant to close in is in the [vision](../project/vision.md#next): Runner secrets scoped per Release, then the Apify Proxy settings for Worker releases once one needs a proxy.
+The order these are meant to close in is in the [vision](../project/vision.md#next): secrets scoped per Release, for `RELEASE_ENV` as for the Runner's secrets.
