@@ -162,14 +162,14 @@ export default Deployment.worker({
 });
 ```
 
-In the release Worker, `apifyProxy` opens a TCP connection to Apify Proxy with Cloudflare's `connect()`, tunnels to the site with HTTP `CONNECT` and upgrades the connection to TLS. Its requests speak HTTP/1.1 ([Apify Proxy](../providers/apify-proxy.md#apifyproxy)). On an instance, it reads its settings from the release Worker's `RELEASE_ENV` secret ([Bindings](../instance/infrastructure.md#bindings)).
+In the release Worker, `apifyProxy` opens a TCP connection to Apify Proxy with Cloudflare's `connect()`, tunnels to the site with HTTP `CONNECT` and upgrades the connection to TLS. Its requests speak HTTP/1.1 ([Apify Proxy](../providers/apify-proxy.md#apifyproxy)). On an instance, it reads its settings from the release Worker's `RELEASE_ENV` secret ([Bindings](../instance/infrastructure.md#bindings)). It cannot reach `https:` sites yet ([Known gaps](../instance/known-gaps.md#capabilities)), so release an HTTPS source like quotes as a Node release with `apifyProxy` from `@scwrap/platform-apify/node`.
 
 ## What you have now
 
 | Implementation | Needs | Runs as |
 | --- | --- | --- |
 | `QuotesApiLive` | `HttpClient` | A Worker release, deployed in the previous guide. |
-| `QuotesProxiedLive` | `ProxiedHttpClient<"US">` | In tests, in Node with `apifyProxy` from `@scwrap/platform-apify/node`, and as a Worker release with `apifyProxy`. |
+| `QuotesProxiedLive` | `ProxiedHttpClient<"US">` | In tests, and in Node or a Node release with `apifyProxy` from `@scwrap/platform-apify/node`. A Worker release with `apifyProxy` waits on [HTTPS through `startTls`](../instance/known-gaps.md#capabilities). |
 
 ## Next
 

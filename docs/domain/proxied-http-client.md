@@ -88,7 +88,7 @@ The Implementation then requires `ProxiedHttpClient<"BR">`, and the client and i
 
 | Provider | Where it runs | Route support |
 | --- | --- | --- |
-| `apifyProxy` from [`@scwrap/platform-apify`](../providers/apify-proxy.md) | A Cloudflare Worker, such as a Worker release | Every country, as `ProxiedHttpClient`. |
+| `apifyProxy` from [`@scwrap/platform-apify`](../providers/apify-proxy.md) | A Cloudflare Worker, such as a Worker release | Every country, as `ProxiedHttpClient`, for `http:` only ([Known gaps](../instance/known-gaps.md#capabilities)). |
 | `apifyProxy` from [`@scwrap/platform-apify/node`](../providers/apify-proxy.md#in-node) | Node | Every country, as `ProxiedHttpClient`. |
 | A fake in a test | Anywhere | Whatever the test checks. |
 

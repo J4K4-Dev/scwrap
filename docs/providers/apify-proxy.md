@@ -77,9 +77,11 @@ export default Deployment.worker({
 });
 ```
 
-If the settings are missing, `route` dies instead of returning a client. A Scraper never silently runs without the proxy it asked for. A Worker release on an instance gets them from the release Worker's `RELEASE_ENV` secret ([Bindings](../instance/infrastructure.md#bindings)).
+If the settings are missing, `route` dies instead of returning a client. A Scraper never silently runs without the proxy it asked for. A Worker release on an instance gets them from the release Worker's `RELEASE_ENV` secret ([Bindings](../instance/infrastructure.md#bindings)). Until `startTls` sends SNI, a Worker release like this one reaches only `http:` sites ([In a Worker](#in-a-worker)).
 
 ### In a Worker
+
+The Worker version cannot reach `https:` sites yet: `startTls` sends no SNI, so the handshake fails ([Known gaps](../instance/known-gaps.md#capabilities)). Use the Node version for HTTPS sources.
 
 The Worker version speaks HTTP/1.1 over a socket from `connect()` in `cloudflare:sockets`, which it loads only when a route opens, so Node can import the module:
 
