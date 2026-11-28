@@ -48,7 +48,12 @@ export { CountryCode } from "./proxied-http-client.js";
 
 export { InstanceCredentials } from "./instance-credentials.js";
 
-export type { InstanceCredentialsService } from "./instance-credentials.js";
+export type {
+  FrontDeskBrowser,
+  FrontDeskBrowserProvider,
+  FrontDeskBrowserSession,
+  InstanceCredentialsService,
+} from "./instance-credentials.js";
 
 export type { ProxyRoute } from "./proxied-http-client.js";
 

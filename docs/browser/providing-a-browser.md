@@ -18,7 +18,7 @@ A browser Scraper on an instance is a [Worker release](../deploy/releases.md#dep
 
 ## browserRun
 
-`browserRun` opens pages in [Cloudflare Browser Run](https://developers.cloudflare.com/browser-run/), through the release Worker's `BROWSER` binding ([Bindings](../instance/infrastructure.md#bindings)). Each call launches a fresh Chromium with `@cloudflare/playwright`, inside the Worker.
+`browserRun` opens pages in [Cloudflare Browser Run](https://developers.cloudflare.com/browser-run/). Each call asks the instance's [front desk](../instance/credentials.md) for a Browser Run session, which goes to the release Worker's `BROWSER` binding ([Bindings](../instance/infrastructure.md#bindings)), and launches a fresh Chromium through it with `@cloudflare/playwright`. The Scraper needs the `browser:browser-run` grant ([Grants](../instance/credentials.md#grants)); without it, opening fails with `BrowserError`. Outside an instance, opening always fails.
 
 **Example** (A Worker release for `QuotesBrowserLive` from [Adding a browser](../getting-started/adding-a-browser.md))
 
@@ -60,8 +60,8 @@ export default Deployment.worker({
 
 For each open, `browserUse`:
 
-1. Reads `BROWSER_USE_API_KEY`, which a Worker Run gets from the release Worker's `RELEASE_ENV` secret ([Bindings](../instance/infrastructure.md#bindings)). Without it, opening fails with `BrowserError` and the reason `Browser Use is not configured`.
-2. Creates a session with the location's proxy country and a timeout. Creation that fails or takes more than 30 seconds fails the open with `BrowserError`; it is not retried.
+1. Gets a session with the location's proxy country and a timeout. On an instance it asks the [front desk](../instance/credentials.md), which holds the Browser Use key and needs the Scraper's `browser:browser-use` grant ([Grants](../instance/credentials.md#grants)). Outside an instance, such as in a script, it reads `BROWSER_USE_API_KEY` from `Config` and calls Browser Use itself; without the key, opening fails with `BrowserError` and the reason `Browser Use is not configured`.
+2. Creation that is refused, fails or takes more than 30 seconds fails the open with `BrowserError`; it is not retried.
 3. Annotates the current span with `browserUse.location` (the country, or `any`) and `browserUse.session.id`.
 4. Connects to the session with `@cloudflare/playwright` and opens the page.
 5. When the scope closes, stops the session and reads back that it is `stopped`, retrying twice.
@@ -106,7 +106,7 @@ await Effect.runPromise(
 
 ## playwrightBrowser
 
-`playwrightBrowser` builds a provider from any Playwright connection. `browserRun` and `nodeBrowser` are built with it, and `browserUse` opens its pages the same way.
+`playwrightBrowser` builds a provider from any Playwright connection. `nodeBrowser` is built with it, and `browserRun` and `browserUse` open their pages the same way.
 
 ```ts
 playwrightBrowser<Country>({ connect, prepare? })

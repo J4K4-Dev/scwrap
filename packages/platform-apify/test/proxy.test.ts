@@ -183,7 +183,11 @@ interface FrontDeskCall {
   readonly url: string;
 }
 
+const noBrowser = async () =>
+  await Promise.reject(new Error("Unexpected browser"));
+
 const frontDesk = (calls: FrontDeskCall[]) => ({
+  browserOpen: noBrowser,
   proxyFetch: async (request: Request, route: ProxyRoute) => {
     calls.push({
       body: await request.text(),
@@ -249,6 +253,7 @@ describe("apifyProxy for Workers", () => {
           Effect.provideService(
             InstanceCredentials,
             Option.some({
+              browserOpen: noBrowser,
               proxyFetch: async (request: Request) => {
                 Deferred.doneUnsafe(received, Effect.succeed(request));
                 await once(new EventTarget(), "never");

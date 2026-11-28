@@ -1,7 +1,14 @@
-import type { ProxyRoute } from "@scwrap/domain";
+import { CountryCode } from "@scwrap/domain";
+import type {
+  FrontDeskBrowserProvider,
+  InstanceCredentialsService,
+  ProxyRoute,
+} from "@scwrap/domain";
 import { apifyProxyEndpoint } from "@scwrap/platform-apify";
 import { ConfigProvider, Effect, Redacted, Schema } from "effect";
+import type { HttpClient } from "effect/http";
 
+import { openBrowserUse, stopBrowserUse } from "./browser-use.js";
 import { relayHeader } from "./relay-protocol.js";
 
 export const ReleaseEnv = Schema.fromJsonString(
@@ -15,7 +22,11 @@ export const frontDeskSettings: ReadonlySet<string> = new Set([
   "SCWRAP_PROXY_GROUPS",
 ]);
 
-const Capability = Schema.Literals(["proxy:apify"]);
+const Capability = Schema.Literals([
+  "proxy:apify",
+  "browser:browser-run",
+  "browser:browser-use",
+]);
 
 export const Grants = Schema.Record(Schema.String, Schema.Array(Capability));
 
@@ -34,6 +45,7 @@ export interface CredentialsIdentity {
 }
 
 export interface FrontDeskEnvironment {
+  readonly BROWSER_USE_API_KEY?: string | undefined;
   readonly GRANTS?: string | undefined;
   readonly RELEASE_ENV?: string | undefined;
   readonly relay: (request: Request) => Promise<Response>;
@@ -160,5 +172,72 @@ export const proxyFetch = Effect.fn("Credentials.proxyFetch")(
       headers: responseHeaders,
       status,
     });
+  }
+);
+
+const BrowserRequest = Schema.Struct({
+  country: Schema.optional(CountryCode),
+  timeoutMinutes: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ maximum: 240, minimum: 1 }))
+  ),
+});
+
+const browserUseKey = (env: FrontDeskEnvironment) =>
+  Effect.fromNullishOr(env.BROWSER_USE_API_KEY).pipe(
+    Effect.map(Redacted.make),
+    Effect.mapError(refused("Browser Use is not configured on the instance"))
+  );
+
+export const browserOpen = Effect.fn("Credentials.browserOpen")(
+  function* browserOpen(
+    env: FrontDeskEnvironment,
+    identity: CredentialsIdentity,
+    provider: FrontDeskBrowserProvider,
+    options: Parameters<InstanceCredentialsService["browserOpen"]>[1]
+  ): Effect.fn.Return<
+    { readonly cdpUrl: string | null; readonly id: string | null },
+    CredentialsRefused,
+    HttpClient.HttpClient
+  > {
+    const capability = yield* Schema.decodeUnknownEffect(Capability)(
+      `browser:${provider}`
+    ).pipe(Effect.mapError(refused(`Unknown browser provider ${provider}`)));
+
+    yield* Effect.annotateCurrentSpan({
+      "scwrap.capability": capability,
+      "scwrap.scraper": identity.scraperId,
+    });
+    yield* granted(env, identity.scraperId, capability);
+
+    if (capability === "browser:browser-run") {
+      return { cdpUrl: null, id: null };
+    }
+
+    const { country, timeoutMinutes = 10 } = yield* Schema.decodeUnknownEffect(
+      BrowserRequest
+    )(options).pipe(Effect.mapError(refused("Invalid browser options")));
+
+    const session = yield* openBrowserUse(yield* browserUseKey(env), {
+      country,
+      timeoutMinutes,
+    }).pipe(Effect.mapError(refused("Browser Use session creation failed")));
+
+    return { cdpUrl: Redacted.value(session.cdpUrl), id: session.id };
+  }
+);
+
+export const browserClose = Effect.fn("Credentials.browserClose")(
+  function* browserClose(env: FrontDeskEnvironment, id: string | null) {
+    if (id === null) {
+      return;
+    }
+
+    yield* stopBrowserUse(yield* browserUseKey(env), id).pipe(
+      Effect.mapError(
+        refused(
+          `Browser Use session ${id} could not be stopped; its timeout remains active`
+        )
+      )
+    );
   }
 );

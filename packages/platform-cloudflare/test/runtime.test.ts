@@ -413,6 +413,8 @@ describe("shared runtime", () => {
           undefined,
           undefined,
           (identity) => ({
+            browserOpen: async () =>
+              await Promise.reject(new Error("Unexpected browser")),
             proxyFetch: async (forwarded, route) => {
               calls.push({ identity, route, url: forwarded.url });
 

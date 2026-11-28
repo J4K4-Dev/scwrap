@@ -1,7 +1,7 @@
 export const runtimeEntry = `
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { installed, runtimeGeneration } from "installed-releases.mjs";
-import { Crypto, Effect, Exit, Layer, Option, Redacted, Scope, Stream, HttpTraceContext } from "scwrap-sdk.mjs";
+import { Crypto, Effect, Exit, FetchHttpClient, Layer, Option, Redacted, Scope, Stream, HttpTraceContext } from "scwrap-sdk.mjs";
 import { serveRuntimeRequest, ResultStorageFailure } from "./runtime.js";
 import { runOwner, RunOwnerFailure } from "./run-owner.js";
 import { idempotencyKeeper } from "./idempotency.js";
@@ -9,7 +9,7 @@ import { serveInstanceMcp } from "./instance-mcp.js";
 import { readRunnerItems, RunnerFailure } from "./runner-protocol.js";
 import { makeRunner } from "./runner-lifecycle.js";
 import { traceExport } from "./tracing.js";
-import { proxyFetch } from "./credentials.js";
+import { browserClose, browserOpen, proxyFetch } from "./credentials.js";
 import { accessTokens, acceptsSecret } from "./bearer.js";
 
 const cryptoService = Crypto.make({
@@ -128,11 +128,27 @@ export class Runner extends DurableObject {
 }
 
 const relayOf = env => env.PROXY_RELAY.get(env.PROXY_RELAY.idFromName('relay-'+__PROXY_RELAY_DIGEST__));
+const deskOf = env => ({BROWSER_USE_API_KEY:env.BROWSER_USE_API_KEY,GRANTS:env.GRANTS,RELEASE_ENV:env.RELEASE_ENV,relay:relayed=>relayOf(env).fetch(relayed)});
+const answered = promise => promise.catch(error=>{throw new Error(String(error?.message??error))});
+const fetching = effect => run(effect.pipe(Effect.provide(FetchHttpClient.layer)));
 export class Credentials extends WorkerEntrypoint {
   async proxyFetch(request, route) {
-    const env = this.env;
     const {runId, scraperId} = this.ctx.props;
-    return run(proxyFetch({GRANTS:env.GRANTS,RELEASE_ENV:env.RELEASE_ENV,relay:relayed=>relayOf(env).fetch(relayed)},{runId,scraperId},request,route)).catch(error=>{throw new Error(String(error?.message??error))});
+    return answered(run(proxyFetch(deskOf(this.env),{runId,scraperId},request,route)));
+  }
+  async browserOpen(provider, options) {
+    const {runId, scraperId} = this.ctx.props;
+    const opened = await answered(fetching(browserOpen(deskOf(this.env),{runId,scraperId},provider,options)));
+    return {session:this.ctx.exports.BrowserSession({props:{cdpUrl:opened.cdpUrl,id:opened.id,scraperId}}),sessionId:opened.id};
+  }
+}
+export class BrowserSession extends WorkerEntrypoint {
+  async fetch(request) {
+    const {cdpUrl} = this.ctx.props;
+    return cdpUrl === null ? this.env.BROWSER.fetch(request) : fetch(cdpUrl.replace(/^ws/,'http'),{headers:{Upgrade:'websocket'}});
+  }
+  async close() {
+    await answered(fetching(browserClose(deskOf(this.env),this.ctx.props.id)));
   }
 }
 

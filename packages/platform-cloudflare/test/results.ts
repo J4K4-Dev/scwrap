@@ -41,6 +41,9 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
 ) {
   const {
     credentialsFor = () => ({
+      // oxlint-disable-next-line typescript/promise-function-async -- browserOpen is a Promise-based RPC stub, as on an instance.
+      browserOpen: () =>
+        Promise.reject(new Error("Unexpected front desk call")),
       // oxlint-disable-next-line typescript/promise-function-async -- proxyFetch is a Promise-based RPC stub, as on an instance.
       proxyFetch: () => Promise.reject(new Error("Unexpected front desk call")),
     }),

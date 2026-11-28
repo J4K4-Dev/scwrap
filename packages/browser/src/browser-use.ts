@@ -1,6 +1,6 @@
-import { Browser, BrowserError } from "@scwrap/domain";
+import { Browser, BrowserError, InstanceCredentials } from "@scwrap/domain";
 import type { CountryCode } from "@scwrap/domain";
-import { Config, Effect, Redacted, Schedule, Schema } from "effect";
+import { Config, Effect, Option, Redacted, Schedule, Schema } from "effect";
 import {
   FetchHttpClient,
   HttpClient,
@@ -9,6 +9,8 @@ import {
 } from "effect/http";
 
 import { cloudflarePlaywright } from "./cloudflare-playwright.js";
+import type { BrowserBinding } from "./cloudflare-playwright.js";
+import { frontDeskSession } from "./front-desk.js";
 import { openPlaywrightPage } from "./playwright.js";
 
 type Code = typeof CountryCode.Type;
@@ -102,22 +104,43 @@ const webSocketOf = (url: string) => ({
     fetch(url.replace(/^ws/u, "http"), { headers: { Upgrade: "websocket" } }),
 });
 
+const directSession = (location: Code | undefined, timeoutMinutes: number) =>
+  session(location, timeoutMinutes).pipe(
+    Effect.map(({ cdpUrl, id }) => ({ endpoint: webSocketOf(cdpUrl), id })),
+    Effect.provide(FetchHttpClient.layer)
+  );
+
 export const browserUseWith = (options: { readonly timeoutMinutes: number }) =>
   Browser.layer<Code>((location, browserOptions) =>
-    session(location, options.timeoutMinutes).pipe(
-      Effect.flatMap(({ cdpUrl, id }) =>
-        openPlaywrightPage(
-          // @effect-diagnostics-next-line asyncFunction:off -- connect is the Promise boundary; @cloudflare/playwright loads only when a Run opens a browser, so Node can import this provider.
-          async () => {
-            const { connect } = await cloudflarePlaywright();
+    Effect.gen(function* opened() {
+      const credentials = yield* InstanceCredentials;
 
-            return await connect(webSocketOf(cdpUrl), id);
-          },
-          browserOptions,
-          () => Effect.void
-        )
-      ),
-      Effect.provide(FetchHttpClient.layer)
+      return Option.isSome(credentials)
+        ? yield* frontDeskSession(credentials.value, "browser-use", {
+            country: location,
+            timeoutMinutes: options.timeoutMinutes,
+          })
+        : yield* directSession(location, options.timeoutMinutes);
+    }).pipe(
+      Effect.flatMap(
+        ({
+          endpoint,
+          id,
+        }: {
+          readonly endpoint: BrowserBinding;
+          readonly id: string;
+        }) =>
+          openPlaywrightPage(
+            // @effect-diagnostics-next-line asyncFunction:off -- connect is the Promise boundary; @cloudflare/playwright loads only when a Run opens a browser, so Node can import this provider.
+            async () => {
+              const { connect } = await cloudflarePlaywright();
+
+              return await connect(endpoint, id);
+            },
+            browserOptions,
+            () => Effect.void
+          )
+      )
     )
   );
 

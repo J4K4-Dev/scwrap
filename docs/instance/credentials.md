@@ -5,7 +5,7 @@ description: The instance's front desk holds vendor credentials and hands Releas
 
 An instance's vendor credentials sit with one platform service, the front desk: the `Credentials` entrypoint of the release Worker. A Release never gets a credential. It gets a capability, such as sending a request through a proxy, and the front desk checks on every call that the Release's Scraper holds a grant for it.
 
-Today the front desk hands out one capability, `proxy:apify`, used by `apifyProxy` from `@scwrap/platform-apify` in Worker releases.
+Today it hands out three capabilities: `proxy:apify` for `apifyProxy` from `@scwrap/platform-apify`, and `browser:browser-use` and `browser:browser-run` for `browserUse` and `browserRun` from `@scwrap/browser`, all in Worker releases.
 
 ## How a Run reaches it
 
@@ -15,6 +15,13 @@ Today the front desk hands out one capability, `proxy:apify`, used by `apifyProx
 4. The front desk refuses the call unless the grants table lists `proxy:apify` for that Scraper. Otherwise it builds the Apify Proxy username from the route and the Run's session, as described in [Apify Proxy](../providers/apify-proxy.md#how-a-route-becomes-a-proxy), and passes the request and the proxy address to the proxy relay.
 5. The site's response comes back to the Release. A refusal or a relay failure fails the request with an `HttpClientError`, so the Scraper's declared error union does not change.
 
+A browser works the same way: `browserUse` and `browserRun` call the stub's `browserOpen(provider, options)` when a page opens.
+
+- For `browser-use`, the front desk checks the grant, creates a Browser Use session with the instance's `BROWSER_USE_API_KEY` secret, the page's country and the provider's timeout, and returns a session stub. Playwright connects through the stub's `fetch`, which the front desk answers with the session's CDP WebSocket. When the page's scope closes, the provider calls the stub's `close()`, and the front desk stops the session and checks that it stopped.
+- For `browser-run`, the front desk checks the grant and returns a session stub whose `fetch` goes to the release Worker's `BROWSER` binding. `@cloudflare/playwright` launches Chromium through it.
+
+A refusal fails the open with `BrowserError`. The Release never sees the Browser Use key or the CDP URL.
+
 The front desk reads `APIFY_PROXY_PASSWORD`, `APIFY_PROXY_HOSTNAME`, `APIFY_PROXY_PORT` and `SCWRAP_PROXY_GROUPS` from `RELEASE_ENV`, and the Run owner removes those keys from the `Config` every Worker Run gets.
 
 ## Grants
@@ -22,7 +29,7 @@ The front desk reads `APIFY_PROXY_PASSWORD`, `APIFY_PROXY_HOSTNAME`, `APIFY_PROX
 The owner keeps the grants table on the instance, not in a Definition or a Release: `SCWRAP_INSTANCE_GRANTS`, a JSON object from Scraper IDs to capabilities.
 
 ```sh
-SCWRAP_INSTANCE_GRANTS='{"cbf-bid-publications": ["proxy:apify"]}'
+SCWRAP_INSTANCE_GRANTS='{"cbf-bid-publications": ["proxy:apify"], "fff-schedule": ["browser:browser-use"]}'
 ```
 
 Applying the Stack binds it as the release Worker's `GRANTS` ([Bindings](infrastructure.md#bindings)). The Stack refuses an unknown capability and a table that is not such an object. A Scraper missing from the table holds no grants. To revoke a grant, remove it and apply the Stack.
@@ -30,6 +37,8 @@ Applying the Stack binds it as the release Worker's `GRANTS` ([Bindings](infrast
 | Capability | Lets a Release |
 | --- | --- |
 | `proxy:apify` | Send HTTP requests through Apify Proxy with `apifyProxy`. |
+| `browser:browser-use` | Open pages in Browser Use sessions with `browserUse` or `browserUseWith`. |
+| `browser:browser-run` | Open pages in Cloudflare Browser Run with `browserRun`. |
 
 ## The proxy relay
 
@@ -41,7 +50,7 @@ A Worker cannot speak TLS with a site through a `CONNECT` tunnel: `startTls` sen
 
 ## Source
 
-- [credentials.ts](../../packages/platform-cloudflare/src/credentials.ts): the grant check and the proxy capability
+- [credentials.ts](../../packages/platform-cloudflare/src/credentials.ts): the grant check and the proxy and browser capabilities
 - [proxy-relay.ts](../../packages/platform-cloudflare/src/proxy-relay.ts): the relay's Node server
-- [runtime-entry.ts](../../packages/platform-cloudflare/src/runtime-entry.ts): the `Credentials` entrypoint and the `ProxyRelay` class
+- [runtime-entry.ts](../../packages/platform-cloudflare/src/runtime-entry.ts): the `Credentials` and `BrowserSession` entrypoints and the `ProxyRelay` class
 - [instance-grants.ts](../../apps/infra/src/instance-grants.ts): how the Stack checks and binds the grants table

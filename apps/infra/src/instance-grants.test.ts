@@ -20,10 +20,14 @@ describe("instanceGrants", () => {
         yield* tableOf(
           JSON.stringify({
             "cbf-bid-publications": ["proxy:apify", "proxy:apify"],
-            "fff-schedule": [],
+            "dbu-schedule": [],
+            "fff-schedule": ["browser:browser-use"],
+            flashscore: ["browser:browser-run"],
           })
         )
-      ).toBe('{"cbf-bid-publications":["proxy:apify"],"fff-schedule":[]}');
+      ).toBe(
+        '{"cbf-bid-publications":["proxy:apify"],"dbu-schedule":[],"fff-schedule":["browser:browser-use"],"flashscore":["browser:browser-run"]}'
+      );
       expect(yield* tableOf()).toBe("{}");
     })
   );
@@ -32,6 +36,7 @@ describe("instanceGrants", () => {
     Effect.gen(function* refuses() {
       for (const value of [
         JSON.stringify({ "cbf-bid-publications": ["proxy:brightdata"] }),
+        JSON.stringify({ "fff-schedule": ["browser:playwright"] }),
         JSON.stringify({ "cbf-bid-publications": "proxy:apify" }),
         JSON.stringify(["proxy:apify"]),
         '{"cbf-bid-publications": ["proxy:apify"]',

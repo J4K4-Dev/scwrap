@@ -1,8 +1,9 @@
 // @effect-diagnostics asyncFunction:off -- The fake relay stands in for the proxy Container's Promise-based fetch.
 import { describe, expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
 
-import { proxyFetch } from "../src/credentials.js";
+import { browserClose, browserOpen, proxyFetch } from "../src/credentials.js";
 import { relayHeader } from "../src/relay-protocol.js";
 
 const releaseEnv = JSON.stringify({
@@ -111,6 +112,110 @@ describe("front desk proxy capability", () => {
           );
           expect(desk.relayed).toEqual([]);
         }
+      })
+  );
+});
+
+const sessionId = "54cbb523-bb33-43fc-8f69-00c79c68f708";
+
+const browserUseApi = () => {
+  const calls: { body: unknown; key: unknown; method: string; url: string }[] =
+    [];
+
+  const client = HttpClient.make((sent) =>
+    Effect.sync(() => {
+      calls.push({
+        body: Predicate.isTagged(sent.body, "Uint8Array")
+          ? JSON.parse(new TextDecoder().decode(sent.body.body))
+          : null,
+        key: sent.headers["x-browser-use-api-key"],
+        method: sent.method,
+        url: sent.url,
+      });
+
+      return HttpClientResponse.fromWeb(
+        sent,
+        sent.method === "POST"
+          ? Response.json({ cdpUrl: "wss://browser.test/cdp", id: sessionId })
+          : Response.json({ status: "stopped" })
+      );
+    })
+  );
+
+  return { calls, client };
+};
+
+const browserDesk = (grants: Record<string, readonly string[]>) => ({
+  ...frontDesk(grants).env,
+  BROWSER_USE_API_KEY: "browser-use-key",
+});
+
+describe("front desk browser capability", () => {
+  it.effect(
+    "opens a granted Scraper's Browser Use session with the instance's key and the page's country, and stops it on close",
+    () =>
+      Effect.gen(function* granted() {
+        const api = browserUseApi();
+        const env = browserDesk({ "fff-schedule": ["browser:browser-use"] });
+
+        const opened = yield* browserOpen(
+          env,
+          { runId: "run-1", scraperId: "fff-schedule" },
+          "browser-use",
+          { country: "GB", timeoutMinutes: 3 }
+        ).pipe(Effect.provideService(HttpClient.HttpClient, api.client));
+
+        yield* browserClose(env, opened.id).pipe(
+          Effect.provideService(HttpClient.HttpClient, api.client)
+        );
+
+        expect(opened).toEqual({
+          cdpUrl: "wss://browser.test/cdp",
+          id: sessionId,
+        });
+        expect(api.calls.map(({ key, method }) => [method, key])).toEqual([
+          ["POST", "browser-use-key"],
+          ["PATCH", "browser-use-key"],
+          ["GET", "browser-use-key"],
+        ]);
+        expect(api.calls[0]?.body).toEqual({
+          proxyCountryCode: "uk",
+          timeout: 3,
+        });
+        expect(api.calls[1]).toMatchObject({
+          body: { action: "stop" },
+          url: `https://api.browser-use.com/api/v4/browsers/${sessionId}`,
+        });
+      })
+  );
+
+  it.effect(
+    "refuses each browser provider to a Scraper granted only another capability or provider, before calling Browser Use",
+    () =>
+      Effect.gen(function* refused() {
+        const api = browserUseApi();
+
+        for (const [provider, grants] of [
+          ["browser-use", { "fff-schedule": ["browser:browser-run"] }],
+          ["browser-run", { "fff-schedule": ["browser:browser-use"] }],
+          ["browser-use", { "fff-schedule": ["proxy:apify"] }],
+          ["browser-use", { flashscore: ["browser:browser-use"] }],
+        ] as const) {
+          const failure = yield* Effect.flip(
+            browserOpen(
+              browserDesk(grants),
+              { runId: "run-1", scraperId: "fff-schedule" },
+              provider,
+              {}
+            ).pipe(Effect.provideService(HttpClient.HttpClient, api.client))
+          );
+
+          expect(failure.message).toBe(
+            `Scraper fff-schedule holds no grant for browser:${provider}`
+          );
+        }
+
+        expect(api.calls).toEqual([]);
       })
   );
 });

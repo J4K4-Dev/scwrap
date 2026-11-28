@@ -6,7 +6,7 @@ class InstanceGrantsInvalid extends Schema.TaggedError<InstanceGrantsInvalid>()(
   { variable: Schema.String }
 ) {
   override get message() {
-    return `${this.variable} must be a JSON object from Scraper IDs to lists of capabilities, such as {"cbf-bid-publications": ["proxy:apify"]}; the only capability is proxy:apify`;
+    return `${this.variable} must be a JSON object from Scraper IDs to lists of capabilities, such as {"cbf-bid-publications": ["proxy:apify"]}; the capabilities are proxy:apify, browser:browser-run and browser:browser-use`;
   }
 }
 
