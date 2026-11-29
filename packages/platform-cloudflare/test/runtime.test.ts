@@ -1225,6 +1225,71 @@ describe("isolated Releases", () => {
   );
 
   it.effect(
+    "cut off a sandbox that ignores a forced deploy's stop 30 seconds after the stop, keeping its items",
+    () =>
+      Effect.gen(function* cutOff() {
+        const { env } = yield* environment;
+        const emitted = yield* Latch.make(false);
+
+        const { sandbox } = yield* sandboxOf(
+          Stream.concat(
+            Stream.make({ price: "1", sku: "a" }, { price: "2", sku: "b" }),
+            Stream.fromEffect(emitted.open).pipe(
+              Stream.drain,
+              Stream.concat(Stream.never)
+            )
+          )
+        );
+
+        const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
+          sandboxFor: () => () => sandbox,
+        });
+
+        const running = {
+          ...env,
+          owners: owned.owners,
+          sandbox: () => sandboxContract(() => sandbox),
+        };
+
+        const started = yield* triggered(
+          yield* serveRuntimeRequest(
+            isolatedSpecs,
+            "generation-v1",
+            request("/scrapers/catalog/run", '{"date":"2026-11-29"}'),
+            running
+          )
+        );
+
+        const owner = yield* Effect.forkChild(owned.drain);
+
+        yield* emitted.await;
+        yield* TestClock.adjust("1 minute");
+
+        const stopping = yield* Effect.forkChild(
+          owned.stop(started.resultId, "Run stopped by deploy forced")
+        );
+
+        yield* TestClock.adjust("29 seconds");
+
+        expect(yield* readRecord(running, started.resultId)).toMatchObject({
+          status: "running",
+        });
+
+        yield* TestClock.adjust("1 second");
+        yield* Fiber.join(owner);
+        yield* Fiber.join(stopping);
+
+        const record = yield* readRecord(running, started.resultId);
+
+        expect(record).toMatchObject({ count: 2, status: "failed" });
+        expect(record).toHaveProperty(
+          "error",
+          expect.stringMatching(/^Run stopped by deploy forced\n/u)
+        );
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
     "refuse input the sandbox rejects, and answer 503 when the sandbox cannot load, before starting a Run",
     () =>
       Effect.gen(function* refused() {

@@ -473,7 +473,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     }),
     Effect.raceFirst(
       stopRequest.pipe(
-        Effect.delay(Duration.millis(stopGraceMillis)),
+        Effect.tap(() => Effect.sleep(Duration.millis(stopGraceMillis))),
         Effect.flatMap((reason) => Effect.fail(new RunOwnerFailure({ reason })))
       )
     ),

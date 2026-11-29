@@ -24,8 +24,9 @@ export class Release extends WorkerEntrypoint {
     return release.maxRunDuration ?? null;
   }
   run(input, runId, stopRequested) {
-    const frames = sandboxFrames(release, input, {credentials:this.env.CREDENTIALS,runId,settings:JSON.parse(this.env.CONFIG),stopRequested});
-    return Stream.toReadableStreamWith(Stream.encodeText(frames), context);
+    const stop = stopRequested?.dup?.() ?? stopRequested;
+    const frames = sandboxFrames(release, input, {credentials:this.env.CREDENTIALS,runId,settings:JSON.parse(this.env.CONFIG),stopRequested:stop});
+    return Stream.toReadableStreamWith(Stream.encodeText(frames).pipe(Stream.ensuring(Effect.sync(() => stop?.[Symbol.dispose]?.()))), context);
   }
 }
 
