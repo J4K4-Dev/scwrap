@@ -145,7 +145,7 @@ Missing 'ProxiedHttpClient' in the expected Layer context. effect(missingLayerCo
 
 That error is the system working. The Scraper says it needs a proxy route to the United States, and a Release that cannot give it one, or provides a proxy for other countries only, is rejected before anything is deployed.
 
-Provide `apifyProxy` from `@scwrap/platform-apify` instead. Add `@scwrap/platform-apify` `0.1.0` to `releases/package.json`.
+Provide `apifyProxy` from `@scwrap/platform-apify` instead. Add `@scwrap/platform-apify`, at the version of your other SDKs, to `releases/package.json`.
 
 **Example** (`releases/src/quotes.ts`)
 

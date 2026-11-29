@@ -37,7 +37,7 @@ In your Scraper repository, create `packages/quotes`. Copy `tsconfig.json`, `tsc
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@scwrap/domain": "0.1.0",
+    "@scwrap/domain": "0.3.0",
     "effect": "4.0.5"
   },
   "devDependencies": {
@@ -49,7 +49,7 @@ In your Scraper repository, create `packages/quotes`. Copy `tsconfig.json`, `tsc
 }
 ```
 
-Run `pnpm install` to link it into the workspace and install `@scwrap/domain` `0.1.0` from npm.
+Run `pnpm install` to link it into the workspace and install `@scwrap/domain` from npm.
 
 The package has two entry points. `@scwrap/quotes` exports everything. `@scwrap/quotes/schema` exports the Definition alone, so a client can import the contract without the scraping code.
 

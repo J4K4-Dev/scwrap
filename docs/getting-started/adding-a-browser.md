@@ -24,7 +24,7 @@ The `Page` has four methods, `goto`, `evaluate`, `click` and `waitFor`, and each
 
 ```json
 "devDependencies": {
-  "@scwrap/browser": "0.1.0",
+  "@scwrap/browser": "0.3.0",
   "playwright": "1.63.0"
 }
 ```
@@ -248,7 +248,7 @@ The fixture's callbacks are `async` functions, which the Effect checks normally 
 
 ## Release it as a Worker release
 
-The Scraper's code runs in the instance's Worker; only Chromium runs in Browser Run. `browserRun` from `@scwrap/browser/browser-run` provides `Browser` through the release Worker's `BROWSER` binding. Add `@scwrap/browser` `0.1.0` to `releases/package.json`.
+The Scraper's code runs in the instance's Worker; only Chromium runs in Browser Run. `browserRun` from `@scwrap/browser/browser-run` provides `Browser` through the release Worker's `BROWSER` binding. Add `@scwrap/browser`, at the version of your other SDKs, to `releases/package.json`.
 
 **Example** (`releases/src/quotes-browser.ts`)
 

@@ -35,7 +35,7 @@ The SDKs are published on npm under the `@scwrap` scope, each with a provenance 
 | `@scwrap/captcha-templates` | The local template captcha solver. |
 | `@scwrap/ai-cloudflare` | Workers AI through AI Gateway. |
 
-All are version `0.1.0` and MIT-licensed. Depend on them with exact versions, such as `"@scwrap/domain": "0.1.0"`, and use the versions your instance runs.
+All are MIT-licensed. Depend on each with an exact version, the one your instance runs; `pnpm view @scwrap/domain version` shows the newest on npm. The examples in this guide use `0.3.0`.
 
 > [!IMPORTANT]
 > The SDKs and the instance share exactly one `effect`, `4.0.5`. Every artifact records the SDK version and the Effect version it was built with, and the instance accepts only its own ([How Releases are built](../deploy/how-releases-are-built.md#versions-an-instance-accepts)). When an upgrade of your instance changes either, move your SDK dependencies to the versions it runs.
@@ -59,13 +59,7 @@ overrides:
   "playwright-core": "1.63.0"
 
 minimumReleaseAgeExclude:
-  - "@scwrap/ai-cloudflare@0.1.0"
-  - "@scwrap/browser@0.1.0"
-  - "@scwrap/captcha-templates@0.1.0"
-  - "@scwrap/client@0.1.0"
-  - "@scwrap/deploy@0.1.0"
-  - "@scwrap/domain@0.1.0"
-  - "@scwrap/platform-apify@0.1.0"
+  - "@scwrap/*"
 ```
 
 Why the less obvious lines are there:
@@ -73,7 +67,7 @@ Why the less obvious lines are there:
 | Setting | Reason |
 | --- | --- |
 | `allowBuilds: esbuild` | The `scwrap` CLI bundles Releases with esbuild, which installs its binary in a build script. |
-| `minimumReleaseAgeExclude` | pnpm installs a version only once it is a day old. The exclusions let you move to an SDK release on the day it is published. |
+| `minimumReleaseAgeExclude` | pnpm installs a version only once it is a day old. Excluding the `@scwrap` scope lets you move to an SDK release on the day it is published, whatever its version. |
 | `@effect/platform-node-shared`, `playwright-core` | Their ranges would otherwise resolve to versions newer than the instance's Runner and its `effect`. The Runner provides `effect`, `effect-playwright` and `playwright` to Node releases at run time. |
 
 ## The root package.json
@@ -92,7 +86,7 @@ The root package holds the tools every package shares and the `scwrap` script.
   },
   "devDependencies": {
     "@effect/tsgo": "0.45.0",
-    "@scwrap/deploy": "0.1.0",
+    "@scwrap/deploy": "0.3.0",
     "effect": "4.0.5",
     "typescript": "7.0.2"
   }
@@ -143,7 +137,7 @@ your-scrapers/
       catalog.ts        the array of Releases
 ```
 
-Each Scraper owns one package. Its package depends on the SDKs by exact version, such as `"@scwrap/domain": "0.1.0"`, and on `"effect": "4.0.5"`. A Scraper package never imports the deployment SDK, so the same Scraper runs in a test, a script or an instance.
+Each Scraper owns one package. Its package depends on the SDKs by exact version and on `"effect": "4.0.5"`. A Scraper package never imports the deployment SDK, so the same Scraper runs in a test, a script or an instance.
 
 The `releases` package holds one module per Release and the catalog, whose default export is the array of Releases that `scwrap deploy` reads. Release modules are `.ts` files that Node loads with type stripping, so `releases/tsconfig.json` allows `.ts` imports. Copy it from the Scwrap repository's [`apps/infra/tsconfig.json`](../../apps/infra/tsconfig.json):
 
