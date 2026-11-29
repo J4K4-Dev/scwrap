@@ -32,7 +32,7 @@ The front desk reads `APIFY_PROXY_PASSWORD`, `APIFY_PROXY_HOSTNAME`, `APIFY_PROX
 
 ## Each Release in its own sandbox
 
-A Worker release deployed with the 0.3.0 deploy protocol runs in its own [Dynamic Worker](https://developers.cloudflare.com/workers/runtime-apis/bindings/worker-loader/), not in the release Worker. The controller marks it `isolation: "dynamic-worker"` and leaves its code out of the release Worker's modules, so the platform never imports it.
+A Worker release deployed with the 0.3.0 deploy protocol or later runs in its own [Dynamic Worker](https://developers.cloudflare.com/workers/runtime-apis/bindings/worker-loader/), not in the release Worker. The controller marks it `isolation: "dynamic-worker"` and leaves its code out of the release Worker's modules, so the platform never imports it.
 
 - **Its env** holds only `CREDENTIALS`, a front desk stub bound to the Release's own Scraper and Run, and `CONFIG`: `RELEASE_ENV` without the Apify Proxy settings, `BROWSER_USE_API_KEY` and `CLOUDFLARE_AI_TOKEN`. No platform secret or binding enters it, and it cannot pose as another Scraper.
 - **Its outbound requests** go through the release Worker's `Egress` entrypoint, its `globalOutbound`. A raw TCP socket from `cloudflare:sockets` opens and is closed at once, without reaching any host.

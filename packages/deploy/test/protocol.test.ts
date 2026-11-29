@@ -15,7 +15,7 @@ const worker = {
   effectVersion: "4.0.5",
   id: "earthquakes",
   revision: "v1",
-  sdkVersion: "0.3.0",
+  sdkVersion: "0.4.0",
 };
 
 it.effect("requires compatible artifacts and paired Node bytes/digest", () =>
@@ -25,6 +25,10 @@ it.effect("requires compatible artifacts and paired Node bytes/digest", () =>
     });
 
     expect(yield* decode(worker)).toEqual(worker);
+    expect(yield* decode({ ...worker, sdkVersion: "0.3.0" })).toEqual({
+      ...worker,
+      sdkVersion: "0.3.0",
+    });
 
     const node = {
       ...worker,

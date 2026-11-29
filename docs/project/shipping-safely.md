@@ -55,7 +55,7 @@ Fix a red `main` before anything else.
 
 The seven SDK packages are published to npm by the **Publish SDKs** workflow (`.github/workflows/publish.yml`), started by hand from `main`. It builds and tests them, packs them with `pnpm sdk:pack`, and publishes each version npm does not have yet, with provenance. It holds no npm token: npm trusts that workflow in the `npm` environment of this repository through GitHub OIDC (trusted publishing). To release, raise the `version` of the packages that changed, push, and start the workflow.
 
-The other six SDKs depend on `@scwrap/domain` as `workspace:^`, which packs as a caret range such as `^0.3.0`. A domain patch, such as `0.3.1`, ships alone: the others accept it and a Scraper still installs one domain. So a domain patch stays backward-compatible: no removed or changed export, no changed schema, and no change to the [`scwrap-sdk.mjs` contract](../deploy/how-releases-are-built.md). Anything else is a minor version, such as `0.4.0`, and every SDK moves to it together, because `^0.3.0` does not accept `0.4.0`.
+The other six SDKs depend on `@scwrap/domain` as `workspace:^`, which packs as a caret range such as `^0.4.0`. A domain patch, such as `0.4.1`, ships alone: the others accept it and a Scraper still installs one domain. So a domain patch stays backward-compatible: no removed or changed export, no changed schema, and no change to the [`scwrap-sdk.mjs` contract](../deploy/how-releases-are-built.md). Anything else is a minor version, such as `0.5.0`, and every SDK moves to it together, because `^0.4.0` does not accept `0.5.0`.
 
 ## What needs sign-off
 

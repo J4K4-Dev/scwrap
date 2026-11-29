@@ -1,7 +1,9 @@
-// oxlint-disable typescript/no-deprecated -- This module implements or exercises the deprecated Node release API until the next minor SDK version removes it.
+// oxlint-disable typescript/no-deprecated -- This module implements or exercises the deprecated Node release API until @scwrap/deploy 0.5.0 removes it.
 import { Effect, Schema } from "effect";
 
-export const sdkVersion = "0.3.0";
+export const sdkVersion = "0.4.0";
+
+const previousSdkVersion = "0.3.0";
 
 export const effectVersion = "4.0.5";
 
@@ -23,7 +25,7 @@ const artifactFields = {
   effectVersion: Schema.Literal(effectVersion),
   id: Id,
   revision: Schema.NonEmptyString,
-  sdkVersion: Schema.Literal(sdkVersion),
+  sdkVersion: Schema.Literals([sdkVersion, previousSdkVersion]),
 };
 
 export const Artifact = Schema.Union([
@@ -34,9 +36,9 @@ export const Artifact = Schema.Union([
   }),
   Schema.Struct({
     ...artifactFields,
-    /** @deprecated -- Instances refuse Node artifacts; removed in the next minor SDK version. */
+    /** @deprecated -- Instances refuse Node artifacts; removed in @scwrap/deploy 0.5.0. */
     nodeCode: Schema.NonEmptyString,
-    /** @deprecated -- Instances refuse Node artifacts; removed in the next minor SDK version. */
+    /** @deprecated -- Instances refuse Node artifacts; removed in @scwrap/deploy 0.5.0. */
     nodeDigest: Digest,
   }),
 ]);
@@ -45,7 +47,7 @@ export const ReleaseIdentity = Schema.Struct({
   digest: Digest,
   id: Id,
   isolation: Schema.optionalKey(Schema.Literals(["dynamic-worker", "shared"])),
-  /** @deprecated -- Instances install no Node releases; removed in the next minor SDK version. */
+  /** @deprecated -- Instances install no Node releases; removed in @scwrap/deploy 0.5.0. */
   nodeDigest: Schema.optionalKey(Digest),
   revision: Schema.NonEmptyString,
 });

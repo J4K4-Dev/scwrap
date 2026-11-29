@@ -7,7 +7,7 @@
 The importing application owns a module exporting one or more descriptors. [The instance composition](../../apps/infra/src/instance-scrapers.ts) imports each Scraper's release module:
 
 - `Deployment.worker({ scraper, implementation, services, module, revision? })` provides the Implementation and its services around schema-checked execution.
-- `Deployment.node` and `Deployment.runner` are still exported, deprecated until the next minor version removes them, but an instance refuses their artifacts ([Known gaps](../../docs/instance/known-gaps.md#deploys-and-operations)).
+- `Deployment.node` and `Deployment.runner` are still exported, deprecated in 0.4.0 and removed in 0.5.0, but an instance refuses their artifacts ([Known gaps](../../docs/instance/known-gaps.md#deploys-and-operations)).
 - A descriptor is its module's default export, which is where the bundler imports it from. `revision` defaults to `v1`.
 
 `createDeployer({ instance, token })` from `/client`, with `token` a `Redacted` deployer token, returns:

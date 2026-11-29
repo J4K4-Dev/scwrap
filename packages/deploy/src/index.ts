@@ -1,4 +1,4 @@
-// oxlint-disable typescript/no-deprecated -- This module implements or exercises the deprecated Node release API until the next minor SDK version removes it.
+// oxlint-disable typescript/no-deprecated -- This module implements or exercises the deprecated Node release API until @scwrap/deploy 0.5.0 removes it.
 import { Scraper } from "@scwrap/domain";
 import type { ScraperDefinition, ScraperHandler } from "@scwrap/domain";
 import { Context, Duration, Predicate, Stream } from "effect";
@@ -143,9 +143,9 @@ const node = <
 });
 
 export const Deployment = {
-  /** @deprecated -- Instances run only Worker releases and refuse Node artifacts; removed in the next minor SDK version. Use Deployment.worker. */
+  /** @deprecated -- Instances run only Worker releases and refuse Node artifacts; removed in @scwrap/deploy 0.5.0. Use Deployment.worker. */
   node,
-  /** @deprecated -- Instances run only Worker releases and refuse Node artifacts; removed in the next minor SDK version. Use Deployment.worker. */
+  /** @deprecated -- Instances run only Worker releases and refuse Node artifacts; removed in @scwrap/deploy 0.5.0. Use Deployment.worker. */
   runner,
   worker,
 } as const;

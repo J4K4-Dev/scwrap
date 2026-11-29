@@ -7,7 +7,7 @@ import { command } from "./cli.js";
 
 NodeRuntime.runMain(
   command.pipe(
-    Command.run({ version: "0.3.0" }),
+    Command.run({ version: "0.4.0" }),
     Effect.provide(Layer.merge(FetchHttpClient.layer, NodeServices.layer))
   )
 );

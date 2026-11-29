@@ -24,7 +24,7 @@ The `Page` has four methods, `goto`, `evaluate`, `click` and `waitFor`, and each
 
 ```json
 "devDependencies": {
-  "@scwrap/browser": "0.3.0",
+  "@scwrap/browser": "0.4.0",
   "playwright": "1.63.0"
 }
 ```
