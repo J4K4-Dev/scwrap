@@ -41,7 +41,7 @@ There is nothing else. An instance has no database, no queue and no scheduler.
 4. The sandbox checks each item against the Definition's output schema, and the Run owner writes it to R2.
 5. When the Stream ends, the Run owner writes the final record, `completed` or `failed`.
 
-Every Run starts as soon as it is accepted, in its own Run owner: there are no slots and no queue to wait in. A Run lasts at most its Release's maximum duration, 10 minutes unless the Release sets [`maxRunDuration`](../deploy/releases.md#deployment-worker), and never more than 14 minutes. At the limit the Run owner stops the Stream, which closes its scope and with it the Run's browser session, keeps the items checked so far and ends the Run `failed` with `RunTimeout` ([Run duration](http-api.md#run-duration)).
+Every Run starts as soon as it is accepted, in its own Run owner: there are no slots and no queue to wait in. A Run lasts at most its Release's maximum duration, 10 minutes unless the Release sets [`maxRunDuration`](../deploy/releases.md#deployment-worker), and never more than 14 minutes. At the limit the Release's sandbox stops the Stream, which closes its scope and with it the Run's browser session, and the Run owner keeps the items checked so far and ends the Run `failed` with `RunTimeout` ([Run duration](http-api.md#run-duration)).
 
 The caller reads the record by result ID until it is no longer `running`, then reads the items. Leaving does not stop the Run, and neither does a deploy: a Run active during one finishes on the version it started on ([Runs during a deploy](deployment-service.md#runs-during-a-deploy)). A Run whose owner dies ends `failed` with the error `Run abandoned: its owner stopped before the Run ended`.
 

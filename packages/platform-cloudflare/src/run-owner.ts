@@ -1,7 +1,3 @@
-import {
-  defaultRunDurationMillis,
-  maxRunDurationMillis,
-} from "@scwrap/deploy/protocol";
 import { InstanceCredentials, RunTimeout, SchemaDrift } from "@scwrap/domain";
 import type { InstanceCredentialsService } from "@scwrap/domain";
 import type { Tracer } from "effect";
@@ -14,7 +10,6 @@ import {
   Exit,
   Latch,
   Option,
-  Predicate,
   Ref,
   Schema,
   Stream,
@@ -23,7 +18,12 @@ import { Headers, HttpClient, HttpTraceContext } from "effect/http";
 
 import { frontDeskSettings, ReleaseEnv } from "./credentials.js";
 import type { CredentialsIdentity } from "./credentials.js";
-import { sandboxItems } from "./release-contract.js";
+import {
+  runLimitMillis,
+  runTimeout,
+  sandboxItems,
+  withinRunLimit,
+} from "./release-contract.js";
 import type { ReleaseSandbox } from "./release-contract.js";
 import { describeFailure, encodedFailure } from "./runner-protocol.js";
 import type {
@@ -206,10 +206,7 @@ const abandon = Effect.fn("RunOwner.abandon")(function* abandon(
   });
 });
 
-const runLimitMillis = (declared: number | null | undefined) =>
-  Predicate.isNumber(declared) && declared > 0
-    ? Math.min(declared, maxRunDurationMillis)
-    : defaultRunDurationMillis;
+const stopGraceMillis = 30 * 1000;
 
 const execute = Effect.fn("Runtime.run")(function* execute(
   spec: InstalledRelease,
@@ -322,7 +319,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     )
   );
 
-  const stream = spec.isolated ? isolatedRun : sharedRun;
+  const stream = spec.isolated ? isolatedRun : withinRunLimit(sharedRun, limit);
 
   const storing = yield* Ref.make<StoreState>({
     buffer: [],
@@ -446,13 +443,8 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     ),
     Effect.scoped,
     Effect.timeoutOrElse({
-      duration: Duration.millis(limit),
-      orElse: () =>
-        Effect.fail(
-          new RunTimeout({
-            reason: `Run exceeded its maximum duration of ${Duration.format(Duration.millis(limit))}`,
-          })
-        ),
+      duration: Duration.millis(limit + stopGraceMillis),
+      orElse: () => Effect.fail(runTimeout(limit)),
     }),
     Effect.raceFirst(stopped),
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),

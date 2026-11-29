@@ -1,8 +1,12 @@
-import { InstanceCredentials, SchemaDrift } from "@scwrap/domain";
+import { InstanceCredentials, RunTimeout, SchemaDrift } from "@scwrap/domain";
 import type { InstanceCredentialsService } from "@scwrap/domain";
 import { ConfigProvider, Effect, Option, Schema, Stream } from "effect";
 
-import { firstRequest } from "./release-contract.js";
+import {
+  firstRequest,
+  runLimitMillis,
+  withinRunLimit,
+} from "./release-contract.js";
 import { encodeFrames, RunnerFailure } from "./runner-protocol.js";
 import type { ReleaseModule } from "./runtime.js";
 
@@ -52,7 +56,10 @@ export const sandboxFrames = (
           )
         );
 
-        return encodeFrames(items, rpc.successSchema.error);
+        return encodeFrames(
+          withinRunLimit(items, runLimitMillis(release.maxRunDuration)),
+          Schema.Union([RunTimeout, rpc.successSchema.error])
+        );
       }),
       Effect.catchTag("ReleaseUnavailable", ({ reason }) =>
         Effect.succeed(

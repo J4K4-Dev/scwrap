@@ -953,31 +953,35 @@ const sandboxOf = Effect.fnUntraced(function* sandboxOf(
   stream: Stream.Stream<Schema.Json>,
   checkInput: ReleaseSandbox["checkInput"] = async () =>
     await Promise.resolve(null),
-  maxRunDuration: number | null = null
+  maxRunDuration?: number
 ) {
   const context = yield* Effect.context();
   const runs: string[] = [];
 
   const sandbox: ReleaseSandbox = {
     checkInput,
-    maxRunDuration: async () => await Promise.resolve(maxRunDuration),
+    maxRunDuration: async () => await Promise.resolve(maxRunDuration ?? null),
     run: async (input, runId) => {
       runs.push(runId);
 
       return await Promise.resolve(
         Stream.toReadableStreamWith(
           Stream.encodeText(
-            sandboxFrames({ definition, stream: () => stream }, input, {
-              credentials: {
-                aiFetch: async () => await Promise.reject(new Error("No AI")),
-                browserOpen: async () =>
-                  await Promise.reject(new Error("No browser")),
-                proxyFetch: async () =>
-                  await Promise.reject(new Error("No proxy")),
-              },
-              runId,
-              settings: {},
-            })
+            sandboxFrames(
+              { definition, maxRunDuration, stream: () => stream },
+              input,
+              {
+                credentials: {
+                  aiFetch: async () => await Promise.reject(new Error("No AI")),
+                  browserOpen: async () =>
+                    await Promise.reject(new Error("No browser")),
+                  proxyFetch: async () =>
+                    await Promise.reject(new Error("No proxy")),
+                },
+                runId,
+                settings: {},
+              }
+            )
           ),
           context
         )
@@ -1039,16 +1043,20 @@ describe("isolated Releases", () => {
 
         for (const [declared, limit, shown] of [
           [60_000, 60_000, "1m"],
-          [null, 10 * 60_000, "10m"],
+          [undefined, 10 * 60_000, "10m"],
           [30 * 60_000, 14 * 60_000, "14m"],
         ] as const) {
           const closed = yield* Ref.make(false);
+          const emitted = yield* Ref.make(false);
 
           const { sandbox } = yield* sandboxOf(
             Stream.concat(
               Stream.make({ price: "1", sku: "a" }, { price: "2", sku: "b" }),
               Stream.never
-            ).pipe(Stream.ensuring(Ref.set(closed, true))),
+            ).pipe(
+              Stream.tap(() => Ref.set(emitted, true)),
+              Stream.ensuring(Ref.set(closed, true))
+            ),
             undefined,
             declared
           );
@@ -1073,6 +1081,11 @@ describe("isolated Releases", () => {
           );
 
           const owner = yield* Effect.forkChild(owned.drain);
+
+          yield* Ref.get(emitted).pipe(
+            Effect.repeat({ until: (streaming) => streaming })
+          );
+          yield* Effect.yieldNow;
 
           yield* TestClock.adjust(limit - 1);
 

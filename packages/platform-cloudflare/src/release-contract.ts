@@ -1,4 +1,9 @@
-import { Effect, Option, Schema, Stream } from "effect";
+import {
+  defaultRunDurationMillis,
+  maxRunDurationMillis,
+} from "@scwrap/deploy/protocol";
+import { RunTimeout } from "@scwrap/domain";
+import { Duration, Effect, Option, Predicate, Schema, Stream } from "effect";
 
 import { readRunnerItems, RunnerFailure } from "./runner-protocol.js";
 
@@ -34,6 +39,28 @@ export interface ReleaseContract {
   ) => Effect.Effect<Option.Option<string>, ReleaseUnavailable>;
   readonly schemas: Effect.Effect<ReleaseSchemas, ReleaseUnavailable>;
 }
+
+export const runLimitMillis = (declared: number | null | undefined) =>
+  Predicate.isNumber(declared) && declared > 0
+    ? Math.min(declared, maxRunDurationMillis)
+    : defaultRunDurationMillis;
+
+export const runTimeout = (limitMillis: number) =>
+  new RunTimeout({
+    reason: `Run exceeded its maximum duration of ${Duration.format(Duration.millis(limitMillis))}`,
+  });
+
+export const withinRunLimit = <A, E, R>(
+  items: Stream.Stream<A, E, R>,
+  limitMillis: number
+) =>
+  items.pipe(
+    Stream.interruptWhen(
+      Effect.sleep(Duration.millis(limitMillis)).pipe(
+        Effect.andThen(Effect.fail(runTimeout(limitMillis)))
+      )
+    )
+  );
 
 export const firstRequest = (definition: ReleaseDefinition) =>
   Effect.fromNullishOr(definition.requests.values().next().value).pipe(
