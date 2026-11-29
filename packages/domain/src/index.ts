@@ -32,6 +32,8 @@ export { QuotaExhausted } from "./quota-exhausted.js";
 
 export { RateLimited } from "./rate-limited.js";
 
+export { RunTimeout } from "./run-timeout.js";
+
 export { SchemaDrift } from "./schema-drift.js";
 
 export { UpstreamDown } from "./upstream-down.js";

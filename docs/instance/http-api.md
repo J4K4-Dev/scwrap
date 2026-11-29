@@ -126,7 +126,7 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
 | `status` | `running`, `completed` or `failed`. |
 | `count` | The number of items checked and stored so far. While running, it trails the Run by up to 100 items or 5 seconds, because items are stored in chunks. |
 | `error` | `null`, or the failure as a string of at most 2,000 characters. |
-| `failure` | Only on a Run that failed with an error from the Definition's error union: that error encoded with the error schema, such as `{ "_tag": "InvalidInput", "reason": "…" }`. |
+| `failure` | Only on a Run that failed with an error from the Definition's error union, or that ran out of time: that error encoded with the error schema, such as `{ "_tag": "InvalidInput", "reason": "…" }`, or `{ "_tag": "RunTimeout", "reason": "Run exceeded its maximum duration of 10m" }`. |
 | `digest` | The digest of the Release's Worker module. |
 | `implementationDigest` | The digest of the code that ran, the same as `digest`. |
 | `startedAt`, `endedAt` | Milliseconds since the epoch. `endedAt` is `null` while running. |
@@ -135,6 +135,18 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
 A `running` record belongs to a Run that is still executing. Reading it asks the Run's owner; when the owner has died or never existed, the record is first marked `failed` with the error `Run abandoned: its owner stopped before the Run ended`. Its stored items are kept; the items of its last unstored chunk are lost.
 
 An unknown or expired ID answers 404. Results are deleted 30 days after they were written.
+
+### Run duration
+
+A Run starts as soon as `POST /scrapers/<id>/run` accepts it, each in its own Run owner, so there is no queue and no wait for a slot. How long it may run is set per Release:
+
+| Limit | Value |
+| --- | --- |
+| Default | 10 minutes, counted from when the Run owner starts the Release. |
+| Per Release | `maxRunDuration` on [`Deployment.worker`](../deploy/releases.md#deployment-worker), more than 0 and at most 14 minutes. The CLI refuses a Release outside that range. |
+| Ceiling | 14 minutes. The Run owner runs a Run from a Durable Object alarm, which Cloudflare stops after 15 minutes. |
+
+A Run that reaches its limit is interrupted: its Stream's scope closes, so a browser it opened is closed and a Browser Use session is stopped. The Run ends `failed` with `failure` `{ "_tag": "RunTimeout", "reason": "Run exceeded its maximum duration of <limit>" }` and `error` starting with the same reason. Every item checked before the limit is stored, the last unstored chunk included, and `count` says how many. The instance writes `RunTimeout` whether or not the Definition declares it; declare [`RunTimeout`](../domain/errors.md#shared-errors) so that `client.scraper(Definition).stream` fails with it instead of a `ClientFailure`.
 
 ### GET /results/&lt;resultId&gt;/items
 

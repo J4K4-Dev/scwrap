@@ -26,7 +26,7 @@ flowchart LR
 | --- | --- | --- |
 | Release Worker | `scwrap-instance-<stage>` | Serves the catalog, runs Worker releases, checks every item, stores results, serves the MCP server and these docs. It has no route of its own. |
 | Controller Worker | `scwrap-instance-<stage>-controller`, owner of the hostname | Its Durable Object accepts Releases, serializes deploys and activates new release Worker versions with the instance's Cloudflare token. Every other request goes on to the release Worker. |
-| Run owner | A `Runner` Durable Object named `run-<resultId>`, one per Run | Executes one Run after its caller has gone, stores its items and final record, and marks the Run failed if it dies. |
+| Run owner | A `Runner` Durable Object named `run-<resultId>`, one per Run | Executes one Run after its caller has gone, stores its items and final record, ends the Run at its maximum duration, and marks the Run failed if it dies. |
 | Idempotency keeper | A `Runner` Durable Object named `idempotency-<hash>`, one per run token name, Scraper and `Idempotency-Key` | Holds the first Run's `resultId` and input digest for 24 hours, so a repeat request returns that Run ([Idempotency-Key](http-api.md#idempotency-key)). |
 | Results bucket | A private R2 bucket | Holds every Run's record, items and listing index. A lifecycle rule deletes each object 30 days after it was written. |
 | Artifacts bucket | A private R2 bucket | Holds Release artifacts, platform manifests and the docs site. Nothing expires. |
@@ -40,6 +40,8 @@ There is nothing else. An instance has no database, no queue and no scheduler.
 3. The Run owner runs the Release's Stream from its alarm, in the Release's own Dynamic Worker sandbox ([Each Release in its own sandbox](credentials.md#each-release-in-its-own-sandbox)).
 4. The sandbox checks each item against the Definition's output schema, and the Run owner writes it to R2.
 5. When the Stream ends, the Run owner writes the final record, `completed` or `failed`.
+
+Every Run starts as soon as it is accepted, in its own Run owner: there are no slots and no queue to wait in. A Run lasts at most its Release's maximum duration, 10 minutes unless the Release sets [`maxRunDuration`](../deploy/releases.md#deployment-worker), and never more than 14 minutes. At the limit the Run owner stops the Stream, which closes its scope and with it the Run's browser session, keeps the items checked so far and ends the Run `failed` with `RunTimeout` ([Run duration](http-api.md#run-duration)).
 
 The caller reads the record by result ID until it is no longer `running`, then reads the items. Leaving does not stop the Run. A Run whose owner dies, for example during a deploy, ends `failed` with the error `Run abandoned: its owner stopped before the Run ended`.
 

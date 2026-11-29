@@ -17,6 +17,7 @@ import type { RunOwnerFailure, RunStart } from "./run-owner.js";
 
 export interface ReleaseModule {
   readonly definition: ReleaseDefinition;
+  readonly maxRunDuration?: number | undefined;
   readonly stream?: (input: Schema.Json) => Stream.Stream<unknown, unknown>;
 }
 

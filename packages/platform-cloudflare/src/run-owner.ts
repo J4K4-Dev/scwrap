@@ -1,4 +1,8 @@
-import { InstanceCredentials, SchemaDrift } from "@scwrap/domain";
+import {
+  defaultRunDurationMillis,
+  maxRunDurationMillis,
+} from "@scwrap/deploy/protocol";
+import { InstanceCredentials, RunTimeout, SchemaDrift } from "@scwrap/domain";
 import type { InstanceCredentialsService } from "@scwrap/domain";
 import type { Tracer } from "effect";
 import {
@@ -8,6 +12,7 @@ import {
   Effect,
   Exit,
   Option,
+  Predicate,
   Ref,
   Schema,
   Stream,
@@ -16,6 +21,8 @@ import { Headers, HttpClient, HttpTraceContext } from "effect/http";
 
 import { frontDeskSettings, ReleaseEnv } from "./credentials.js";
 import type { CredentialsIdentity } from "./credentials.js";
+import { sandboxItems } from "./release-contract.js";
+import type { ReleaseSandbox } from "./release-contract.js";
 import { describeFailure, encodedFailure } from "./runner-protocol.js";
 import type {
   InstalledRelease,
@@ -67,12 +74,8 @@ export interface RunOwnerEnvironment {
   readonly credentialsFor: (
     identity: CredentialsIdentity
   ) => InstanceCredentialsService;
-  readonly runIsolated?:
-    | ((
-        release: InstalledRelease,
-        input: Schema.Json,
-        resultId: string
-      ) => Stream.Stream<unknown, unknown>)
+  readonly sandboxFor?:
+    | ((release: InstalledRelease, resultId: string) => () => ReleaseSandbox)
     | undefined;
 }
 
@@ -139,6 +142,11 @@ const abandon = Effect.fn("RunOwner.abandon")(function* abandon(
   });
 });
 
+const runLimitMillis = (declared: number | null | undefined) =>
+  Predicate.isNumber(declared) && declared > 0
+    ? Math.min(declared, maxRunDurationMillis)
+    : defaultRunDurationMillis;
+
 const execute = Effect.fn("Runtime.run")(function* execute(
   spec: InstalledRelease,
   run: typeof RunStart.Type,
@@ -153,10 +161,27 @@ const execute = Effect.fn("Runtime.run")(function* execute(
 
   const { resultId } = run;
 
+  const sandbox = spec.isolated ? env.sandboxFor?.(spec, resultId) : undefined;
+
+  const limit = runLimitMillis(
+    sandbox === undefined
+      ? spec.release?.maxRunDuration
+      : yield* Effect.tryPromise(
+          // oxlint-disable-next-line typescript/promise-function-async -- maxRunDuration is the sandbox's RPC method, a Promise boundary.
+          () => sandbox().maxRunDuration()
+        ).pipe(
+          Effect.flatMap(
+            Schema.decodeUnknownEffect(Schema.NullOr(Schema.Finite))
+          ),
+          Effect.orElseSucceed(() => null)
+        )
+  );
+
   yield* Effect.annotateCurrentSpan({
     "scwrap.release.digest": spec.identity.digest,
     "scwrap.release.revision": spec.identity.revision,
     "scwrap.result.id": resultId,
+    "scwrap.run.max_duration_ms": limit,
     "scwrap.scraper": spec.identity.id,
     "scwrap.token.name": run.tokenName,
   });
@@ -184,11 +209,15 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     { onExcessProperty: "error" }
   );
 
-  const errorSchema = rpc?.successSchema.error ?? Schema.Json;
+  const errorSchema = Schema.Union([
+    RunTimeout,
+    rpc?.successSchema.error ?? Schema.Json,
+  ]);
 
   const isolatedRun =
-    env.runIsolated?.(spec, run.input, resultId) ??
-    Stream.die("This instance runs no sandboxes");
+    sandbox === undefined
+      ? Stream.die("This instance runs no sandboxes")
+      : sandboxItems(sandbox, run.input, resultId);
 
   const sharedRun = Stream.unwrap(
     Schema.decodeEffect(ReleaseEnv)(env.RELEASE_ENV ?? "{}").pipe(
@@ -351,6 +380,15 @@ const execute = Effect.fn("Runtime.run")(function* execute(
       })
     ),
     Effect.scoped,
+    Effect.timeoutOrElse({
+      duration: Duration.millis(limit),
+      orElse: () =>
+        Effect.fail(
+          new RunTimeout({
+            reason: `Run exceeded its maximum duration of ${Duration.format(Duration.millis(limit))}`,
+          })
+        ),
+    }),
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),
     Effect.exit
   );

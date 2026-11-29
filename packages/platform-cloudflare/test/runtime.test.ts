@@ -3,7 +3,7 @@ import { NodeCrypto } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { RunList } from "@scwrap/client/protocol";
 import { digest } from "@scwrap/deploy/protocol";
-import { ProxiedHttpClient, Scraper } from "@scwrap/domain";
+import { ProxiedHttpClient, RunTimeout, Scraper } from "@scwrap/domain";
 import { apifyProxy } from "@scwrap/platform-apify";
 import {
   Arbitrary,
@@ -19,7 +19,7 @@ import {
 import { HttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { sandboxContract, sandboxItems } from "../src/release-contract.js";
+import { sandboxContract } from "../src/release-contract.js";
 import type { ReleaseSandbox } from "../src/release-contract.js";
 import { sandboxFrames } from "../src/release-sandbox.js";
 import { abandonedReason } from "../src/run-owner.js";
@@ -823,13 +823,15 @@ const isolatedSpecs = {
 const sandboxOf = Effect.fnUntraced(function* sandboxOf(
   stream: Stream.Stream<Schema.Json>,
   checkInput: ReleaseSandbox["checkInput"] = async () =>
-    await Promise.resolve(null)
+    await Promise.resolve(null),
+  maxRunDuration: number | null = null
 ) {
   const context = yield* Effect.context();
   const runs: string[] = [];
 
   const sandbox: ReleaseSandbox = {
     checkInput,
+    maxRunDuration: async () => await Promise.resolve(maxRunDuration),
     run: async (input, runId) => {
       runs.push(runId);
 
@@ -870,8 +872,7 @@ describe("isolated Releases", () => {
         );
 
         const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
-          runIsolated: (_spec, input, runId) =>
-            sandboxItems(() => sandbox, input, runId),
+          sandboxFor: () => () => sandbox,
         });
 
         const running = {
@@ -898,6 +899,83 @@ describe("isolated Releases", () => {
         expect(JSON.stringify(answered)).toContain(
           "Output schema rejected item"
         );
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "end a Run at its Release's maxRunDuration, 10 minutes by default and at most 14, as failed with RunTimeout, keeping its items and closing its scope",
+    () =>
+      Effect.gen(function* timedOut() {
+        const { env } = yield* environment;
+
+        for (const [declared, limit, shown] of [
+          [60_000, 60_000, "1m"],
+          [null, 10 * 60_000, "10m"],
+          [30 * 60_000, 14 * 60_000, "14m"],
+        ] as const) {
+          const closed = yield* Ref.make(false);
+
+          const { sandbox } = yield* sandboxOf(
+            Stream.concat(
+              Stream.make({ price: "1", sku: "a" }, { price: "2", sku: "b" }),
+              Stream.never
+            ).pipe(Stream.ensuring(Ref.set(closed, true))),
+            undefined,
+            declared
+          );
+
+          const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
+            sandboxFor: () => () => sandbox,
+          });
+
+          const running = {
+            ...env,
+            owners: owned.owners,
+            sandbox: () => sandboxContract(() => sandbox),
+          };
+
+          const started = yield* triggered(
+            yield* serveRuntimeRequest(
+              isolatedSpecs,
+              "generation-v1",
+              request("/scrapers/catalog/run", '{"date":"2026-11-29"}'),
+              running
+            )
+          );
+
+          const owner = yield* Effect.forkChild(owned.drain);
+
+          yield* TestClock.adjust(limit - 1);
+
+          expect(yield* readRecord(running, started.resultId)).toMatchObject({
+            status: "running",
+          });
+          expect(yield* Ref.get(closed)).toBe(false);
+
+          yield* TestClock.adjust("1 millis");
+          yield* Fiber.join(owner);
+
+          expect(
+            yield* readRecord(running, started.resultId).pipe(
+              Effect.flatMap(
+                Schema.decodeUnknownEffect(
+                  Schema.Struct({
+                    count: Schema.Int,
+                    failure: RunTimeout,
+                    status: Schema.String,
+                  })
+                )
+              )
+            )
+          ).toEqual({
+            count: 2,
+            failure: new RunTimeout({
+              reason: `Run exceeded its maximum duration of ${shown}`,
+            }),
+            status: "failed",
+          });
+          expect(yield* Ref.get(closed)).toBe(true);
+        }
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 

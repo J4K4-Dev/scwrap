@@ -20,6 +20,9 @@ export class Release extends WorkerEntrypoint {
   async schemas() {
     return run(contract().schemas);
   }
+  maxRunDuration() {
+    return release.maxRunDuration ?? null;
+  }
   run(input, runId) {
     const frames = sandboxFrames(release, input, {credentials:this.env.CREDENTIALS,runId,settings:JSON.parse(this.env.CONFIG)});
     return Stream.toReadableStreamWith(Stream.encodeText(frames), context);

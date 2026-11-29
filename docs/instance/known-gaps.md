@@ -27,6 +27,7 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 | Gap | What it means |
 | --- | --- |
 | A deploy or a secret rotation during a Run resets its owner and ends the Run as `failed`, abandoned. | Retry the Run after the deploy or rotation. |
+| A Run lasts at most 14 minutes, because its Run owner runs it from a Durable Object alarm, which Cloudflare stops after 15 minutes ([Run duration](http-api.md#run-duration)). | Split longer work into several Runs with narrower inputs. A Release stuck in synchronous code cannot be interrupted at its limit; its owner is stopped at 15 minutes and the Run ends `failed`, abandoned, instead of with `RunTimeout`. |
 | A finished Run is not pushed to anyone. | Callers poll the result record; MCP `run_scraper` waits at most 20 seconds. |
 | A result record does not link to its trace. | Find a Run's trace in Axiom by its `resultId` ([Tracing](tracing.md#finding-a-runs-trace)). |
 | Results expire 30 days after they were written. | Read or copy a result within 30 days. |

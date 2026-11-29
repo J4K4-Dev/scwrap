@@ -10,7 +10,7 @@ import { RunnerFailure } from "./runner-protocol.js";
 import { makeRunner } from "./runner-lifecycle.js";
 import { traceExport } from "./tracing.js";
 import { aiFetch, browserClose, browserOpen, proxyFetch, sandboxSettings } from "./credentials.js";
-import { sandboxContract, sandboxItems } from "./release-contract.js";
+import { sandboxContract } from "./release-contract.js";
 import { accessTokens } from "./bearer.js";
 
 const cryptoService = Crypto.make({
@@ -83,7 +83,7 @@ export class Runner extends DurableObject {
       write: ownership => io(() => ctx.storage.put('run', ownership)),
       clear: io(() => ctx.storage.delete('run').then(() => ctx.storage.deleteAlarm())).pipe(Effect.asVoid),
       setAlarm: at => io(() => ctx.storage.setAlarm(at)),
-    }, installed, {RESULTS:resultsOf(this.env),RELEASE_ENV:this.env.RELEASE_ENV,runIsolated:(spec,input,runId)=>sandboxItems(sandboxOf(this.env,this.ctx.exports,spec,runId),input,runId),credentialsFor:props=>this.ctx.exports.Credentials({props})});
+    }, installed, {RESULTS:resultsOf(this.env),RELEASE_ENV:this.env.RELEASE_ENV,sandboxFor:(spec,runId)=>sandboxOf(this.env,this.ctx.exports,spec,runId),credentialsFor:props=>this.ctx.exports.Credentials({props})});
   }
   keeper() {
     const ctx = this.ctx;

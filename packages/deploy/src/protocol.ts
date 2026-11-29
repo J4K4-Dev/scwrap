@@ -7,6 +7,10 @@ export const effectVersion = "4.0.5";
 
 export const sharedModule = "scwrap-sdk.mjs";
 
+export const defaultRunDurationMillis = 10 * 60 * 1000;
+
+export const maxRunDurationMillis = 14 * 60 * 1000;
+
 const Digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
 
 const Id = Schema.NonEmptyString.check(

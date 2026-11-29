@@ -52,7 +52,7 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 **Run**: One execution of a Scraper for one input. On an Instance, its Result is its record. _Avoid_: Job, execution, request
 
-**Run owner**: The Durable Object on an Instance that executes one Run after its caller has gone and stores its items and final record. A Run whose owner dies ends `failed`, abandoned. _Avoid_: Job, worker
+**Run owner**: The Durable Object on an Instance that executes one Run after its caller has gone and stores its items and final record. It ends a Run that reaches its maximum duration `failed` with `RunTimeout`; a Run whose owner dies ends `failed`, abandoned. _Avoid_: Job, worker
 
 **Partial Run**: A Run that failed or was interrupted after delivering some items. Delivered items stay delivered. _Avoid_: Degraded Run
 
@@ -62,7 +62,7 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 ## Failures
 
-**Shared error**: A failure type every Scraper may declare and the platform knows how to react to: Blocked, Rate limited, Upstream down, Quota exhausted, Schema drift, or Invalid input. Scrapers declare their own `Schema.TaggedError`s beside them. _Avoid_: Error code, status
+**Shared error**: A failure type every Scraper may declare and the platform knows how to react to: Blocked, Rate limited, Upstream down, Quota exhausted, Schema drift, Invalid input, or Run timeout. Scrapers declare their own `Schema.TaggedError`s beside them. _Avoid_: Error code, status
 
 **Schema drift**: Source data that no longer matches what the Implementation expects, or output that no longer matches the Definition, usually because the target site changed. _Avoid_: Breakage, parse error
 

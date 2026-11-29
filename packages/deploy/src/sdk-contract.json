@@ -160,6 +160,7 @@
     "RequestResolver",
     "Resource",
     "Result",
+    "RunTimeout",
     "Runtime",
     "Schedule",
     "Scheduler",

@@ -20,6 +20,7 @@ import {
   RollbackCommand,
   digest,
   effectVersion,
+  maxRunDurationMillis,
   sdkVersion,
   sharedImportsOf,
   sharedModule,
@@ -182,6 +183,18 @@ const prepare = Effect.fn("Deployment.prepare")(function* prepare(
     });
   }
 
+  if (
+    release.maxRunDuration !== undefined &&
+    !(
+      release.maxRunDuration > 0 &&
+      release.maxRunDuration <= maxRunDurationMillis
+    )
+  ) {
+    return yield* new DeploymentFailure({
+      reason: `${release.id}: maxRunDuration must be more than 0 and at most ${maxRunDurationMillis / 60_000} minutes`,
+    });
+  }
+
   const source = fileURLToPath(release.module);
 
   const worker = yield* bundle({
@@ -193,7 +206,7 @@ const prepare = Effect.fn("Deployment.prepare")(function* prepare(
         ? [sharedImports]
         : [withoutRunner(source), sharedImports],
     stdin: {
-      contents: `import release from ${JSON.stringify(source)}; export const definition=release.definition; export const stream=release.stream; export const revision=release.revision;`,
+      contents: `import release from ${JSON.stringify(source)}; export const definition=release.definition; export const stream=release.stream; export const revision=release.revision; export const maxRunDuration=release.maxRunDuration;`,
       loader: "js",
       resolveDir: fileURLToPath(new URL(".", release.module)),
     },

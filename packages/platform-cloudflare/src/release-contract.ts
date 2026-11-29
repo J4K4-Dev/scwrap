@@ -80,6 +80,7 @@ export const definitionContract = (
 
 export interface ReleaseSandbox {
   readonly checkInput: (input: Schema.Json) => Promise<string | null>;
+  readonly maxRunDuration: () => Promise<number | null>;
   readonly schemas: () => Promise<ReleaseSchemas>;
   readonly run: (
     input: Schema.Json,

@@ -19,6 +19,7 @@ Shared errors describe what went wrong in terms a caller can act on.
 | `QuotaExhausted` | A paid quota ran out, for example HTTP 402. | Top up or wait for the quota to reset. |
 | `SchemaDrift` | The source's data, or the Scraper's output, no longer matches its schema. | Repair the Scraper. Retrying will not help. |
 | `InvalidInput` | The input does not match the Definition. | Change the input. Retrying will not help. |
+| `RunTimeout` | The Run reached its Release's maximum duration on an instance ([Run duration](../instance/http-api.md#run-duration)). The items before it are kept. | Narrow the input, or raise the Release's `maxRunDuration`. |
 
 All of them are `Schema.TaggedError` classes with a `reason` string. `SchemaDrift` also has a `sample`: up to 500 characters of the data that did not match.
 
@@ -32,6 +33,7 @@ new SchemaDrift({ reason: issue.message, sample: body.slice(0, 500) });
 
 - Your Implementation raises `Blocked`, `RateLimited`, `UpstreamDown`, `QuotaExhausted` and `SchemaDrift`. The [HTTP helpers](http.md) do most of that mapping for you.
 - `Scraper.run` raises `InvalidInput` when the input fails the schema, and `SchemaDrift` when an item fails the output schema. You do not need to declare those two for that purpose.
+- An instance raises `RunTimeout` when a Run reaches its maximum duration. Declare it so callers decode it with the rest of your errors; the result record carries it either way.
 
 Declare `InvalidInput` in your Definition only when the Implementation itself can reject an input the schema allows, for example a date the source has no data for.
 

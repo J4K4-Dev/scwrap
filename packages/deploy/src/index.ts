@@ -1,11 +1,12 @@
 // oxlint-disable typescript/no-deprecated -- This module implements or exercises the deprecated Node release API until the next minor SDK version removes it.
 import { Scraper } from "@scwrap/domain";
 import type { ScraperDefinition, ScraperHandler } from "@scwrap/domain";
-import { Context, Predicate, Stream } from "effect";
+import { Context, Duration, Predicate, Stream } from "effect";
 import type { Layer, Schema } from "effect";
 
 export interface ReleaseSource {
   readonly id: string;
+  readonly maxRunDuration?: number | undefined;
   readonly module: string;
   readonly revision: string;
   readonly runner?: Promise<RunnerModule>;
@@ -59,11 +60,16 @@ const worker = <
       R | Input["DecodingServices"] | Output["EncodingServices"],
       ServicesError
     >;
+    readonly maxRunDuration?: Duration.Input;
   }
 ) => ({
   ...options,
   definition: options.scraper,
   id: options.scraper.requests.keys().next().value ?? "",
+  maxRunDuration:
+    options.maxRunDuration === undefined
+      ? undefined
+      : Duration.toMillis(options.maxRunDuration),
   revision: options.revision ?? defaultRevision,
   stream: (input: Schema.Json) =>
     Scraper.run(options.scraper, input).pipe(

@@ -520,7 +520,7 @@ import * as Effect from "effect/Effect";
 import * as DecisionModel from "effect/ai/DecisionModel";
 import * as HttpClient from "effect/http/HttpClient";
 import { HttpApiClient } from "effect/http-api";
-export default { definition: [Browser.key, Effect.gen, DecisionModel.DecisionModel, HttpClient.make, HttpApiClient.make], stream: undefined, revision: "v1" };`
+export default { definition: [Browser.key, Effect.gen, DecisionModel.DecisionModel, HttpClient.make, HttpApiClient.make], stream: undefined, revision: "v1", maxRunDuration: 90000 };`
       );
 
       const { artifact } = yield* createDeployer({
@@ -561,11 +561,31 @@ export default { definition: [Browser.key, Effect.gen, DecisionModel.DecisionMod
         () => import(`${directory}/linked.mjs`)
       );
 
-      const { definition } = yield* Schema.decodeUnknownEffect(
-        Schema.Struct({ definition: Schema.Array(Schema.Unknown) })
+      const { definition, maxRunDuration } = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({
+          definition: Schema.Array(Schema.Unknown),
+          maxRunDuration: Schema.Number,
+        })
       )(loaded);
 
       expect(definition.every((value) => value !== undefined)).toBe(true);
+      expect(maxRunDuration).toBe(90_000);
+
+      const tooLong = yield* Effect.flip(
+        createDeployer({
+          instance: "https://instance.example",
+          token: Redacted.make("unused"),
+        }).prepare({
+          id: "browser",
+          maxRunDuration: 15 * 60_000,
+          module: `file://${module}`,
+          revision: "v1",
+        })
+      );
+
+      expect(String(tooLong)).toContain(
+        "browser: maxRunDuration must be more than 0 and at most 14 minutes"
+      );
 
       yield* fs.writeFileString(
         module,

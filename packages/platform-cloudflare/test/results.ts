@@ -36,7 +36,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     readonly credentialsFor?: RunOwnerEnvironment["credentialsFor"] | undefined;
     readonly immediate?: boolean;
     readonly releaseEnv?: string | undefined;
-    readonly runIsolated?: RunOwnerEnvironment["runIsolated"];
+    readonly sandboxFor?: RunOwnerEnvironment["sandboxFor"];
   } = {}
 ) {
   const {
@@ -51,7 +51,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     }),
     immediate = false,
     releaseEnv,
-    runIsolated,
+    sandboxFor,
   } = options;
 
   const storage = yield* Ref.make(new Map<string, unknown>());
@@ -91,7 +91,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
         RELEASE_ENV: releaseEnv,
         RESULTS: results,
         credentialsFor,
-        runIsolated,
+        sandboxFor,
       }
     );
 

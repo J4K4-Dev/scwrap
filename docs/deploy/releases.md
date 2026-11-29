@@ -41,6 +41,7 @@ A Release is its module's default export. The bundler imports it from there.
 | `services` | A Layer that provides every Capability the Implementation requires, plus any services its schemas need. |
 | `module` | Always `import.meta.url`. The bundler starts from this module. |
 | `revision` | Optional. A label you choose. Defaults to `v1`. The digest of the built code, not the label, tells two builds apart. |
+| `maxRunDuration` | Optional. A `Duration.Input`, such as `"3 minutes"`: how long one Run may last before the instance ends it `failed` with `RunTimeout`. Defaults to 10 minutes; at most 14 minutes, and the CLI refuses a Release outside that range ([Run duration](../instance/http-api.md#run-duration)). |
 
 The Release wraps `Scraper.run` around the Implementation and its services. On the instance, that Stream is what a Run executes.
 
