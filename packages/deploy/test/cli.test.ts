@@ -354,6 +354,24 @@ it.effect(
       yield* deploy("beta");
       expect(submitted).toHaveLength(3);
       expect(yield* fs.readDirectory(journals)).toHaveLength(2);
+
+      installed = [
+        { ...alphaIdentity, isolation: "shared" },
+        { ...betaIdentity, isolation: "shared" },
+      ];
+
+      yield* deploy();
+      expect(submitted.slice(3).map(({ artifact }) => artifact.id)).toEqual([
+        "alpha",
+      ]);
+
+      installed = [
+        { ...alphaIdentity, isolation: "dynamic-worker" },
+        { ...betaIdentity, isolation: "shared" },
+      ];
+
+      yield* deploy();
+      expect(submitted).toHaveLength(4);
     }).pipe(
       Effect.scoped,
       Effect.provide(NodeServices.layer),

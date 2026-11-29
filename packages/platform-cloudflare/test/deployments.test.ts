@@ -1397,6 +1397,27 @@ describe("Release isolation", () => {
         ]);
       })
   );
+
+  it.effect(
+    "writes the active platform's shared SDK module on a Release deploy when its platform was stored without it",
+    () =>
+      Effect.gen(function* healing() {
+        const h = yield* harness();
+        const sdkKey = `sdk/${yield* digest("export const sdk=1")}.mjs`;
+
+        h.artifacts.delete(sdkKey);
+
+        yield* h.service.deploy(
+          JSON.stringify({
+            artifact: yield* artifact("isolated", "v1", [], "0.3.0"),
+            deploymentId: "heal-sdk",
+            expectedGeneration: h.initial.manifest.generation,
+          })
+        );
+
+        expect(h.artifacts.get(sdkKey)).toBe("export const sdk=1");
+      })
+  );
 });
 
 describe("rollback and platform compatibility", () => {

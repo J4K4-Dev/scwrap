@@ -23,6 +23,7 @@ import {
   DeploymentFailure,
   sharedModule,
 } from "./protocol.js";
+import type { ReleaseIdentity } from "./protocol.js";
 import { deprecatedSharedExports } from "./shared.js";
 
 const Instance = Schema.URLFromString.check(
@@ -241,14 +242,31 @@ const resume = Effect.fn("DeploymentCli.resume")(function* resume(
   return yield* Effect.void;
 });
 
+const sharedWorkerReleases = (
+  releases: readonly (typeof ReleaseIdentity.Type)[]
+) =>
+  releases.flatMap((release) =>
+    release.isolation === "shared" && release.nodeDigest === undefined
+      ? [release.id]
+      : []
+  );
+
+const warnShared = (ids: readonly string[]) =>
+  ids.length === 0
+    ? Effect.void
+    : Console.error(
+        `Warning: ${ids.join(", ")} still run in the release Worker's shared isolate because they were deployed with the deprecated 0.2 deploy protocol. A later instance refuses it; run \`scwrap deploy <scraper-id>\` with this CLI to move each into its own sandbox.`
+      );
+
 const list = Command.make(
   "deployments",
   {},
   Effect.fn(function* list() {
     const { client } = yield* deployer();
-    yield* Console.log(
-      JSON.stringify(yield* client.readDeployments(), null, 2)
-    );
+    const state = yield* client.readDeployments();
+
+    yield* Console.log(JSON.stringify(state, null, 2));
+    yield* warnShared(sharedWorkerReleases(state.releases));
   })
 ).pipe(
   Command.withDescription("Show the instance generation and deployed releases")
@@ -334,8 +352,13 @@ const deploy = Command.make(
             release.id === artifact.id &&
             release.revision === artifact.revision &&
             release.digest === artifact.digest &&
-            release.nodeDigest === artifact.nodeDigest
+            release.nodeDigest === artifact.nodeDigest &&
+            !sharedWorkerReleases([release]).includes(release.id)
         )
+    );
+
+    yield* warnShared(
+      sharedWorkerReleases(installed).filter((id) => !ids.includes(id))
     );
 
     if (pending.length === 0) {

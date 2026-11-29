@@ -36,10 +36,10 @@ A Worker release deployed with the 0.3.0 deploy protocol runs in its own [Dynami
 
 - **Its env** holds only `CREDENTIALS`, a front desk stub bound to the Release's own Scraper and Run, and `CONFIG`: `RELEASE_ENV` without the Apify Proxy settings, `BROWSER_USE_API_KEY` and `CLOUDFLARE_AI_TOKEN`. No platform secret or binding enters it, and it cannot pose as another Scraper.
 - **Its outbound requests** go through the release Worker's `Egress` entrypoint, its `globalOutbound`. A raw TCP socket from `cloudflare:sockets` opens and is closed at once, without reaching any host.
-- **Each Run** loads it fresh inside the Run owner's Durable Object, as `<scraper>@<digest>@<runId>`, from `releases/<digest>.mjs` and the platform's `scwrap-sdk.mjs` in the bucket, each checked against its SHA-256 digest. The `LOADER` binding loads it ([Bindings](infrastructure.md#bindings)).
+- **Each Run** loads it fresh inside the Run owner's Durable Object, as `<scraper>@<digest>@<runId>`, from `releases/<digest>.mjs` and the platform's `scwrap-sdk.mjs` in the bucket, each checked against its SHA-256 digest. The controller writes `sdk/<digest>.mjs` for the active platform on every deploy. The `LOADER` binding loads it ([Bindings](infrastructure.md#bindings)).
 - **Input and output checks** run inside the sandbox, against the Release's own Definition. The release Worker asks it whether an input is valid before starting a Run, and MCP asks it for the Definition's JSON Schemas. The sandbox checks every item against the output schema before sending it; the Run owner checks only that each item is JSON of at most 1 MiB.
 
-Releases deployed with the 0.2 protocol, which `scwrap` CLIs before 0.3.0 speak, and Node releases keep running in the shared isolate. `GET /deployments?include=isolation` and `scwrap deployments` show each Release's `isolation`, `"dynamic-worker"` or `"shared"` ([Known gaps](known-gaps.md#security)).
+Releases deployed with the deprecated 0.2 protocol, which `scwrap` CLIs before 0.3.0 speak, and Node releases keep running in the shared isolate. `scwrap deploy --changed` deploys a catalog Worker release still in the shared isolate again, so CI moves its catalog into sandboxes on the next push. `GET /deployments?include=isolation` and `scwrap deployments` show each Release's `isolation`, `"dynamic-worker"` or `"shared"` ([Known gaps](known-gaps.md#security)).
 
 ## Grants
 

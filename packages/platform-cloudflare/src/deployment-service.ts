@@ -252,15 +252,6 @@ const retainPlatform = Effect.fn("retainPlatform")(function* retainPlatform<R>(
     yield* artifacts.put(`runtime/${asset.digest}`, bytes);
   }
 
-  const shared = platform.modules.find(({ name }) => name === sharedModule);
-
-  if (shared !== undefined) {
-    yield* artifacts.put(
-      `sdk/${yield* deploymentDigest(shared.content)}.mjs`,
-      shared.content
-    );
-  }
-
   const key = `platform/${yield* deploymentDigest(JSON.stringify(platform))}.json`;
 
   yield* artifacts.put(key, JSON.stringify(platform));
@@ -906,6 +897,11 @@ export const deploymentService = Effect.fn("deploymentService")(
       const releases = yield* plannedReleases(command, active?.releases ?? []);
 
       const target = yield* platformOf(artifacts, platformKey);
+
+      yield* artifacts.put(
+        `sdk/${yield* deploymentDigest(sdkOf(target))}.mjs`,
+        sdkOf(target)
+      );
 
       const broken = yield* incompatibilities(
         artifacts,
