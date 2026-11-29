@@ -1,3 +1,4 @@
+// oxlint-disable typescript/no-deprecated -- This module implements or exercises the deprecated Node release API until the next minor SDK version removes it.
 import {
   DeploymentCommand as ScraperDeploymentCommand,
   PlatformRollbackCommand,
@@ -94,6 +95,7 @@ const rotatableSecrets = ["BROWSER_USE_API_KEY", "RELEASE_ENV"] as const;
 const retiredSecrets = [
   "BROWSER_ENDPOINT",
   "BROWSER_HEADERS",
+  "INSTANCE_TOKEN",
   "RUNNER_ENV",
   "RUNNER_TOKEN",
 ] as const;

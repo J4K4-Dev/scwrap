@@ -1,3 +1,4 @@
+// oxlint-disable typescript/no-deprecated -- This module implements or exercises the deprecated Node release API until the next minor SDK version removes it.
 import { Effect, Schema } from "effect";
 
 export const sdkVersion = "0.3.0";
@@ -29,7 +30,9 @@ export const Artifact = Schema.Union([
   }),
   Schema.Struct({
     ...artifactFields,
+    /** @deprecated -- Instances refuse Node artifacts; removed in the next minor SDK version. */
     nodeCode: Schema.NonEmptyString,
+    /** @deprecated -- Instances refuse Node artifacts; removed in the next minor SDK version. */
     nodeDigest: Digest,
   }),
 ]);
@@ -38,6 +41,7 @@ export const ReleaseIdentity = Schema.Struct({
   digest: Digest,
   id: Id,
   isolation: Schema.optionalKey(Schema.Literals(["dynamic-worker", "shared"])),
+  /** @deprecated -- Instances install no Node releases; removed in the next minor SDK version. */
   nodeDigest: Schema.optionalKey(Digest),
   revision: Schema.NonEmptyString,
 });

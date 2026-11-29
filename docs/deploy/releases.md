@@ -74,7 +74,7 @@ A provider that does not cover a country the Implementation opens its page in, o
 
 ## Deployment.node and Deployment.runner
 
-`@scwrap/deploy` still exports `Deployment.node` and `Deployment.runner`, but an instance runs only Worker releases and refuses their artifacts ([Known gaps](../instance/known-gaps.md#deploys-and-operations)). Declare every Release with `Deployment.worker`.
+`@scwrap/deploy` still exports `Deployment.node` and `Deployment.runner`, deprecated until the next minor SDK version removes them, but an instance runs only Worker releases and refuses their artifacts ([Known gaps](../instance/known-gaps.md#deploys-and-operations)). Declare every Release with `Deployment.worker`.
 
 ## The catalog
 

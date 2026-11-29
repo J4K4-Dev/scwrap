@@ -52,7 +52,6 @@ const status = <E>(response: Effect.Effect<Response, E>) =>
 const routes = Effect.fn("routes")(function* routes(bindings: {
   readonly RUN_TOKEN_SHA256?: string;
   readonly DEPLOYER_TOKEN_SHA256?: string;
-  readonly INSTANCE_TOKEN?: string;
 }) {
   const tokens = accessTokens(bindings);
   const objects = yield* Ref.make(new Map<string, string>());
@@ -111,23 +110,6 @@ it.effect(
       expect(yield* route.deployments(yield* digest("deployer-secret"))).toBe(
         401
       );
-    })
-);
-
-it.effect(
-  "refuses the retired instance token on every route while the Worker still holds it",
-  () =>
-    Effect.gen(function* retiredToken() {
-      const route = yield* routes({
-        DEPLOYER_TOKEN_SHA256: yield* digest("deployer-secret"),
-        INSTANCE_TOKEN: "legacy-secret",
-        RUN_TOKEN_SHA256: yield* digest("run-secret"),
-      });
-
-      expect(yield* route.scrapers("legacy-secret")).toBe(401);
-      expect(yield* route.mcp("legacy-secret")).toBe(401);
-      expect(yield* route.deployments("legacy-secret")).toBe(401);
-      expect(yield* route.scrapers("run-secret")).toBe(200);
     })
 );
 

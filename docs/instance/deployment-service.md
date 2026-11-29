@@ -21,7 +21,7 @@ Every route needs the deployer token. The run token is refused with 401. A [name
 | `POST /platform-deployments` | Accepts a new version of the instance's own platform code, `platform`, or `rollbackPlatform`, a retained platform's digest or `null` for the one the last upgrade replaced. Keeps every installed Release. |
 | `POST /platform-deployments/check` | Takes a platform's `scwrap-sdk.mjs` as the body and answers `{ "incompatible": [...] }`: each installed Release that imports a name it lacks, with `id`, `revision`, `digest` and the `missing` names. Changes nothing ([Compatibility check](#compatibility-check)). |
 | `PUT /secrets/<name>` | Sets `BROWSER_USE_API_KEY` or `RELEASE_ENV` to the request body and records the resulting Worker version ([Rotating secrets](infrastructure.md#rotating-secrets)). Other names answer 404. |
-| `DELETE /secrets/<name>` | Deletes a retired secret, `BROWSER_ENDPOINT`, `BROWSER_HEADERS`, `RUNNER_ENV` or `RUNNER_TOKEN`, from the release Worker and records the resulting Worker version, under the same lock and guard as `PUT`. Other names answer 404. |
+| `DELETE /secrets/<name>` | Deletes a retired secret, `BROWSER_ENDPOINT`, `BROWSER_HEADERS`, `INSTANCE_TOKEN`, `RUNNER_ENV` or `RUNNER_TOKEN`, from the release Worker and records the resulting Worker version, under the same lock and guard as `PUT`. Other names answer 404. |
 
 The command and status schemas are in [`@scwrap/deploy/protocol`](../deploy/deploying-from-code.md#the-protocol).
 

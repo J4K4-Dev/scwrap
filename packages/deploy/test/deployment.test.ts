@@ -1,3 +1,4 @@
+// oxlint-disable typescript/no-deprecated -- This module implements or exercises the deprecated Node release API until the next minor SDK version removes it.
 import { expect, it } from "@effect/vitest";
 import { Scraper } from "@scwrap/domain";
 import { Context, Effect, Layer, Schema, Stream } from "effect";
