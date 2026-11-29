@@ -13,9 +13,9 @@ Add a remote MCP server to your agent:
 | --- | --- |
 | URL | `https://<instance>/mcp`, for production `https://scwrap.j4k4.dev/mcp` |
 | Header | `Authorization: Bearer <run token>` |
-| Transport | Streamable HTTP, sessionless, MCP protocol `2026-07-28` |
+| Transport | Streamable HTTP, MCP protocol `2026-07-28` or `2025-11-25` |
 
-The client must support that protocol revision. Give each instance its own server name, so an agent connected to two instances can tell them apart.
+A client on `2026-07-28` sends every request on its own, with no session. A client on `2025-11-25`, such as one built on `@modelcontextprotocol/sdk` 1.x, starts with `initialize` and gets an `Mcp-Session-Id`, which it sends with every later request. A client that offers an older revision in `initialize` is answered with `2025-11-25`. Give each instance its own server name, so an agent connected to two instances can tell them apart.
 
 ## Tools
 
@@ -113,6 +113,8 @@ The run token can run every installed Scraper and read every result, but it cann
 The MCP server runs in the instance's Worker and calls the same handlers as the HTTP API, in process. It has no catalog or state of its own, so the two cannot disagree.
 
 Authentication is checked on every request, and cross-origin browser requests are rejected.
+
+A `2025-11-25` session keeps no state on the instance. Its `Mcp-Session-Id` holds the client's `initialize` parameters, and each request replays them into a fresh server before it is answered, so any Worker isolate can answer any request of the session ([Known gaps](known-gaps.md#capabilities)).
 
 ## Source
 

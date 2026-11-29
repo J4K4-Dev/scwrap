@@ -4,6 +4,7 @@ import { ResultRecord, RunList } from "@scwrap/client/protocol";
 import { digest } from "@scwrap/deploy/protocol";
 import { Scraper } from "@scwrap/domain";
 import { Effect, Fiber, Ref, Schema, Stream } from "effect";
+import type { Crypto } from "effect";
 import { TestClock } from "effect/testing";
 
 import { serveInstanceMcp } from "../src/instance-mcp.js";
@@ -596,5 +597,105 @@ it.effect(
         (yield* Schema.decodeUnknownEffect(RunList)(listed.structuredContent))
           .runs
       ).toHaveLength(1);
+    }).pipe(Effect.provide(NodeCrypto.layer))
+);
+
+it.effect(
+  "serves a 2025-11-25 client its session across separate requests",
+  () =>
+    Effect.gen(function* sessionClient() {
+      const { fetch } = yield* harness;
+
+      const legacy = (
+        body: Schema.Json,
+        session?: string
+      ): Effect.Effect<Response, Error, Crypto.Crypto> => {
+        const headers = new Headers({
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer test-token",
+          "content-type": "application/json",
+        });
+
+        if (session !== undefined) {
+          headers.set("mcp-session-id", session);
+          headers.set("mcp-protocol-version", "2025-11-25");
+        }
+
+        return fetch(
+          new Request("https://instance.test/mcp", {
+            body: JSON.stringify(body),
+            headers,
+            method: "POST",
+          })
+        );
+      };
+
+      const opened = yield* legacy({
+        id: 1,
+        jsonrpc: "2.0",
+        method: "initialize",
+        params: {
+          capabilities: {},
+          clientInfo: { name: "classic", version: "1" },
+          protocolVersion: "2025-11-25",
+        },
+      });
+
+      const session = opened.headers.get("mcp-session-id") ?? "";
+
+      expect(yield* reply(opened)).toMatchObject({
+        protocolVersion: "2025-11-25",
+        serverInfo: { name: "scwrap" },
+      });
+
+      expect(
+        (yield* legacy(
+          { jsonrpc: "2.0", method: "notifications/initialized" },
+          session
+        )).status
+      ).toBe(202);
+
+      const listed = yield* legacy(
+        { id: 2, jsonrpc: "2.0", method: "tools/list" },
+        session
+      ).pipe(
+        Effect.flatMap(reply),
+        Effect.flatMap(
+          Schema.decodeUnknownEffect(
+            Schema.Struct({
+              tools: Schema.Array(Schema.Struct({ name: Schema.String })),
+            })
+          )
+        )
+      );
+
+      expect(listed.tools.map((tool) => tool.name)).toContain("run_scraper");
+
+      const ran = yield* legacy(
+        {
+          id: 3,
+          jsonrpc: "2.0",
+          method: "tools/call",
+          params: {
+            arguments: { input: { multiplier: 2 }, scraperId: "shop" },
+            name: "run_scraper",
+          },
+        },
+        session
+      ).pipe(
+        Effect.flatMap(reply),
+        Effect.flatMap((value) =>
+          Schema.decodeUnknownEffect(Page)(value.structuredContent)
+        )
+      );
+
+      expect(ran.items).toEqual([{ price: "34", sku: "bravo" }]);
+
+      expect(
+        (yield* legacy(
+          { id: 4, jsonrpc: "2.0", method: "tools/list" },
+          "not-a-session"
+        )).status
+      ).toBe(404);
     }).pipe(Effect.provide(NodeCrypto.layer))
 );
