@@ -72,7 +72,7 @@
   },
   "dependencies": {
     "@effect/platform-node": "4.0.5",
-    "@scwrap/domain": "workspace:*",
+    "@scwrap/domain": "workspace:^",
     "esbuild": "0.21.5"
   },
   "devDependencies": {

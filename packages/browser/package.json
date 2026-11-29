@@ -68,7 +68,7 @@
   },
   "dependencies": {
     "@cloudflare/playwright": "1.4.0",
-    "@scwrap/domain": "workspace:*",
+    "@scwrap/domain": "workspace:^",
     "playwright-core": "1.63.0"
   },
   "devDependencies": {

@@ -47,7 +47,7 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@scwrap/domain": "workspace:*"
+    "@scwrap/domain": "workspace:^"
   },
   "devDependencies": {
     "@effect/vitest": "4.0.5",

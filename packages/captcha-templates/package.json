@@ -38,7 +38,7 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@scwrap/domain": "workspace:*",
+    "@scwrap/domain": "workspace:^",
     "jpeg-js": "0.4.4"
   },
   "devDependencies": {
