@@ -313,7 +313,7 @@ export const createDeployer = (options: {
     function* readDeployments() {
       const response = yield* send(
         HttpClientRequest.get,
-        "/deployments?include=isolation"
+        "/deployments?include=isolation,runs"
       );
 
       if (response.status < 200 || response.status >= 300) {

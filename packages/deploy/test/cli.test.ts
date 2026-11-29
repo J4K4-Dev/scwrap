@@ -3,6 +3,7 @@ import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import {
   ConfigProvider,
+  Console,
   Effect,
   FileSystem,
   Predicate,
@@ -81,7 +82,7 @@ it.effect(
 
           if (request.method === "GET") {
             expect(request.url).toBe(
-              "https://instance.example/base/deployments?include=isolation"
+              "https://instance.example/base/deployments?include=isolation,runs"
             );
             reads += 1;
 
@@ -419,7 +420,7 @@ it.effect(
         const http = HttpClient.make((request) => {
           expect(request.method).toBe("GET");
           expect(request.url).toBe(
-            "https://override.example/deployments?include=isolation"
+            "https://override.example/deployments?include=isolation,runs"
           );
           expect(request.headers.authorization).toBe("Bearer override-token");
 
@@ -664,17 +665,25 @@ it.effect(
 );
 
 it.effect(
-  "rolls back a Release to a named revision and the platform to the previous one under new deployment IDs",
+  "rolls back a Release to a named revision and the platform to the previous one under new deployment IDs, saying how many Runs are active and stopping them only when forced",
   () =>
     Effect.gen(function* rollbackCommands() {
       const sent: { url: string; body: Schema.Json }[] = [];
+      const errors: string[] = [];
 
       const http = HttpClient.make((request) =>
         Effect.gen(function* serveRollback() {
           if (request.method === "GET") {
             return HttpClientResponse.fromWeb(
               request,
-              Response.json({ generation: initialGeneration, releases: [] })
+              Response.json({
+                activeRuns: [
+                  { count: 2, scraper: "earthquakes" },
+                  { count: 1, scraper: "quotes" },
+                ],
+                generation: initialGeneration,
+                releases: [],
+              })
             );
           }
 
@@ -700,9 +709,22 @@ it.effect(
       );
 
       const execute = (args: readonly string[]) =>
-        run(args).pipe(Effect.provideService(HttpClient.HttpClient, http));
+        run(args).pipe(
+          Effect.provideService(HttpClient.HttpClient, http),
+          Effect.provideService(Console.Console, {
+            ...globalThis.console,
+            error: (...parts: readonly unknown[]) => {
+              errors.push(parts.map(String).join(" "));
+            },
+          })
+        );
 
       yield* execute(["rollback", "earthquakes", "v1"]);
+
+      expect(errors).toEqual([
+        "3 Runs are active (earthquakes: 2, quotes: 1). They finish on the version they started on, for up to 15 minutes after the deploy. Pass --force to stop them now instead.",
+      ]);
+
       yield* execute(["platform", "rollback"]);
 
       const pending = yield* Effect.flip(
@@ -750,6 +772,16 @@ it.effect(
       ]);
       expect(pending.message).toContain(
         "scwrap rollback earthquakes --deployment-id again"
+      );
+
+      yield* execute(["remove", "earthquakes", "--force"]);
+
+      expect(sent[3]?.body).toMatchObject({
+        force: true,
+        remove: "earthquakes",
+      });
+      expect(errors.at(-1)).toMatch(
+        /^3 Runs are active \(earthquakes: 2, quotes: 1\)\. Stopping them before the deploy/u
       );
     }).pipe(
       Effect.provide(NodeServices.layer),

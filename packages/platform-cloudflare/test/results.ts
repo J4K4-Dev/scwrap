@@ -34,6 +34,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
   installed: Readonly<Record<string, InstalledRelease>>,
   options: {
     readonly credentialsFor?: RunOwnerEnvironment["credentialsFor"] | undefined;
+    readonly generation?: () => string;
     readonly immediate?: boolean;
     readonly releaseEnv?: string | undefined;
     readonly sandboxFor?: RunOwnerEnvironment["sandboxFor"];
@@ -49,6 +50,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
       // oxlint-disable-next-line typescript/promise-function-async -- proxyFetch is a Promise-based RPC stub, as on an instance.
       proxyFetch: () => Promise.reject(new Error("Unexpected front desk call")),
     }),
+    generation,
     immediate = false,
     releaseEnv,
     sandboxFor,
@@ -57,7 +59,10 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
   const storage = yield* Ref.make(new Map<string, unknown>());
   const alarms = yield* Ref.make(new Set<string>());
 
+  const live = new Map<string, ReturnType<typeof runOwner>>();
+
   const owner = (resultId: string) =>
+    live.get(resultId) ??
     runOwner(
       {
         clear: Ref.update(storage, (stored) => {
@@ -91,18 +96,31 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
         RELEASE_ENV: releaseEnv,
         RESULTS: results,
         credentialsFor,
+        generation: generation?.(),
         sandboxFor,
       }
     );
 
   const fire = (resultId: string) =>
-    Ref.update(alarms, (set) => {
-      const next = new Set(set);
+    Effect.suspend(() => {
+      const instance = owner(resultId);
 
-      next.delete(resultId);
+      live.set(resultId, instance);
 
-      return next;
-    }).pipe(Effect.andThen(owner(resultId).alarm), Effect.orDie);
+      return Ref.update(alarms, (set) => {
+        const next = new Set(set);
+
+        next.delete(resultId);
+
+        return next;
+      }).pipe(
+        Effect.andThen(instance.alarm),
+        Effect.ensuring(Effect.sync(() => live.delete(resultId)))
+      );
+    }).pipe(Effect.orDie);
+
+  const stop = (resultId: string, reason: string) =>
+    owner(resultId).stop(reason);
 
   const claims = yield* Ref.make(new Map<string, unknown>());
 
@@ -140,5 +158,5 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     Effect.asVoid
   );
 
-  return { alarms, claims, drain, fire, owners, storage };
+  return { alarms, claims, drain, fire, owners, stop, storage };
 });

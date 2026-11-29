@@ -26,7 +26,10 @@ export class DeploymentController extends DurableObject {
       }, {
         get: key => io(async () => {const object=await env.DeploymentArtifacts.get(key);return object===null?undefined:object.text()}),
         put: (key,value) => io(() => env.DeploymentArtifacts.put(key,value)).pipe(Effect.asVoid),
-      }, cloud);
+      }, cloud, {
+        active: Effect.tryPromise({try: () => env.RELEASE.activeRuns(), catch: () => new DeploymentError({message:"Active Runs unknown",status:503})}),
+        stop: reason => Effect.tryPromise({try: () => env.RELEASE.stopRuns(reason), catch: () => new DeploymentError({message:"Active Runs could not be stopped",status:503})}).pipe(Effect.asVoid),
+      });
     }).pipe(Effect.provide(FetchHttpClient.layer)));
   }
   async fetch(request) {

@@ -82,12 +82,22 @@ export interface DeploymentCloud<R = never> {
     migration: typeof Migration.Type
   ) => Effect.Effect<void, DeploymentError, R>;
   readonly activate: (
-    versionId: string
+    versionId: string,
+    codeUpdate: "deferred" | "immediate"
   ) => Effect.Effect<void, DeploymentError, R>;
   readonly putSecret: (
     name: string,
     value: string | null
   ) => Effect.Effect<void, DeploymentError, R>;
+}
+
+export interface ReleaseRuns<R = never> {
+  readonly active: Effect.Effect<
+    readonly { readonly scraper: string }[],
+    DeploymentError,
+    R
+  >;
+  readonly stop: (reason: string) => Effect.Effect<void, DeploymentError, R>;
 }
 
 const rotatableSecrets = ["BROWSER_USE_API_KEY", "RELEASE_ENV"] as const;
@@ -125,6 +135,7 @@ const Manifest = Schema.Struct({
 const Intent = Schema.Struct({
   deploymentId: Schema.String,
   fingerprint: Schema.String,
+  force: Schema.optionalKey(Schema.Literal(true)),
   manifest: Manifest,
   migration: Schema.optionalKey(Migration),
   phase: Schema.Literals([
@@ -136,6 +147,9 @@ const Intent = Schema.Struct({
     "rejected",
   ]),
 });
+
+const forceOf = (command: typeof DeploymentCommand.Type) =>
+  "force" in command ? { force: true as const } : {};
 
 const invalid = (message: string, status = 400) =>
   new DeploymentError({ message, status });
@@ -475,7 +489,8 @@ export const deploymentService = Effect.fn("deploymentService")(
   function* deploymentService<R>(
     state: DeploymentStateStore<R>,
     artifacts: DeploymentArtifacts<R>,
-    cloud: DeploymentCloud<R>
+    cloud: DeploymentCloud<R>,
+    runs?: ReleaseRuns<R>
   ) {
     const lock = yield* Semaphore.make(1);
 
@@ -776,7 +791,17 @@ export const deploymentService = Effect.fn("deploymentService")(
 
         intent = { ...intent, phase: "activating" };
         yield* saveIntent(intent);
-        yield* cloud.activate(versionId);
+
+        if (intent.force === true && runs !== undefined) {
+          yield* runs.stop(
+            `Run stopped by deploy ${intent.deploymentId} before it ended; the items it produced until then are stored`
+          );
+        }
+
+        yield* cloud.activate(
+          versionId,
+          intent.force === true ? "immediate" : "deferred"
+        );
 
         if (
           (yield* currentUntil((version) => version === versionId)) !==
@@ -891,6 +916,7 @@ export const deploymentService = Effect.fn("deploymentService")(
         fingerprint,
         manifest,
         phase: "prepared",
+        ...forceOf(command),
       };
 
       const intent: typeof Intent.Type =
@@ -974,6 +1000,21 @@ export const deploymentService = Effect.fn("deploymentService")(
     });
 
     return {
+      activeRuns:
+        runs === undefined
+          ? Effect.succeed(null)
+          : runs.active.pipe(
+              Effect.map((active) =>
+                [...new Set(active.map(({ scraper }) => scraper))].map(
+                  (scraper) => ({
+                    count: active.filter((run) => run.scraper === scraper)
+                      .length,
+                    scraper,
+                  })
+                )
+              ),
+              Effect.orElseSucceed(() => null)
+            ),
       catalog: (options: { readonly isolation?: boolean } = {}) =>
         lock.withPermit(
           Effect.gen(function* catalog() {

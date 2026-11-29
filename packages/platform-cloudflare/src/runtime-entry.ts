@@ -3,7 +3,7 @@ import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { installed, runtimeGeneration } from "installed-releases.mjs";
 import { Crypto, Effect, Exit, FetchHttpClient, Layer, Redacted, Scope } from "scwrap-sdk.mjs";
 import { serveRuntimeRequest, ResultStorageFailure } from "./runtime.js";
-import { runOwner, RunOwnerFailure } from "./run-owner.js";
+import { activeRuns, runOwner, RunOwnerFailure } from "./run-owner.js";
 import { idempotencyKeeper } from "./idempotency.js";
 import { serveInstanceMcp } from "./instance-mcp.js";
 import { RunnerFailure } from "./runner-protocol.js";
@@ -83,7 +83,7 @@ export class Runner extends DurableObject {
       write: ownership => io(() => ctx.storage.put('run', ownership)),
       clear: io(() => ctx.storage.delete('run').then(() => ctx.storage.deleteAlarm())).pipe(Effect.asVoid),
       setAlarm: at => io(() => ctx.storage.setAlarm(at)),
-    }, installed, {RESULTS:resultsOf(this.env),RELEASE_ENV:this.env.RELEASE_ENV,sandboxFor:(spec,runId)=>sandboxOf(this.env,this.ctx.exports,spec,runId),credentialsFor:props=>this.ctx.exports.Credentials({props})});
+    }, installed, {RESULTS:resultsOf(this.env),generation:runtimeGeneration,RELEASE_ENV:this.env.RELEASE_ENV,sandboxFor:(spec,runId)=>sandboxOf(this.env,this.ctx.exports,spec,runId),credentialsFor:props=>this.ctx.exports.Credentials({props})});
   }
   keeper() {
     const ctx = this.ctx;
@@ -107,7 +107,7 @@ export class Runner extends DurableObject {
     if (url.host === 'owner') {
       const body = await request.json();
       const owner = this.owner();
-      await run(url.pathname === '/start' ? owner.start(body) : owner.settle(String(body.resultId)));
+      await run(url.pathname === '/start' ? owner.start(body) : url.pathname === '/stop' ? owner.stop(String(body.reason)) : owner.settle(String(body.resultId)));
       return new Response(null,{status:204});
     }
     return new Response(null,{status:404});
@@ -203,8 +203,18 @@ const docsResponse = (object, status, method) => {
   return new Response(method==='HEAD'?null:object.body,{status,headers});
 };
 
-export default {
-  async fetch(request, env, ctx) {
+export default class extends WorkerEntrypoint {
+  async activeRuns() {
+    return run(activeRuns(resultsOf(this.env), Object.keys(installed)));
+  }
+  async stopRuns(reason) {
+    const runs = await this.activeRuns();
+    await Promise.all(runs.map(active => run(objectCall(this.env,'run-'+active.resultId,'http://owner/stop',{reason}))));
+    return runs.length;
+  }
+  async fetch(request) {
+    const env = this.env;
+    const ctx = this.ctx;
     const url = new URL(request.url);
     if ((request.method==='GET'||request.method==='HEAD') && !apiPaths.some(path=>url.pathname===path||url.pathname.startsWith(path+'/'))) {
       return serveDocs(env.ARTIFACTS, url.pathname, request.method);
@@ -214,6 +224,6 @@ export default {
       return traced(env, ctx, serveInstanceMcp(installed,runtimeGeneration,request,runtimeEnv));
     }
     return traced(env, ctx, serveRuntimeRequest(installed,runtimeGeneration,request,runtimeEnv));
-  },
-};
+  }
+}
 `;

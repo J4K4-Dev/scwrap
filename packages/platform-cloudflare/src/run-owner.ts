@@ -8,9 +8,11 @@ import type { Tracer } from "effect";
 import {
   Clock,
   ConfigProvider,
+  Deferred,
   Duration,
   Effect,
   Exit,
+  Latch,
   Option,
   Predicate,
   Ref,
@@ -54,6 +56,7 @@ const StartRequest = Schema.Struct({
 
 const Ownership = Schema.Struct({
   attempted: Schema.Boolean,
+  generation: Schema.optionalKey(Schema.String),
   run: RunStart,
 });
 
@@ -70,6 +73,7 @@ export interface RunOwnerStorage {
 
 export interface RunOwnerEnvironment {
   readonly RESULTS: ResultBucket;
+  readonly generation?: string | undefined;
   readonly RELEASE_ENV?: string | undefined;
   readonly credentialsFor: (
     identity: CredentialsIdentity
@@ -96,8 +100,13 @@ const chunkAgeMillis = 5000;
 
 const watchdogMillis = 16 * 60 * 1000;
 
+const stopWaitMillis = 30_000;
+
 export const abandonedReason =
   "Run abandoned: its owner stopped before the Run ended";
+
+export const cutByDeployReason =
+  "Run cut by a deploy: its owner restarted on a newer version before the Run ended, so items not yet stored were lost";
 
 interface StoreState {
   readonly buffer: readonly string[];
@@ -116,9 +125,64 @@ const StoredMetadata = Schema.fromJsonString(
   Schema.Record(Schema.String, Schema.Json)
 );
 
+export const activeRuns = Effect.fn("RunOwner.activeRuns")(function* activeRuns(
+  results: ResultBucket,
+  scrapers: readonly string[]
+) {
+  const since = (yield* Clock.currentTimeMillis) - watchdogMillis;
+
+  const recentRuns = Effect.fnUntraced(function* recentRuns(
+    scraper: string,
+    cursor?: string
+  ): Effect.fn.Return<
+    readonly { readonly resultId: string; readonly scraper: string }[],
+    ResultStorageFailure
+  > {
+    const page = yield* results.list(`index/${scraper}/`, {
+      cursor,
+      limit: 100,
+    });
+
+    const recent = page.keys
+      .map((key) => key.slice(key.lastIndexOf("/") + 1))
+      .filter((name) => newestFirst - Number(name.slice(0, 13)) >= since)
+      .map((name) => ({ resultId: name.slice(14), scraper }));
+
+    return recent.length < page.keys.length || page.cursor === null
+      ? recent
+      : [...recent, ...(yield* recentRuns(scraper, page.cursor))];
+  });
+
+  const recent = yield* Effect.forEach(
+    scrapers,
+    (scraper) => recentRuns(scraper),
+    { concurrency: 5 }
+  );
+
+  const running = yield* Effect.forEach(
+    recent.flat(),
+    (run) =>
+      results.get(`runs/${run.resultId}/metadata`).pipe(
+        Effect.flatMap((text) =>
+          text === null
+            ? Effect.succeed(false)
+            : Schema.decodeUnknownEffect(StoredMetadata)(text).pipe(
+                Effect.map((metadata) => metadata.status === "running"),
+                Effect.orElseSucceed(() => false)
+              )
+        ),
+        Effect.map((active) => (active ? [run] : []))
+      ),
+    { concurrency: 10 }
+  );
+
+  return running.flat();
+});
+
 const abandon = Effect.fn("RunOwner.abandon")(function* abandon(
   results: ResultBucket,
-  resultId: string
+  resultId: string,
+  reason: string
 ) {
   const key = `runs/${resultId}/metadata`;
   const text = yield* results.get(key);
@@ -137,7 +201,7 @@ const abandon = Effect.fn("RunOwner.abandon")(function* abandon(
   yield* put(results, key, {
     ...metadata,
     endedAt: yield* Clock.currentTimeMillis,
-    error: abandonedReason,
+    error: reason,
     status: "failed",
   });
 });
@@ -150,7 +214,8 @@ const runLimitMillis = (declared: number | null | undefined) =>
 const execute = Effect.fn("Runtime.run")(function* execute(
   spec: InstalledRelease,
   run: typeof RunStart.Type,
-  env: RunOwnerEnvironment
+  env: RunOwnerEnvironment,
+  stopped: Effect.Effect<never, RunOwnerFailure>
 ) {
   const rpc =
     spec.release === undefined
@@ -389,6 +454,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
           })
         ),
     }),
+    Effect.raceFirst(stopped),
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),
     Effect.exit
   );
@@ -466,6 +532,14 @@ export const runOwner = (
     )
   );
 
+  const stopping = Deferred.makeUnsafe<string>();
+  const finished = Latch.makeUnsafe(false);
+  const executing = Ref.makeUnsafe(false);
+
+  const stopped = Deferred.await(stopping).pipe(
+    Effect.flatMap((reason) => Effect.fail(new RunOwnerFailure({ reason })))
+  );
+
   const alarm = Effect.gen(function* alarm() {
     const ownership = yield* owned;
 
@@ -473,16 +547,28 @@ export const runOwner = (
       return;
     }
 
-    const { attempted, run } = ownership.value;
+    const { attempted, generation, run } = ownership.value;
 
     if (attempted) {
-      yield* abandon(env.RESULTS, run.resultId);
+      yield* abandon(
+        env.RESULTS,
+        run.resultId,
+        generation !== undefined &&
+          env.generation !== undefined &&
+          generation !== env.generation
+          ? cutByDeployReason
+          : abandonedReason
+      );
       yield* storage.clear;
 
       return;
     }
 
-    yield* storage.write({ attempted: true, run });
+    yield* storage.write(
+      env.generation === undefined
+        ? { attempted: true, run }
+        : { attempted: true, generation: env.generation, run }
+    );
     yield* storage.setAlarm((yield* Clock.currentTimeMillis) + watchdogMillis);
 
     const spec = Object.hasOwn(installed, run.scraper)
@@ -491,16 +577,18 @@ export const runOwner = (
 
     const running =
       spec?.identity.digest === run.digest
-        ? execute(spec, run, env)
+        ? Ref.set(executing, true).pipe(
+            Effect.andThen(execute(spec, run, env, stopped))
+          )
         : replaced(env.RESULTS, run);
 
     const parent = HttpTraceContext.fromHeaders(Headers.fromInput(run.trace));
 
-    yield* Option.isSome(parent)
-      ? running.pipe(Effect.withParentSpan(parent.value))
-      : running;
-
-    yield* storage.clear;
+    yield* (
+      Option.isSome(parent)
+        ? running.pipe(Effect.withParentSpan(parent.value))
+        : running
+    ).pipe(Effect.andThen(storage.clear), Effect.ensuring(finished.open));
   });
 
   return {
@@ -510,7 +598,7 @@ export const runOwner = (
         Effect.flatMap((ownership) =>
           Option.isSome(ownership)
             ? Effect.void
-            : abandon(env.RESULTS, resultId)
+            : abandon(env.RESULTS, resultId, abandonedReason)
         )
       ),
     start: (body: Schema.Json) =>
@@ -532,6 +620,18 @@ export const runOwner = (
         ),
         Effect.andThen(Clock.currentTimeMillis),
         Effect.flatMap(storage.setAlarm)
+      ),
+    stop: (reason: string) =>
+      Ref.get(executing).pipe(
+        Effect.flatMap((active) =>
+          active
+            ? Deferred.succeed(stopping, reason).pipe(
+                Effect.andThen(finished.await),
+                Effect.timeout(stopWaitMillis),
+                Effect.ignore
+              )
+            : Effect.void
+        )
       ),
   };
 };

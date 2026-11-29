@@ -372,6 +372,65 @@ describe("deploy service", () => {
   );
 
   it.effect(
+    "lets active Runs finish on their version unless a deploy is forced, which stops them before it activates",
+    () =>
+      Effect.gen(function* drainingDeploys() {
+        const h = yield* harness();
+        const steps: string[] = [];
+
+        const service = yield* deploymentService(
+          h.state,
+          h.store,
+          {
+            ...h.cloud,
+            activate: (versionId, codeUpdate) =>
+              Effect.sync(() => steps.push(`activate ${codeUpdate}`)).pipe(
+                Effect.andThen(h.cloud.activate(versionId, codeUpdate))
+              ),
+          },
+          {
+            active: Effect.succeed([
+              { scraper: "alpha" },
+              { scraper: "beta" },
+              { scraper: "alpha" },
+            ]),
+            stop: (reason) => Effect.sync(() => steps.push(`stop ${reason}`)),
+          }
+        );
+
+        expect(yield* service.activeRuns).toEqual([
+          { count: 2, scraper: "alpha" },
+          { count: 1, scraper: "beta" },
+        ]);
+
+        const drained = yield* service.deploy(
+          JSON.stringify({
+            artifact: yield* artifact("alpha", "v2"),
+            deploymentId: "drained",
+            expectedGeneration: h.initial.manifest.generation,
+          })
+        );
+
+        expect(steps).toEqual(["activate deferred"]);
+
+        yield* service.deploy(
+          JSON.stringify({
+            artifact: yield* artifact("alpha", "v3"),
+            deploymentId: "forced",
+            expectedGeneration: drained.manifest.generation,
+            force: true,
+          })
+        );
+
+        expect(steps).toEqual([
+          "activate deferred",
+          expect.stringMatching(/^stop Run stopped by deploy forced /u),
+          "activate immediate",
+        ]);
+      })
+  );
+
+  it.effect(
     "removes one installed release from the next Worker version and refuses a release that is not installed",
     () =>
       Effect.gen(function* removal() {
@@ -779,6 +838,16 @@ describe("deploy service", () => {
               );
             }
 
+            if (Predicate.isTagged(request.body, "Uint8Array")) {
+              bodies.push(
+                yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(
+                  new TextDecoder().decode(request.body.body)
+                ).pipe(Effect.orDie)
+              );
+
+              return HttpClientResponse.fromWeb(request, Response.json({}));
+            }
+
             if (!Predicate.isTagged(request.body, "FormData")) {
               return yield* Effect.die("Expected multipart Worker upload");
             }
@@ -885,6 +954,23 @@ describe("deploy service", () => {
           "GET https://api.cloudflare.com/client/v4/accounts/account/workers/scripts",
           `PUT ${scripts}`,
         ]);
+
+        yield* cloud.activate("version-id", "deferred");
+        yield* cloud.activate("version-id", "immediate");
+        expect(bodies.slice(3)).toEqual([
+          {
+            code_update_strategy: { max_delay: 900, mode: "deferred" },
+            strategy: "percentage",
+            versions: [{ percentage: 100, version_id: "version-id" }],
+          },
+          {
+            code_update_strategy: { mode: "immediate" },
+            strategy: "percentage",
+            versions: [{ percentage: 100, version_id: "version-id" }],
+          },
+        ]);
+        bodies.splice(3);
+        calls.splice(4);
 
         scriptTag = null;
 

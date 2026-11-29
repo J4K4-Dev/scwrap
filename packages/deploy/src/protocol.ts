@@ -50,28 +50,30 @@ export const ReleaseIdentity = Schema.Struct({
   revision: Schema.NonEmptyString,
 });
 
-export const DeploymentCommand = Schema.Struct({
-  artifact: Artifact,
+const commandFields = {
   deploymentId: Id,
   expectedGeneration: Schema.NullOr(Digest),
+  force: Schema.optionalKey(Schema.Literal(true)),
+};
+
+export const DeploymentCommand = Schema.Struct({
+  ...commandFields,
+  artifact: Artifact,
 });
 
 export const RemovalCommand = Schema.Struct({
-  deploymentId: Id,
-  expectedGeneration: Schema.NullOr(Digest),
+  ...commandFields,
   remove: Id,
 });
 
 export const RollbackCommand = Schema.Struct({
-  deploymentId: Id,
-  expectedGeneration: Schema.NullOr(Digest),
+  ...commandFields,
   revision: Schema.optionalKey(Schema.NonEmptyString),
   rollback: Id,
 });
 
 export const PlatformRollbackCommand = Schema.Struct({
-  deploymentId: Id,
-  expectedGeneration: Schema.NullOr(Digest),
+  ...commandFields,
   rollbackPlatform: Schema.NullOr(Digest),
 });
 
@@ -141,7 +143,12 @@ export const DeploymentStatus = Schema.Struct({
   versionId: Schema.optionalKey(Schema.NonEmptyString),
 });
 
+const ActiveRuns = Schema.Array(
+  Schema.Struct({ count: Schema.Int, scraper: Id })
+);
+
 export const DeploymentState = Schema.Struct({
+  activeRuns: Schema.optionalKey(Schema.NullOr(ActiveRuns)),
   generation: Schema.NullOr(Digest),
   pendingDeploymentId: Schema.optionalKey(Schema.NullOr(Id)),
   platformDigest: Schema.optionalKey(Schema.NullOr(Digest)),

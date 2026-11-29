@@ -132,7 +132,7 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
 | `startedAt`, `endedAt` | Milliseconds since the epoch. `endedAt` is `null` while running. |
 | `tokenName` | The name of the run token that started the Run: `default` for the instance's run token, or a [named token](infrastructure.md#named-tokens). Records written before named tokens existed have none. |
 
-A `running` record belongs to a Run that is still executing. Reading it asks the Run's owner; when the owner has died or never existed, the record is first marked `failed` with the error `Run abandoned: its owner stopped before the Run ended`. Its stored items are kept; the items of its last unstored chunk are lost.
+A `running` record belongs to a Run that is still executing. Reading it asks the Run's owner; when the owner has died or never existed, the record is first marked `failed` with the error `Run abandoned: its owner stopped before the Run ended`. Its stored items are kept; the items of its last unstored chunk are lost. A Run that a [forced deploy](deployment-service.md#forcing-a-deploy) stopped is `failed` with an error that starts `Run stopped by deploy <deploymentId>`, and keeps every item it produced. One whose owner Cloudflare reset during a deploy anyway is `failed` with an error that starts `Run cut by a deploy`.
 
 An unknown or expired ID answers 404. Results are deleted 30 days after they were written.
 

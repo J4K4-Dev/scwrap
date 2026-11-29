@@ -10,6 +10,7 @@ import {
   Config,
   Effect,
   Fiber,
+  Latch,
   Layer,
   Option,
   Ref,
@@ -22,7 +23,11 @@ import { TestClock } from "effect/testing";
 import { sandboxContract } from "../src/release-contract.js";
 import type { ReleaseSandbox } from "../src/release-contract.js";
 import { sandboxFrames } from "../src/release-sandbox.js";
-import { abandonedReason } from "../src/run-owner.js";
+import {
+  abandonedReason,
+  activeRuns,
+  cutByDeployReason,
+} from "../src/run-owner.js";
 import type { RunOwnerEnvironment } from "../src/run-owner.js";
 import { readRunnerItems } from "../src/runner-protocol.js";
 import { ResultStorageFailure, serveRuntimeRequest } from "../src/runtime.js";
@@ -526,6 +531,130 @@ describe("shared runtime", () => {
         expect(
           (yield* Effect.tryPromise(output.text.bind(output))).split("\n")
         ).toHaveLength(101);
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "stops a Run for a forced deploy only after storing every item it produced",
+    () =>
+      Effect.gen(function* stoppedRun() {
+        const { env: base, objects } = yield* environment;
+        const emitted = yield* Latch.make(false);
+
+        const rows: Schema.Json[] = Array.from({ length: 150 }, (_, index) => ({
+          price: String(index + 1),
+          sku: `row-${index}`,
+        }));
+
+        const specs = installed(
+          Stream.concat(
+            Stream.fromIterable(rows),
+            Stream.fromEffect(emitted.open).pipe(
+              Stream.drain,
+              Stream.concat(Stream.never)
+            )
+          )
+        );
+
+        const owned = yield* ownersIn(resultsIn(objects), specs);
+        const env = { ...base, owners: owned.owners };
+
+        const caller = yield* serveRuntimeRequest(
+          specs,
+          "v1",
+          request("/scrapers/catalog/run", '{"date":"ok"}'),
+          env
+        ).pipe(Effect.flatMap(triggered));
+
+        const owner = yield* Effect.forkChild(owned.fire(caller.resultId));
+
+        yield* emitted.await;
+        yield* owned.stop(caller.resultId, "Run stopped by deploy forced");
+        yield* Fiber.join(owner);
+
+        const record = yield* readRecord(env, caller.resultId);
+
+        expect(record).toMatchObject({ count: 150, status: "failed" });
+        expect(record).toHaveProperty(
+          "error",
+          expect.stringMatching(/^Run stopped by deploy forced\n/u)
+        );
+
+        const output = yield* serveRuntimeRequest(
+          {},
+          "v2",
+          request(`/results/${caller.resultId}/items`),
+          env
+        );
+
+        expect(
+          (yield* Effect.tryPromise(output.text.bind(output))).split("\n")
+        ).toHaveLength(151);
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "records that a deploy cut a Run whose owner restarted on a newer generation",
+    () =>
+      Effect.gen(function* cutRun() {
+        const { env: base, objects } = yield* environment;
+        const specs = installed(Stream.never);
+        let generation = "generation-1";
+
+        const owned = yield* ownersIn(resultsIn(objects), specs, {
+          generation: () => generation,
+        });
+
+        const env = { ...base, owners: owned.owners };
+
+        const caller = yield* serveRuntimeRequest(
+          specs,
+          "generation-1",
+          request("/scrapers/catalog/run", '{"date":"ok"}'),
+          env
+        ).pipe(Effect.flatMap(triggered));
+
+        const owner = yield* Effect.forkChild(owned.fire(caller.resultId));
+
+        yield* Effect.yieldNow;
+        yield* Fiber.interrupt(owner);
+        generation = "generation-2";
+        yield* owned.drain;
+
+        expect(yield* readRecord(env, caller.resultId)).toMatchObject({
+          error: cutByDeployReason,
+          status: "failed",
+        });
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "counts as active only running Runs that started within an owner's longest life",
+    () =>
+      Effect.gen(function* countedRuns() {
+        const { owning } = yield* environment;
+        const specs = installed(Stream.make({ price: "1", sku: "a" }));
+        const { env, fire } = yield* owning(specs);
+
+        const start = (date: string) =>
+          serveRuntimeRequest(
+            specs,
+            "v1",
+            request("/scrapers/catalog/run", JSON.stringify({ date })),
+            env
+          ).pipe(Effect.flatMap(triggered));
+
+        yield* start("stranded");
+        yield* TestClock.adjust("17 minutes");
+
+        const finished = yield* start("finished");
+        yield* fire(finished.resultId);
+
+        const running = yield* start("running");
+
+        expect(yield* activeRuns(env.RESULTS, ["catalog", "other"])).toEqual([
+          { resultId: running.resultId, scraper: "catalog" },
+        ]);
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 

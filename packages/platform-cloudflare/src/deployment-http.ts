@@ -101,15 +101,35 @@ const withinScope = (
   command: Readonly<Record<string, Schema.Json>>
 ) =>
   token.scrapers === undefined ||
-  Schema.decodeOption(CommandTargets)(command).pipe(
-    Option.map(({ artifact, remove, rollback }) =>
-      [artifact?.id, remove, rollback].filter(Predicate.isNotUndefined)
-    ),
-    Option.exists(
-      (targets) =>
-        targets.length > 0 && targets.every((scraper) => mayUse(token, scraper))
-    )
+  (command.force !== true &&
+    Schema.decodeOption(CommandTargets)(command).pipe(
+      Option.map(({ artifact, remove, rollback }) =>
+        [artifact?.id, remove, rollback].filter(Predicate.isNotUndefined)
+      ),
+      Option.exists(
+        (targets) =>
+          targets.length > 0 &&
+          targets.every((scraper) => mayUse(token, scraper))
+      )
+    ));
+
+const catalogResponse = Effect.fn("catalogResponse")(function* catalogResponse<
+  R,
+>(service: DeploymentService<R>, request: Request) {
+  const include = new Set(
+    new URL(request.url).searchParams.get("include")?.split(",")
   );
+
+  const catalog = yield* service.catalog({
+    isolation: include.has("isolation"),
+  });
+
+  return Response.json(
+    include.has("runs")
+      ? { ...catalog, activeRuns: yield* service.activeRuns }
+      : catalog
+  );
+});
 
 const platformCheckPath = "/platform-deployments/check";
 
@@ -186,12 +206,7 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
     const path = new URL(request.url).pathname;
 
     if (path === "/deployments" && request.method === "GET") {
-      return Response.json(
-        yield* service.catalog({
-          isolation:
-            new URL(request.url).searchParams.get("include") === "isolation",
-        })
-      );
+      return yield* catalogResponse(service, request);
     }
 
     const id = /^\/deployments\/(?<id>[a-zA-Z0-9_-]{1,100})$/u.exec(path)

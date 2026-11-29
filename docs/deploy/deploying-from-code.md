@@ -57,13 +57,14 @@ const program = Effect.gen(function* inspect() {
 
 ## You own the command
 
-A deployment command has three parts.
+A deployment command has three parts, and an optional fourth.
 
 | Field | Meaning |
 | --- | --- |
 | `artifact` | What `prepare` built. |
 | `deploymentId` | An ID you generate for this deployment. |
 | `expectedGeneration` | The generation the instance must be at, from `readDeployments()`. `null` for an instance with nothing installed. |
+| `force` | Optional, `true` only. Stop the instance's active Runs before activating instead of letting them finish ([Forcing a deploy](../instance/deployment-service.md#forcing-a-deploy)). |
 
 The deployer invents neither the ID nor the generation, and it never retries. That is on purpose: only the caller knows whether a second attempt is the same deployment or a new one.
 
@@ -81,13 +82,13 @@ The CLI's journal exists to keep these two promises across process restarts. If 
 | Schema | Describes |
 | --- | --- |
 | `Artifact` | A built Release: `id`, `revision`, `code`, `digest`, the SDK and Effect versions. It still allows `nodeCode` and `nodeDigest`, which an instance refuses ([Known gaps](../instance/known-gaps.md#deploys-and-operations)). |
-| `DeploymentCommand` | `artifact`, `deploymentId`, `expectedGeneration`. |
-| `RemovalCommand` | `remove`, the Scraper ID, plus `deploymentId` and `expectedGeneration`. |
-| `RollbackCommand` | `rollback`, the Scraper ID, an optional `revision`, plus `deploymentId` and `expectedGeneration` ([scwrap rollback](cli.md#scwrap-rollback)). |
-| `PlatformRollbackCommand` | `rollbackPlatform`, a platform digest or `null` for the previous platform, plus `deploymentId` and `expectedGeneration`. Sent to `/platform-deployments`. |
+| `DeploymentCommand` | `artifact`, `deploymentId`, `expectedGeneration` and an optional `force`. |
+| `RemovalCommand` | `remove`, the Scraper ID, plus `deploymentId`, `expectedGeneration` and an optional `force`. |
+| `RollbackCommand` | `rollback`, the Scraper ID, an optional `revision`, plus `deploymentId`, `expectedGeneration` and an optional `force` ([scwrap rollback](cli.md#scwrap-rollback)). |
+| `PlatformRollbackCommand` | `rollbackPlatform`, a platform digest or `null` for the previous platform, plus `deploymentId`, `expectedGeneration` and an optional `force`. Sent to `/platform-deployments`. |
 | `Incompatibility` | A Release a platform would break: `id`, `revision`, `digest` and the `missing` names. |
 | `DeploymentStatus` | `deploymentId`, `status` (`pending` or `active`), `generation`, optional `versionId`. |
-| `DeploymentState` | What `GET /deployments?include=isolation` answers: `generation`, `releases` with each one's `isolation`, `platformDigest`, `pendingDeploymentId`. |
+| `DeploymentState` | What `GET /deployments?include=isolation,runs` answers: `activeRuns`, one `{ scraper, count }` per Scraper with running Runs, `generation`, `releases` with each one's `isolation`, `platformDigest`, `pendingDeploymentId`. |
 | `ReleaseIdentity` | `id`, `revision`, `digest`, and optional `isolation` and `nodeDigest`. |
 | `DeploymentFailure` | The error every deployer method fails with. |
 

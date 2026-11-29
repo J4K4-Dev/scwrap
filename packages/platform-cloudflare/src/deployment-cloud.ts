@@ -47,6 +47,8 @@ const Deployments = Schema.Struct({
   }),
 });
 
+const drainSeconds = 15 * 60;
+
 const failure = (message: string, status = 503) =>
   new DeploymentError({ message, status });
 
@@ -145,10 +147,14 @@ export const deploymentCloud = Effect.fn("deploymentCloud")(
       );
 
     const cloud: DeploymentCloud = {
-      activate: (versionId) =>
+      activate: (versionId, codeUpdate) =>
         request(
           HttpClientRequest.post(`${base}/deployments`).pipe(
             HttpClientRequest.bodyJsonUnsafe({
+              code_update_strategy:
+                codeUpdate === "immediate"
+                  ? { mode: "immediate" }
+                  : { max_delay: drainSeconds, mode: "deferred" },
               strategy: "percentage",
               versions: [{ percentage: 100, version_id: versionId }],
             })

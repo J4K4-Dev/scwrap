@@ -24,7 +24,7 @@ import {
   DeploymentFailure,
   sharedModule,
 } from "./protocol.js";
-import type { ReleaseIdentity } from "./protocol.js";
+import type { DeploymentState, ReleaseIdentity } from "./protocol.js";
 import { deprecatedSharedExports } from "./shared.js";
 
 const Instance = Schema.URLFromString.check(
@@ -51,8 +51,45 @@ const Release = Schema.Struct({
 
 const Plan = Schema.Struct({
   artifacts: Schema.NonEmptyArray(Artifact),
+  force: Schema.optionalKey(Schema.Literal(true)),
   instance: Schema.String,
 });
+
+const forceFlag = Flag.Boolean("force").pipe(
+  Flag.withDescription(
+    "Stop the instance's active Runs before the deploy, each keeping the items it stored, instead of letting them finish on the version they started on"
+  ),
+  Flag.withDefault(false)
+);
+
+const announceActiveRuns = (
+  activeRuns: typeof DeploymentState.Type.activeRuns,
+  force: boolean
+) => {
+  if (activeRuns === undefined) {
+    return Effect.void;
+  }
+
+  if (activeRuns === null) {
+    return Console.error(
+      "Warning: the instance could not count its active Runs."
+    );
+  }
+
+  const total = activeRuns.reduce((sum, { count }) => sum + count, 0);
+
+  if (total === 0) {
+    return Effect.void;
+  }
+
+  const runs = `${total} ${total === 1 ? "Run is" : "Runs are"} active (${activeRuns.map(({ count, scraper }) => `${scraper}: ${count}`).join(", ")})`;
+
+  return Console.error(
+    force
+      ? `${runs}. Stopping them before the deploy; each keeps the items it stored and records that a deploy stopped it.`
+      : `${runs}. They finish on the version they started on, for up to 15 minutes after the deploy. Pass --force to stop them now instead.`
+  );
+};
 
 const readJson = Effect.fn("DeploymentCli.readJson")(function* readJson<
   S extends Schema.Top & { readonly DecodingServices: never },
@@ -200,13 +237,17 @@ const resume = Effect.fn("DeploymentCli.resume")(function* resume(
       }
     } else {
       if (index === 0) {
-        ({ generation } = yield* client.readDeployments());
+        const state = yield* client.readDeployments();
+
+        ({ generation } = state);
+        yield* announceActiveRuns(state.activeRuns, plan.force === true);
       }
 
       command = {
         artifact,
         deploymentId: yield* crypto.randomUUIDv4(),
         expectedGeneration: generation,
+        ...(plan.force === true ? { force: true as const } : undefined),
       };
 
       yield* writeJson(file, command);
@@ -292,6 +333,7 @@ const deploy = Command.make(
       Flag.withDescription("Name of the exported release array"),
       Flag.withDefault("default")
     ),
+    force: forceFlag,
     ids: Argument.String("scraper-id").pipe(Argument.atLeast(0)),
     journal: Flag.optional(
       Flag.String("journal").pipe(
@@ -305,6 +347,7 @@ const deploy = Command.make(
     catalog,
     changed,
     exportName,
+    force,
     ids: selected,
     journal: chosen,
   }) {
@@ -369,6 +412,7 @@ const deploy = Command.make(
     const plan = yield* Schema.decodeUnknownEffect(Plan)({
       artifacts: pending,
       instance,
+      ...(force ? { force: true } : undefined),
     });
 
     const fs = yield* FileSystem.FileSystem;
@@ -419,17 +463,23 @@ const submitOnce = Effect.fn("DeploymentCli.submitOnce")(function* submitOnce(
     expectedGeneration: typeof DeploymentCommand.Type.expectedGeneration
   ) => Parameters<ReturnType<typeof createDeployer>["submit"]>[0],
   label: Readonly<Record<string, string>>,
-  again: string
+  again: string,
+  force: boolean
 ) {
   const { client } = yield* deployer();
   const crypto = yield* Crypto.Crypto;
-  const { generation } = yield* client.readDeployments();
+  const { activeRuns, generation } = yield* client.readDeployments();
 
   const deploymentId = Option.isSome(chosen)
     ? chosen.value
     : yield* crypto.randomUUIDv4();
 
-  const status = yield* client.submit(command(deploymentId, generation));
+  yield* announceActiveRuns(activeRuns, force);
+
+  const status = yield* client.submit({
+    ...command(deploymentId, generation),
+    ...(force ? { force: true as const } : undefined),
+  });
 
   yield* Console.log(JSON.stringify({ ...label, ...status }));
 
@@ -444,8 +494,12 @@ const submitOnce = Effect.fn("DeploymentCli.submitOnce")(function* submitOnce(
 
 const remove = Command.make(
   "remove",
-  { deploymentId: resubmission, id: Argument.String("scraper-id") },
-  ({ deploymentId, id }) =>
+  {
+    deploymentId: resubmission,
+    force: forceFlag,
+    id: Argument.String("scraper-id"),
+  },
+  ({ deploymentId, force, id }) =>
     submitOnce(
       deploymentId,
       (submitted, expectedGeneration) => ({
@@ -454,7 +508,8 @@ const remove = Command.make(
         remove: id,
       }),
       { id },
-      `scwrap remove ${id}`
+      `scwrap remove ${id}${force ? " --force" : ""}`,
+      force
     )
 ).pipe(
   Command.withDescription(
@@ -466,10 +521,11 @@ const rollback = Command.make(
   "rollback",
   {
     deploymentId: resubmission,
+    force: forceFlag,
     id: Argument.String("scraper-id"),
     revision: Argument.String("revision").pipe(Argument.optional),
   },
-  ({ deploymentId, id, revision }) =>
+  ({ deploymentId, force, id, revision }) =>
     submitOnce(
       deploymentId,
       (submitted, expectedGeneration) => {
@@ -484,7 +540,8 @@ const rollback = Command.make(
           : command;
       },
       { id },
-      `scwrap rollback ${id}${Option.isSome(revision) ? ` ${revision.value}` : ""}`
+      `scwrap rollback ${id}${Option.isSome(revision) ? ` ${revision.value}` : ""}${force ? " --force" : ""}`,
+      force
     )
 ).pipe(
   Command.withDescription(
@@ -496,9 +553,10 @@ const rollbackPlatform = Command.make(
   "rollback",
   {
     deploymentId: resubmission,
+    force: forceFlag,
     platformDigest: Argument.String("platform-digest").pipe(Argument.optional),
   },
-  ({ deploymentId, platformDigest }) =>
+  ({ deploymentId, force, platformDigest }) =>
     submitOnce(
       deploymentId,
       (submitted, expectedGeneration) => ({
@@ -507,7 +565,8 @@ const rollbackPlatform = Command.make(
         rollbackPlatform: Option.getOrNull(platformDigest),
       }),
       { platform: Option.getOrElse(platformDigest, () => "previous") },
-      `scwrap platform rollback${Option.isSome(platformDigest) ? ` ${platformDigest.value}` : ""}`
+      `scwrap platform rollback${Option.isSome(platformDigest) ? ` ${platformDigest.value}` : ""}${force ? " --force" : ""}`,
+      force
     )
 ).pipe(
   Command.withDescription(

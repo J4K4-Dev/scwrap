@@ -20,6 +20,7 @@ const catalog = {
 };
 
 const service: DeploymentService = {
+  activeRuns: Effect.succeed(null),
   catalog: () => Effect.succeed(catalog),
   check: () => Effect.die("Unexpected check"),
   deploy: () => Effect.die("Unexpected deploy"),
@@ -342,6 +343,7 @@ it.effect(
         ["/deployments", { ...artifact("alpha"), remove: "beta" }, "POST"],
         ["/deployments", { ...artifact("alpha"), platform: {} }, "POST"],
         ["/deployments", { rollback: "beta" }, "POST"],
+        ["/deployments", { ...artifact("alpha"), force: true }, "POST"],
         ["/platform-deployments", { platform: {} }, "POST"],
         ["/platform-deployments", { rollbackPlatform: null }, "POST"],
         ["/platform-deployments/check", {}, "POST"],

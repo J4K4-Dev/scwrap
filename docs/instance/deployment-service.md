@@ -15,8 +15,8 @@ Every route needs the deployer token. The run token is refused with 401. A [name
 
 | Request | Does |
 | --- | --- |
-| `GET /deployments` | Returns the `generation`, the installed `releases`, the `platformDigest` and a `pendingDeploymentId`. Null fields mean the instance is not initialized. With `?include=isolation`, each Release also names its `isolation`: `"dynamic-worker"` for a Release in its [own sandbox](credentials.md#each-release-in-its-own-sandbox), `"shared"` for one in the release Worker's isolate. |
-| `POST /deployments` | Accepts a deployment command for one Release: `deploymentId`, `expectedGeneration` and either the `artifact` to install, the scraper ID to `remove`, or the scraper ID to `rollback` with an optional `revision` ([Rolling back](#rolling-back)). An artifact with a `nodeCode` or `nodeDigest` answers 400 ([Known gaps](known-gaps.md#deploys-and-operations)). Removing a Release the instance does not run answers 404. |
+| `GET /deployments` | Returns the `generation`, the installed `releases`, the `platformDigest` and a `pendingDeploymentId`. Null fields mean the instance is not initialized. With `?include=isolation`, each Release also names its `isolation`: `"dynamic-worker"` for a Release in its [own sandbox](credentials.md#each-release-in-its-own-sandbox), `"shared"` for one in the release Worker's isolate. With `?include=runs`, `activeRuns` counts the [active Runs](#runs-during-a-deploy) per Scraper, or is `null` when the release Worker does not answer. Both can be asked at once, `?include=isolation,runs`. |
+| `POST /deployments` | Accepts a deployment command for one Release: `deploymentId`, `expectedGeneration`, an optional `force: true` that [stops active Runs](#forcing-a-deploy) first, and either the `artifact` to install, the scraper ID to `remove`, or the scraper ID to `rollback` with an optional `revision` ([Rolling back](#rolling-back)). An artifact with a `nodeCode` or `nodeDigest` answers 400 ([Known gaps](known-gaps.md#deploys-and-operations)). Removing a Release the instance does not run answers 404. |
 | `GET /deployments/<deploymentId>` | Reconciles that deployment with Cloudflare and returns its status. Unknown IDs answer 404. |
 | `POST /platform-deployments` | Accepts a new version of the instance's own platform code, `platform`, or `rollbackPlatform`, a retained platform's digest or `null` for the one the last upgrade replaced. Keeps every installed Release. |
 | `POST /platform-deployments/check` | Takes a platform's `scwrap-sdk.mjs` as the body and answers `{ "incompatible": [...] }`: each installed Release that imports a name it lacks, with `id`, `revision`, `digest` and the `missing` names. Changes nothing ([Compatibility check](#compatibility-check)). |
@@ -38,6 +38,37 @@ The command and status schemas are in [`@scwrap/deploy/protocol`](../deploy/depl
 **An incompatible deploy changes nothing.** A deploy that would leave a Release next to a `scwrap-sdk.mjs` that lacks one of its imports answers 409 before anything is recorded or uploaded ([Compatibility check](#compatibility-check)).
 
 **A rejected upload changes nothing.** If Cloudflare refuses an upload with a 4xx, the previous version stays active and nothing stays pending. Reading the rejected deployment answers 422; sending the same command again, under the same ID, plans and uploads it afresh, so a rejection caused by a token or account setting can be retried once that is fixed. A corrected command can be sent under a new ID.
+
+## Runs during a deploy
+
+A deploy does not abort a Run. Every Run owner is a `Runner` Durable Object of the release Worker, so every new version, whatever it changes, would reset the owners of active Runs. The controller activates each version with a deferred [code update strategy](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/) of 900 seconds instead:
+
+- A Run owner that is running a Run keeps the code it started on until the Run ends, and only then adopts the new version.
+- A Run lasts at most 14 minutes ([Run duration](http-api.md#run-duration)), and its Run owner's alarm handler at most 15 ([Cloudflare limits](https://developers.cloudflare.com/durable-objects/platform/limits/#wall-time-limits-by-invocation-type)), so 900 seconds covers every Run that was active when the version was activated.
+- New Runs start on the new version, because a new Run owner is a Durable Object that is not running yet.
+- The deploy itself does not wait: the controller answers `active` as soon as Cloudflare accepted the version.
+
+A Run started on a replaced Release ends with every item it produced, and its record carries the replaced Release's `digest` and `revision`.
+
+Deferral is best effort on Cloudflare's side: it can still reset an object early, for example during a Workers runtime update, which no code update strategy delays. A Run owner reset before its Run ended restarts its alarm on the current code and ends the Run `failed`. When the instance's generation changed in between, the error says a deploy cut the Run; otherwise it says the owner stopped. Either way the items of its last unstored chunk are lost ([Known gaps](known-gaps.md#runs-and-results)).
+
+### Active Runs
+
+`GET /deployments?include=runs` counts as active every Run whose record is `running` and that started within the last 16 minutes, the longest a Run owner lives. It reads them from the results bucket's per-Scraper index, newest first, so it reads only recent Runs.
+
+```json
+"activeRuns": [{ "count": 2, "scraper": "quotes" }]
+```
+
+### Forcing a deploy
+
+A command with `force: true` stops the active Runs instead of letting them finish. Before it activates the version, the controller asks each active Run's owner to stop. The owner interrupts the Run's stream, stores the items it had not stored yet and ends the Run `failed` with:
+
+```text
+Run stopped by deploy <deploymentId> before it ended; the items it produced until then are stored
+```
+
+The controller waits up to 30 seconds per Run owner, then activates the version with the `immediate` strategy, which resets every Run owner that is still running. Forcing needs an unlimited deployer token: every version replaces the Run owners of every Scraper, so a [named token](infrastructure.md#named-tokens) that sends `force` gets 403.
 
 ## Generation
 

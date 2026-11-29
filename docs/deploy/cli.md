@@ -7,11 +7,11 @@ description: scwrap deployments shows what an instance runs, scwrap deploy build
 
 ```text
 scwrap deployments
-scwrap deploy [--changed] [--catalog <module>] [--export <name>] [--journal <dir>] [scraper-id…]
+scwrap deploy [--changed] [--force] [--catalog <module>] [--export <name>] [--journal <dir>] [scraper-id…]
 scwrap retry --journal <dir>
-scwrap remove [--deployment-id <id>] <scraper-id>
-scwrap rollback [--deployment-id <id>] <scraper-id> [revision]
-scwrap platform rollback [--deployment-id <id>] [platform-digest]
+scwrap remove [--force] [--deployment-id <id>] <scraper-id>
+scwrap rollback [--force] [--deployment-id <id>] <scraper-id> [revision]
+scwrap platform rollback [--force] [--deployment-id <id>] [platform-digest]
 scwrap secrets set <name>
 ```
 
@@ -61,6 +61,7 @@ pnpm scwrap deployments
 
 ```json
 {
+  "activeRuns": [{ "count": 2, "scraper": "quotes" }],
   "generation": "…",
   "pendingDeploymentId": null,
   "platformDigest": "…",
@@ -73,6 +74,7 @@ pnpm scwrap deployments
 
 | Field | Meaning |
 | --- | --- |
+| `activeRuns` | How many Runs each Scraper has running ([Active Runs](#active-runs)), or `null` when the instance cannot count them. |
 | `generation` | The identity of everything installed: the platform plus every Release. It changes with every deploy. |
 | `pendingDeploymentId` | A deployment that has not finished, or `null`. |
 | `releases` | The installed Release identities. |
@@ -92,6 +94,7 @@ pnpm scwrap deploy quotes
 | `--catalog` | A module that exports an array of Releases. It is imported and executed, so use only modules you trust. Defaults to the `SCWRAP_CATALOG` environment variable, which `pnpm scwrap` sets unless it is already set: to `releases/src/catalog.ts` in a Scraper repository, to `apps/infra/src/instance-scrapers.ts` in the Scwrap repository. |
 | `--export` | The name of the exported array. Defaults to the module's default export. |
 | `--journal` | A new directory for this deploy's [journal](#the-journal). It must not exist yet, and its parent must. Without the flag the CLI creates one. |
+| `--force` | Stop the instance's active Runs before each deploy instead of letting them finish ([Active Runs](#active-runs)). The journal keeps it, so `retry` forces too. |
 
 The CLI first prints the journal's path, on standard error:
 
@@ -141,6 +144,18 @@ A batch is sequential, not atomic. If the third of five Releases fails, the firs
 | Any other failure | The command exits unsuccessfully. The saved command is unchanged. | Run `retry`. Its outcome on the instance is unknown. |
 
 A failure from the instance prints its HTTP status and the instance's error text, such as `Deployment returned HTTP 409: {"error":"Stale expectedGeneration"}`.
+
+## Active Runs
+
+`deploy`, `remove`, `rollback` and `platform rollback` first say on standard error how many Runs are active:
+
+```text
+3 Runs are active (earthquakes: 2, quotes: 1). They finish on the version they started on, for up to 15 minutes after the deploy. Pass --force to stop them now instead.
+```
+
+Without `--force` the deploy goes ahead at once and those Runs finish with all their items on the code they started on ([Runs during a deploy](../instance/deployment-service.md#runs-during-a-deploy)). With `--force` the instance stops them first: each keeps the items it produced, ends `failed` and says which deploy stopped it. Every Scraper's Runs are counted and stopped, because every deploy replaces the Run owners of all of them, so `--force` needs an unlimited deployer token.
+
+When the instance cannot count its Runs, the CLI warns `the instance could not count its active Runs` and deploys anyway.
 
 ## scwrap retry
 

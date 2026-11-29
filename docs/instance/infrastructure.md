@@ -251,7 +251,7 @@ pnpm scwrap secrets set RELEASE_ENV < release-env.json
 
 The controller sets the secret through Cloudflare under its deployment lock, which creates and activates a new version of the release Worker, and records that version as its own. It refuses while a deployment is pending, and refuses when the active version is not the one it last deployed. It keeps no copy of the value. Store the new value under its variable too, so a [fresh install](#testing-a-fresh-install) of the same stage gets it.
 
-A rotation activates a new version, so a Run in progress is treated as in any deploy ([Known gaps](known-gaps.md#runs-and-results)).
+A rotation activates a new version with Cloudflare's default code update strategy, so a Run still going 5 minutes later ends `failed` ([Known gaps](known-gaps.md#runs-and-results)). Rotate when `scwrap deployments` shows no active Runs.
 
 Other changes to the release Worker's secrets, such as Cloudflare's own secret command, create a version the controller did not make. Its outside-change guard then refuses the next deployment. Never clear pending state or weaken the guard to accept an unknown version.
 
