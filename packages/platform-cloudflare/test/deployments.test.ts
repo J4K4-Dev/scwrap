@@ -180,7 +180,8 @@ const harness = Effect.fn("harness")(function* harness() {
 const artifact = Effect.fn("artifact")(function* artifact(
   id: string,
   revision: string,
-  imports: readonly string[] = []
+  imports: readonly string[] = [],
+  sdkVersion: "0.2.0" | "0.3.0" = "0.2.0"
 ) {
   const code = `${imports.length === 0 ? "" : `import{${imports.map((name, index) => `${name} as i${index}`).join(",")}}from"scwrap-sdk.mjs";`}export const revision=${JSON.stringify(revision)};`;
 
@@ -190,7 +191,7 @@ const artifact = Effect.fn("artifact")(function* artifact(
     effectVersion: "4.0.5",
     id,
     revision,
-    sdkVersion: "0.2.0",
+    sdkVersion,
   };
 });
 
@@ -354,7 +355,12 @@ describe("deploy service", () => {
 
         expect(state.generation).toBe(activated.manifest.generation);
         expect(state.releases).toEqual([
-          { digest: release.digest, id: "source", revision: "v3" },
+          {
+            digest: release.digest,
+            id: "source",
+            isolation: "shared",
+            revision: "v3",
+          },
         ]);
         expect(state).toMatchObject({ pendingDeploymentId: null });
         expect(state).toHaveProperty(
@@ -1328,6 +1334,70 @@ const installedOf = (
     .find((version) => version.id === versionId)
     ?.modules.find((module) => module.name === "installed-releases.mjs")
     ?.content ?? "";
+
+describe("Release isolation", () => {
+  it.effect(
+    "keeps a Worker release from the 0.3.0 protocol out of the release Worker's modules, and reports which Releases share its isolate only when asked",
+    () =>
+      Effect.gen(function* isolation() {
+        const h = yield* harness();
+        const shared = yield* artifact("shared", "v1");
+        const isolated = yield* artifact("isolated", "v2", [], "0.3.0");
+        let { generation } = h.initial.manifest;
+        let versionId: string | null = null;
+
+        for (const [index, next] of [shared, isolated].entries()) {
+          ({
+            manifest: { generation, versionId },
+          } = yield* h.service.deploy(
+            JSON.stringify({
+              artifact: next,
+              deploymentId: `isolation-${index}`,
+              expectedGeneration: generation,
+            })
+          ));
+        }
+
+        const installed = installedOf(h, versionId);
+
+        const uploaded = [...h.versions.values()]
+          .find((version) => version.id === versionId)
+          ?.modules.map(({ name }) => name);
+
+        expect(uploaded).toContain(`release-${shared.digest}.mjs`);
+        expect(uploaded).not.toContain(`release-${isolated.digest}.mjs`);
+        expect(installed).toContain(
+          `"isolated":{isolated:true,identity:{"digest":"${isolated.digest}","id":"isolated","revision":"v2"}}`
+        );
+        expect(h.artifacts.get(`releases/${isolated.digest}.mjs`)).toBe(
+          isolated.code
+        );
+        expect(
+          h.artifacts.get(`sdk/${yield* digest("export const sdk=1")}.mjs`)
+        ).toBe("export const sdk=1");
+        expect((yield* h.service.catalog()).releases).toEqual([
+          { digest: isolated.digest, id: "isolated", revision: "v2" },
+          { digest: shared.digest, id: "shared", revision: "v1" },
+        ]);
+        expect(
+          (yield* h.service.catalog({ isolation: true })).releases
+        ).toEqual([
+          {
+            digest: isolated.digest,
+            id: "isolated",
+            isolation: "dynamic-worker",
+            revision: "v2",
+          },
+          {
+            digest: shared.digest,
+            id: "shared",
+            isolation: "shared",
+            revision: "v1",
+          },
+        ]);
+      })
+  );
+});
 
 describe("rollback and platform compatibility", () => {
   it.effect(

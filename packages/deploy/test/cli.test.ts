@@ -76,10 +76,12 @@ it.effect(
 
       const http = HttpClient.make((request) =>
         Effect.gen(function* serveDeployment() {
-          expect(request.url).toBe("https://instance.example/base/deployments");
           expect(request.headers.authorization).toBe("Bearer test-only-token");
 
           if (request.method === "GET") {
+            expect(request.url).toBe(
+              "https://instance.example/base/deployments?include=isolation"
+            );
             reads += 1;
 
             return HttpClientResponse.fromWeb(
@@ -87,6 +89,8 @@ it.effect(
               Response.json({ generation: initialGeneration, releases: [] })
             );
           }
+
+          expect(request.url).toBe("https://instance.example/base/deployments");
 
           const upload = yield* uploadIn(request);
 
@@ -395,7 +399,9 @@ it.effect(
       ]) {
         const http = HttpClient.make((request) => {
           expect(request.method).toBe("GET");
-          expect(request.url).toBe("https://override.example/deployments");
+          expect(request.url).toBe(
+            "https://override.example/deployments?include=isolation"
+          );
           expect(request.headers.authorization).toBe("Bearer override-token");
 
           return Effect.succeed(

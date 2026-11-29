@@ -15,7 +15,7 @@ Every route needs the deployer token. The run token is refused with 401. A [name
 
 | Request | Does |
 | --- | --- |
-| `GET /deployments` | Returns the `generation`, the installed `releases`, the `platformDigest` and a `pendingDeploymentId`. Null fields mean the instance is not initialized. |
+| `GET /deployments` | Returns the `generation`, the installed `releases`, the `platformDigest` and a `pendingDeploymentId`. Null fields mean the instance is not initialized. With `?include=isolation`, each Release also names its `isolation`: `"dynamic-worker"` for a Release in its [own sandbox](credentials.md#each-release-in-its-own-sandbox), `"shared"` for one in the release Worker's isolate. |
 | `POST /deployments` | Accepts a deployment command for one Release: `deploymentId`, `expectedGeneration` and either the `artifact` to install, the scraper ID to `remove`, or the scraper ID to `rollback` with an optional `revision` ([Rolling back](#rolling-back)). Removing a Release the instance does not run answers 404. |
 | `GET /deployments/<deploymentId>` | Reconciles that deployment with Cloudflare and returns its status. Unknown IDs answer 404. |
 | `POST /platform-deployments` | Accepts a new version of the instance's own platform code, `platform`, or `rollbackPlatform`, a retained platform's digest or `null` for the one the last upgrade replaced. Keeps every installed Release. |

@@ -11,9 +11,14 @@ import {
   IdempotencyConflict,
   IdempotencyKey,
 } from "./idempotency.js";
+import { definitionContract, ReleaseUnavailable } from "./release-contract.js";
+import type { ReleaseContract, ReleaseDefinition } from "./release-contract.js";
 import type { RunOwnerFailure, RunStart } from "./run-owner.js";
 
-type RuntimeSchema = Schema.Codec<unknown, unknown>;
+export interface ReleaseModule {
+  readonly definition: ReleaseDefinition;
+  readonly stream?: (input: Schema.Json) => Stream.Stream<unknown, unknown>;
+}
 
 export interface InstalledRelease {
   readonly identity: {
@@ -22,22 +27,28 @@ export interface InstalledRelease {
     readonly digest: string;
     readonly nodeDigest?: string | undefined;
   };
-  readonly release: {
-    readonly definition: {
-      readonly requests: ReadonlyMap<
-        string,
-        {
-          readonly payloadSchema: RuntimeSchema;
-          readonly successSchema: {
-            readonly success: RuntimeSchema;
-            readonly error: RuntimeSchema;
-          };
-        }
-      >;
-    };
-    readonly stream?: (input: Schema.Json) => Stream.Stream<unknown, unknown>;
-  };
+  readonly release?: ReleaseModule | undefined;
+  readonly isolated?: true | undefined;
 }
+
+const noSandbox: ReleaseContract = {
+  checkInput: () =>
+    new ReleaseUnavailable({ reason: "This instance runs no sandboxes" }),
+  schemas: Effect.fail(
+    new ReleaseUnavailable({ reason: "This instance runs no sandboxes" })
+  ),
+};
+
+export const releaseContract = (
+  spec: InstalledRelease,
+  sandbox: ((spec: InstalledRelease) => ReleaseContract) | undefined
+) => {
+  if (spec.release !== undefined) {
+    return definitionContract(spec.release.definition);
+  }
+
+  return sandbox === undefined ? noSandbox : sandbox(spec);
+};
 
 export interface ResultBucket {
   readonly put: (
@@ -83,6 +94,7 @@ export interface RuntimeEnvironment {
   readonly RESULTS: ResultBucket;
   readonly runTokens: readonly AccessToken[];
   readonly owners: RunOwners;
+  readonly sandbox?: ((spec: InstalledRelease) => ReleaseContract) | undefined;
 }
 
 const StoredLayout = Schema.Struct({
@@ -332,10 +344,6 @@ const invoke = Effect.fnUntraced(function* invoke(
   token: AccessToken,
   env: RuntimeEnvironment
 ) {
-  const rpc = yield* Effect.fromNullishOr(
-    spec.release.definition.requests.values().next().value
-  ).pipe(Effect.orDie);
-
   const header = request.headers.get("idempotency-key");
 
   if (header !== null && !Schema.is(IdempotencyKey)(header)) {
@@ -344,15 +352,22 @@ const invoke = Effect.fnUntraced(function* invoke(
 
   const input = yield* Effect.tryPromise(request.json.bind(request)).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
-    Effect.tap(
-      Schema.decodeUnknownEffect(rpc.payloadSchema, {
-        onExcessProperty: "error",
-      })
-    ),
     Effect.result
   );
 
   if (Result.isFailure(input)) {
+    return Response.json({ error: "invalid input" }, { status: 400 });
+  }
+
+  const rejection = yield* releaseContract(spec, env.sandbox)
+    .checkInput(input.success)
+    .pipe(Effect.result);
+
+  if (Result.isFailure(rejection)) {
+    return Response.json({ error: "Release unavailable" }, { status: 503 });
+  }
+
+  if (Option.isSome(rejection.success)) {
     return Response.json({ error: "invalid input" }, { status: 400 });
   }
 

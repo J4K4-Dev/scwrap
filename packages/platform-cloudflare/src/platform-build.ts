@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 
 import { NodeServices } from "@effect/platform-node";
 import { buildSharedModule, sharedImports } from "@scwrap/deploy/client";
+import { digest as textDigest } from "@scwrap/deploy/protocol";
 import { Crypto, Effect, FileSystem, Path, Schema } from "effect";
 import { Base64, Hex } from "effect/encoding";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -11,6 +12,7 @@ import type { BuildOptions } from "esbuild";
 
 import { controllerEntry } from "./controller-entry.js";
 import { runtimeEntry } from "./runtime-entry.js";
+import { sandboxEntry } from "./sandbox-entry.js";
 
 export class PlatformBuildError extends Schema.TaggedError<PlatformBuildError>()(
   "PlatformBuildError",
@@ -131,11 +133,28 @@ export const buildPlatform = Effect.fn("Platform.build")(
       )
     );
 
+    const shared = yield* buildSharedModule();
+
+    const sandbox = yield* bundle({
+      external: ["cloudflare:workers", "./release.mjs", "scwrap-sdk.mjs"],
+      platform: "browser",
+      plugins: [sharedImports],
+      stdin: {
+        contents: sandboxEntry,
+        loader: "js",
+        resolveDir: sourceDirectory,
+      },
+    });
+
     const main = yield* bundle({
       define: {
         __PROXY_RELAY_DIGEST__: JSON.stringify(relayDigest),
         __PROXY_RELAY_SOURCE__: JSON.stringify(relay),
         __RUNTIME_DIGEST__: JSON.stringify(runtimeDigest),
+        __SANDBOX_SOURCE__: JSON.stringify(sandbox),
+        __SHARED_SDK_DIGEST__: JSON.stringify(
+          yield* textDigest(shared.content)
+        ),
       },
       external: [
         "cloudflare:workers",
@@ -150,8 +169,6 @@ export const buildPlatform = Effect.fn("Platform.build")(
         resolveDir: sourceDirectory,
       },
     });
-
-    const shared = yield* buildSharedModule();
 
     return {
       assets: [{ content, digest: runtimeDigest }],

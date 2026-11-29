@@ -25,6 +25,7 @@ import {
   readResultRecord,
   scraperCatalog,
   startRun,
+  releaseContract,
   visibleRelease,
 } from "./runtime.js";
 import type { InstalledRelease, RuntimeEnvironment } from "./runtime.js";
@@ -64,6 +65,11 @@ const answer = Effect.mapError((failure: Error) =>
   Schema.is(McpFailure)(failure)
     ? failure
     : new McpFailure({ reason: "Instance operation failed", status: 502 })
+);
+
+const unavailable = Effect.mapError(
+  ({ reason }: { readonly reason: string }) =>
+    new McpFailure({ reason, status: 503 })
 );
 
 const tools = Toolkit.make(
@@ -229,32 +235,26 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
       id: string,
       input: Schema.Json
     ) {
-      const rpc = visibleRelease(installed, id, token)
-        ?.release.definition.requests.values()
-        .next().value;
+      const spec = visibleRelease(installed, id, token);
 
-      if (rpc === undefined) {
-        return;
+      if (spec === undefined) {
+        return yield* Effect.void;
       }
 
-      yield* Schema.decodeUnknownEffect(rpc.payloadSchema, {
-        onExcessProperty: "error",
-      })(input).pipe(
-        Effect.catch((error) =>
-          Schema.decodeUnknownEffect(Schema.Json)(
-            Schema.toJsonSchemaDocument(rpc.payloadSchema)
-          ).pipe(
-            Effect.flatMap(
-              (inputSchema) =>
-                new McpFailure({
-                  inputSchema,
-                  reason: `Input does not match the input schema of ${id}: ${error.message}`,
-                  status: 400,
-                })
-            )
-          )
-        )
-      );
+      const contract = releaseContract(spec, env.sandbox);
+      const rejection = yield* contract.checkInput(input).pipe(unavailable);
+
+      if (Option.isNone(rejection)) {
+        return yield* Effect.void;
+      }
+
+      const { inputSchema } = yield* contract.schemas.pipe(unavailable);
+
+      return yield* new McpFailure({
+        inputSchema,
+        reason: `Input does not match the input schema of ${id}: ${rejection.value}`,
+        status: 400,
+      });
     });
 
     const handlers = tools.toLayer({
@@ -272,21 +272,11 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
             });
           }
 
-          const rpc = yield* Effect.fromNullishOr(
-            spec.release.definition.requests.values().next().value
-          );
-
           return {
             ...spec.identity,
-            errorSchema: yield* Schema.decodeUnknownEffect(Schema.Json)(
-              Schema.toJsonSchemaDocument(rpc.successSchema.error)
-            ),
-            inputSchema: yield* Schema.decodeUnknownEffect(Schema.Json)(
-              Schema.toJsonSchemaDocument(rpc.payloadSchema)
-            ),
-            outputSchema: yield* Schema.decodeUnknownEffect(Schema.Json)(
-              Schema.toJsonSchemaDocument(rpc.successSchema.success)
-            ),
+            ...(yield* releaseContract(spec, env.sandbox).schemas.pipe(
+              unavailable
+            )),
           };
         }).pipe(answer),
       list_runs: ({ cursor, limit: runs, scraperId: id }) =>

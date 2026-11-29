@@ -32,12 +32,13 @@ import { OtlpExporter } from "effect/observability";
 
 import { acceptsSecret } from "./bearer.js";
 import { runBrowser } from "./browser-use.js";
+import type { ReleaseDefinition } from "./release-contract.js";
 import {
   describeFailure,
   encodedFailure,
+  encodeFrames,
   RunnerFailure,
 } from "./runner-protocol.js";
-import type { InstalledRelease } from "./runtime.js";
 import { traceExport } from "./tracing.js";
 
 const Invocation = Schema.Struct({
@@ -61,7 +62,7 @@ const NodeRelease = Schema.Struct({
   run: Schema.declare((value): value is NodeRun => Predicate.isFunction(value)),
   scraper: Schema.optionalKey(
     Schema.declare(
-      (value): value is InstalledRelease["release"]["definition"] =>
+      (value): value is ReleaseDefinition =>
         Predicate.hasProperty(value, "requests") &&
         value.requests instanceof Map
     )
@@ -159,29 +160,7 @@ const routes = Effect.gen(function* runnerRoutes() {
         Stream.withSpan("Runner.run", {
           attributes: { "scwrap.release.node_digest": hex },
         }),
-        Stream.mapEffect((item) =>
-          Effect.gen(function* encodeItem() {
-            const json = yield* Schema.decodeUnknownEffect(Schema.Json)(item);
-            const line = `${JSON.stringify({ item: json })}\n`;
-
-            if (new TextEncoder().encode(line).byteLength > 1024 * 1024) {
-              return yield* new RunnerFailure({
-                reason: "Output item exceeds 1 MiB",
-              });
-            }
-
-            return line;
-          })
-        ),
-        Stream.concat(Stream.succeed('{"done":true}\n')),
-        Stream.catchCause((cause) =>
-          Stream.succeed(
-            `${JSON.stringify({
-              error: describeFailure(cause),
-              failure: encodedFailure(errorSchema, cause),
-            })}\n`
-          )
-        ),
+        (items) => encodeFrames(items, errorSchema),
         Stream.ensuring(flusher.flush),
         Stream.encodeText
       );

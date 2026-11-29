@@ -24,6 +24,9 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
 import { browserUseSession, runBrowser } from "../src/browser-use.js";
+import { sandboxContract, sandboxItems } from "../src/release-contract.js";
+import type { ReleaseSandbox } from "../src/release-contract.js";
+import { sandboxFrames } from "../src/release-sandbox.js";
 import { abandonedReason } from "../src/run-owner.js";
 import type { RunOwnerEnvironment } from "../src/run-owner.js";
 import { readRunnerItems } from "../src/runner-protocol.js";
@@ -977,6 +980,123 @@ describe("shared runtime", () => {
 
         expect(expired.resultId).not.toBe(original.resultId);
         expect(yield* runCount).toBe(3);
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+});
+
+const isolatedSpecs = {
+  catalog: {
+    identity: { digest: "release-v1", id: "catalog", revision: "v1" },
+    isolated: true,
+  },
+} satisfies Readonly<Record<string, InstalledRelease>>;
+
+const sandboxOf = Effect.fnUntraced(function* sandboxOf(
+  stream: Stream.Stream<Schema.Json>,
+  checkInput: ReleaseSandbox["checkInput"] = async () =>
+    await Promise.resolve(null)
+) {
+  const context = yield* Effect.context();
+  const runs: string[] = [];
+
+  const sandbox: ReleaseSandbox = {
+    checkInput,
+    run: async (input, runId) => {
+      runs.push(runId);
+
+      return await Promise.resolve(
+        Stream.toReadableStreamWith(
+          Stream.encodeText(
+            sandboxFrames({ definition, stream: () => stream }, input, {
+              credentials: {
+                aiFetch: async () => await Promise.reject(new Error("No AI")),
+                browserOpen: async () =>
+                  await Promise.reject(new Error("No browser")),
+                proxyFetch: async () =>
+                  await Promise.reject(new Error("No proxy")),
+              },
+              runId,
+              settings: {},
+            })
+          ),
+          context
+        )
+      );
+    },
+    schemas: async () => await Promise.reject(new Error("Unused")),
+  };
+
+  return { runs, sandbox };
+});
+
+describe("isolated Releases", () => {
+  it.effect(
+    "store what the Release's sandbox sends without a Definition in the platform, with the sandbox rejecting the item that breaks the output schema",
+    () =>
+      Effect.gen(function* isolated() {
+        const { env } = yield* environment;
+
+        const { runs, sandbox } = yield* sandboxOf(
+          Stream.make({ price: "1", sku: "a" }, { price: 2, sku: "b" })
+        );
+
+        const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
+          runIsolated: (_spec, input, runId) =>
+            sandboxItems(() => sandbox, input, runId),
+        });
+
+        const running = {
+          ...env,
+          owners: owned.owners,
+          sandbox: () => sandboxContract(() => sandbox),
+        };
+
+        const started = yield* triggered(
+          yield* serveRuntimeRequest(
+            isolatedSpecs,
+            "generation-v1",
+            request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
+            running
+          )
+        );
+
+        yield* owned.drain;
+
+        const answered = yield* readRecord(running, started.resultId);
+
+        expect(runs).toEqual([started.resultId]);
+        expect(answered).toMatchObject({ count: 1, status: "failed" });
+        expect(JSON.stringify(answered)).toContain(
+          "Output schema rejected item"
+        );
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "refuse input the sandbox rejects, and answer 503 when the sandbox cannot load, before starting a Run",
+    () =>
+      Effect.gen(function* refused() {
+        const { env } = yield* environment;
+
+        for (const [checkInput, status] of [
+          [async () => await Promise.resolve("date is missing"), 400],
+          [
+            async () => await Promise.reject(new Error("Missing artifact")),
+            503,
+          ],
+        ] as const) {
+          const { runs, sandbox } = yield* sandboxOf(Stream.empty, checkInput);
+
+          const response = yield* serveRuntimeRequest(
+            isolatedSpecs,
+            "generation-v1",
+            request("/scrapers/catalog/run", "{}"),
+            { ...env, sandbox: () => sandboxContract(() => sandbox) }
+          );
+
+          expect(response.status).toBe(status);
+          expect(runs).toEqual([]);
+        }
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 });

@@ -87,7 +87,7 @@ The CLI's journal exists to keep these two promises across process restarts. If 
 | `PlatformRollbackCommand` | `rollbackPlatform`, a platform digest or `null` for the previous platform, plus `deploymentId` and `expectedGeneration`. Sent to `/platform-deployments`. |
 | `Incompatibility` | A Release a platform would break: `id`, `revision`, `digest` and the `missing` names. |
 | `DeploymentStatus` | `deploymentId`, `status` (`pending` or `active`), `generation`, optional `versionId`. |
-| `DeploymentState` | What `GET /deployments` answers: `generation`, `releases`, `platformDigest`, `pendingDeploymentId`. |
+| `DeploymentState` | What `GET /deployments?include=isolation` answers: `generation`, `releases` with each one's `isolation`, `platformDigest`, `pendingDeploymentId`. |
 | `ReleaseIdentity` | `id`, `revision`, `digest`, optional `nodeDigest`. |
 | `DeploymentFailure` | The error every deployer method fails with. |
 

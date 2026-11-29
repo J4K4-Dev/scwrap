@@ -67,6 +67,13 @@ export interface RunOwnerEnvironment {
   readonly credentialsFor: (
     identity: CredentialsIdentity
   ) => InstanceCredentialsService;
+  readonly runIsolated?:
+    | ((
+        release: InstalledRelease,
+        input: Schema.Json,
+        resultId: string
+      ) => Stream.Stream<unknown, unknown>)
+    | undefined;
   readonly runNode: (
     release: InstalledRelease,
     input: Schema.Json,
@@ -142,9 +149,12 @@ const execute = Effect.fn("Runtime.run")(function* execute(
   run: typeof RunStart.Type,
   env: RunOwnerEnvironment
 ) {
-  const rpc = yield* Effect.fromNullishOr(
-    spec.release.definition.requests.values().next().value
-  ).pipe(Effect.orDie);
+  const rpc =
+    spec.release === undefined
+      ? undefined
+      : yield* Effect.fromNullishOr(
+          spec.release.definition.requests.values().next().value
+        ).pipe(Effect.orDie);
 
   const { resultId } = run;
 
@@ -173,13 +183,19 @@ const execute = Effect.fn("Runtime.run")(function* execute(
   };
 
   const validate = Schema.decodeUnknownEffect(
-    Schema.toEncoded(rpc.successSchema.success),
-    {
-      onExcessProperty: "error",
-    }
+    rpc === undefined
+      ? Schema.Json
+      : Schema.toEncoded(rpc.successSchema.success),
+    { onExcessProperty: "error" }
   );
 
-  const stream =
+  const errorSchema = rpc?.successSchema.error ?? Schema.Json;
+
+  const isolatedRun =
+    env.runIsolated?.(spec, run.input, resultId) ??
+    Stream.die("This instance runs no sandboxes");
+
+  const sharedRun =
     spec.identity.nodeDigest === undefined
       ? Stream.unwrap(
           Schema.decodeEffect(ReleaseEnv)(env.RELEASE_ENV ?? "{}").pipe(
@@ -191,7 +207,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
             ),
             Effect.map((settings) =>
               (
-                spec.release.stream?.(run.input) ??
+                spec.release?.stream?.(run.input) ??
                 Stream.die("Worker release has no stream")
               ).pipe(
                 Stream.provideService(
@@ -219,6 +235,8 @@ const execute = Effect.fn("Runtime.run")(function* execute(
           )
         )
       : env.runNode(spec, run.input, resultId);
+
+  const stream = spec.isolated ? isolatedRun : sharedRun;
 
   const storing = yield* Ref.make<StoreState>({
     buffer: [],
@@ -376,7 +394,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
   };
 
   const failure = Exit.isFailure(outcome)
-    ? encodedFailure(rpc.successSchema.error, outcome.cause)
+    ? encodedFailure(errorSchema, outcome.cause)
     : undefined;
 
   yield* put(

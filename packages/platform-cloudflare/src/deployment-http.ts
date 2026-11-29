@@ -186,7 +186,12 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
     const path = new URL(request.url).pathname;
 
     if (path === "/deployments" && request.method === "GET") {
-      return Response.json(yield* service.catalog());
+      return Response.json(
+        yield* service.catalog({
+          isolation:
+            new URL(request.url).searchParams.get("include") === "isolation",
+        })
+      );
     }
 
     const id = /^\/deployments\/(?<id>[a-zA-Z0-9_-]{1,100})$/u.exec(path)

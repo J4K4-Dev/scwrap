@@ -93,7 +93,9 @@ The digest is the Release's real identity:
 
 ## Versions an instance accepts
 
-Every artifact records the SDK version and the Effect version it was built with. The instance accepts an artifact only when both match its own, so a Release built against another Effect version is refused instead of failing at run time.
+Every artifact records the SDK version and the Effect version it was built with. The instance accepts an artifact only when its Effect version matches its own, so a Release built against another Effect version is refused instead of failing at run time.
+
+The SDK version is the deploy protocol. The instance accepts `0.3.0` and `0.2.0`. A Worker release built at `0.3.0` runs in its [own sandbox](../instance/credentials.md#each-release-in-its-own-sandbox); one built at `0.2.0`, by a `scwrap` CLI before 0.3.0, runs in the release Worker's shared isolate ([Known gaps](../instance/known-gaps.md#security)).
 
 Both are constants in [`@scwrap/deploy/protocol`](../../packages/deploy/src/protocol.ts): `sdkVersion` and `effectVersion`.
 

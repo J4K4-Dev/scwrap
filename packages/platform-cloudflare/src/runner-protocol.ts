@@ -120,3 +120,33 @@ export const readRunnerItems = (response: Response) =>
       return Stream.concat(frames, ending);
     })
   );
+
+export const encodeFrames = <E, R>(
+  items: Stream.Stream<unknown, E, R>,
+  errorSchema: Schema.Codec<unknown, unknown>
+) =>
+  items.pipe(
+    Stream.mapEffect((item) =>
+      Effect.gen(function* encodeItem() {
+        const json = yield* Schema.decodeUnknownEffect(Schema.Json)(item);
+        const line = `${JSON.stringify({ item: json })}\n`;
+
+        if (new TextEncoder().encode(line).byteLength > 1024 * 1024) {
+          return yield* new RunnerFailure({
+            reason: "Output item exceeds 1 MiB",
+          });
+        }
+
+        return line;
+      })
+    ),
+    Stream.concat(Stream.succeed('{"done":true}\n')),
+    Stream.catchCause((cause) =>
+      Stream.succeed(
+        `${JSON.stringify({
+          error: describeFailure(cause),
+          failure: encodedFailure(errorSchema, cause),
+        })}\n`
+      )
+    )
+  );

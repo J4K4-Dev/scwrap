@@ -36,6 +36,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     readonly credentialsFor?: RunOwnerEnvironment["credentialsFor"] | undefined;
     readonly immediate?: boolean;
     readonly releaseEnv?: string | undefined;
+    readonly runIsolated?: RunOwnerEnvironment["runIsolated"];
     readonly runNode?: RunOwnerEnvironment["runNode"] | undefined;
   } = {}
 ) {
@@ -51,6 +52,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     }),
     immediate = false,
     releaseEnv,
+    runIsolated,
     runNode = () => Stream.die("Unexpected Node call"),
   } = options;
 
@@ -87,7 +89,13 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
           ),
       },
       installed,
-      { RELEASE_ENV: releaseEnv, RESULTS: results, credentialsFor, runNode }
+      {
+        RELEASE_ENV: releaseEnv,
+        RESULTS: results,
+        credentialsFor,
+        runIsolated,
+        runNode,
+      }
     );
 
   const fire = (resultId: string) =>

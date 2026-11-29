@@ -9,7 +9,8 @@ import { serveInstanceMcp } from "./instance-mcp.js";
 import { readRunnerItems, RunnerFailure } from "./runner-protocol.js";
 import { makeRunner } from "./runner-lifecycle.js";
 import { traceExport } from "./tracing.js";
-import { aiFetch, browserClose, browserOpen, proxyFetch } from "./credentials.js";
+import { aiFetch, browserClose, browserOpen, proxyFetch, sandboxSettings } from "./credentials.js";
+import { sandboxContract, sandboxItems } from "./release-contract.js";
 import { accessTokens, acceptsSecret } from "./bearer.js";
 
 const cryptoService = Crypto.make({
@@ -33,6 +34,27 @@ export class DeploymentController extends DurableObject {
 
 const bootstrap = \
 "const fs=require('node:fs');const cp=require('node:child_process');const crypto=require('node:crypto');(async()=>{const r=await fetch(process.env.ORIGIN+'/internal/runtime/'+process.env.RUNTIME_DIGEST,{headers:{authorization:'Bearer '+process.env.RUNNER_TOKEN}});if(!r.ok)throw Error('Runtime download '+r.status);const data=Buffer.from(await r.arrayBuffer());if(crypto.createHash('sha256').update(data).digest('hex')!==process.env.RUNTIME_DIGEST)throw Error('Runtime digest mismatch');fs.mkdirSync('/app',{recursive:true});fs.writeFileSync('/app/runtime.tar.gz',data);cp.execFileSync('tar',['xzf','/app/runtime.tar.gz','-C','/app']);process.chdir('/app');await import('/app/runner.mjs')})().catch(e=>{console.error('Runner bootstrap failed: '+String(e&&e.message||e));process.exit(1)})";
+
+const hexOf = async text => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),byte=>byte.toString(16).padStart(2,'0')).join('');
+const sandboxOf = (env, exports, spec, runId) => () => env.LOADER.get(spec.identity.id+'@'+spec.identity.digest+(runId===undefined?'':'@'+runId), async () => {
+  const verified = async (key, digest) => {
+    const object = await env.ARTIFACTS.get(key);
+    if (!object) throw Error('Missing artifact '+key);
+    const text = await object.text();
+    if (await hexOf(text) !== digest) throw Error('Artifact digest mismatch: '+key);
+    return text;
+  };
+  const [code, shared] = await Promise.all([verified('releases/'+spec.identity.digest+'.mjs',spec.identity.digest),verified('sdk/'+__SHARED_SDK_DIGEST__+'.mjs',__SHARED_SDK_DIGEST__)]);
+  const scraperId = spec.identity.id;
+  return {
+    compatibilityDate: '2026-11-12',
+    compatibilityFlags: ['nodejs_compat'],
+    mainModule: 'sandbox.mjs',
+    modules: {'sandbox.mjs':{js:__SANDBOX_SOURCE__},'release.mjs':{js:code},'scwrap-sdk.mjs':{js:shared}},
+    env: runId === undefined ? {} : {CONFIG:JSON.stringify(await run(sandboxSettings(env.RELEASE_ENV))),CREDENTIALS:exports.Credentials({props:{runId,scraperId}})},
+    globalOutbound: exports.Egress({props:{scraperId}}),
+  };
+}).getEntrypoint('Release');
 
 const resultsOf = env => ({
   get:key=>Effect.tryPromise({try:async()=>{const object=await env.RESULTS.get(key);return object===null?null:object.text()},catch:()=>new ResultStorageFailure({operation:'get'})}),
@@ -88,7 +110,7 @@ export class Runner extends DurableObject {
       write: ownership => io(() => ctx.storage.put('run', ownership)),
       clear: io(() => ctx.storage.delete('run').then(() => ctx.storage.deleteAlarm())).pipe(Effect.asVoid),
       setAlarm: at => io(() => ctx.storage.setAlarm(at)),
-    }, installed, {RESULTS:resultsOf(this.env),RELEASE_ENV:this.env.RELEASE_ENV,runNode:runNodeOf(this.env),credentialsFor:props=>this.ctx.exports.Credentials({props})});
+    }, installed, {RESULTS:resultsOf(this.env),RELEASE_ENV:this.env.RELEASE_ENV,runNode:runNodeOf(this.env),runIsolated:(spec,input,runId)=>sandboxItems(sandboxOf(this.env,this.ctx.exports,spec,runId),input,runId),credentialsFor:props=>this.ctx.exports.Credentials({props})});
   }
   keeper() {
     const ctx = this.ctx;
@@ -156,6 +178,15 @@ export class BrowserSession extends WorkerEntrypoint {
   }
 }
 
+export class Egress extends WorkerEntrypoint {
+  fetch(request) {
+    return fetch(request);
+  }
+  async connect(socket) {
+    await socket.close();
+  }
+}
+
 export class ProxyRelay extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -215,7 +246,7 @@ export default {
     if ((request.method==='GET'||request.method==='HEAD') && !apiPaths.some(path=>url.pathname===path||url.pathname.startsWith(path+'/'))) {
       return serveDocs(env.ARTIFACTS, url.pathname, request.method);
     }
-    const runtimeEnv = {RESULTS:resultsOf(env),runTokens:accessTokens(env).run,owners:ownersOf(env)};
+    const runtimeEnv = {RESULTS:resultsOf(env),runTokens:accessTokens(env).run,owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec))};
     if (url.pathname === '/mcp') {
       return traced(env, ctx, serveInstanceMcp(installed,runtimeGeneration,request,runtimeEnv));
     }

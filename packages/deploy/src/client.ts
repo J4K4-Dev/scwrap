@@ -298,7 +298,10 @@ export const createDeployer = (options: {
 
   const readDeployments = Effect.fn("Deployment.readDeployments")(
     function* readDeployments() {
-      const response = yield* send(HttpClientRequest.get);
+      const response = yield* send(
+        HttpClientRequest.get,
+        "/deployments?include=isolation"
+      );
 
       if (response.status < 200 || response.status >= 300) {
         return yield* rejected("Reading deployments", response);

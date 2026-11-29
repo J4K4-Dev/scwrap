@@ -6,6 +6,7 @@ import {
   RollbackCommand,
   digest,
   missingSharedImports,
+  sdkVersion,
   sharedExportsOf,
   sharedModule,
 } from "@scwrap/deploy/protocol";
@@ -251,6 +252,15 @@ const retainPlatform = Effect.fn("retainPlatform")(function* retainPlatform<R>(
     yield* artifacts.put(`runtime/${asset.digest}`, bytes);
   }
 
+  const shared = platform.modules.find(({ name }) => name === sharedModule);
+
+  if (shared !== undefined) {
+    yield* artifacts.put(
+      `sdk/${yield* deploymentDigest(shared.content)}.mjs`,
+      shared.content
+    );
+  }
+
   const key = `platform/${yield* deploymentDigest(JSON.stringify(platform))}.json`;
 
   yield* artifacts.put(key, JSON.stringify(platform));
@@ -286,6 +296,8 @@ const retainRelease = Effect.fn("retainRelease")(function* retainRelease<R>(
 
     yield* artifacts.put(`releases/${node.nodeDigest}.node.mjs`, node.nodeCode);
     Object.assign(identity, { nodeDigest: node.nodeDigest });
+  } else if (artifact.sdkVersion === sdkVersion) {
+    Object.assign(identity, { isolation: "dynamic-worker" });
   }
 
   yield* artifacts.put(`releases/${artifact.digest}.mjs`, artifact.code);
@@ -474,6 +486,15 @@ const assembleDeployment = Effect.fn("assembleDeployment")(
         "Release artifact missing"
       );
 
+      const { isolation, ...identity } = release;
+
+      if (isolation === "dynamic-worker") {
+        entries.push(
+          `${JSON.stringify(release.id)}:{isolated:true,identity:${JSON.stringify(identity)}}`
+        );
+        continue;
+      }
+
       if (
         !modules.some(({ name }) => name === `release-${release.digest}.mjs`)
       ) {
@@ -484,7 +505,7 @@ const assembleDeployment = Effect.fn("assembleDeployment")(
         `import * as r${index} from "./release-${release.digest}.mjs";`
       );
       entries.push(
-        `${JSON.stringify(release.id)}:{release:r${index},identity:${JSON.stringify(release)}}`
+        `${JSON.stringify(release.id)}:{release:r${index},identity:${JSON.stringify(identity)}}`
       );
     }
 
@@ -1003,7 +1024,7 @@ export const deploymentService = Effect.fn("deploymentService")(
     });
 
     return {
-      catalog: () =>
+      catalog: (options: { readonly isolation?: boolean } = {}) =>
         lock.withPermit(
           Effect.gen(function* catalog() {
             const active = yield* read("active", Manifest);
@@ -1017,7 +1038,12 @@ export const deploymentService = Effect.fn("deploymentService")(
               generation: active?.generation ?? null,
               pendingDeploymentId: pending ?? null,
               platformDigest: active?.platformKey.slice(9, -5) ?? null,
-              releases: active?.releases ?? [],
+              releases: (active?.releases ?? []).map(
+                ({ isolation, ...identity }) =>
+                  options.isolation === true
+                    ? { ...identity, isolation: isolation ?? "shared" }
+                    : identity
+              ),
             };
           })
         ),

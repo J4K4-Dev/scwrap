@@ -30,6 +30,17 @@ Workers AI goes through the stub's `aiFetch(request)`. The front desk checks the
 
 The front desk reads `APIFY_PROXY_PASSWORD`, `APIFY_PROXY_HOSTNAME`, `APIFY_PROXY_PORT` and `SCWRAP_PROXY_GROUPS` from `RELEASE_ENV`, and the Run owner removes those keys from the `Config` every Worker Run gets.
 
+## Each Release in its own sandbox
+
+A Worker release deployed with the 0.3.0 deploy protocol runs in its own [Dynamic Worker](https://developers.cloudflare.com/workers/runtime-apis/bindings/worker-loader/), not in the release Worker. The controller marks it `isolation: "dynamic-worker"` and leaves its code out of the release Worker's modules, so the platform never imports it.
+
+- **Its env** holds only `CREDENTIALS`, a front desk stub bound to the Release's own Scraper and Run, and `CONFIG`: `RELEASE_ENV` without the Apify Proxy settings, `BROWSER_USE_API_KEY` and `CLOUDFLARE_AI_TOKEN`. No platform secret or binding enters it, and it cannot pose as another Scraper.
+- **Its outbound requests** go through the release Worker's `Egress` entrypoint, its `globalOutbound`. Raw TCP sockets are refused.
+- **Each Run** loads it fresh inside the Run owner's Durable Object, as `<scraper>@<digest>@<runId>`, from `releases/<digest>.mjs` and the platform's `scwrap-sdk.mjs` in the bucket, each checked against its SHA-256 digest. The `LOADER` binding loads it ([Bindings](infrastructure.md#bindings)).
+- **Input and output checks** run inside the sandbox, against the Release's own Definition. The release Worker asks it whether an input is valid before starting a Run, and MCP asks it for the Definition's JSON Schemas. The sandbox checks every item against the output schema before sending it; the Run owner checks only that each item is JSON of at most 1 MiB.
+
+Releases deployed with the 0.2 protocol, which `scwrap` CLIs before 0.3.0 speak, and Node releases keep running in the shared isolate. `GET /deployments?include=isolation` and `scwrap deployments` show each Release's `isolation`, `"dynamic-worker"` or `"shared"` ([Known gaps](known-gaps.md#security)).
+
 ## Grants
 
 The owner keeps the grants table on the instance, not in a Definition or a Release: `SCWRAP_INSTANCE_GRANTS`, a JSON object from Scraper IDs to capabilities.
@@ -59,5 +70,7 @@ A Worker cannot speak TLS with a site through a `CONNECT` tunnel: `startTls` sen
 
 - [credentials.ts](../../packages/platform-cloudflare/src/credentials.ts): the grant check and the proxy, browser and AI capabilities
 - [proxy-relay.ts](../../packages/platform-cloudflare/src/proxy-relay.ts): the relay's Node server
-- [runtime-entry.ts](../../packages/platform-cloudflare/src/runtime-entry.ts): the `Credentials` and `BrowserSession` entrypoints and the `ProxyRelay` class
+- [runtime-entry.ts](../../packages/platform-cloudflare/src/runtime-entry.ts): the `Credentials`, `BrowserSession` and `Egress` entrypoints, the sandbox loader and the `ProxyRelay` class
+- [sandbox-entry.ts](../../packages/platform-cloudflare/src/sandbox-entry.ts) and [release-sandbox.ts](../../packages/platform-cloudflare/src/release-sandbox.ts): the code that runs a Release inside its sandbox
+- [release-contract.ts](../../packages/platform-cloudflare/src/release-contract.ts): input and schema checks for both kinds of Release
 - [instance-grants.ts](../../apps/infra/src/instance-grants.ts): how the Stack checks and binds the grants table

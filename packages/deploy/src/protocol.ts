@@ -1,6 +1,8 @@
 import { Effect, Schema } from "effect";
 
-export const sdkVersion = "0.2.0";
+export const sdkVersion = "0.3.0";
+
+const sharedIsolateSdkVersion = "0.2.0";
 
 export const effectVersion = "4.0.5";
 
@@ -18,7 +20,7 @@ const artifactFields = {
   effectVersion: Schema.Literal(effectVersion),
   id: Id,
   revision: Schema.NonEmptyString,
-  sdkVersion: Schema.Literal(sdkVersion),
+  sdkVersion: Schema.Literals([sdkVersion, sharedIsolateSdkVersion]),
 };
 
 export const Artifact = Schema.Union([
@@ -37,6 +39,7 @@ export const Artifact = Schema.Union([
 export const ReleaseIdentity = Schema.Struct({
   digest: Digest,
   id: Id,
+  isolation: Schema.optionalKey(Schema.Literals(["dynamic-worker", "shared"])),
   nodeDigest: Schema.optionalKey(Digest),
   revision: Schema.NonEmptyString,
 });

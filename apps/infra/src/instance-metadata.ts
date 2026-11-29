@@ -53,6 +53,7 @@ export const instanceMetadata = (options: {
         type: "secrets_store_secret",
       },
       { name: "BROWSER", type: "browser" },
+      { name: "LOADER", type: "worker_loader" },
     ],
     compatibility_date: "2026-11-12",
     compatibility_flags: ["nodejs_compat"],

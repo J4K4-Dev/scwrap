@@ -22,6 +22,21 @@ export const frontDeskSettings: ReadonlySet<string> = new Set([
   "SCWRAP_PROXY_GROUPS",
 ]);
 
+const sandboxHeld: ReadonlySet<string> = new Set([
+  ...frontDeskSettings,
+  "BROWSER_USE_API_KEY",
+  "CLOUDFLARE_AI_TOKEN",
+]);
+
+export const sandboxSettings = (releaseEnv: string | undefined) =>
+  Schema.decodeEffect(ReleaseEnv)(releaseEnv ?? "{}").pipe(
+    Effect.map((settings) =>
+      Object.fromEntries(
+        Object.entries(settings).filter(([name]) => !sandboxHeld.has(name))
+      )
+    )
+  );
+
 const Capability = Schema.Literals([
   "proxy:apify",
   "browser:browser-run",
