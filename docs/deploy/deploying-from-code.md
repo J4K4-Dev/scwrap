@@ -9,7 +9,7 @@ The [`scwrap` CLI](cli.md) is the usual way to deploy. It is a thin layer over `
 
 | Import | Contains |
 | --- | --- |
-| `@scwrap/deploy` | `Deployment.worker`, `Deployment.node`, `Deployment.runner`. Safe to import anywhere. |
+| `@scwrap/deploy` | `Deployment.worker`. Safe to import anywhere. |
 | `@scwrap/deploy/client` | `createDeployer` and the bundler. Node only. |
 | `@scwrap/deploy/protocol` | The schemas of the deployment API. Depends only on `effect`. |
 
@@ -80,7 +80,7 @@ The CLI's journal exists to keep these two promises across process restarts. If 
 
 | Schema | Describes |
 | --- | --- |
-| `Artifact` | A built Release: `id`, `revision`, `code`, `digest`, the SDK and Effect versions, and for a Node release `nodeCode` and `nodeDigest`. |
+| `Artifact` | A built Release: `id`, `revision`, `code`, `digest`, the SDK and Effect versions. It still allows `nodeCode` and `nodeDigest`, which an instance refuses ([Known gaps](../instance/known-gaps.md#deploys-and-operations)). |
 | `DeploymentCommand` | `artifact`, `deploymentId`, `expectedGeneration`. |
 | `RemovalCommand` | `remove`, the Scraper ID, plus `deploymentId` and `expectedGeneration`. |
 | `RollbackCommand` | `rollback`, the Scraper ID, an optional `revision`, plus `deploymentId` and `expectedGeneration` ([scwrap rollback](cli.md#scwrap-rollback)). |
@@ -88,7 +88,7 @@ The CLI's journal exists to keep these two promises across process restarts. If 
 | `Incompatibility` | A Release a platform would break: `id`, `revision`, `digest` and the `missing` names. |
 | `DeploymentStatus` | `deploymentId`, `status` (`pending` or `active`), `generation`, optional `versionId`. |
 | `DeploymentState` | What `GET /deployments?include=isolation` answers: `generation`, `releases` with each one's `isolation`, `platformDigest`, `pendingDeploymentId`. |
-| `ReleaseIdentity` | `id`, `revision`, `digest`, optional `nodeDigest`. |
+| `ReleaseIdentity` | `id`, `revision`, `digest`, and optional `isolation` and `nodeDigest`. |
 | `DeploymentFailure` | The error every deployer method fails with. |
 
 It also exports `digest`, the SHA-256 function used for artifacts; `sharedImportsOf`, `sharedExportsOf` and `missingSharedImports`, which read the names a built module imports from and exports to `scwrap-sdk.mjs`; and the constants `sdkVersion`, `effectVersion` and `sharedModule`.

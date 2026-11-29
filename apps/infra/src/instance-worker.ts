@@ -73,7 +73,6 @@ export const instanceSourceDigest = Effect.fn("InstanceWorker.sourceDigest")(
       "SHA-256",
       new TextEncoder().encode(
         JSON.stringify({
-          assets: platform.assets.map((asset) => asset.digest),
           instance: instanceMetadata({
             bucketName: "",
             grants: "",
@@ -116,13 +115,8 @@ const platformFor = Effect.fn("InstanceWorker.platform")(function* platformFor(
       RELEASE_ENV: yield* Config.Redacted("SCWRAP_INSTANCE_RELEASE_ENV").pipe(
         Config.withDefault(Redacted.make("{}"))
       ),
-      RUNNER_ENV: yield* Config.Redacted("SCWRAP_INSTANCE_RUNNER_ENV").pipe(
-        Config.withDefault(Redacted.make("{}"))
-      ),
-      RUNNER_TOKEN: yield* Config.Redacted("SCWRAP_INSTANCE_RUNNER_TOKEN"),
     },
     platform: {
-      assets: platform.assets,
       metadata: { ...metadata, ...instanceMetadata(news) },
       modules: platform.modules,
     },

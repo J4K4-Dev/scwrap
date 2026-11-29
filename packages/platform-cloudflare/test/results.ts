@@ -1,4 +1,4 @@
-import { Effect, Ref, Stream } from "effect";
+import { Effect, Ref } from "effect";
 
 import { idempotencyKeeper } from "../src/idempotency.js";
 import { runOwner } from "../src/run-owner.js";
@@ -37,7 +37,6 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     readonly immediate?: boolean;
     readonly releaseEnv?: string | undefined;
     readonly runIsolated?: RunOwnerEnvironment["runIsolated"];
-    readonly runNode?: RunOwnerEnvironment["runNode"] | undefined;
   } = {}
 ) {
   const {
@@ -53,7 +52,6 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     immediate = false,
     releaseEnv,
     runIsolated,
-    runNode = () => Stream.die("Unexpected Node call"),
   } = options;
 
   const storage = yield* Ref.make(new Map<string, unknown>());
@@ -94,7 +92,6 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
         RESULTS: results,
         credentialsFor,
         runIsolated,
-        runNode,
       }
     );
 

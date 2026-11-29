@@ -173,7 +173,7 @@ SCWRAP_INSTANCE_GRANTS='{"quotes": ["proxy:apify"]}'
 | Implementation | Needs | Runs as |
 | --- | --- | --- |
 | `QuotesApiLive` | `HttpClient` | A Worker release, deployed in the previous guide. |
-| `QuotesProxiedLive` | `ProxiedHttpClient<"US">` | In tests, and in Node or a Node release with `apifyProxy` from `@scwrap/platform-apify/node`. A Worker release with `apifyProxy` from `@scwrap/platform-apify`, once its Scraper holds the `proxy:apify` [grant](../instance/credentials.md#grants). |
+| `QuotesProxiedLive` | `ProxiedHttpClient<"US">` | In tests, and in Node scripts with `apifyProxy` from `@scwrap/platform-apify/node`. A Worker release with `apifyProxy` from `@scwrap/platform-apify`, once its Scraper holds the `proxy:apify` [grant](../instance/credentials.md#grants). |
 
 ## Next
 

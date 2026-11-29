@@ -11,12 +11,11 @@
         "alchemy.database.ts",
         "alchemy.instance.ts",
         "src/database.ts",
-        "src/instance-scrapers.ts",
-        "src/fresh-instance/node-catalog.ts"
+        "src/instance-scrapers.ts"
       ]
     },
     "packages/platform-cloudflare": {
-      "entry": ["src/runner-server.ts"]
+      "entry": ["src/tracing.ts"]
     },
     "packages/oxlint-rules": {
       "entry": [

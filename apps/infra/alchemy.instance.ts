@@ -192,12 +192,6 @@ export default Alchemy.Stack(
       controllerName: controller.workerName,
     }).pipe(RemovalPolicy.retain());
 
-    const runner = yield* InstanceContainer("Runner", {
-      accountId,
-      className: "Runner",
-      workerName: worker.workerName,
-    });
-
     const proxyRelay = yield* InstanceContainer("ProxyRelay", {
       accountId,
       className: "ProxyRelay",
@@ -224,7 +218,6 @@ export default Alchemy.Stack(
     return {
       artifactsBucket: results.bucketName,
       captchaGatewayId: captchaGateway.gatewayId,
-      containerApplicationId: runner.applicationId,
       instanceUrl: worker.instanceUrl,
       proxyRelayApplicationId: proxyRelay.applicationId,
       resultsBucket: runResults.bucketName,

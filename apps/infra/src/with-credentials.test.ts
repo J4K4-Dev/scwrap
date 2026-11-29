@@ -9,7 +9,6 @@ const credentials = {
   CLOUDFLARE_API_TOKEN: "cloudflare-token-from-env",
   SCWRAP_INSTANCE_DEPLOYER_TOKEN: "deployer-token-from-env",
   SCWRAP_INSTANCE_DEPLOY_TOKEN: "deploy-token-from-env",
-  SCWRAP_INSTANCE_RUNNER_TOKEN: "runner-token-from-env",
   SCWRAP_INSTANCE_RUN_TOKEN: "run-token-from-env",
   SCWRAP_INSTANCE_TRACES_TOKEN: "traces-token-from-env",
   SCWRAP_INSTANCE_URL: "https://scwrap.example.com",

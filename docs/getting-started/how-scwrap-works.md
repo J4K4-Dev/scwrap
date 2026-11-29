@@ -57,21 +57,16 @@ export default Deployment.worker({
 
 An instance supplies no Capabilities of its own. If `services` leaves one out, the Release does not compile.
 
-There are two kinds:
-
-| Kind | Runs in | Use it for |
-| --- | --- | --- |
-| Worker release | The instance's Worker | Every Scraper: `fetch`, a proxy route or a browser. |
-| Node release | The instance's Runner Container | Code that needs Node itself. |
+Every Release is a Worker release, declared with `Deployment.worker`. The instance runs each in its own Dynamic Worker sandbox, whether it uses `fetch`, a proxy route or a browser.
 
 ## The instance
 
-An instance is a private Scwrap installation in one Cloudflare account: a release Worker, a controller Worker that deploys it, one Runner Container per Node Scraper and two R2 buckets: one for artifacts and docs, one for Run results. You deploy Releases into it with the `scwrap` CLI, from your own repository. Several repositories can deploy to one instance: each deploys its own catalog of Releases.
+An instance is a private Scwrap installation in one Cloudflare account: a release Worker, a controller Worker that deploys it and two R2 buckets: one for artifacts and docs, one for Run results. You deploy Releases into it with the `scwrap` CLI, from your own repository. Several repositories can deploy to one instance: each deploys its own catalog of Releases.
 
 When a caller runs a Scraper, the instance:
 
 1. Checks the input against the Definition. Invalid input never reaches your code.
-2. Runs the Implementation, in the Worker or in the Runner.
+2. Runs the Implementation in the Release's own sandbox.
 3. Checks every item against the output schema and stores it in R2.
 4. Stores a result record with the status, the item count and the Release that produced it.
 
@@ -86,7 +81,7 @@ One execution for one input is a **Run**. A Run that fails after delivering item
 | Implementation | An Effect Layer that fulfils a Definition. Its type lists its Capabilities. |
 | Capability | A service an Implementation needs and its Release provides, such as an HTTP client, a proxy route or a browser. |
 | Release | One immutable build of one Scraper on an instance. |
-| Instance | A release Worker, a controller Worker, Runner Containers and two R2 buckets in one Cloudflare account. |
+| Instance | A release Worker, a controller Worker and two R2 buckets in one Cloudflare account. |
 | Run | One execution of a Scraper for one input. |
 | Shared error | A failure every Scraper may declare, such as `Blocked` or `RateLimited`. |
 

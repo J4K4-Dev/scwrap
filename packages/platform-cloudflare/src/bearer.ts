@@ -83,16 +83,3 @@ export const authorizedToken = Effect.fnUntraced(function* authorizedToken(
 
   return token;
 });
-
-export const acceptsSecret = Effect.fn("acceptsSecret")(function* acceptsSecret(
-  authorization: string | null | undefined,
-  secret: string | undefined
-) {
-  if (secret === undefined || secret === "") {
-    return false;
-  }
-
-  const supplied = yield* bearerDigest(authorization);
-
-  return Option.contains(supplied, yield* digest(secret).pipe(Effect.orDie));
-});

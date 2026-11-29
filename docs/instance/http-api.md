@@ -35,7 +35,7 @@ The deployment routes, `/deployments` and `/platform-deployments`, are described
   "generation": "…",
   "scrapers": [
     { "digest": "…", "id": "earthquakes", "revision": "v1" },
-    { "digest": "…", "id": "quotes", "nodeDigest": "…", "revision": "v1" }
+    { "digest": "…", "id": "quotes", "revision": "v1" }
   ]
 }
 ```
@@ -128,7 +128,7 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
 | `error` | `null`, or the failure as a string of at most 2,000 characters. |
 | `failure` | Only on a Run that failed with an error from the Definition's error union: that error encoded with the error schema, such as `{ "_tag": "InvalidInput", "reason": "…" }`. |
 | `digest` | The digest of the Release's Worker module. |
-| `implementationDigest` | The digest of the code that ran: the `nodeDigest` for a Node release, otherwise the same as `digest`. |
+| `implementationDigest` | The digest of the code that ran, the same as `digest`. |
 | `startedAt`, `endedAt` | Milliseconds since the epoch. `endedAt` is `null` while running. |
 | `tokenName` | The name of the run token that started the Run: `default` for the instance's run token, or a [named token](infrastructure.md#named-tokens). Records written before named tokens existed have none. |
 

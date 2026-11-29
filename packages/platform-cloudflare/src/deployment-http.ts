@@ -380,9 +380,6 @@ const BootstrapClasses = Schema.Struct({
       )
     )
   ),
-  containers: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ class_name: Schema.String }))
-  ),
 });
 
 export const bootstrapInstance = Effect.fn("bootstrapInstance")(
@@ -395,23 +392,23 @@ export const bootstrapInstance = Effect.fn("bootstrapInstance")(
 
     const platform = yield* normalizePlatform(options.platform);
 
-    const { bindings = [], containers = [] } =
-      yield* Schema.decodeUnknownEffect(BootstrapClasses)(
-        options.platform.metadata
-      ).pipe(Effect.orDie);
+    const { bindings = [] } = yield* Schema.decodeUnknownEffect(
+      BootstrapClasses
+    )(options.platform.metadata).pipe(Effect.orDie);
 
     yield* cloud.bootstrap(
       {
         ...options.platform,
         metadata: {
-          ...options.platform.metadata,
+          ...Object.fromEntries(
+            Object.entries(options.platform.metadata).filter(
+              ([key]) => key !== "containers"
+            )
+          ),
           bindings: bindings.filter(
             (binding) =>
               binding.type !== "durable_object_namespace" ||
               binding.class_name === "Runner"
-          ),
-          containers: containers.filter(
-            (container) => container.class_name === "Runner"
           ),
           migrations: { new_sqlite_classes: ["Runner"], new_tag: "v1" },
         },

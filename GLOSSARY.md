@@ -32,13 +32,13 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 ## Instances
 
-**Instance**: A private Scwrap installation in one Cloudflare account: a release Worker that runs every Release, a controller Worker that deploys it, Runner Containers and two R2 buckets, one for artifacts and docs and one for Run results, with its own run token and deployer token. Scrapers are deployed into it as Releases and called over HTTPS or MCP. _Avoid_: Tenant, environment, stage
+**Instance**: A private Scwrap installation in one Cloudflare account: a release Worker that runs every Release, a controller Worker that deploys it and two R2 buckets, one for artifacts and docs and one for Run results, with its own run token and deployer token. Scrapers are deployed into it as Releases and called over HTTPS or MCP. _Avoid_: Tenant, environment, stage
 
 **Run token**: A bearer for callers: it runs Scrapers and reads Results over HTTP, MCP and `@scwrap/client`, and nothing else. An Instance has one named `default` and any number of named ones, each optionally limited to some Scrapers. _Avoid_: API key, instance token
 
 **Deployer token**: A bearer for deploys: the only kind of token the Instance's deployment routes and the `scwrap` CLI accept. Like run tokens, there is a `default` one and optional named ones limited to some Scrapers. Not the Cloudflare token the Instance deploys itself with. _Avoid_: admin token, deploy token
 
-**Release**: One immutable build of one Scraper installed on an Instance, identified by scraper ID, a chosen revision label and the digest of its Worker module (plus its Node module for a Node release). Declared with `Deployment.worker` or `Deployment.node`. _Avoid_: Scraper deployment, version, artifact
+**Release**: One immutable build of one Scraper installed on an Instance, identified by scraper ID, a chosen revision label and the digest of its Worker module. Declared with `Deployment.worker`. _Avoid_: Scraper deployment, version, artifact
 
 **Generation**: The Instance's opaque identity of its whole installed set, the platform plus every Release. A deploy names the generation it expects and fails with 409 when another deploy got there first. _Avoid_: Version, revision
 
@@ -46,7 +46,7 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 **SDK contract**: The names `scwrap-sdk.mjs` exports, which every installed Worker module imports at load time. Listed in `sdk-contract.json`; a name is deprecated for one `@scwrap/deploy` version before it is removed, and the Instance refuses a deploy that would leave a Release importing a missing name. _Avoid_: Shared exports, SDK surface
 
-**Runner**: The Instance's Container for one Node Scraper. It runs that Scraper's Node Runs, several at a time, and returns their items to the Worker for checking. _Avoid_: Worker, sandbox
+**Runner**: The release Worker's Durable Object class. Its objects are the Instance's Run owners, `run-<resultId>`, and its idempotency keepers, `idempotency-<hash>`, which hold an Idempotency key's first Run. _Avoid_: Worker, sandbox
 
 ## Runs
 

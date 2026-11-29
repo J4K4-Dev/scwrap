@@ -28,7 +28,6 @@ const InstanceFields = Schema.Struct({
   CLOUDFLARE_API_TOKEN: Schema.NonEmptyString,
   SCWRAP_INSTANCE_DEPLOYER_TOKEN: Schema.NonEmptyString,
   SCWRAP_INSTANCE_DEPLOY_TOKEN: Schema.NonEmptyString,
-  SCWRAP_INSTANCE_RUNNER_TOKEN: Schema.NonEmptyString,
   SCWRAP_INSTANCE_RUN_TOKEN: Schema.NonEmptyString,
   SCWRAP_INSTANCE_TRACES_TOKEN: Schema.NonEmptyString,
   SCWRAP_INSTANCE_URL: Schema.NonEmptyString,

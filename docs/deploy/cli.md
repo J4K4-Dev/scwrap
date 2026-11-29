@@ -66,7 +66,7 @@ pnpm scwrap deployments
   "platformDigest": "…",
   "releases": [
     { "digest": "…", "id": "earthquakes", "isolation": "dynamic-worker", "revision": "v1" },
-    { "digest": "…", "id": "quotes", "isolation": "shared", "nodeDigest": "…", "revision": "v1" }
+    { "digest": "…", "id": "quotes", "isolation": "shared", "revision": "v1" }
   ]
 }
 ```
@@ -76,8 +76,6 @@ pnpm scwrap deployments
 | `generation` | The identity of everything installed: the platform plus every Release. It changes with every deploy. |
 | `pendingDeploymentId` | A deployment that has not finished, or `null`. |
 | `releases` | The installed Release identities. |
-
-A Node release has two digests: `digest` for its Worker module and `nodeDigest` for its node entry.
 
 ## scwrap deploy
 
@@ -90,7 +88,7 @@ pnpm scwrap deploy quotes
 | Argument | Meaning |
 | --- | --- |
 | `scraper-id…` | The Releases to deploy, by Scraper ID. |
-| `--changed` | Skip every selected Release the instance already runs with the same `id`, `revision`, `digest` and `nodeDigest`, unless it is a Worker release still in the shared isolate, which it deploys again into its own sandbox. Without Scraper IDs it considers the whole catalog. It never removes an installed Release, so Releases from other catalogs stay. |
+| `--changed` | Skip every selected Release the instance already runs with the same `id`, `revision` and `digest`, unless it is a Worker release still in the shared isolate, which it deploys again into its own sandbox. Without Scraper IDs it considers the whole catalog. It never removes an installed Release, so Releases from other catalogs stay. |
 | `--catalog` | A module that exports an array of Releases. It is imported and executed, so use only modules you trust. Defaults to the `SCWRAP_CATALOG` environment variable, which `pnpm scwrap` sets unless it is already set: to `releases/src/catalog.ts` in a Scraper repository, to `apps/infra/src/instance-scrapers.ts` in the Scwrap repository. |
 | `--export` | The name of the exported array. Defaults to the module's default export. |
 | `--journal` | A new directory for this deploy's [journal](#the-journal). It must not exist yet, and its parent must. Without the flag the CLI creates one. |
@@ -107,7 +105,7 @@ Then it prints one line per Release, on standard output:
 {"digest":"…","id":"quotes","revision":"v1","deploymentId":"…","generation":"…","status":"active"}
 ```
 
-`digest` and `revision`, and `nodeDigest` for a Node release, identify the new Release. Every result record it produces carries them.
+`digest` and `revision` identify the new Release. Every result record it produces carries them.
 
 With `--changed`, when nothing is left to deploy, it prints `Every selected release is already deployed` and writes no journal.
 
@@ -168,7 +166,7 @@ The instance answers 404 for a Release it does not run. `remove` uses no journal
 
 ## scwrap rollback
 
-Reinstalls a Release identity that a later deploy replaced: its `revision`, `digest` and `nodeDigest` come back, and so does its exact code, which the instance keeps by digest. It builds nothing and reads no catalog.
+Reinstalls a Release identity that a later deploy replaced: its `revision` and `digest` come back, and so does its exact code, which the instance keeps by digest. It builds nothing and reads no catalog.
 
 ```sh
 pnpm scwrap rollback quotes
@@ -206,13 +204,13 @@ It needs an unlimited deployer token. The instance refuses, with 409 and nothing
 
 ## scwrap secrets set
 
-Replaces one of the release Worker's secrets, `RUNNER_TOKEN`, `BROWSER_USE_API_KEY`, `RELEASE_ENV` or `RUNNER_ENV`, with the value on standard input. One trailing newline is dropped.
+Replaces one of the release Worker's secrets, `BROWSER_USE_API_KEY` or `RELEASE_ENV`, with the value on standard input. The instance answers 404 for any other name. One trailing newline is dropped.
 
 ```sh
-openssl rand -hex 32 | pnpm scwrap secrets set RUNNER_TOKEN
+pnpm scwrap secrets set RELEASE_ENV < release-env.json
 ```
 
-It prints the name, the generation and the new Worker version. The controller refuses while a deployment is pending (409). [Rotating secrets](../instance/infrastructure.md#rotating-secrets) describes what a rotation does to Runs and Containers.
+It prints the name, the generation and the new Worker version. The controller refuses while a deployment is pending (409). [Rotating secrets](../instance/infrastructure.md#rotating-secrets) describes what a rotation does to Runs.
 
 ## The journal
 

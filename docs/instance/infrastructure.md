@@ -1,6 +1,6 @@
 ---
 title: Infrastructure
-description: The ScwrapInstance Stack declares an instance's two Workers, Runner Container, buckets, docs and hostname. Each instance has its own credentials.
+description: The ScwrapInstance Stack declares an instance's two Workers, proxy relay Container, buckets, docs and hostname. Each instance has its own credentials.
 ---
 
 An instance's infrastructure is one Alchemy Stack, `ScwrapInstance`, in [`apps/infra/alchemy.instance.ts`](../../apps/infra/alchemy.instance.ts). Each stage of the Stack is one instance, with its own state, resources and credentials.
@@ -31,21 +31,21 @@ Before it creates or changes anything, the Stack builds the platform and asks th
 
 The Stack creates resources in this order.
 
-1. **The R2 buckets.** Both private, with no public domain, and retained when the Stack is destroyed. `Results` holds Release artifacts, runtime archives and the docs, with no lifecycle rule; its name predates the split. `RunResults` holds Run records and items, with one lifecycle rule, `delete-results-after-30-days`, that deletes every object 30 days after it was written.
+1. **The R2 buckets.** Both private, with no public domain, and retained when the Stack is destroyed. `Results` holds Release artifacts, platform manifests and the docs, with no lifecycle rule; its name predates the split. `RunResults` holds Run records and items, with one lifecycle rule, `delete-results-after-30-days`, that deletes every object 30 days after it was written.
 2. **The release Worker's bootstrap.** The `ReleaseBootstrap` resource calls `bootstrapInstance`, which uploads the release Worker only when it does not exist yet: the platform with no Releases, the initial migration for the `Runner` class and the bootstrap secrets. On an installed instance it changes nothing. The controller binds the release Worker, and Cloudflare refuses a service binding to a Worker that does not exist (error 10143), so this comes first.
 3. **The controller Worker.** The `Controller` resource uploads `scwrap-instance-<stage>-controller` with the Cloudflare API, `DEPLOY_API_TOKEN` included, and attaches the instance hostname to it as its Custom Domain. It refuses a hostname that another Worker serves, then waits for the controller to answer `GET /deployments`. workers.dev and preview routes are disabled. Both are retained on teardown.
 4. **The release Worker's platform.** The `SharedWorker` resource builds the platform and calls [`installInstance`](deployment-service.md#installing-and-upgrading-the-platform), which uploads it through the controller. It has no route of its own: the controller forwards every request that is not a deployment request to it through a service binding. `installInstance` turns off its workers.dev and preview URLs on every apply.
 5. **The docs.** The VitePress build in `apps/docs/.vitepress/dist` is uploaded to the `Results` bucket under `docs/`. A changed build is uploaded again and stale files are deleted.
-6. **The AI Gateway.** `scwrap-captcha-<stage>`, authenticated, with logs and no cache, which Clef captcha calls from Node releases go through with the AI token ([Workers AI](../providers/workers-ai.md)).
-7. **The Container applications.** Two, each created with `scheduling_policy: "durable_object"`: `Runner` attached to the Worker's `Runner` class, and `ProxyRelay` to its `ProxyRelay` class, the [proxy relay](credentials.md#the-proxy-relay).
+6. **The AI Gateway.** `scwrap-captcha-<stage>`, authenticated, with logs and no cache, which Clef captcha calls from Worker releases with the `ai:workers-ai` grant go through with the AI token ([Workers AI](../providers/workers-ai.md)).
+7. **The Container application.** `ProxyRelay`, created with `scheduling_policy: "durable_object"` and attached to the Worker's `ProxyRelay` class, the [proxy relay](credentials.md#the-proxy-relay).
 
-The Runner is a Durable Object class of the release Worker. The deployment controller is a Durable Object class of the controller Worker, which release code cannot reach: it shares no isolate with the release Worker, and the release Worker has no binding to it.
+`Runner`, the class of Run owners and idempotency keepers, and `ProxyRelay` are Durable Object classes of the release Worker. The deployment controller is a Durable Object class of the controller Worker, which release code cannot reach: it shares no isolate with the release Worker, and the release Worker has no binding to it.
 
 ### One owner of Worker uploads
 
 Alchemy never uploads the release Worker on its own. Installing, upgrading and repairing all go through `installInstance` and the instance's [deployment service](deployment-service.md), so a platform upgrade keeps the installed Releases. The controller Worker is small and holds no Releases, so the Stack uploads it directly.
 
-The Stack's state holds identifiers and digests. It holds no module bodies, no archive bytes and no secret values. An unchanged platform is a no-op, and deploying a Scraper does not change the platform digest.
+The Stack's state holds identifiers and digests. It holds no module bodies and no secret values. An unchanged platform is a no-op, and deploying a Scraper does not change the platform digest.
 
 ### Things that cannot be changed in place
 
@@ -57,21 +57,19 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 
 | Binding | Value |
 | --- | --- |
-| `RUNNER` | The `Runner` Durable Object class, attached to the Container application. |
+| `RUNNER` | The `Runner` Durable Object class: each [Run owner](overview.md#the-parts), `run-<resultId>`, and each idempotency keeper, `idempotency-<hash>`. It has no Container. |
 | `PROXY_RELAY` | The `ProxyRelay` Durable Object class, attached to its own Container application, the [proxy relay](credentials.md#the-proxy-relay). Only the front desk uses it. |
 | `GRANTS` | The owner's [grants table](credentials.md#grants), plain text, from `SCWRAP_INSTANCE_GRANTS`. |
 | `RESULTS` | The `RunResults` bucket: Run records, items and the run index. |
-| `ARTIFACTS` | The `Results` bucket, read for Node release modules, the Runner's runtime archive and the docs. |
+| `ARTIFACTS` | The `Results` bucket, read for Release modules, `scwrap-sdk.mjs` and the docs. |
 | `INSTANCE_URL` | The instance's public HTTPS origin. |
 | `RUN_TOKEN_SHA256` | The SHA-256 digest of the run token ([Tokens](#tokens)). Plain text: the Worker stores no copy of the token. |
 | `RUN_TOKENS` | The named run tokens as a JSON array of name, digest and optional Scraper IDs ([Named tokens](#named-tokens)). |
 | `INSTANCE_TOKEN` | Secret, production only. A retired bearer from the first install. No route accepts it, and new instances do not get it. |
-| `RUNNER_TOKEN` | Secret. Authenticates the Worker and the Runner to each other. |
 | `LOADER` | The Worker Loader that runs each [isolated Release](credentials.md#each-release-in-its-own-sandbox) in its own Dynamic Worker. |
 | `BROWSER` | The account's [Browser Run](https://developers.cloudflare.com/browser-run/), which `browserRun` launches Chromium through in Worker releases ([Providing a Browser](../browser/providing-a-browser.md#browserrun)). |
 | `RELEASE_ENV` | Optional secret. A JSON object of strings, the only `Config` a Worker release reads: each Worker Run gets these keys plus its own `SCWRAP_RUN_ID`, its result ID. Production holds the [Apify Proxy settings](../providers/apify-proxy.md#configuration), which only the [front desk](credentials.md) reads and Worker Runs do not get, the [Workers AI](../providers/workers-ai.md) settings for Clef and `BROWSER_USE_API_KEY`. A value that is not such an object fails every Worker Run. |
-| `BROWSER_USE_API_KEY` | Optional secret. The Browser Use key each Run of a Node release that chooses Browser Use gets its own session with. Worker releases read theirs from `RELEASE_ENV`. |
-| `RUNNER_ENV` | Optional secret. A JSON object of extra environment strings for the Runner. |
+| `BROWSER_USE_API_KEY` | Optional secret. The Browser Use key the [front desk](credentials.md#how-a-run-reaches-it) opens each Browser Use session with, for Worker releases that use `browserUse`. |
 | `TRACES_TOKEN` | Secrets Store secret `scwrap-instance-<stage>-traces-token`, the ingest-only Axiom token. Unlike the secrets above, applying the Stack updates it. |
 | `TRACES_URL`, `TRACES_DATASET` | The Axiom OTLP endpoint and the dataset `scwrap-traces-<stage>` ([Tracing](tracing.md)). |
 
@@ -102,7 +100,7 @@ Callers and deployers hold different bearer tokens. Each route group checks only
 | Run token | `SCWRAP_INSTANCE_RUN_TOKEN` | `/scrapers`, `/results`, `/mcp` | `@scwrap/client` callers, MCP clients, raw HTTP |
 | Deployer token | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | `/deployments`, `/platform-deployments` | CI, the `scwrap` CLI and the Stack's installer |
 
-Each token on the other group's routes answers 401, and so does any other bearer. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digest it binds, so a leaked digest does not authenticate. The Runner token is separate from both.
+Each token on the other group's routes answers 401, and so does any other bearer. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digest it binds, so a leaked digest does not authenticate.
 
 To rotate the run or deployer token, store a new random value under its variable and apply the Stack. The platform upgrade binds the new digest and the old value stops working.
 
@@ -149,12 +147,10 @@ Either way the wrapper checks that every required variable is present and names 
 | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | Yes | The deployer token, the `scwrap` CLI's bearer, a random value. Its digest becomes `DEPLOYER_TOKEN_SHA256`. | |
 | `SCWRAP_INSTANCE_RUN_TOKENS`, `SCWRAP_INSTANCE_DEPLOYER_TOKENS` | No | [Named tokens](#named-tokens), each optionally limited to some Scrapers. | |
 | `SCWRAP_INSTANCE_GRANTS` | No | The [grants table](credentials.md#grants), not secret. Becomes `GRANTS`. | |
-| `SCWRAP_INSTANCE_RUNNER_TOKEN` | Yes | The Runner token, a random value. | |
 | `SCWRAP_INSTANCE_DEPLOY_TOKEN` | Yes | The Cloudflare deployment token. Becomes the controller Worker's `DEPLOY_API_TOKEN`. | Workers Scripts Write, Secrets Store Edit |
 | `SCWRAP_INSTANCE_TRACES_TOKEN` | Yes | The Axiom token with only ingest on `scwrap-traces-<stage>`. Becomes `TRACES_TOKEN`. | |
 | `SCWRAP_INSTANCE_RELEASE_ENV` | No | The JSON object that becomes `RELEASE_ENV` on a fresh install. | The AI token inside it: Workers AI Read, AI Gateway Run |
-| `SCWRAP_INSTANCE_RUNNER_ENV` | No | The JSON object that becomes `RUNNER_ENV` ([what production puts there](runner.md#environment)). | The AI token inside it: Workers AI Read, AI Gateway Run |
-| `BROWSER_USE_API_KEY` | No | The Browser Use key. | |
+| `BROWSER_USE_API_KEY` | No | The Browser Use key. Becomes `BROWSER_USE_API_KEY` on a fresh install. | |
 | `SCWRAP_INSTANCE_TRACES_TOKEN_ID`, `SCWRAP_INSTANCE_AI_TOKEN_ID` | No | Token IDs kept for revoking them. No command reads them. | |
 
 Every name is declared in `.env.schema`. Never put credentials in Amp settings, repository files or shell arguments.
@@ -190,9 +186,7 @@ A copy of the repository deploys from repository secrets instead. Add every requ
     SCWRAP_INSTANCE_ZONE_ID: ${{ secrets.SCWRAP_INSTANCE_ZONE_ID }}
     SCWRAP_INSTANCE_RUN_TOKEN: ${{ secrets.SCWRAP_INSTANCE_RUN_TOKEN }}
     SCWRAP_INSTANCE_DEPLOYER_TOKEN: ${{ secrets.SCWRAP_INSTANCE_DEPLOYER_TOKEN }}
-    SCWRAP_INSTANCE_RUNNER_TOKEN: ${{ secrets.SCWRAP_INSTANCE_RUNNER_TOKEN }}
     SCWRAP_INSTANCE_DEPLOY_TOKEN: ${{ secrets.SCWRAP_INSTANCE_DEPLOY_TOKEN }}
-    SCWRAP_INSTANCE_RUNNER_ENV: ${{ secrets.SCWRAP_INSTANCE_RUNNER_ENV }}
     SCWRAP_INSTANCE_TRACES_TOKEN: ${{ secrets.SCWRAP_INSTANCE_TRACES_TOKEN }}
     BROWSER_USE_API_KEY: ${{ secrets.BROWSER_USE_API_KEY }}
   run: pnpm infra:instance:deploy --stage <stage> --no-input --yes < /dev/null
@@ -215,15 +209,15 @@ The Stack checks the account before it plans or deploys. When the account holds 
 
 ## Setting up a new instance
 
-The account needs the Workers Paid plan, for Durable Objects and Containers, with R2 enabled. Secrets Store and AI Gateway are available on it; Browser Run is needed only for Worker releases that use `browserRun`. Installing takes about a minute and a half, and the first Run of a Node release adds a Container start.
+The account needs the Workers Paid plan, for Durable Objects and the proxy relay's Container, with R2 enabled. Secrets Store and AI Gateway are available on it; Browser Run is needed only for Worker releases that use `browserRun`. Installing takes about a minute and a half.
 
 1. **Choose a dedicated account, a stage and a hostname** in a zone of that account ([A dedicated account](#a-dedicated-account)). The stage becomes the Worker name `scwrap-instance-<stage>`. Do not use `e2e`: stale Stack records exist for it.
-2. **Create the account-owned tokens** listed under [Variables](#variables): the infrastructure token and the deployment token in Cloudflare, and in Axiom a dataset `scwrap-traces-<stage>` of kind `otel:traces:v1` with an API token that can only ingest into it. For Node releases that ask Clef, also an AI token with Workers AI Read and AI Gateway Run; its value goes into `RUNNER_ENV` as `CLOUDFLARE_AI_TOKEN`.
-3. **Generate a run token, a deployer token and a Runner token.** Production uses random 256-bit values, such as `openssl rand -hex 32`.
-4. **Store the credentials** in your secret manager under the [variable names above](#variables), or as an OpenBao document. Add `BROWSER_USE_API_KEY` and a `SCWRAP_INSTANCE_RUNNER_ENV` object if Node releases need them.
+2. **Create the account-owned tokens** listed under [Variables](#variables): the infrastructure token and the deployment token in Cloudflare, and in Axiom a dataset `scwrap-traces-<stage>` of kind `otel:traces:v1` with an API token that can only ingest into it. For Worker releases that ask Clef, also an AI token with Workers AI Read and AI Gateway Run; its value goes into `RELEASE_ENV` as `CLOUDFLARE_AI_TOKEN`.
+3. **Generate a run token and a deployer token.** Production uses random 256-bit values, such as `openssl rand -hex 32`.
+4. **Store the credentials** in your secret manager under the [variable names above](#variables), or as an OpenBao document. Add `BROWSER_USE_API_KEY` and a `SCWRAP_INSTANCE_RELEASE_ENV` object if your Releases need them.
 5. **Plan, review and deploy** with the commands above. A fresh stage plans every resource as `create`.
 6. **Deploy Releases** with the [`scwrap` CLI](../deploy/cli.md): the example from this repository, and your own from your Scraper repository ([Installation](../getting-started/installation.md)). Applying the Stack again upgrades the platform and keeps every installed Release.
-7. **Check it** on the real instance: an authenticated catalog read, one Run of a Worker release, one Run of a Node release, and the stored items of both.
+7. **Check it** on the real instance: an authenticated catalog read, one Run of a Worker release and its stored items.
 
 Creating tokens, documents or roles needs the owner's approval.
 
@@ -231,14 +225,12 @@ Creating tokens, documents or roles needs the owner's approval.
 
 `pnpm infra:instance:fresh --stage fresh-<name>` runs steps 3 to 7 against a stage that must not exist yet, then tears it down:
 
-1. It generates the run, deployer and Runner tokens and applies the Stack with credentials from the environment.
+1. It generates the run and deployer tokens, plus [named tokens](#named-tokens) limited to Scrapers, and applies the Stack with credentials from the environment.
 2. It deploys the earthquakes example as a Worker release, runs it once and reads back its stored items.
-3. It replaces it with a Node release of the same Scraper ([`fresh-instance/`](../../apps/infra/src/fresh-instance/node-catalog.ts)), runs that once and reads back its items.
+3. It checks the named tokens: a token limited to another Scraper sees no earthquakes Run and may not rotate a secret or remove the Release, and revoking one token leaves the others working.
 4. It deletes the stage's Workers, Custom Domain, Container application, Secrets Store secrets, buckets, AI Gateway and Alchemy state, and fails if a Worker of the stage is left.
 
-After the Node Run it rotates `RUNNER_TOKEN` with `scwrap secrets set`, checks that the old value no longer opens the Runner's runtime archive and the new one does, and runs the Node release again.
-
-It takes the same variables as the Stack except the three generated tokens and the optional ones, and it refuses a stage name that does not start with `fresh-`. One run takes about three minutes. The [Fresh instance](../../.github/workflows/fresh-instance.yml) workflow runs it on demand and for every `v*` tag, with the variables as secrets of the GitHub environment `fresh-instance`. Set `SCWRAP_FRESH_KEEP=1` to keep the stage for inspection; remove it by hand afterwards.
+It takes the same variables as the Stack except the generated tokens and the optional ones, and it refuses a stage name that does not start with `fresh-`. One run takes about three minutes. The [Fresh instance](../../.github/workflows/fresh-instance.yml) workflow runs it on demand and for every `v*` tag, with the variables as secrets of the GitHub environment `fresh-instance`. Set `SCWRAP_FRESH_KEEP=1` to keep the stage for inspection; remove it by hand afterwards.
 
 ### Rules for the URL
 
@@ -248,30 +240,30 @@ The instance URL must be an HTTPS origin without credentials, query, fragment or
 
 | Secret | Rotate it with |
 | --- | --- |
-| `RUNNER_TOKEN`, `BROWSER_USE_API_KEY`, `RELEASE_ENV`, `RUNNER_ENV` | `scwrap secrets set <name>`, below. |
+| `BROWSER_USE_API_KEY`, `RELEASE_ENV` | `scwrap secrets set <name>`, below. |
 | Run token, deployer token, `DEPLOY_API_TOKEN` | A new value under its [variable](#variables), then applying the Stack. |
 | `TRACES_TOKEN` | A new value under its variable, then applying the Stack, which updates the Secrets Store secret. |
 
 `scwrap secrets set` takes the new value on standard input and the instance and deployer token like every [`scwrap` command](../deploy/cli.md#scwrap-secrets-set):
 
 ```sh
-openssl rand -hex 32 | pnpm scwrap secrets set RUNNER_TOKEN
+pnpm scwrap secrets set RELEASE_ENV < release-env.json
 ```
 
 The controller sets the secret through Cloudflare under its deployment lock, which creates and activates a new version of the release Worker, and records that version as its own. It refuses while a deployment is pending, and refuses when the active version is not the one it last deployed. It keeps no copy of the value. Store the new value under its variable too, so a [fresh install](#testing-a-fresh-install) of the same stage gets it.
 
-A rotation activates a new version, so a Run in progress is treated as in any deploy ([Known gaps](known-gaps.md#runs-and-results)). Until every Cloudflare location serves the new version, usually within a minute, a Node Run can fail with `Runner returned 401`, because the location that starts it still holds the old Runner token; start it again. The Runner's name includes a digest of the three Runner secrets, so the next Node Run of each Scraper starts a new Container with the new values; the old Container stops two minutes after its last Run.
+A rotation activates a new version, so a Run in progress is treated as in any deploy ([Known gaps](known-gaps.md#runs-and-results)).
 
 Other changes to the release Worker's secrets, such as Cloudflare's own secret command, create a version the controller did not make. Its outside-change guard then refuses the next deployment. Never clear pending state or weaken the guard to accept an unknown version.
 
 ## The Container application
 
-The pinned Alchemy Container provider can only declare a deprecated scheduling policy. A small native-API provider in [`instance-container.ts`](../../apps/infra/src/instance-container.ts) declares the current one without changing dependencies.
+The proxy relay's Container application is declared by a small native-API provider in [`instance-container.ts`](../../apps/infra/src/instance-container.ts), because the pinned Alchemy Container provider can only declare a deprecated scheduling policy.
 
 - The provider verifies the application's name, policy and namespace before it accepts an existing application or deletes a recorded one.
 - A lost create response is recovered by the stable generated name, without a second create.
-- The image, size, network access and entrypoint are chosen by the Runner at start, not by the application declaration.
-- Applications with the current policy do not support `max_instances`. The application runs one Container per Runner Durable Object, and the Worker names one Runner per Node Scraper and platform version.
+- The image, size, network access and entrypoint are chosen by the `ProxyRelay` Durable Object at start, not by the application declaration.
+- Applications with the current policy do not support `max_instances`. The application runs one Container per `ProxyRelay` Durable Object, and the Worker names one relay per platform version.
 
 ## Source
 

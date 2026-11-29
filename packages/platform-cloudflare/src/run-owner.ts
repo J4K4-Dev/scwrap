@@ -74,11 +74,6 @@ export interface RunOwnerEnvironment {
         resultId: string
       ) => Stream.Stream<unknown, unknown>)
     | undefined;
-  readonly runNode: (
-    release: InstalledRelease,
-    input: Schema.Json,
-    resultId: string
-  ) => Stream.Stream<unknown, unknown>;
 }
 
 const newestFirst = 9_999_999_999_999;
@@ -172,7 +167,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     digest: spec.identity.digest,
     endedAt: null,
     error: null,
-    implementationDigest: spec.identity.nodeDigest ?? spec.identity.digest,
+    implementationDigest: spec.identity.digest,
     input: run.input,
     resultId,
     revision: spec.identity.revision,
@@ -195,46 +190,43 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     env.runIsolated?.(spec, run.input, resultId) ??
     Stream.die("This instance runs no sandboxes");
 
-  const sharedRun =
-    spec.identity.nodeDigest === undefined
-      ? Stream.unwrap(
-          Schema.decodeEffect(ReleaseEnv)(env.RELEASE_ENV ?? "{}").pipe(
-            Effect.mapError(
-              () =>
-                new RunOwnerFailure({
-                  reason: "RELEASE_ENV is not a JSON object of strings",
-                })
-            ),
-            Effect.map((settings) =>
-              (
-                spec.release?.stream?.(run.input) ??
-                Stream.die("Worker release has no stream")
-              ).pipe(
-                Stream.provideService(
-                  ConfigProvider.ConfigProvider,
-                  ConfigProvider.fromUnknown({
-                    ...Object.fromEntries(
-                      Object.entries(settings).filter(
-                        ([name]) => !frontDeskSettings.has(name)
-                      )
-                    ),
-                    SCWRAP_RUN_ID: resultId,
-                  })
-                ),
-                Stream.provideService(
-                  InstanceCredentials,
-                  Option.some(
-                    env.credentialsFor({
-                      runId: resultId,
-                      scraperId: spec.identity.id,
-                    })
-                  )
+  const sharedRun = Stream.unwrap(
+    Schema.decodeEffect(ReleaseEnv)(env.RELEASE_ENV ?? "{}").pipe(
+      Effect.mapError(
+        () =>
+          new RunOwnerFailure({
+            reason: "RELEASE_ENV is not a JSON object of strings",
+          })
+      ),
+      Effect.map((settings) =>
+        (
+          spec.release?.stream?.(run.input) ??
+          Stream.die("Worker release has no stream")
+        ).pipe(
+          Stream.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown({
+              ...Object.fromEntries(
+                Object.entries(settings).filter(
+                  ([name]) => !frontDeskSettings.has(name)
                 )
-              )
+              ),
+              SCWRAP_RUN_ID: resultId,
+            })
+          ),
+          Stream.provideService(
+            InstanceCredentials,
+            Option.some(
+              env.credentialsFor({
+                runId: resultId,
+                scraperId: spec.identity.id,
+              })
             )
           )
         )
-      : env.runNode(spec, run.input, resultId);
+      )
+    )
+  );
 
   const stream = spec.isolated ? isolatedRun : sharedRun;
 

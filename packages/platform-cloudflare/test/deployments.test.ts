@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import { createDeployer } from "@scwrap/deploy/client";
 import { digest } from "@scwrap/deploy/protocol";
 import { Effect, Exit, Fiber, Predicate, Redacted, Schema } from "effect";
-import { Base64, Hex } from "effect/encoding";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
@@ -226,23 +225,26 @@ describe("deploy service", () => {
             tokens
           );
 
-        expect((yield* rotate("RUNNER_TOKEN", "new", "run-token")).status).toBe(
+        expect((yield* rotate("RELEASE_ENV", "{}", "run-token")).status).toBe(
           401
         );
         expect((yield* rotate("DEPLOY_API_TOKEN", "new")).status).toBe(404);
-        expect((yield* rotate("RUNNER_TOKEN", "")).status).toBe(400);
-        expect((yield* remove("RUNNER_TOKEN")).status).toBe(404);
-        expect((yield* rotate("BROWSER_HEADERS", "{}")).status).toBe(404);
+        expect((yield* rotate("RELEASE_ENV", "")).status).toBe(400);
+        expect((yield* remove("RELEASE_ENV")).status).toBe(404);
+        expect((yield* rotate("RUNNER_TOKEN", "new")).status).toBe(404);
         expect(h.remote.secrets.size).toBe(0);
 
-        h.remote.secrets.set("BROWSER_HEADERS", "retired");
+        h.remote.secrets.set("RUNNER_TOKEN", "retired");
 
-        const removed = yield* remove("BROWSER_HEADERS");
+        const removed = yield* remove("RUNNER_TOKEN");
 
         expect(removed.status).toBe(200);
-        expect(h.remote.secrets.has("BROWSER_HEADERS")).toBe(false);
+        expect(h.remote.secrets.has("RUNNER_TOKEN")).toBe(false);
 
-        const rotated = yield* rotate("RUNNER_TOKEN", "rotated-runner-token");
+        const rotated = yield* rotate(
+          "RELEASE_ENV",
+          '{"APIFY_PROXY_PASSWORD":"rotated-release-secret"}'
+        );
 
         expect(rotated.status).toBe(200);
         expect(
@@ -250,17 +252,17 @@ describe("deploy service", () => {
             Schema.Struct({ name: Schema.String, versionId: Schema.String })
           )(yield* Effect.promise(rotated.json.bind(rotated)))
         ).toStrictEqual({
-          name: "RUNNER_TOKEN",
+          name: "RELEASE_ENV",
           versionId: h.remote.current,
         });
-        expect(h.remote.secrets.get("RUNNER_TOKEN")).toBe(
-          "rotated-runner-token"
+        expect(h.remote.secrets.get("RELEASE_ENV")).toBe(
+          '{"APIFY_PROXY_PASSWORD":"rotated-release-secret"}'
         );
         expect(
           [...h.records.values(), ...h.artifacts.values()].some(
             (value) =>
               Schema.is(Schema.String)(value) &&
-              value.includes("rotated-runner-token")
+              value.includes("rotated-release-secret")
           )
         ).toBe(false);
 
@@ -277,7 +279,7 @@ describe("deploy service", () => {
 
         h.remote.current = "changed-by-hand";
 
-        expect((yield* rotate("RUNNER_ENV", "{}")).status).toBe(409);
+        expect((yield* rotate("RELEASE_ENV", "{}")).status).toBe(409);
       })
   );
 
@@ -472,28 +474,23 @@ describe("deploy service", () => {
   );
 
   it.effect(
-    "accepts a platform runtime archive above 16 MiB while rejecting requests above 32 MiB",
+    "accepts a platform above 16 MiB while rejecting requests above 32 MiB",
     () =>
-      Effect.gen(function* runtimeArchive() {
+      Effect.gen(function* largePlatform() {
         const h = yield* harness();
-        const bytes = new Uint8Array(13 * 1024 * 1024);
-
-        const hash = yield* Effect.promise(
-          globalThis.crypto.subtle.digest.bind(
-            globalThis.crypto.subtle,
-            "SHA-256",
-            bytes
-          )
-        );
-
-        const runtimeDigest = Hex.encode(new Uint8Array(hash));
 
         const body = JSON.stringify({
-          deploymentId: "runtime-archive",
+          deploymentId: "large-platform",
           expectedGeneration: h.initial.manifest.generation,
           platform: {
             ...platform,
-            assets: [{ content: Base64.encode(bytes), digest: runtimeDigest }],
+            modules: [
+              ...platform.modules,
+              {
+                content: `export const padding=${JSON.stringify("x".repeat(17 * 1024 * 1024))};`,
+                name: "padding.mjs",
+              },
+            ],
           },
         });
 
@@ -522,20 +519,6 @@ describe("deploy service", () => {
         ).toMatchObject({
           status: "active",
         });
-
-        const stored = yield* Schema.decodeUnknownEffect(Schema.Uint8Array)(
-          h.artifacts.get(`runtime/${runtimeDigest}`)
-        );
-
-        const storedHash = yield* Effect.promise(
-          globalThis.crypto.subtle.digest.bind(
-            globalThis.crypto.subtle,
-            "SHA-256",
-            Uint8Array.from(stored)
-          )
-        );
-
-        expect(Hex.encode(new Uint8Array(storedHash))).toBe(runtimeDigest);
 
         const rejected = yield* serveDeploymentRequest(
           h.service,
@@ -929,11 +912,7 @@ describe("deploy service", () => {
         const h = yield* harness();
         const first = yield* artifact("earthquakes", "v1");
 
-        const browser = {
-          ...(yield* artifact("rendered", "browser-v1")),
-          nodeCode: "export const node=1",
-          nodeDigest: yield* digest("export const node=1"),
-        };
+        const browser = yield* artifact("rendered", "browser-v1");
 
         const a = yield* h.service.deploy(
           JSON.stringify({
@@ -985,7 +964,7 @@ describe("deploy service", () => {
           {
             digest: browser.digest,
             id: "rendered",
-            nodeDigest: browser.nodeDigest,
+            isolation: "dynamic-worker",
             revision: "browser-v1",
           },
         ]);
@@ -993,61 +972,14 @@ describe("deploy service", () => {
         expect(h.artifacts.get(`releases/${first.digest}.mjs`)).toBe(
           first.code
         );
-        expect(h.artifacts.get(`releases/${browser.nodeDigest}.node.mjs`)).toBe(
-          browser.nodeCode
+        expect(h.artifacts.get(`releases/${browser.digest}.mjs`)).toBe(
+          browser.code
         );
         const uploaded = [...h.versions.values()].at(-1)?.modules;
-        expect(uploaded).toContainEqual({
-          content: browser.code,
-          name: `release-${browser.digest}.mjs`,
-        });
         expect(
           uploaded?.find((module) => module.name === "installed-releases.mjs")
             ?.content
         ).toContain("identity:");
-      })
-  );
-
-  it.effect(
-    "uploads one module for two Node releases whose Worker modules compiled to the same bytes",
-    () =>
-      Effect.gen(function* identicalBundles() {
-        const h = yield* harness();
-
-        const node = {
-          nodeCode: "export const node=1",
-          nodeDigest: yield* digest("export const node=1"),
-        };
-
-        const first = { ...(yield* artifact("first", "shared")), ...node };
-        const second = { ...(yield* artifact("second", "shared")), ...node };
-
-        const a = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: first,
-            deploymentId: "first",
-            expectedGeneration: h.initial.manifest.generation,
-          })
-        );
-
-        const b = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: second,
-            deploymentId: "second",
-            expectedGeneration: a.manifest.generation,
-          })
-        );
-
-        expect(b.phase).toBe("active");
-
-        const names = ([...h.versions.values()].at(-1)?.modules ?? []).map(
-          ({ name }) => name
-        );
-
-        expect(
-          names.filter((name) => name === `release-${first.digest}.mjs`)
-        ).toHaveLength(1);
-        expect(new Set(names).size).toBe(names.length);
       })
   );
 
@@ -1347,32 +1279,37 @@ const installedOf = (
 
 describe("Release isolation", () => {
   it.effect(
-    "keeps a Worker release out of the release Worker's modules, and reports which Releases share its isolate only when asked",
+    "keeps a Worker release out of the release Worker's modules, reports its isolation only when asked, and refuses a Node release",
     () =>
       Effect.gen(function* isolation() {
         const h = yield* harness();
-
-        const shared = {
-          ...(yield* artifact("shared", "v1")),
-          nodeCode: "export const node=1",
-          nodeDigest: yield* digest("export const node=1"),
-        };
-
         const isolated = yield* artifact("isolated", "v2");
-        let { generation } = h.initial.manifest;
-        let versionId: string | null = null;
 
-        for (const [index, next] of [shared, isolated].entries()) {
-          ({
-            manifest: { generation, versionId },
-          } = yield* h.service.deploy(
+        const {
+          manifest: { generation, versionId },
+        } = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: isolated,
+            deploymentId: "isolation",
+            expectedGeneration: h.initial.manifest.generation,
+          })
+        );
+
+        const refused = yield* Effect.flip(
+          h.service.deploy(
             JSON.stringify({
-              artifact: next,
-              deploymentId: `isolation-${index}`,
+              artifact: {
+                ...(yield* artifact("node", "v1")),
+                nodeCode: "export const node=1",
+                nodeDigest: yield* digest("export const node=1"),
+              },
+              deploymentId: "node",
               expectedGeneration: generation,
             })
-          ));
-        }
+          )
+        );
+
+        expect(refused.status).toBe(400);
 
         const installed = installedOf(h, versionId);
 
@@ -1380,7 +1317,6 @@ describe("Release isolation", () => {
           .find((version) => version.id === versionId)
           ?.modules.map(({ name }) => name);
 
-        expect(uploaded).toContain(`release-${shared.digest}.mjs`);
         expect(uploaded).not.toContain(`release-${isolated.digest}.mjs`);
         expect(installed).toContain(
           `"isolated":{isolated:true,identity:{"digest":"${isolated.digest}","id":"isolated","revision":"v2"}}`
@@ -1393,12 +1329,6 @@ describe("Release isolation", () => {
         ).toBe("export const sdk=1");
         expect((yield* h.service.catalog()).releases).toEqual([
           { digest: isolated.digest, id: "isolated", revision: "v2" },
-          {
-            digest: shared.digest,
-            id: "shared",
-            nodeDigest: shared.nodeDigest,
-            revision: "v1",
-          },
         ]);
         expect(
           (yield* h.service.catalog({ isolation: true })).releases
@@ -1408,13 +1338,6 @@ describe("Release isolation", () => {
             id: "isolated",
             isolation: "dynamic-worker",
             revision: "v2",
-          },
-          {
-            digest: shared.digest,
-            id: "shared",
-            isolation: "shared",
-            nodeDigest: shared.nodeDigest,
-            revision: "v1",
           },
         ]);
       })

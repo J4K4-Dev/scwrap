@@ -10,16 +10,10 @@ import {
   sharedModule,
 } from "@scwrap/deploy/protocol";
 import { Effect, Option, Schedule, Schema, Semaphore } from "effect";
-import { Base64, Hex } from "effect/encoding";
 
 const Module = Schema.Struct({ content: Schema.String, name: Schema.String });
 
 export const PlatformRelease = Schema.Struct({
-  assets: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({ content: Schema.String, digest: Schema.String })
-    )
-  ),
   metadata: Schema.Record(Schema.String, Schema.Json),
   modules: Schema.Array(Module),
 });
@@ -95,14 +89,14 @@ export interface DeploymentCloud<R = never> {
   ) => Effect.Effect<void, DeploymentError, R>;
 }
 
-const rotatableSecrets = [
-  "BROWSER_USE_API_KEY",
-  "RELEASE_ENV",
+const rotatableSecrets = ["BROWSER_USE_API_KEY", "RELEASE_ENV"] as const;
+
+const retiredSecrets = [
+  "BROWSER_ENDPOINT",
+  "BROWSER_HEADERS",
   "RUNNER_ENV",
   "RUNNER_TOKEN",
 ] as const;
-
-const retiredSecrets = ["BROWSER_ENDPOINT", "BROWSER_HEADERS"] as const;
 
 const PlatformDeploymentCommand = Schema.Struct({
   deploymentId: Schema.String,
@@ -230,27 +224,6 @@ const retainPlatform = Effect.fn("retainPlatform")(function* retainPlatform<R>(
 ) {
   const platform = yield* normalizePlatform(submitted);
 
-  for (const asset of platform.assets ?? []) {
-    const bytes = yield* Effect.fromResult(Base64.decode(asset.content)).pipe(
-      Effect.mapError(() => invalid("Invalid asset encoding"))
-    );
-
-    const hash = yield* Effect.tryPromise({
-      catch: () => invalid("Asset digest failed"),
-      try: globalThis.crypto.subtle.digest.bind(
-        globalThis.crypto.subtle,
-        "SHA-256",
-        Uint8Array.from(bytes)
-      ),
-    });
-
-    if (Hex.encode(new Uint8Array(hash)) !== asset.digest) {
-      return yield* invalid("Invalid runtime asset digest");
-    }
-
-    yield* artifacts.put(`runtime/${asset.digest}`, bytes);
-  }
-
   const key = `platform/${yield* deploymentDigest(JSON.stringify(platform))}.json`;
 
   yield* artifacts.put(key, JSON.stringify(platform));
@@ -266,29 +239,18 @@ const retainRelease = Effect.fn("retainRelease")(function* retainRelease<R>(
     return yield* invalid("Invalid release digest");
   }
 
+  if (artifact.nodeDigest !== undefined) {
+    return yield* invalid(
+      "Node releases are retired; deploy the Scraper as a Worker release"
+    );
+  }
+
   const identity: typeof ReleaseIdentity.Type = {
     digest: artifact.digest,
     id: artifact.id,
+    isolation: "dynamic-worker",
     revision: artifact.revision,
   };
-
-  const node = yield* Schema.decodeUnknownEffect(
-    Schema.Struct({
-      nodeCode: Schema.optionalKey(Schema.String),
-      nodeDigest: Schema.optionalKey(Schema.String),
-    })
-  )(artifact).pipe(Effect.mapError(() => invalid("Invalid Node artifact")));
-
-  if (node.nodeCode !== undefined && node.nodeDigest !== undefined) {
-    if ((yield* deploymentDigest(node.nodeCode)) !== node.nodeDigest) {
-      return yield* invalid("Invalid Node digest");
-    }
-
-    yield* artifacts.put(`releases/${node.nodeDigest}.node.mjs`, node.nodeCode);
-    Object.assign(identity, { nodeDigest: node.nodeDigest });
-  } else {
-    Object.assign(identity, { isolation: "dynamic-worker" });
-  }
 
   yield* artifacts.put(`releases/${artifact.digest}.mjs`, artifact.code);
 
@@ -332,8 +294,7 @@ const sameIdentity = (
   b !== undefined &&
   a.id === b.id &&
   a.digest === b.digest &&
-  a.revision === b.revision &&
-  a.nodeDigest === b.nodeDigest;
+  a.revision === b.revision;
 
 const appendHistory = <A>(
   entries: readonly A[],
@@ -598,6 +559,7 @@ export const deploymentService = Effect.fn("deploymentService")(
           .toReversed()
           .find(
             (candidate) =>
+              candidate.nodeDigest === undefined &&
               !sameIdentity(candidate, current) &&
               (revision === undefined || candidate.revision === revision)
           );
@@ -619,15 +581,6 @@ export const deploymentService = Effect.fn("deploymentService")(
           target.digest,
           "Release artifact missing"
         );
-
-        if (target.nodeDigest !== undefined) {
-          yield* verifiedArtifact(
-            artifacts,
-            `releases/${target.nodeDigest}.node.mjs`,
-            target.nodeDigest,
-            "Node artifact missing"
-          );
-        }
 
         return target;
       }

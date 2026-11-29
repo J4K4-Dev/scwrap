@@ -8,22 +8,17 @@ import { apifyProxy } from "@scwrap/platform-apify";
 import {
   Arbitrary,
   Config,
-  ConfigProvider,
   Effect,
-  Exit,
   Fiber,
   Layer,
   Option,
-  Predicate,
-  Redacted,
   Ref,
   Schema,
   Stream,
 } from "effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { browserUseSession, runBrowser } from "../src/browser-use.js";
 import { sandboxContract, sandboxItems } from "../src/release-contract.js";
 import type { ReleaseSandbox } from "../src/release-contract.js";
 import { sandboxFrames } from "../src/release-sandbox.js";
@@ -58,14 +53,12 @@ const environment = Effect.gen(function* environment() {
 
   const owning = Effect.fnUntraced(function* owning(
     specs: Readonly<Record<string, InstalledRelease>>,
-    runNode?: RunOwnerEnvironment["runNode"],
     releaseEnv?: string,
     credentialsFor?: RunOwnerEnvironment["credentialsFor"]
   ) {
     const owned = yield* ownersIn(results, specs, {
       credentialsFor,
       releaseEnv,
-      runNode,
     });
 
     return { ...owned, env: { ...env, owners: owned.owners } };
@@ -91,13 +84,12 @@ const request = (
   return new Request(`https://instance.test${path}`, init);
 };
 
-const installed = (stream: Stream.Stream<Schema.Json>, node = false) =>
+const installed = (stream: Stream.Stream<Schema.Json>) =>
   ({
     catalog: {
       identity: {
         digest: "release-v1",
         id: "catalog",
-        nodeDigest: node ? "node-v1" : undefined,
         revision: "v1",
       },
       release: { definition, stream: () => stream },
@@ -133,18 +125,12 @@ const readRecord = Effect.fnUntraced(function* readRecord(
 const runToEnd = Effect.fnUntraced(function* runToEnd(
   specs: Readonly<Record<string, InstalledRelease>>,
   input: Request,
-  runNode?: RunOwnerEnvironment["runNode"],
   releaseEnv?: string,
   credentialsFor?: RunOwnerEnvironment["credentialsFor"]
 ) {
   const { owning } = yield* environment;
 
-  const { drain, env } = yield* owning(
-    specs,
-    runNode,
-    releaseEnv,
-    credentialsFor
-  );
+  const { drain, env } = yield* owning(specs, releaseEnv, credentialsFor);
 
   const started = yield* triggered(
     yield* serveRuntimeRequest(specs, "generation-v1", input, env)
@@ -162,138 +148,14 @@ const runToEnd = Effect.fnUntraced(function* runToEnd(
 });
 
 describe("shared runtime", () => {
-  it.effect(
-    "opens only the browser provider a Release chose, without calling Browser Use for the others",
-    () =>
-      Effect.gen(function* chosenBrowser() {
-        expect(yield* runBrowser(false)).toEqual({});
-
-        const unconfigured = yield* runBrowser("browser-use").pipe(
-          Effect.provideService(
-            ConfigProvider.ConfigProvider,
-            ConfigProvider.fromUnknown({})
-          ),
-          Effect.flip
-        );
-
-        expect(unconfigured.reason).toBe("Browser Use is not configured");
-      }).pipe(
-        Effect.provideService(
-          ConfigProvider.ConfigProvider,
-          ConfigProvider.fromUnknown({
-            BROWSER_USE_API_KEY: "private-key",
-          })
-        ),
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make(() => Effect.die("Browser Use must not be called"))
-        )
-      )
-  );
-
   it.effect.prop(
-    "stops the billed browser after completion, scraper failure or early stream closure",
+    "retains only the valid serialized prefix",
     {
-      outcome: Arbitrary.schema(
-        Schema.Literals(["complete", "fail", "cancel"])
-      ),
-    },
-    ({ outcome }) =>
-      Effect.gen(function* billedBrowserLifetime() {
-        const id = "54cbb523-bb33-43fc-8f69-00c79c68f708";
-        const active = new Set<string>();
-
-        const client = HttpClient.make((outgoing) =>
-          Effect.sync(() => {
-            expect(outgoing.headers["x-browser-use-api-key"]).toBe(
-              "private-key"
-            );
-
-            if (outgoing.method === "POST") {
-              expect(outgoing.body._tag).toBe("Uint8Array");
-
-              if (Predicate.isTagged(outgoing.body, "Uint8Array")) {
-                expect(
-                  JSON.parse(new TextDecoder().decode(outgoing.body.body))
-                ).toEqual({
-                  proxyCountryCode: "fr",
-                  timeout: 5,
-                });
-              }
-
-              active.add(id);
-
-              return HttpClientResponse.fromWeb(
-                outgoing,
-                Response.json({ cdpUrl: "wss://browser.test/session", id })
-              );
-            }
-
-            expect(outgoing.url).toBe(
-              `https://api.browser-use.com/api/v4/browsers/${id}`
-            );
-
-            if (
-              outgoing.method === "PATCH" &&
-              Predicate.isTagged(outgoing.body, "Uint8Array")
-            ) {
-              const body: unknown = JSON.parse(
-                new TextDecoder().decode(outgoing.body.body)
-              );
-
-              if (
-                Schema.is(Schema.Struct({ action: Schema.Literal("stop") }))(
-                  body
-                )
-              ) {
-                active.delete(id);
-              }
-            }
-
-            return HttpClientResponse.fromWeb(
-              outgoing,
-              Response.json({ status: active.has(id) ? "active" : "stopped" })
-            );
-          })
-        );
-
-        const stream = Stream.unwrap(
-          Effect.gen(function* browserRun() {
-            const browser = yield* browserUseSession(
-              Redacted.make("private-key")
-            );
-
-            expect(browser.endpoint).toBe("wss://browser.test/session");
-            expect(active.has(id)).toBe(true);
-
-            return Stream.concat(
-              Stream.make("first", "second"),
-              outcome === "fail" ? Stream.fail("scraper failed") : Stream.empty
-            );
-          })
-        );
-
-        const result = yield* (
-          outcome === "cancel" ? stream.pipe(Stream.take(1)) : stream
-        ).pipe(
-          Stream.runCollect,
-          Effect.provideService(HttpClient.HttpClient, client),
-          Effect.exit
-        );
-
-        expect(Exit.isFailure(result)).toBe(outcome === "fail");
-        expect(active.size).toBe(0);
-      })
-  );
-  it.effect.prop(
-    "retains only the valid serialized prefix for either execution path",
-    {
-      node: Arbitrary.schema(Schema.Boolean),
       price: Arbitrary.schema(
         Schema.Int.check(Schema.isBetween({ maximum: 9999, minimum: 1 }))
       ),
     },
-    ({ node, price }) =>
+    ({ price }) =>
       Effect.gen(function* validatedPrefix() {
         const rows: Schema.Json[] = [
           { price: String(price), sku: "bravo" },
@@ -303,16 +165,8 @@ describe("shared runtime", () => {
         ];
 
         const { env, record } = yield* runToEnd(
-          installed(Stream.fromIterable(rows), node),
-          request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
-          () =>
-            readRunnerItems(
-              new Response(
-                `${rows
-                  .map((item) => JSON.stringify({ item }))
-                  .join("\n")}\n{"done":true}\n`
-              )
-            )
+          installed(Stream.fromIterable(rows)),
+          request("/scrapers/catalog/run", '{"date":"2026-11-12"}')
         );
 
         expect(record.count).toBe(2);
@@ -357,7 +211,6 @@ describe("shared runtime", () => {
         const configured = yield* runToEnd(
           settings,
           request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
-          undefined,
           '{"APIFY_PROXY_PASSWORD":"proxy-secret","SCWRAP_CAPTCHA_GATEWAY_ID":"captcha"}'
         );
 
@@ -377,7 +230,6 @@ describe("shared runtime", () => {
         const malformed = yield* runToEnd(
           settings,
           request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
-          undefined,
           '{"APIFY_PROXY_PASSWORD":1}'
         );
 
@@ -414,7 +266,6 @@ describe("shared runtime", () => {
           proxied,
           request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
           undefined,
-          undefined,
           (identity) => ({
             aiFetch: async () =>
               await Promise.reject(new Error("Unexpected AI call")),
@@ -448,28 +299,6 @@ describe("shared runtime", () => {
           `${JSON.stringify({ price: "1", sku: "via-front-desk" })}\n`
         );
       }).pipe(Effect.provide(NodeCrypto.layer))
-  );
-
-  it.effect("stores the reason of a failed Node run in its result", () =>
-    Effect.gen(function* failedNodeRun() {
-      const reason = "SchemaDrift: load-more limit reached";
-
-      const { answered } = yield* runToEnd(
-        installed(Stream.empty, true),
-        request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
-        () =>
-          readRunnerItems(
-            new Response(`${JSON.stringify({ error: reason })}\n`)
-          )
-      );
-
-      const record = yield* Schema.decodeUnknownEffect(
-        Schema.Struct({ error: Schema.String, status: Schema.String })
-      )(answered);
-
-      expect(record.status).toBe("failed");
-      expect(record.error).toContain(reason);
-    }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
   it.effect("rejects auth, input and unknown IDs without storing a run", () =>

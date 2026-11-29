@@ -1,7 +1,5 @@
-import { Config, Effect, Match, Redacted, Schedule, Schema } from "effect";
+import { Effect, Redacted, Schedule, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-
-import { RunnerFailure } from "./runner-protocol.js";
 
 const Session = Schema.Struct({
   cdpUrl: Schema.RedactedFromValue(Schema.NonEmptyString),
@@ -86,43 +84,3 @@ export const stopBrowserUse = Effect.fn("BrowserUse.stop")(
       );
   }
 );
-
-export const browserUseSession = (key: Redacted.Redacted) =>
-  Effect.acquireRelease(
-    openBrowserUse(key, { country: "FR", timeoutMinutes: 5 }).pipe(
-      Effect.mapError(
-        () =>
-          new RunnerFailure({
-            reason: "Browser Use session creation failed",
-          })
-      )
-    ),
-    ({ id }) =>
-      stopBrowserUse(key, id).pipe(
-        Effect.mapError(
-          () =>
-            new RunnerFailure({
-              reason: `Browser Use session ${id} could not be stopped; its five-minute timeout remains active`,
-            })
-        ),
-        Effect.orDie
-      )
-  ).pipe(Effect.map(({ cdpUrl }) => ({ endpoint: Redacted.value(cdpUrl) })));
-
-export const runBrowser = (provider: boolean | "browser-use") =>
-  Match.value(provider).pipe(
-    Match.when(false, () =>
-      Effect.succeed<{
-        readonly endpoint?: string;
-        readonly headers?: Readonly<Record<string, string>>;
-      }>({})
-    ),
-    Match.orElse(() =>
-      Config.Redacted("BROWSER_USE_API_KEY").pipe(
-        Effect.mapError(
-          () => new RunnerFailure({ reason: "Browser Use is not configured" })
-        ),
-        Effect.flatMap(browserUseSession)
-      )
-    )
-  );

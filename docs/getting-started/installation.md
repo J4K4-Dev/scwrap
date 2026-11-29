@@ -29,7 +29,7 @@ The SDKs are published on npm under the `@scwrap` scope, each with a provenance 
 | --- | --- |
 | `@scwrap/domain` | Definitions, `Scraper.layer`, `Scraper.run`, Shared errors, HTTP helpers, the Capability ports, and the test kit at `@scwrap/domain/testing`. |
 | `@scwrap/browser` | The `Browser` providers: Cloudflare Browser Run, Browser Use and a local Chromium. |
-| `@scwrap/deploy` | `Deployment.worker`, `Deployment.node`, `Deployment.runner` and the `scwrap` CLI. |
+| `@scwrap/deploy` | `Deployment.worker` and the `scwrap` CLI. |
 | `@scwrap/client` | The typed instance client. |
 | `@scwrap/platform-apify` | Apify Proxy, for Workers and for Node. |
 | `@scwrap/captcha-templates` | The local template captcha solver. |
@@ -42,7 +42,7 @@ All are MIT-licensed. Depend on each with an exact version, the one your instanc
 
 ## The workspace file
 
-The workspace file lists the packages and pins what the instance's Runner provides.
+The workspace file lists the packages and pins two dependencies the SDKs do not pin for you.
 
 **Example** (`pnpm-workspace.yaml`)
 
@@ -68,7 +68,7 @@ Why the less obvious lines are there:
 | --- | --- |
 | `allowBuilds: esbuild` | The `scwrap` CLI bundles Releases with esbuild, which installs its binary in a build script. |
 | `minimumReleaseAgeExclude` | pnpm installs a version only once it is a day old. Excluding the `@scwrap` scope lets you move to an SDK release on the day it is published, whatever its version. |
-| `@effect/platform-node-shared`, `playwright-core` | Their ranges would otherwise resolve to versions newer than the instance's Runner and its `effect`. The Runner provides `effect`, `effect-playwright` and `playwright` to Node releases at run time. |
+| `@effect/platform-node-shared`, `playwright-core` | `@effect/platform-node` asks for `@effect/platform-node-shared` `^4.0.5`, which would otherwise resolve to a version newer than the instance's `effect`. `@cloudflare/playwright` accepts any `playwright-core`; the override keeps the `1.63.0` that `@scwrap/browser` pins. |
 
 ## The root package.json
 

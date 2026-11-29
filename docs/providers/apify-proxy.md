@@ -88,7 +88,7 @@ The Worker version holds no proxy settings. Each request goes to the instance's 
 
 ### In Node
 
-`apifyProxy` from `@scwrap/platform-apify/node` sends requests through Node's HTTP agent with the proxy as `HTTP_PROXY` and `HTTPS_PROXY`. Use it in scripts, and in the node entry of an installed Node release.
+`apifyProxy` from `@scwrap/platform-apify/node` sends requests through Node's HTTP agent with the proxy as `HTTP_PROXY` and `HTTPS_PROXY`. Use it in scripts and tests that run in Node.
 
 ```ts
 import { apifyProxy } from "@scwrap/platform-apify/node";

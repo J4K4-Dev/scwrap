@@ -57,7 +57,7 @@ export const instanceMetadata = (options: {
     ],
     compatibility_date: "2026-11-12",
     compatibility_flags: ["nodejs_compat"],
-    containers: [{ class_name: "Runner" }, { class_name: "ProxyRelay" }],
+    containers: [{ class_name: "ProxyRelay" }],
     keep_bindings: ["secret_text"],
     main_module: "main.mjs",
     observability: { enabled: true },

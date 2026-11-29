@@ -24,8 +24,7 @@ done
 export SCWRAP_CREDENTIAL_SOURCE=env CI=1
 SCWRAP_INSTANCE_RUN_TOKEN=$(openssl rand -hex 32)
 SCWRAP_INSTANCE_DEPLOYER_TOKEN=$(openssl rand -hex 32)
-SCWRAP_INSTANCE_RUNNER_TOKEN=$(openssl rand -hex 32)
-export SCWRAP_INSTANCE_RUN_TOKEN SCWRAP_INSTANCE_DEPLOYER_TOKEN SCWRAP_INSTANCE_RUNNER_TOKEN
+export SCWRAP_INSTANCE_RUN_TOKEN SCWRAP_INSTANCE_DEPLOYER_TOKEN
 team_token=$(openssl rand -hex 32)
 other_token=$(openssl rand -hex 32)
 other_deployer=$(openssl rand -hex 32)
@@ -79,7 +78,7 @@ teardown() {
   step "Tearing down $stage"
   local app
   for app in $(cloudflare "$api/containers/applications" |
-    jq -r --arg s "-$stage-" '.result[]? | select((.name | startswith("scwrapinstance-runner")) and (.name | contains($s))) | .id'); do
+    jq -r --arg s "-$stage-" '.result[]? | select((.name | startswith("scwrapinstance-")) and (.name | contains($s))) | .id'); do
     cloudflare -o /dev/null -X DELETE "$api/containers/applications/$app"
   done
   for script in "$worker-controller" "$worker"; do
@@ -209,7 +208,7 @@ expect_status 404 "Another Scraper's token listing earthquakes runs" "$other_tok
 expect_status 404 "Another Scraper's token reading the result" "$other_token" "$url/results/$scoped_id"
 expect_status 404 "Another Scraper's token reading the items" "$other_token" "$url/results/$scoped_id/items"
 expect_status 200 "The team token reading its result" "$team_token" "$url/results/$scoped_id"
-expect_status 403 "A scoped deployer token rotating a secret" "$other_deployer" -X PUT --data-binary x "$url/secrets/RUNNER_ENV"
+expect_status 403 "A scoped deployer token rotating a secret" "$other_deployer" -X PUT --data-binary '{}' "$url/secrets/RELEASE_ENV"
 expect_status 403 "A scoped deployer token removing earthquakes" "$other_deployer" -X POST -H 'content-type: application/json' \
   -d '{"deploymentId":"scoped-removal","expectedGeneration":null,"remove":"earthquakes"}' "$url/deployments"
 expect_status 200 "A scoped deployer token reading the catalog" "$other_deployer" "$url/deployments"
@@ -226,35 +225,4 @@ expect_status 200 "The team token after revoking another" "$team_token" "$url/re
 expect_status 200 "The default run token after revoking another" "$SCWRAP_INSTANCE_RUN_TOKEN" "$url/results/$scoped_id"
 echo "Scoped tokens see only their Scrapers; revoking one left the others working" >&2
 
-step "Deploying the Node release"
-digest=$(deploy_release nodeDigest SCWRAP_CATALOG=apps/infra/src/fresh-instance/node-catalog.ts)
-run_once node "$digest" nodeDigest
-
-runtime_status() {
-  curl -sS -o /dev/null -w '%{http_code}' -K <(bearer "$1") "$url/internal/runtime/$runtime"
-}
-
-step "Rotating RUNNER_TOKEN through the controller"
-platform=$(cd "$repo" && pnpm -s scwrap deployments </dev/null | jq -r .platformDigest)
-artifacts=$(cloudflare "$api/r2/buckets?per_page=1000" |
-  jq -r --arg p "scwrapinstance-results-$stage-" '.result.buckets[] | select(.name | startswith($p)) | .name')
-runtime=$(cloudflare "$api/r2/buckets/$artifacts/objects/platform%2F$platform.json" | jq -r '.assets[0].digest')
-old_token=$SCWRAP_INSTANCE_RUNNER_TOKEN
-new_token=$(openssl rand -hex 32)
-[ "$(runtime_status "$old_token")" = 200 ] || { echo "The Runner token did not open the runtime archive before rotation" >&2; exit 1; }
-printf '%s' "$new_token" | (cd "$repo" && pnpm -s scwrap secrets set RUNNER_TOKEN) >&2
-for _ in $(seq 1 30); do
-  [ "$(runtime_status "$old_token")" = 401 ] && [ "$(runtime_status "$new_token")" = 200 ] && break
-  sleep 2
-done
-[ "$(runtime_status "$old_token")" = 401 ] || { echo "The old Runner token still works after rotation" >&2; exit 1; }
-[ "$(runtime_status "$new_token")" = 200 ] || { echo "The new Runner token does not work after rotation" >&2; exit 1; }
-echo "Old Runner token refused, new one accepted" >&2
-for attempt in 1 2 3 4 5 6; do
-  run_once node "$digest" nodeDigest && break
-  [ "$attempt" -lt 6 ] || exit 1
-  step "Node Run $attempt after rotation failed; retrying in 15 s"
-  sleep 15
-done
-
-step "Worker and Node releases ran on fresh stage $stage"
+step "The Worker release ran on fresh stage $stage"

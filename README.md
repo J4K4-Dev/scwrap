@@ -4,7 +4,7 @@ Scwrap ("scraper wrapper") is a way to build scrapers with [Effect](https://effe
 
 This repository is what you deploy. It holds:
 
-- **The instance**: the `ScwrapInstance` Alchemy Stack, which installs a release Worker, a controller Worker that deploys Releases into it, Runner Containers for Node code, and R2 buckets, all in one Cloudflare account you own.
+- **The instance**: the `ScwrapInstance` Alchemy Stack, which installs a release Worker, a controller Worker that deploys Releases into it, a sandbox per Release, and R2 buckets, all in one Cloudflare account you own.
 - **The SDKs**: `@scwrap/domain` to write a Scraper, `@scwrap/browser` to give it a browser, `@scwrap/deploy` and its `scwrap` CLI to deploy Releases, and `@scwrap/client` to call them. Capability providers add proxies (Apify Proxy), captcha solving and Workers AI.
 - **An example Scraper**: a USGS earthquake feed, the template for your own. The Getting Started guide grows a second one from a JSON API to a proxy route and a browser.
 
@@ -38,7 +38,7 @@ The tests need no cloud credentials.
 | Write, test, deploy and call a Scraper, step by step | [Getting Started](docs/getting-started/how-scwrap-works.md) |
 | Set up your own instance | [Infrastructure](docs/instance/infrastructure.md#setting-up-a-new-instance) |
 | The SDKs | [Domain](docs/domain/overview.md), [Browser](docs/browser/browser.md), [Deploy](docs/deploy/releases.md), [Client](docs/client/client.md) |
-| The instance, its API, MCP server and Runner | [Instance](docs/instance/overview.md) |
+| The instance, its API, MCP server and infrastructure | [Instance](docs/instance/overview.md) |
 | The example Scraper | [Example Scraper](docs/catalog/scrapers.md) |
 | Rules for agents working in this repository | [AGENTS.md](AGENTS.md) |
 | Checks and CI | [Shipping safely](docs/project/shipping-safely.md) |

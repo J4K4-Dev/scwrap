@@ -25,7 +25,6 @@ export interface InstalledRelease {
     readonly id: string;
     readonly revision: string;
     readonly digest: string;
-    readonly nodeDigest?: string | undefined;
   };
   readonly release?: ReleaseModule | undefined;
   readonly isolated?: true | undefined;
@@ -232,7 +231,7 @@ const begin = Effect.fnUntraced(function* begin(
     digest: spec.identity.digest,
     endedAt: null,
     error: null,
-    implementationDigest: spec.identity.nodeDigest ?? spec.identity.digest,
+    implementationDigest: spec.identity.digest,
     input,
     resultId,
     revision: spec.identity.revision,

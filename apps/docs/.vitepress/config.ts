@@ -108,7 +108,6 @@ export default defineConfig({
           "overview",
           "http-api",
           "mcp",
-          "runner",
           "tracing",
           "deployment-service",
           "credentials",

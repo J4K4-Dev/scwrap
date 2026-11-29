@@ -33,22 +33,21 @@ describe("remote typed client", () => {
   it.effect.prop(
     "round-trips codecs, decodes a declared failure and keeps it distinct from its valid prefix",
     {
+      framed: Arbitrary.schema(Schema.Boolean),
       limit: Arbitrary.schema(
         Schema.Int.check(Schema.isBetween({ maximum: 100, minimum: 2 }))
       ),
-      node: Arbitrary.schema(Schema.Boolean),
       outcome: Arbitrary.schema(
         Schema.Literals(["completed", "drift", "declared"])
       ),
     },
-    ({ limit, node, outcome }) =>
+    ({ framed, limit, outcome }) =>
       Effect.gen(function* clientRoundTrip() {
         const objects = yield* Ref.make(new Map<string, string>());
 
         const identity = {
           digest: "worker-v1",
           id: "numbers",
-          nodeDigest: node ? "node-v1" : undefined,
           revision: "v1",
         };
 
@@ -65,7 +64,7 @@ describe("remote typed client", () => {
 
         const declared = new SoldOut({ remaining: limit });
 
-        const failing: Stream.Stream<never, RunnerFailure | SoldOut> = node
+        const failing: Stream.Stream<never, RunnerFailure | SoldOut> = framed
           ? Stream.fail(
               new RunnerFailure({
                 failure: yield* Schema.encodeEffect(SoldOut)(declared),
@@ -90,10 +89,8 @@ describe("remote typed client", () => {
 
         const env: RuntimeEnvironment = {
           RESULTS: results,
-          owners: (yield* ownersIn(results, installed, {
-            immediate: true,
-            runNode: () => Stream.concat(emitted, ending),
-          })).owners,
+          owners: (yield* ownersIn(results, installed, { immediate: true }))
+            .owners,
           runTokens: [
             { name: "default", sha256: yield* digest("test-instance") },
           ],

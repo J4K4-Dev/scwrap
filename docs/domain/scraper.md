@@ -146,7 +146,7 @@ An Effect handler runs in the `Scope` of its Run, which closes when the Run ends
 Scraper.run(definition, input)
 ```
 
-`Scraper.run` is how a Scraper is executed in process. An instance's Worker, a Node release's entry and every test run through it; tests usually call it through [`ScraperTest.run`](testing.md). It returns a `Stream` of encoded items and needs the Implementation Layer.
+`Scraper.run` is how a Scraper is executed in process. An instance and every test run through it; tests usually call it through [`ScraperTest.run`](testing.md). It returns a `Stream` of encoded items and needs the Implementation Layer.
 
 **Example** (Running a Scraper)
 

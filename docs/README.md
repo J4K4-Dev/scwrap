@@ -41,7 +41,7 @@ After that, each package has its own section in the sidebar:
 | [Browser](browser/browser.md) | `@scwrap/domain`, `@scwrap/browser` | The `Browser` Capability, how to write browser Implementations, and its providers. |
 | [Deploy](deploy/releases.md) | `@scwrap/deploy` | Releases, the `scwrap` CLI and how releases are built. |
 | [Client](client/client.md) | `@scwrap/client` | The typed client for an instance. |
-| [Instance](instance/overview.md) | `@scwrap/platform-cloudflare` | The instance's HTTP API, MCP server, Runner, infrastructure and known gaps. |
+| [Instance](instance/overview.md) | `@scwrap/platform-cloudflare` | The instance's HTTP API, MCP server, tracing, deployment service, credentials, infrastructure and known gaps. |
 | [Capability providers](providers/apify-proxy.md) | `@scwrap/platform-apify`, `@scwrap/captcha-templates`, `@scwrap/ai-cloudflare` | Proxies, captcha solving and Workers AI. |
 | [Example Scraper](catalog/scrapers.md) | `@scwrap/earthquakes` | The example Scraper in the Scwrap repository and what it returns. |
 

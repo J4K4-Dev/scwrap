@@ -68,20 +68,11 @@ The instance enforces the contract as well: it refuses any deploy that would ins
 
 **A Worker release** is one ES module that exports three things: the `definition`, the `stream` function that runs a Run, and the `revision`.
 
-**A Node release** has two modules:
-
-| Module | Runs in | Contains |
-| --- | --- | --- |
-| The Worker module | The Worker | The Definition and the revision. It has no `stream`, and the node entry is left out of it. |
-| The node module | The Runner | The node entry's `Deployment.runner`, exported as `run`, `browser` and `scraper`, with the Scraper, the domain SDK and the browser port bundled in. |
-
-The node module leaves four things external: `effect` and its subpaths, `effect-playwright` and `playwright`. The Runner's Container installs those at the exact pinned versions, and the node module uses that one installed copy.
-
 Build tools, the upload client and credentials never enter an artifact.
 
 ## Digests
 
-An artifact's `digest` is the SHA-256 of its module's exact bytes. A Node release also has a `nodeDigest` for its node module.
+An artifact's `digest` is the SHA-256 of its module's exact bytes.
 
 The digest is the Release's real identity:
 

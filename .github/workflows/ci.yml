@@ -178,10 +178,8 @@ jobs:
             scwrap/data/instances/production SCWRAP_INSTANCE_ZONE_ID ;
             scwrap/data/instances/production SCWRAP_INSTANCE_RUN_TOKEN ;
             scwrap/data/instances/production SCWRAP_INSTANCE_DEPLOYER_TOKEN ;
-            scwrap/data/instances/production SCWRAP_INSTANCE_RUNNER_TOKEN ;
             scwrap/data/instances/production SCWRAP_INSTANCE_DEPLOY_TOKEN ;
             scwrap/data/instances/production SCWRAP_INSTANCE_GRANTS ;
-            scwrap/data/instances/production SCWRAP_INSTANCE_RUNNER_ENV ;
             scwrap/data/instances/production SCWRAP_INSTANCE_TRACES_TOKEN ;
             scwrap/data/instances/production BROWSER_USE_API_KEY
 

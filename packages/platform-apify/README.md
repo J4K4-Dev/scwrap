@@ -10,7 +10,7 @@
 
 Both versions of `apifyProxy` cover every country. The Node version and the front desk read `APIFY_PROXY_PASSWORD` (required), `SCWRAP_PROXY_GROUPS`, `SCWRAP_RUN_ID` (the Run's proxy session), `ACTOR_RUN_ID` (the shared session, default `local`), `APIFY_PROXY_HOSTNAME` and `APIFY_PROXY_PORT` ([proxy.ts](src/proxy.ts)). The password is a proxy credential, never an Apify management token.
 
-A Worker release passes `apifyProxy` from the root entry as its `services`; a Node release's node entry passes the one from `/node`.
+A Worker release passes `apifyProxy` from the root entry as its `services`; scripts and tests in Node provide the one from `/node`.
 
 The reference is [Apify Proxy](../../docs/providers/apify-proxy.md).
 

@@ -10,7 +10,7 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 | Gap | What it means |
 | --- | --- |
 | The controller's `DEPLOY_API_TOKEN` has Workers Scripts Write and Secrets Store Edit for the whole account, and Cloudflare's per-Worker token scope does not limit the Workers Scripts API ([A dedicated account](infrastructure.md#a-dedicated-account)). | A holder of an unlimited deployer token can reach every Worker and Secrets Store secret in the account through a platform upload. Run each instance in a dedicated account, give unlimited deployer tokens only to CI and the owner, and other deployers a [named token](infrastructure.md#named-tokens) limited to their Scrapers. |
-| Node releases, and Worker releases an instance installed before it ran sandboxes, still share the release Worker's isolate, its `BROWSER` binding and its secrets: `RUNNER_TOKEN`, `BROWSER_USE_API_KEY`, `RELEASE_ENV` and `RUNNER_ENV`. Such a Worker Run gets `RELEASE_ENV` as its `Config`, without the Apify Proxy settings the [front desk](credentials.md) keeps, and every Node container gets all of `RUNNER_ENV`. `GET /deployments?include=isolation` and `scwrap deployments` mark these Releases `"isolation": "shared"` ([Each Release in its own sandbox](credentials.md#each-release-in-its-own-sandbox)). | Their code can read every secret and every Scraper's results, so a deployer token limited to some Scrapers does not limit what a Node release's code reads. Deploy only Node code you trust. A Worker release installed before sandboxes moves into its own when it is deployed again; `scwrap deploy --changed` does that for its catalog. |
+| Worker releases an instance installed before it ran sandboxes still share the release Worker's isolate, its `BROWSER` binding and its secrets, `BROWSER_USE_API_KEY` and `RELEASE_ENV`. Such a Run gets `RELEASE_ENV` as its `Config`, without the Apify Proxy settings the [front desk](credentials.md) keeps. `GET /deployments?include=isolation` and `scwrap deployments` mark these Releases `"isolation": "shared"` ([Each Release in its own sandbox](credentials.md#each-release-in-its-own-sandbox)). | Their code can read every secret and every Scraper's results, so a deployer token limited to some Scrapers does not limit what such a Release's code reads. A Worker release installed before sandboxes moves into its own when it is deployed again; `scwrap deploy --changed` does that for its catalog. |
 
 ## Capabilities
 
@@ -21,15 +21,12 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 | Each Run of a Release in its own sandbox loads a fresh Dynamic Worker, reading the Release and `scwrap-sdk.mjs` from the bucket. | Every Run pays a cold load before it scrapes; state at module level does not carry over between Runs. |
 | `scwrap-sdk.mjs` shares only `@scwrap/domain`, `effect`, `effect/http`, `effect/http-api`, `effect/encoding`, seven `effect/ai` names and `OtlpSerialization` and `OtlpTracer` from `effect/observability` ([How Releases are built](../deploy/how-releases-are-built.md#unsupported-effect-imports-fail-the-build)). | A Worker release that imports another Effect subpath, such as `effect/rpc` or `effect/persistence`, or another `effect/ai` or `effect/observability` name, cannot run on an instance. |
 | `browserUse` logs a Browser Use session it cannot verify as stopped instead of failing the Run. | A leaked session keeps running, and costing, until its Browser Use timeout: 10 minutes for `browserUse`. |
-| The Runner's Browser Use sessions have fixed settings, French egress and a five-minute timeout, for every Node release that chooses Browser Use. | A Node release chooses a provider, not its browser's region or lifetime. In a Worker release the Scraper's `location` and `browserUseWith` choose them. |
 
 ## Runs and results
 
 | Gap | What it means |
 | --- | --- |
-| Up to four Runs of one Node Scraper share its `lite` Container, 256 MiB and 1/16 vCPU. | Four heavy Runs at once can run out of memory and fail together. Further Runs wait in the Runner, with no timeout of their own. |
-| A cold Container start can be slow. The first start after a deploy took about 57 seconds on 2026-11-22, where earlier starts took about 5. | A Run that starts the Container waits that long before it scrapes. Watch `Runner.start` spans with `scwrap.runner.cold` ([Tracing](tracing.md#finding-slow-container-starts)). |
-| A deploy or a secret rotation during a Run resets its owner and ends the Run as `failed`, abandoned. For about a minute after a rotation, a Node Run can also fail with `Runner returned 401`. | Retry the Run after the deploy or rotation. |
+| A deploy or a secret rotation during a Run resets its owner and ends the Run as `failed`, abandoned. | Retry the Run after the deploy or rotation. |
 | A finished Run is not pushed to anyone. | Callers poll the result record; MCP `run_scraper` waits at most 20 seconds. |
 | A result record does not link to its trace. | Find a Run's trace in Axiom by its `resultId` ([Tracing](tracing.md#finding-a-runs-trace)). |
 | Results expire 30 days after they were written. | Read or copy a result within 30 days. |
@@ -40,6 +37,8 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 
 | Gap | What it means |
 | --- | --- |
+| `@scwrap/deploy` still exports `Deployment.node` and `Deployment.runner`, and its protocol still allows an artifact's `nodeCode` and `nodeDigest`. Removing them is a breaking SDK change, left for its next minor version. | An instance runs only Worker releases. `POST /deployments` refuses an artifact with `nodeCode` or `nodeDigest` with 400, `Node releases are retired; deploy the Scraper as a Worker release`, and a rollback never picks a recorded identity with a `nodeDigest`. Declare every Release with `Deployment.worker` ([Releases](../deploy/releases.md)). |
+| A Node release still installed on an instance has no `stream` in its Worker module, which is all the instance runs of it. | Each of its Runs fails. Deploy its Scraper as a Worker release under the same ID, or remove it with [`scwrap remove`](../deploy/cli.md#scwrap-remove). |
 | A rollback lasts until the next deploy of the same Release or platform, and CI deploys `main` on every push ([Rolling back](deployment-service.md#rolling-back)). | After `scwrap rollback` or `scwrap platform rollback`, revert or fix the change on `main` too, or the next push installs it again. |
 | Rollback history starts with the controller that records it, keeps the last 20 replaced identities per Scraper and platforms, and a platform rollback restores that platform's plain-text bindings. | An identity replaced before then, or more than 20 deploys ago, cannot be rolled back to. A run token rotated or revoked after the restored platform was installed works again until the Stack is applied. |
 | The controller adds Durable Object classes but never removes or renames one, and a Worker cannot roll back across a class it added ([Durable Object classes](deployment-service.md#durable-object-classes)). | Retiring a class needs a separately approved Cloudflare migration. A platform rollback to a version from before a class change answers 409. |
@@ -48,4 +47,4 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 
 ## What comes next
 
-The order these are meant to close in is in the [vision](../project/vision.md#next): secrets scoped per Release, for `RELEASE_ENV` as for the Runner's secrets.
+The order these are meant to close in is in the [vision](../project/vision.md#next): secrets scoped per Release, for `RELEASE_ENV`.

@@ -1,6 +1,6 @@
 ---
 title: Releases
-description: A Release is one deployable build of one Scraper. Deployment.worker and Deployment.node declare it, and a catalog array lists what an instance gets.
+description: A Release is one deployable build of one Scraper. Deployment.worker declares it, and a catalog array lists what an instance gets.
 ---
 
 `@scwrap/deploy` is the deployment SDK. It turns a Scraper into something an instance can install: a **Release**.
@@ -9,9 +9,7 @@ A Release is immutable. It is identified by its Scraper ID, a revision label and
 
 | Function | Declares |
 | --- | --- |
-| [`Deployment.worker`](#deployment-worker) | A Release that runs in the instance's Worker. |
-| [`Deployment.node`](#deployment-node) | A Release that runs in the instance's Runner Container. |
-| [`Deployment.runner`](#deployment-runner) | What a Node release runs in the Runner: its Implementation and services. |
+| [`Deployment.worker`](#deployment-worker) | A Release that runs on the instance, in its own Dynamic Worker sandbox. |
 
 A Scraper package never imports this SDK. Releases are declared by the repository that deploys them: in a Scraper repository in its `releases` package ([Installation](../getting-started/installation.md#the-layout)), in the Scwrap repository under `apps/infra/src/`.
 
@@ -74,61 +72,9 @@ export default Deployment.worker({
 
 A provider that does not cover a country the Implementation opens its page in, or routes to, fails the same check at the `implementation:` line ([The location is part of the type](../browser/browser.md#the-location-is-part-of-the-type)).
 
-## Deployment.node
+## Deployment.node and Deployment.runner
 
-A Node release runs its code in the instance's Runner Container, for code that needs Node itself. Browsers and proxy routes do not: give them a Worker release.
-
-A Node release has two modules. The Release module stays small, because the Worker loads it. The node entry carries the real code and runs in the Runner.
-
-**Example** (`releases/src/quotes-node.ts`)
-
-```ts
-import { Deployment } from "@scwrap/deploy";
-import { Quotes } from "@scwrap/quotes/schema";
-
-export default Deployment.node({
-  module: import.meta.url,
-  runner: import("./quotes-node-entry.ts"),
-  scraper: Quotes,
-});
-```
-
-`runner` is the import of the node entry. The entry's default export must be a `Deployment.runner` for the same Scraper, or the Release does not compile. The Worker module is built without the entry, so it stays free of the Scraper's code.
-
-Import the Definition from the Scraper's `./schema` entry point. The Worker needs the Definition to check input and items, and must not bundle the Scraper's code.
-
-### Deployment.runner
-
-The node entry's default export is a `Deployment.runner`. It takes the same `scraper`, `implementation` and `services` as `Deployment.worker`, with the same check: `services` must provide every Capability the Implementation needs.
-
-**Example** (`releases/src/quotes-node-entry.ts`, a node entry for `QuotesProxiedLive` from [Adding a proxy](../getting-started/adding-a-proxy.md), without a browser)
-
-```ts
-import { Deployment } from "@scwrap/deploy";
-import { apifyProxy } from "@scwrap/platform-apify/node";
-import { Quotes, QuotesProxiedLive } from "@scwrap/quotes";
-
-export default Deployment.runner({
-  implementation: QuotesProxiedLive,
-  scraper: Quotes,
-  services: apifyProxy,
-});
-```
-
-An Implementation that needs several Capabilities, such as a proxy route and a `TextCaptchaSolver`, gets them from one `Layer.mergeAll`.
-
-`services` decides whether a Run gets a browser:
-
-| `services` is | The Runner |
-| --- | --- |
-| A Layer | Runs the Scraper without a browser. It opens no browser session for the Run. |
-| A function from the Run's browser session to a Layer | Opens a browser for the Run and calls the function with `{ endpoint, headers? }`. |
-
-`endpoint` is a Chrome DevTools Protocol URL for this Run's browser, and `headers` are optional headers for that connection. With a function, the Run gets a Browser Use session ([Runner](../instance/runner.md#browsers)); `browser: "browser-use"` names it explicitly. A new browser Scraper is a [Worker release](#deployment-worker) with `browserRun` or `browserUse` instead.
-
-Items leave the Runner as they are produced, so a large result is never held in memory. When the Runner stops reading, the Scraper's Stream closes and releases its resources.
-
-The Worker checks every item the Runner returns against the Definition before storing it. A Node release cannot bypass the output schema.
+`@scwrap/deploy` still exports `Deployment.node` and `Deployment.runner`, but an instance runs only Worker releases and refuses their artifacts ([Known gaps](../instance/known-gaps.md#deploys-and-operations)). Declare every Release with `Deployment.worker`.
 
 ## The catalog
 
@@ -163,5 +109,5 @@ Every result record names the Release that produced it by `scraper`, `revision` 
 
 ## Source
 
-- [index.ts](../../packages/deploy/src/index.ts): `Deployment.worker`, `Deployment.node`, `Deployment.runner`
+- [index.ts](../../packages/deploy/src/index.ts): `Deployment.worker`
 - [instance-scrapers.ts](../../apps/infra/src/instance-scrapers.ts): the Scwrap repository's catalog

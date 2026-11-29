@@ -39,7 +39,7 @@ A Worker release deployed with the 0.3.0 deploy protocol runs in its own [Dynami
 - **Each Run** loads it fresh inside the Run owner's Durable Object, as `<scraper>@<digest>@<runId>`, from `releases/<digest>.mjs` and the platform's `scwrap-sdk.mjs` in the bucket, each checked against its SHA-256 digest. The controller writes `sdk/<digest>.mjs` for the active platform on every deploy. The `LOADER` binding loads it ([Bindings](infrastructure.md#bindings)).
 - **Input and output checks** run inside the sandbox, against the Release's own Definition. The release Worker asks it whether an input is valid before starting a Run, and MCP asks it for the Definition's JSON Schemas. The sandbox checks every item against the output schema before sending it; the Run owner checks only that each item is JSON of at most 1 MiB.
 
-The controller refuses the 0.2 protocol, which `scwrap` CLIs before 0.3.0 speak. Node releases, and Worker releases an instance installed before it ran sandboxes, keep running in the shared isolate; `scwrap deploy --changed` deploys such a Worker release again, into its own sandbox. `GET /deployments?include=isolation` and `scwrap deployments` show each Release's `isolation`, `"dynamic-worker"` or `"shared"` ([Known gaps](known-gaps.md#security)).
+The controller refuses the 0.2 protocol, which `scwrap` CLIs before 0.3.0 speak. Worker releases an instance installed before it ran sandboxes keep running in the shared isolate; `scwrap deploy --changed` deploys such a Worker release again, into its own sandbox. `GET /deployments?include=isolation` and `scwrap deployments` show each Release's `isolation`, `"dynamic-worker"` or `"shared"` ([Known gaps](known-gaps.md#security)).
 
 ## Grants
 

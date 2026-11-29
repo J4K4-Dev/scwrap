@@ -11,14 +11,14 @@ Scwrap is one place to write, deploy and operate scrapers. Every Scraper has the
 flowchart TB
     D["Definition<br/>input, output, errors"]:::scraper -->|implemented by| I["Implementation<br/>an Effect Layer that lists its Capabilities"]:::scraper
     I -->|released as| R["Release<br/>provides every Capability"]:::scraper
-    R -->|pnpm scwrap deploy| W["Instance<br/>Worker, Runner Container, R2"]:::host
+    R -->|pnpm scwrap deploy| W["Instance<br/>Workers, Release sandboxes, R2"]:::host
     W --> C["Client · HTTPS · MCP"]:::infra
     classDef scraper fill:#f3e8ff,stroke:#9333ea,color:#3b0764
     classDef host fill:#dcfce7,stroke:#16a34a,color:#052e16
     classDef infra fill:#ffedd5,stroke:#ea580c,color:#431407
 ```
 
-A Definition says what a Scraper takes, what it returns and how it can fail. An Implementation is ordinary Effect code, and its requirement type is the list of Capabilities it needs. A Release provides those Capabilities. The instance's Worker checks every item against the Definition before storing it.
+A Definition says what a Scraper takes, what it returns and how it can fail. An Implementation is ordinary Effect code, and its requirement type is the list of Capabilities it needs. A Release provides those Capabilities. The instance checks every item against the Definition before storing it.
 
 One Definition can have several Implementations, such as an official API and a browser scrape. A Release uses one. A consumer that wants a second source when the first fails composes Scrapers itself.
 
@@ -32,5 +32,5 @@ One Definition can have several Implementations, such as an official API and a b
 
 ## Next
 
-1. Close the instance's [known gaps](../instance/known-gaps.md), in this order: secrets scoped per Release, for `RELEASE_ENV` as for the Runner's secrets.
+1. Close the instance's [known gaps](../instance/known-gaps.md), in this order: secrets scoped per Release, for `RELEASE_ENV`.
 2. Operations on top of Runs: Canaries that detect breakage before callers do, Incidents from failure patterns, and Repair tasks handed to agents.

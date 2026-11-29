@@ -136,10 +136,6 @@ export const vendorBrowser = playwrightBrowser<"DE" | "FR">({
 
 Name only the countries the connection really serves. A provider that covers a country it ignores makes a Scraper appear to work from an address the site will later refuse.
 
-## Node releases
-
-Installed [Node releases](../deploy/releases.md#deployment-node) run in the instance's Runner, which hands their node entry a Browser Use session ([Runner](../instance/runner.md#browsers)). A new browser Scraper is a Worker release with `browserRun` or `browserUse`.
-
 ## Source
 
 - [browser-run.ts](../../packages/browser/src/browser-run.ts): `browserRun`
