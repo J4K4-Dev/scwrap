@@ -14,6 +14,7 @@ export interface SandboxRun {
   readonly credentials: InstanceCredentialsService;
   readonly runId: string;
   readonly settings: Readonly<Record<string, string>>;
+  readonly stopRequested?: (() => Promise<void>) | undefined;
 }
 
 export const sandboxFrames = (
@@ -56,8 +57,19 @@ export const sandboxFrames = (
           )
         );
 
+        const { stopRequested } = options;
+
         return encodeFrames(
-          withinRunLimit(items, runLimitMillis(release.maxRunDuration)),
+          withinRunLimit(items, runLimitMillis(release.maxRunDuration)).pipe(
+            Stream.interruptWhen(
+              stopRequested === undefined
+                ? Effect.never
+                : Effect.tryPromise(
+                    // oxlint-disable-next-line typescript/promise-function-async -- stopRequested is the Run owner's RPC stub, a Promise boundary.
+                    () => stopRequested()
+                  ).pipe(Effect.catchCause(() => Effect.never))
+            )
+          ),
           Schema.Union([RunTimeout, rpc.successSchema.error])
         );
       }),

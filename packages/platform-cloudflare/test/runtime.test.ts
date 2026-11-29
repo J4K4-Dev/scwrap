@@ -1122,6 +1122,109 @@ describe("isolated Releases", () => {
   );
 
   it.effect(
+    "stop a Run for a forced deploy inside its sandbox, so its scope closes even when cancelling the sandbox's stream from outside does not reach it",
+    () =>
+      Effect.gen(function* stoppedInSandbox() {
+        const { env } = yield* environment;
+        const context = yield* Effect.context();
+        const closed = yield* Ref.make(false);
+        const emitted = yield* Latch.make(false);
+
+        const sandbox: ReleaseSandbox = {
+          checkInput: async () => await Promise.resolve(null),
+          maxRunDuration: async () => await Promise.resolve(null),
+          run: async (input, runId, stopRequested) => {
+            const reader = Stream.toReadableStreamWith(
+              Stream.encodeText(
+                sandboxFrames(
+                  {
+                    definition,
+                    stream: () =>
+                      Stream.concat(
+                        Stream.make(
+                          { price: "1", sku: "a" },
+                          { price: "2", sku: "b" }
+                        ),
+                        Stream.fromEffect(emitted.open).pipe(
+                          Stream.drain,
+                          Stream.concat(Stream.never)
+                        )
+                      ).pipe(Stream.ensuring(Ref.set(closed, true))),
+                  },
+                  input,
+                  {
+                    credentials: {
+                      aiFetch: async () =>
+                        await Promise.reject(new Error("No AI")),
+                      browserOpen: async () =>
+                        await Promise.reject(new Error("No browser")),
+                      proxyFetch: async () =>
+                        await Promise.reject(new Error("No proxy")),
+                    },
+                    runId,
+                    settings: {},
+                    stopRequested,
+                  }
+                )
+              ),
+              context
+            ).getReader();
+
+            return await Promise.resolve(
+              new ReadableStream<Uint8Array>({
+                pull: async (controller) => {
+                  const next = await reader.read();
+
+                  if (next.done) {
+                    controller.close();
+                  } else {
+                    controller.enqueue(next.value);
+                  }
+                },
+              })
+            );
+          },
+          schemas: async () => await Promise.reject(new Error("Unused")),
+        };
+
+        const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
+          sandboxFor: () => () => sandbox,
+        });
+
+        const running = {
+          ...env,
+          owners: owned.owners,
+          sandbox: () => sandboxContract(() => sandbox),
+        };
+
+        const started = yield* triggered(
+          yield* serveRuntimeRequest(
+            isolatedSpecs,
+            "generation-v1",
+            request("/scrapers/catalog/run", '{"date":"2026-11-29"}'),
+            running
+          )
+        );
+
+        const owner = yield* Effect.forkChild(owned.drain);
+
+        yield* emitted.await;
+        yield* owned.stop(started.resultId, "Run stopped by deploy forced");
+        yield* Fiber.join(owner);
+
+        expect(yield* Ref.get(closed)).toBe(true);
+
+        const record = yield* readRecord(running, started.resultId);
+
+        expect(record).toMatchObject({ count: 2, status: "failed" });
+        expect(record).toHaveProperty(
+          "error",
+          expect.stringMatching(/^Run stopped by deploy forced\n/u)
+        );
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
     "refuse input the sandbox rejects, and answer 503 when the sandbox cannot load, before starting a Run",
     () =>
       Effect.gen(function* refused() {

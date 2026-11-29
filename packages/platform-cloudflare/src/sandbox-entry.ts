@@ -23,8 +23,8 @@ export class Release extends WorkerEntrypoint {
   maxRunDuration() {
     return release.maxRunDuration ?? null;
   }
-  run(input, runId) {
-    const frames = sandboxFrames(release, input, {credentials:this.env.CREDENTIALS,runId,settings:JSON.parse(this.env.CONFIG)});
+  run(input, runId, stopRequested) {
+    const frames = sandboxFrames(release, input, {credentials:this.env.CREDENTIALS,runId,settings:JSON.parse(this.env.CONFIG),stopRequested});
     return Stream.toReadableStreamWith(Stream.encodeText(frames), context);
   }
 }

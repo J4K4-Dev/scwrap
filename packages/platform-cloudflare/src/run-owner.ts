@@ -100,7 +100,7 @@ const chunkAgeMillis = 5000;
 
 const watchdogMillis = 16 * 60 * 1000;
 
-const stopWaitMillis = 30_000;
+const stopWaitMillis = 45_000;
 
 export const abandonedReason =
   "Run abandoned: its owner stopped before the Run ended";
@@ -208,12 +208,27 @@ const abandon = Effect.fn("RunOwner.abandon")(function* abandon(
 
 const stopGraceMillis = 30 * 1000;
 
+const runOutcome = <E>(
+  stopReason: Option.Option<string>,
+  exit: Exit.Exit<void, E>,
+  flushed: Exit.Exit<void, ResultStorageFailure>
+): Exit.Exit<void, E | ResultStorageFailure | RunOwnerFailure> => {
+  if (Option.isSome(stopReason) && Exit.isSuccess(flushed)) {
+    return Exit.fail(new RunOwnerFailure({ reason: stopReason.value }));
+  }
+
+  return Exit.isFailure(exit) ? exit : flushed;
+};
+
 const execute = Effect.fn("Runtime.run")(function* execute(
   spec: InstalledRelease,
   run: typeof RunStart.Type,
   env: RunOwnerEnvironment,
-  stopped: Effect.Effect<never, RunOwnerFailure>
+  stopping: Deferred.Deferred<string>
 ) {
+  const stopRequest = Deferred.await(stopping);
+  const services = yield* Effect.context();
+
   const rpc =
     spec.release === undefined
       ? undefined
@@ -279,7 +294,13 @@ const execute = Effect.fn("Runtime.run")(function* execute(
   const isolatedRun =
     sandbox === undefined
       ? Stream.die("This instance runs no sandboxes")
-      : sandboxItems(sandbox, run.input, resultId);
+      : sandboxItems(
+          sandbox,
+          run.input,
+          resultId,
+          // oxlint-disable-next-line typescript/promise-function-async -- The sandbox awaits this over RPC; it settles when a deploy asks the Run to stop.
+          () => Effect.runPromiseWith(services)(Effect.asVoid(stopRequest))
+        );
 
   const sharedRun = Stream.unwrap(
     Schema.decodeEffect(ReleaseEnv)(env.RELEASE_ENV ?? "{}").pipe(
@@ -319,7 +340,11 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     )
   );
 
-  const stream = spec.isolated ? isolatedRun : withinRunLimit(sharedRun, limit);
+  const stream = spec.isolated
+    ? isolatedRun
+    : withinRunLimit(sharedRun, limit).pipe(
+        Stream.interruptWhen(Effect.asVoid(stopRequest))
+      );
 
   const storing = yield* Ref.make<StoreState>({
     buffer: [],
@@ -446,13 +471,26 @@ const execute = Effect.fn("Runtime.run")(function* execute(
       duration: Duration.millis(limit + stopGraceMillis),
       orElse: () => Effect.fail(runTimeout(limit)),
     }),
-    Effect.raceFirst(stopped),
+    Effect.raceFirst(
+      stopRequest.pipe(
+        Effect.delay(Duration.millis(stopGraceMillis)),
+        Effect.flatMap((reason) => Effect.fail(new RunOwnerFailure({ reason })))
+      )
+    ),
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),
     Effect.exit
   );
 
   const flushed = yield* Effect.exit(flush());
-  const outcome = Exit.isFailure(exit) ? exit : flushed;
+
+  const outcome = runOutcome(
+    (yield* Deferred.isDone(stopping))
+      ? Option.some(yield* stopRequest)
+      : Option.none(),
+    exit,
+    flushed
+  );
+
   const stored = yield* Ref.get(storing);
   const storedCount = stored.chunkEnds.at(-1) ?? 0;
 
@@ -528,10 +566,6 @@ export const runOwner = (
   const finished = Latch.makeUnsafe(false);
   const executing = Ref.makeUnsafe(false);
 
-  const stopped = Deferred.await(stopping).pipe(
-    Effect.flatMap((reason) => Effect.fail(new RunOwnerFailure({ reason })))
-  );
-
   const alarm = Effect.gen(function* alarm() {
     const ownership = yield* owned;
 
@@ -570,7 +604,7 @@ export const runOwner = (
     const running =
       spec?.identity.digest === run.digest
         ? Ref.set(executing, true).pipe(
-            Effect.andThen(execute(spec, run, env, stopped))
+            Effect.andThen(execute(spec, run, env, stopping))
           )
         : replaced(env.RESULTS, run);
 

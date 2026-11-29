@@ -111,7 +111,8 @@ export interface ReleaseSandbox {
   readonly schemas: () => Promise<ReleaseSchemas>;
   readonly run: (
     input: Schema.Json,
-    runId: string
+    runId: string,
+    stopRequested: () => Promise<void>
   ) => Promise<ReadableStream<Uint8Array>>;
 }
 
@@ -138,12 +139,13 @@ export const sandboxContract = (
 export const sandboxItems = (
   sandbox: () => ReleaseSandbox,
   input: Schema.Json,
-  runId: string
+  runId: string,
+  stopRequested: () => Promise<void>
 ) =>
   Stream.unwrap(
     Effect.tryPromise({
       catch: (cause) => new RunnerFailure({ reason: sandboxFailure(cause) }),
       // oxlint-disable-next-line typescript/promise-function-async -- run is the sandbox's RPC method, a Promise boundary.
-      try: () => sandbox().run(input, runId),
+      try: () => sandbox().run(input, runId, stopRequested),
     }).pipe(Effect.map((body) => readRunnerItems(new Response(body))))
   );

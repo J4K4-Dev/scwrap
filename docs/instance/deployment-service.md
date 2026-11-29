@@ -62,13 +62,13 @@ Deferral is best effort on Cloudflare's side: it can still reset an object early
 
 ### Forcing a deploy
 
-A command with `force: true` stops the active Runs instead of letting them finish. Before it activates the version, the controller asks each active Run's owner to stop. The owner interrupts the Run's stream, stores the items it had not stored yet and ends the Run `failed` with:
+A command with `force: true` stops the active Runs instead of letting them finish. Before it activates the version, the controller asks each active Run's owner to stop. The owner tells the Run's sandbox, which ends the Release's stream itself, so its scope closes and with it any browser session, as at the [maximum duration](http-api.md#run-duration). The owner then stores the items it had not stored yet and ends the Run `failed` with:
 
 ```text
 Run stopped by deploy <deploymentId> before it ended; the items it produced until then are stored
 ```
 
-The controller waits up to 30 seconds per Run owner, then activates the version with the `immediate` strategy, which resets every Run owner that is still running. Forcing needs an unlimited deployer token: every version replaces the Run owners of every Scraper, so a [named token](infrastructure.md#named-tokens) that sends `force` gets 403.
+A sandbox that has not ended its stream 30 seconds later is cut off by its owner. The controller waits up to 45 seconds per Run owner, then activates the version with the `immediate` strategy, which resets every Run owner that is still running. Forcing needs an unlimited deployer token: every version replaces the Run owners of every Scraper, so a [named token](infrastructure.md#named-tokens) that sends `force` gets 403.
 
 ## Generation
 
