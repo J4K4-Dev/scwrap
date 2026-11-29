@@ -86,8 +86,8 @@ const announceActiveRuns = (
 
   return Console.error(
     force
-      ? `${runs}. Stopping them before the deploy; each keeps the items it stored and records that a deploy stopped it.`
-      : `${runs}. They finish on the version they started on, for up to 15 minutes after the deploy. Pass --force to stop them now instead.`
+      ? `${runs}. Stopping ${total === 1 ? "it" : "them"} before the deploy; each keeps the items it stored and records that a deploy stopped it.`
+      : `${runs}. ${total === 1 ? "It finishes on the version it" : "They finish on the version they"} started on, for up to 15 minutes after the deploy. Pass --force to stop ${total === 1 ? "it" : "them"} now instead.`
   );
 };
 
