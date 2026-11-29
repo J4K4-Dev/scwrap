@@ -15,7 +15,7 @@ const worker = {
   effectVersion: "4.0.5",
   id: "earthquakes",
   revision: "v1",
-  sdkVersion: "0.2.0",
+  sdkVersion: "0.3.0",
 };
 
 it.effect("requires compatible artifacts and paired Node bytes/digest", () =>
@@ -38,6 +38,7 @@ it.effect("requires compatible artifacts and paired Node bytes/digest", () =>
       { ...worker, nodeCode: node.nodeCode },
       { ...worker, nodeDigest: node.nodeDigest },
       { ...worker, effectVersion: "4.0.4" },
+      { ...worker, sdkVersion: "0.2.0" },
       { ...worker, sdkVersion: "0.1.0" },
       { ...worker, digest: "not-a-digest" },
     ]) {

@@ -255,7 +255,7 @@ const warnShared = (ids: readonly string[]) =>
   ids.length === 0
     ? Effect.void
     : Console.error(
-        `Warning: ${ids.join(", ")} still run in the release Worker's shared isolate because they were deployed with the deprecated 0.2 deploy protocol. A later instance refuses it; run \`scwrap deploy <scraper-id>\` with this CLI to move each into its own sandbox.`
+        `Warning: ${ids.join(", ")} still run in the release Worker's shared isolate because they were installed before the instance ran sandboxes; run \`scwrap deploy <scraper-id>\` to move each into its own sandbox.`
       );
 
 const list = Command.make(

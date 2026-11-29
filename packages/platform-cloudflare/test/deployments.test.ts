@@ -180,8 +180,7 @@ const harness = Effect.fn("harness")(function* harness() {
 const artifact = Effect.fn("artifact")(function* artifact(
   id: string,
   revision: string,
-  imports: readonly string[] = [],
-  sdkVersion: "0.2.0" | "0.3.0" = "0.2.0"
+  imports: readonly string[] = []
 ) {
   const code = `${imports.length === 0 ? "" : `import{${imports.map((name, index) => `${name} as i${index}`).join(",")}}from"scwrap-sdk.mjs";`}export const revision=${JSON.stringify(revision)};`;
 
@@ -191,7 +190,7 @@ const artifact = Effect.fn("artifact")(function* artifact(
     effectVersion: "4.0.5",
     id,
     revision,
-    sdkVersion,
+    sdkVersion: "0.3.0",
   };
 });
 
@@ -358,7 +357,7 @@ describe("deploy service", () => {
           {
             digest: release.digest,
             id: "source",
-            isolation: "shared",
+            isolation: "dynamic-worker",
             revision: "v3",
           },
         ]);
@@ -977,7 +976,12 @@ describe("deploy service", () => {
         );
 
         expect(d.manifest.releases).toEqual([
-          { digest: next.digest, id: "earthquakes", revision: "v2" },
+          {
+            digest: next.digest,
+            id: "earthquakes",
+            isolation: "dynamic-worker",
+            revision: "v2",
+          },
           {
             digest: browser.digest,
             id: "rendered",
@@ -1005,12 +1009,18 @@ describe("deploy service", () => {
   );
 
   it.effect(
-    "uploads one module for two Scrapers whose releases compiled to the same bytes",
+    "uploads one module for two Node releases whose Worker modules compiled to the same bytes",
     () =>
       Effect.gen(function* identicalBundles() {
         const h = yield* harness();
-        const first = yield* artifact("first", "shared");
-        const second = yield* artifact("second", "shared");
+
+        const node = {
+          nodeCode: "export const node=1",
+          nodeDigest: yield* digest("export const node=1"),
+        };
+
+        const first = { ...(yield* artifact("first", "shared")), ...node };
+        const second = { ...(yield* artifact("second", "shared")), ...node };
 
         const a = yield* h.service.deploy(
           JSON.stringify({
@@ -1337,12 +1347,18 @@ const installedOf = (
 
 describe("Release isolation", () => {
   it.effect(
-    "keeps a Worker release from the 0.3.0 protocol out of the release Worker's modules, and reports which Releases share its isolate only when asked",
+    "keeps a Worker release out of the release Worker's modules, and reports which Releases share its isolate only when asked",
     () =>
       Effect.gen(function* isolation() {
         const h = yield* harness();
-        const shared = yield* artifact("shared", "v1");
-        const isolated = yield* artifact("isolated", "v2", [], "0.3.0");
+
+        const shared = {
+          ...(yield* artifact("shared", "v1")),
+          nodeCode: "export const node=1",
+          nodeDigest: yield* digest("export const node=1"),
+        };
+
+        const isolated = yield* artifact("isolated", "v2");
         let { generation } = h.initial.manifest;
         let versionId: string | null = null;
 
@@ -1377,7 +1393,12 @@ describe("Release isolation", () => {
         ).toBe("export const sdk=1");
         expect((yield* h.service.catalog()).releases).toEqual([
           { digest: isolated.digest, id: "isolated", revision: "v2" },
-          { digest: shared.digest, id: "shared", revision: "v1" },
+          {
+            digest: shared.digest,
+            id: "shared",
+            nodeDigest: shared.nodeDigest,
+            revision: "v1",
+          },
         ]);
         expect(
           (yield* h.service.catalog({ isolation: true })).releases
@@ -1392,6 +1413,7 @@ describe("Release isolation", () => {
             digest: shared.digest,
             id: "shared",
             isolation: "shared",
+            nodeDigest: shared.nodeDigest,
             revision: "v1",
           },
         ]);
@@ -1409,7 +1431,7 @@ describe("Release isolation", () => {
 
         yield* h.service.deploy(
           JSON.stringify({
-            artifact: yield* artifact("isolated", "v1", [], "0.3.0"),
+            artifact: yield* artifact("isolated", "v1"),
             deploymentId: "heal-sdk",
             expectedGeneration: h.initial.manifest.generation,
           })

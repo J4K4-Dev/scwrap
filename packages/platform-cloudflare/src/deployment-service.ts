@@ -6,7 +6,6 @@ import {
   RollbackCommand,
   digest,
   missingSharedImports,
-  sdkVersion,
   sharedExportsOf,
   sharedModule,
 } from "@scwrap/deploy/protocol";
@@ -287,7 +286,7 @@ const retainRelease = Effect.fn("retainRelease")(function* retainRelease<R>(
 
     yield* artifacts.put(`releases/${node.nodeDigest}.node.mjs`, node.nodeCode);
     Object.assign(identity, { nodeDigest: node.nodeDigest });
-  } else if (artifact.sdkVersion === sdkVersion) {
+  } else {
     Object.assign(identity, { isolation: "dynamic-worker" });
   }
 

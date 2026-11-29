@@ -2,8 +2,6 @@ import { Effect, Schema } from "effect";
 
 export const sdkVersion = "0.3.0";
 
-const sharedIsolateSdkVersion = "0.2.0";
-
 export const effectVersion = "4.0.5";
 
 export const sharedModule = "scwrap-sdk.mjs";
@@ -20,7 +18,7 @@ const artifactFields = {
   effectVersion: Schema.Literal(effectVersion),
   id: Id,
   revision: Schema.NonEmptyString,
-  sdkVersion: Schema.Literals([sdkVersion, sharedIsolateSdkVersion]),
+  sdkVersion: Schema.Literal(sdkVersion),
 };
 
 export const Artifact = Schema.Union([

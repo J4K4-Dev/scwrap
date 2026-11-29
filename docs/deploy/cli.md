@@ -117,10 +117,10 @@ A Release that imports a [deprecated name](how-releases-are-built.md#the-shared-
 Warning: quotes imports OldName (deprecated in @scwrap/deploy 0.2.0) from scwrap-sdk.mjs. A later platform removes them; rebuild against the replacement before upgrading.
 ```
 
-A Worker release deployed with the deprecated 0.2 deploy protocol still runs in the shared isolate. `scwrap deployments`, and `scwrap deploy --changed` for installed Releases outside the selection, name every such Release on standard error:
+A Worker release an instance installed before it ran sandboxes still runs in the shared isolate. `scwrap deployments`, and `scwrap deploy --changed` for installed Releases outside the selection, name every such Release on standard error:
 
 ```text
-Warning: quotes still run in the release Worker's shared isolate because they were deployed with the deprecated 0.2 deploy protocol. A later instance refuses it; run `scwrap deploy <scraper-id>` with this CLI to move each into its own sandbox.
+Warning: quotes still run in the release Worker's shared isolate because they were installed before the instance ran sandboxes; run `scwrap deploy <scraper-id>` to move each into its own sandbox.
 ```
 
 ### What deploy does
