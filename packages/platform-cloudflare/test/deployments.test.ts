@@ -39,6 +39,7 @@ const harness = Effect.fn("harness")(function* harness() {
 
   const remote = {
     activationLag: 0,
+    activations: new Array<string>(),
     current: "bootstrap",
     loseActivation: false,
     loseUpload: false,
@@ -78,8 +79,9 @@ const harness = Effect.fn("harness")(function* harness() {
   };
 
   const cloud: DeploymentCloud = {
-    activate: (id) =>
+    activate: (id, codeUpdate) =>
       Effect.suspend(() => {
+        remote.activations.push(codeUpdate);
         remote.stale = remote.current;
         remote.staleReads = remote.activationLag;
         remote.current = id;
@@ -123,17 +125,6 @@ const harness = Effect.fn("harness")(function* harness() {
 
         return Effect.void;
       }),
-    putSecret: (name, value) =>
-      Effect.sync(() => {
-        if (value === null) {
-          remote.secrets.delete(name);
-        } else {
-          remote.secrets.set(name, value);
-        }
-
-        remote.uploads += 1;
-        remote.current = `secret-version-${remote.uploads}`;
-      }),
     upload: (_platform, modules, tag) =>
       Effect.gen(function* upload() {
         remote.uploads += 1;
@@ -148,6 +139,20 @@ const harness = Effect.fn("harness")(function* harness() {
             status: 503,
           });
         }
+
+        return id;
+      }),
+    uploadSecret: (_platform, modules, tag, name, value) =>
+      Effect.sync(() => {
+        if (value === null) {
+          remote.secrets.delete(name);
+        } else {
+          remote.secrets.set(name, value);
+        }
+
+        remote.uploads += 1;
+        const id = `secret-version-${remote.uploads}`;
+        versions.set(tag, { id, modules });
 
         return id;
       }),
@@ -258,6 +263,10 @@ describe("deploy service", () => {
         expect(h.remote.secrets.get("RELEASE_ENV")).toBe(
           '{"APIFY_PROXY_PASSWORD":"rotated-release-secret"}'
         );
+        expect(h.remote.activations.slice(-2)).toEqual([
+          "deferred",
+          "deferred",
+        ]);
         expect(
           [...h.records.values(), ...h.artifacts.values()].some(
             (value) =>
@@ -826,6 +835,19 @@ describe("deploy service", () => {
             expect(request.headers.authorization).toBe("Bearer cloud-token");
             calls.push(`${request.method} ${request.url}`);
 
+            if (request.method === "GET" && request.url.endsWith("/secrets")) {
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  result: [
+                    { name: "RELEASE_ENV", type: "secret_text" },
+                    { name: "BROWSER_USE_API_KEY", type: "secret_text" },
+                    { name: "TRACES", type: "secrets_store_secret" },
+                  ],
+                })
+              );
+            }
+
             if (request.method === "GET") {
               return HttpClientResponse.fromWeb(
                 request,
@@ -944,6 +966,7 @@ describe("deploy service", () => {
         );
         expect(bodies[2]).toMatchObject({
           annotations: { "workers/tag": "add-class" },
+          code_update_strategy: { max_delay: 900, mode: "deferred" },
           keep_bindings: ["secret_text"],
           migrations: migration,
         });
@@ -988,6 +1011,51 @@ describe("deploy service", () => {
         expect(bodies[4]).toMatchObject({
           migrations: { new_tag: "v3", old_tag: "v2" },
         });
+
+        const secretPlatform = { ...platform, metadata };
+
+        expect(
+          yield* cloud.uploadSecret(
+            secretPlatform,
+            platform.modules,
+            "rotate",
+            "RELEASE_ENV",
+            "{}"
+          )
+        ).toBe("version-id");
+        yield* cloud.uploadSecret(
+          secretPlatform,
+          platform.modules,
+          "retire",
+          "BROWSER_USE_API_KEY",
+          null
+        );
+
+        for (const body of bodies.slice(5)) {
+          expect(body).not.toHaveProperty("keep_bindings");
+          expect(body).not.toHaveProperty("migrations");
+        }
+
+        expect(bodies[5]).toMatchObject({
+          annotations: { "workers/tag": "rotate" },
+          bindings: [
+            ...metadata.bindings,
+            { name: "BROWSER_USE_API_KEY", type: "inherit" },
+            { name: "RELEASE_ENV", text: "{}", type: "secret_text" },
+          ],
+        });
+        expect(bodies[6]).toMatchObject({
+          bindings: [
+            ...metadata.bindings,
+            { name: "RELEASE_ENV", type: "inherit" },
+          ],
+        });
+        expect(calls.slice(-4).map((call) => call.split("?")[0])).toEqual([
+          `GET ${scripts}/secrets`,
+          `POST ${scripts}/versions`,
+          `GET ${scripts}/secrets`,
+          `POST ${scripts}/versions`,
+        ]);
       })
   );
 

@@ -41,7 +41,7 @@ The command and status schemas are in [`@scwrap/deploy/protocol`](../deploy/depl
 
 ## Runs during a deploy
 
-A deploy does not abort a Run. Every Run owner is a `Runner` Durable Object of the release Worker, so every new version, whatever it changes, would reset the owners of active Runs. The controller activates each version with a deferred [code update strategy](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/) of 900 seconds instead:
+A deploy does not abort a Run. Every Run owner is a `Runner` Durable Object of the release Worker, so every new version, whatever it changes, would reset the owners of active Runs. The controller activates each version with a deferred [code update strategy](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/) of 900 seconds instead. That covers every deploy, removal, rollback and platform upgrade, a [secret rotation](infrastructure.md#rotating-secrets), and the one deploy that adds a [Durable Object class](#durable-object-classes), whose non-versioned upload carries the same strategy:
 
 - A Run owner that is running a Run keeps the code it started on until the Run ends, and only then adopts the new version.
 - A Run lasts at most 14 minutes ([Run duration](http-api.md#run-duration)), and its Run owner's alarm handler at most 15 ([Cloudflare limits](https://developers.cloudflare.com/durable-objects/platform/limits/#wall-time-limits-by-invocation-type)), so 900 seconds covers every Run that was active when the version was activated.

@@ -1,4 +1,4 @@
-// oxlint-disable typescript/no-deprecated -- This module implements or exercises the deprecated Node release API until the next minor SDK version removes it.
+// oxlint-disable typescript/no-deprecated -- This module implements or exercises the deprecated Node release API until @scwrap/deploy 0.5.0 removes it.
 import {
   DeploymentCommand as ScraperDeploymentCommand,
   PlatformRollbackCommand,
@@ -10,7 +10,7 @@ import {
   sharedExportsOf,
   sharedModule,
 } from "@scwrap/deploy/protocol";
-import { Effect, Option, Schedule, Schema, Semaphore } from "effect";
+import { Clock, Effect, Option, Schedule, Schema, Semaphore } from "effect";
 
 const Module = Schema.Struct({ content: Schema.String, name: Schema.String });
 
@@ -85,10 +85,13 @@ export interface DeploymentCloud<R = never> {
     versionId: string,
     codeUpdate: "deferred" | "immediate"
   ) => Effect.Effect<void, DeploymentError, R>;
-  readonly putSecret: (
+  readonly uploadSecret: (
+    platform: typeof PlatformRelease.Type,
+    modules: readonly (typeof Module.Type)[],
+    tag: string,
     name: string,
     value: string | null
-  ) => Effect.Effect<void, DeploymentError, R>;
+  ) => Effect.Effect<string, DeploymentError, R>;
 }
 
 export interface ReleaseRuns<R = never> {
@@ -981,13 +984,22 @@ export const deploymentService = Effect.fn("deploymentService")(
       }
 
       yield* state.put("rotating", JSON.stringify(previous));
-      yield* cloud.putSecret(name, value);
 
-      const versionId = yield* currentUntil(
-        (version) => version !== null && version !== previous
+      const assembled = yield* assembleDeployment(active, artifacts);
+
+      const versionId = yield* cloud.uploadSecret(
+        assembled.platform,
+        assembled.modules,
+        `secret-${name}-${yield* Clock.currentTimeMillis}`,
+        name,
+        value
       );
 
-      if (versionId === null || versionId === previous) {
+      yield* cloud.activate(versionId, "deferred");
+
+      if (
+        (yield* currentUntil((version) => version === versionId)) !== versionId
+      ) {
         return yield* invalid("Rotated version not yet visible", 503);
       }
 

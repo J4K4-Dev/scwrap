@@ -49,6 +49,20 @@ const Deployments = Schema.Struct({
 
 const drainSeconds = 15 * 60;
 
+const drained = { max_delay: drainSeconds, mode: "deferred" };
+
+const SecretList = Schema.Struct({
+  result: Schema.Array(
+    Schema.Struct({ name: Schema.String, type: Schema.String })
+  ),
+});
+
+interface SecretChange {
+  readonly inherited: readonly string[];
+  readonly name: string;
+  readonly value: string | null;
+}
+
 const failure = (message: string, status = 503) =>
   new DeploymentError({ message, status });
 
@@ -57,7 +71,8 @@ const workerMultipart = (
   modules: readonly { readonly name: string; readonly content: string }[],
   tag: string,
   bootstrapSecrets?: Readonly<Record<string, Redacted.Redacted>>,
-  migration?: Schema.Json
+  migration?: Schema.Json,
+  secret?: SecretChange
 ) => {
   const form = new FormData();
 
@@ -67,12 +82,32 @@ const workerMultipart = (
     main_module: "main.mjs",
   };
 
-  if (bootstrapSecrets === undefined) {
+  if (secret !== undefined) {
+    Reflect.deleteProperty(metadata, "migrations");
+    Reflect.deleteProperty(metadata, "keep_bindings");
+
+    const bindings = Schema.decodeUnknownSync(Schema.Array(Schema.Json))(
+      platform.metadata.bindings ?? []
+    );
+
+    Object.assign(metadata, {
+      bindings: [
+        ...bindings,
+        ...secret.inherited.map((name) => ({ name, type: "inherit" })),
+        ...(secret.value === null
+          ? []
+          : [{ name: secret.name, text: secret.value, type: "secret_text" }]),
+      ],
+    });
+  } else if (bootstrapSecrets === undefined) {
     Reflect.deleteProperty(metadata, "migrations");
     Object.assign(metadata, { keep_bindings: ["secret_text"] });
 
     if (migration !== undefined) {
-      Object.assign(metadata, { migrations: migration });
+      Object.assign(metadata, {
+        code_update_strategy: drained,
+        migrations: migration,
+      });
     }
   } else {
     const bindings = Schema.decodeUnknownSync(Schema.Array(Schema.Json))(
@@ -152,9 +187,7 @@ export const deploymentCloud = Effect.fn("deploymentCloud")(
           HttpClientRequest.post(`${base}/deployments`).pipe(
             HttpClientRequest.bodyJsonUnsafe({
               code_update_strategy:
-                codeUpdate === "immediate"
-                  ? { mode: "immediate" }
-                  : { max_delay: drainSeconds, mode: "deferred" },
+                codeUpdate === "immediate" ? { mode: "immediate" } : drained,
               strategy: "percentage",
               versions: [{ percentage: 100, version_id: versionId }],
             })
@@ -230,20 +263,6 @@ export const deploymentCloud = Effect.fn("deploymentCloud")(
           ),
           Effect.asVoid
         ),
-      putSecret: (name, value) =>
-        request(
-          value === null
-            ? HttpClientRequest.delete(
-                `${base}/secrets/${encodeURIComponent(name)}`
-              )
-            : HttpClientRequest.put(`${base}/secrets`).pipe(
-                HttpClientRequest.bodyJsonUnsafe({
-                  name,
-                  text: value,
-                  type: "secret_text",
-                })
-              )
-        ).pipe(Effect.asVoid),
       upload: (platform, modules, tag) =>
         json(
           HttpClientRequest.post(
@@ -255,6 +274,41 @@ export const deploymentCloud = Effect.fn("deploymentCloud")(
           ),
           VersionResult
         ).pipe(Effect.map(({ result }) => result.id)),
+      uploadSecret: (platform, modules, tag, name, value) =>
+        json(HttpClientRequest.get(`${base}/secrets`), SecretList).pipe(
+          Effect.map(({ result }) =>
+            result
+              .filter(
+                (secret) =>
+                  secret.type === "secret_text" && secret.name !== name
+              )
+              .map((secret) => secret.name)
+          ),
+          Effect.flatMap((inherited) =>
+            json(
+              HttpClientRequest.post(
+                `${base}/versions?bindings_inherit=strict`
+              ).pipe(
+                HttpClientRequest.bodyFormData(
+                  workerMultipart(
+                    platform,
+                    modules,
+                    tag,
+                    undefined,
+                    undefined,
+                    {
+                      inherited,
+                      name,
+                      value,
+                    }
+                  )
+                )
+              ),
+              VersionResult
+            )
+          ),
+          Effect.map(({ result }) => result.id)
+        ),
     };
 
     return {
