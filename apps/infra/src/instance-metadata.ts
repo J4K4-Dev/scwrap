@@ -1,34 +1,49 @@
 import type { Schema } from "effect";
 
+interface InstanceTraceSecret {
+  readonly storeId: string;
+  readonly secretName: string;
+}
+
 export interface InstanceTraceTarget {
   readonly url: string;
-  readonly headers: string;
+  readonly headers: InstanceTraceSecret | null;
   readonly link: string | null;
-  readonly token: {
-    readonly storeId: string;
-    readonly secretName: string;
-  } | null;
+  readonly protocol: "http/json" | "http/protobuf";
+  readonly token: InstanceTraceSecret | null;
 }
+
+const secretBinding = (name: string, secret: InstanceTraceSecret | null) =>
+  secret === null
+    ? []
+    : [
+        {
+          name,
+          secret_name: secret.secretName,
+          store_id: secret.storeId,
+          type: "secrets_store_secret",
+        },
+      ];
 
 const traceBindings = (traces: InstanceTraceTarget | null) =>
   traces === null
     ? []
     : [
         { name: "TRACES_URL", text: traces.url, type: "plain_text" },
-        { name: "TRACES_HEADERS", text: traces.headers, type: "plain_text" },
         ...(traces.link === null
           ? []
           : [{ name: "TRACES_LINK", text: traces.link, type: "plain_text" }]),
-        ...(traces.token === null
+        ...(traces.protocol === "http/json"
           ? []
           : [
               {
-                name: "TRACES_TOKEN",
-                secret_name: traces.token.secretName,
-                store_id: traces.token.storeId,
-                type: "secrets_store_secret",
+                name: "TRACES_PROTOCOL",
+                text: traces.protocol,
+                type: "plain_text",
               },
             ]),
+        ...secretBinding("TRACES_HEADERS", traces.headers),
+        ...secretBinding("TRACES_TOKEN", traces.token),
       ];
 
 export const instanceMetadata = (options: {

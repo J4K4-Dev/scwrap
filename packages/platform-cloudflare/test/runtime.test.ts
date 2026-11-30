@@ -670,7 +670,22 @@ describe("shared runtime", () => {
           env
         ).pipe(Effect.flatMap(triggered));
 
-        const owner = yield* Effect.forkChild(owned.fire(caller.resultId));
+        const spans: Tracer.NativeSpan[] = [];
+
+        const owner = yield* Effect.forkChild(
+          owned.fire(caller.resultId).pipe(
+            Effect.withTracer(
+              Tracer.make({
+                span: (options) => {
+                  const span = new Tracer.NativeSpan(options);
+                  spans.push(span);
+
+                  return span;
+                },
+              })
+            )
+          )
+        );
 
         yield* emitted.await;
         yield* owned.stop(caller.resultId, "Run stopped by deploy forced");
@@ -679,6 +694,15 @@ describe("shared runtime", () => {
         const record = yield* readRecord(env, caller.resultId);
 
         expect(record).toMatchObject({ count: 150, status: "failed" });
+        expect(
+          Object.fromEntries(
+            spans.find(({ name }) => name === "Runtime.run")?.attributes ?? []
+          )
+        ).toMatchObject({
+          "scwrap.run.error_tag": "RunOwnerFailure",
+          "scwrap.run.items": 150,
+          "scwrap.run.status": "failed",
+        });
         expect(record).toHaveProperty(
           "error",
           expect.stringMatching(/^Run stopped by deploy forced\n/u)

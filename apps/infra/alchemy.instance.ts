@@ -144,8 +144,18 @@ export default Alchemy.Stack(
     const traces = Option.isNone(traceSettings)
       ? null
       : {
-          headers: traceSettings.value.headers,
+          headers: traceSettings.value.headers
+            ? yield* InstanceSecret("TracesHeaders", {
+                accountId,
+                digest: yield* instanceSecretDigest(
+                  "SCWRAP_INSTANCE_TRACES_HEADERS"
+                ).pipe(Effect.orDie),
+                secretName: `${workerName}-traces-headers`,
+                variable: "SCWRAP_INSTANCE_TRACES_HEADERS",
+              })
+            : null,
           link: traceSettings.value.link,
+          protocol: traceSettings.value.protocol,
           token: traceSettings.value.token
             ? yield* InstanceSecret("TracesToken", {
                 accountId,

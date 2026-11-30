@@ -10,6 +10,7 @@
       "entry": [
         "alchemy.database.ts",
         "alchemy.instance.ts",
+        "alchemy.traces-dashboard.ts",
         "src/database.ts",
         "src/instance-scrapers.ts"
       ]

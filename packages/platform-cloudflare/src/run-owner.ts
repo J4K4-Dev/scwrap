@@ -2,6 +2,7 @@ import { InstanceCredentials, RunTimeout, SchemaDrift } from "@scwrap/domain";
 import type { InstanceCredentialsService } from "@scwrap/domain";
 import type { Tracer } from "effect";
 import {
+  Cause,
   Clock,
   ConfigProvider,
   Deferred,
@@ -221,6 +222,31 @@ const runOutcome = <E>(
   }
 
   return Exit.isFailure(exit) ? exit : flushed;
+};
+
+const errorTag = Schema.decodeUnknownOption(
+  Schema.Struct({ _tag: Schema.String })
+);
+
+const endAttributes = <A, E>(
+  outcome: Exit.Exit<A, E>,
+  failure: Schema.Json | undefined,
+  items: number
+) => {
+  const ended = {
+    "scwrap.run.items": items,
+    "scwrap.run.status": Exit.isSuccess(outcome) ? "completed" : "failed",
+  };
+
+  return Exit.isSuccess(outcome)
+    ? ended
+    : {
+        ...ended,
+        "scwrap.run.error_tag": errorTag(failure).pipe(
+          Option.orElse(() => errorTag(Cause.squash(outcome.cause))),
+          Option.match({ onNone: () => "Defect", onSome: ({ _tag }) => _tag })
+        ),
+      };
 };
 
 const execute = Effect.fn("Runtime.run")(function* execute(
@@ -526,6 +552,10 @@ const execute = Effect.fn("Runtime.run")(function* execute(
   const failure = Exit.isFailure(outcome)
     ? encodedFailure(errorSchema, outcome.cause)
     : undefined;
+
+  yield* Effect.annotateCurrentSpan(
+    endAttributes(outcome, failure, storedCount)
+  );
 
   yield* put(
     env.RESULTS,

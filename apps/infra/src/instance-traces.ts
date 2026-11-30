@@ -4,6 +4,8 @@ const TraceHeaders = Schema.fromJsonString(
   Schema.Record(Schema.String, Schema.String)
 );
 
+const TraceProtocol = Schema.Literals(["http/json", "http/protobuf"]);
+
 class InstanceTracesInvalid extends Schema.TaggedError<InstanceTracesInvalid>()(
   "InstanceTracesInvalid",
   { reason: Schema.String }
@@ -15,11 +17,13 @@ class InstanceTracesInvalid extends Schema.TaggedError<InstanceTracesInvalid>()(
 
 const setting = (variable: string) =>
   Config.option(Config.String(variable)).pipe(
-    Effect.map(Option.filter((value) => value !== ""))
+    Effect.map(Option.filter((value) => value.trim() !== ""))
   );
 
 const isHttpsUrl = (value: string) =>
   URL.canParse(value) && new URL(value).protocol === "https:";
+
+const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
 
 export const instanceTraces = Effect.fn("InstanceTraces.settings")(
   function* instanceTraces() {
@@ -36,11 +40,10 @@ export const instanceTraces = Effect.fn("InstanceTraces.settings")(
       });
     }
 
+    const rawHeaders = yield* setting("SCWRAP_INSTANCE_TRACES_HEADERS");
+
     const headers = yield* Schema.decodeUnknownEffect(TraceHeaders)(
-      Option.getOrElse(
-        yield* setting("SCWRAP_INSTANCE_TRACES_HEADERS"),
-        () => "{}"
-      )
+      Option.getOrElse(rawHeaders, () => "{}")
     ).pipe(
       Effect.mapError(
         () =>
@@ -51,16 +54,41 @@ export const instanceTraces = Effect.fn("InstanceTraces.settings")(
       )
     );
 
+    if (!Object.keys(headers).every((name) => headerName.test(name))) {
+      return yield* new InstanceTracesInvalid({
+        reason:
+          "SCWRAP_INSTANCE_TRACES_HEADERS has a key that is not a valid HTTP header name",
+      });
+    }
+
+    const token = Option.isSome(yield* setting("SCWRAP_INSTANCE_TRACES_TOKEN"));
+
     if (
+      token &&
       Object.keys(headers).some(
         (name) => name.toLowerCase() === "authorization"
       )
     ) {
       return yield* new InstanceTracesInvalid({
         reason:
-          "SCWRAP_INSTANCE_TRACES_HEADERS holds no credentials; set SCWRAP_INSTANCE_TRACES_TOKEN for the authorization header",
+          "SCWRAP_INSTANCE_TRACES_TOKEN sets the authorization header; remove authorization from SCWRAP_INSTANCE_TRACES_HEADERS or unset the token",
       });
     }
+
+    const protocol = yield* Schema.decodeUnknownEffect(TraceProtocol)(
+      Option.getOrElse(
+        yield* setting("SCWRAP_INSTANCE_TRACES_PROTOCOL"),
+        () => "http/json"
+      ).trim()
+    ).pipe(
+      Effect.mapError(
+        () =>
+          new InstanceTracesInvalid({
+            reason:
+              "SCWRAP_INSTANCE_TRACES_PROTOCOL must be http/json or http/protobuf",
+          })
+      )
+    );
 
     const link = yield* setting("SCWRAP_INSTANCE_TRACES_LINK");
 
@@ -76,13 +104,10 @@ export const instanceTraces = Effect.fn("InstanceTraces.settings")(
     }
 
     return Option.some({
-      headers: JSON.stringify(
-        Object.fromEntries(
-          Object.entries(headers).toSorted(([a], [b]) => a.localeCompare(b))
-        )
-      ),
+      headers: Option.isSome(rawHeaders),
       link: Option.getOrNull(link),
-      token: Option.isSome(yield* setting("SCWRAP_INSTANCE_TRACES_TOKEN")),
+      protocol,
+      token,
       url: url.value,
     });
   }

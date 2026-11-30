@@ -19,10 +19,12 @@ const cryptoService = Crypto.make({
 });
 const run = effect => Effect.runPromise(effect.pipe(Effect.provideService(Crypto.Crypto, cryptoService)));
 const traced = async (env, ctx, effectFor, settle = closing => ctx.waitUntil(closing)) => {
-  const token = env.TRACES_URL && env.TRACES_TOKEN ? await env.TRACES_TOKEN.get().catch(() => null) : null;
-  if (!env.TRACES_URL || (env.TRACES_TOKEN && !token)) return run(effectFor(undefined));
+  if (!env.TRACES_URL) return run(effectFor(undefined));
+  const secret = binding => binding ? binding.get().catch(() => null) : '';
+  const [headers, token] = await Promise.all([secret(env.TRACES_HEADERS), secret(env.TRACES_TOKEN)]);
+  if (headers === null || token === null) return run(effectFor(undefined));
   const scope = Scope.makeUnsafe();
-  const tracer = await run(Layer.buildWithScope(traceExport({url:env.TRACES_URL,headers:JSON.parse(env.TRACES_HEADERS || '{}'),token:token ? Redacted.make(token) : undefined},'scwrap-instance'),scope));
+  const tracer = await run(Layer.buildWithScope(traceExport({url:env.TRACES_URL,headers:JSON.parse(headers || '{}'),token:token ? Redacted.make(token) : undefined,protocol:env.TRACES_PROTOCOL},'scwrap-instance'),scope));
   try { return await run(effectFor({link:env.TRACES_LINK || undefined}).pipe(Effect.provideContext(tracer))) }
   finally { await settle(run(Scope.close(scope,Exit.void))) }
 };

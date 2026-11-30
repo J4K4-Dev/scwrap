@@ -1,34 +1,77 @@
 ---
 title: Tracing
-description: An instance can export its spans over OTLP/HTTP to any traces backend; production uses Axiom. One Run is one trace, from the Worker's request to the Run's final record, and the record names it.
+description: Connect an instance to any OTLP traces backend, such as Axiom, Honeycomb or Grafana Cloud, and every Run becomes one trace that its result record names. Optional, with Axiom as the worked example and an Axiom Runs dashboard as code.
 ---
 
-An instance can export the spans of every Run to an OTLP/HTTP traces endpoint. The release Worker sends them, and a Run's owner continues the trace of the request that started it, so one Run is one trace. Tracing is optional: an instance without a traces endpoint exports nothing.
+Tracing is optional. Connect an instance to the OpenTelemetry (OTLP/HTTP) traces endpoint of the backend you already use, and the release Worker exports the spans of every request and Run to it. A Run's owner continues the trace of the request that started it, so one Run is one trace, and the Run's result record names it. An instance without a traces endpoint exports nothing and needs none of the variables below.
 
-## Choosing a backend
+## Connecting your provider
 
-Four optional [Stack variables](infrastructure.md#variables) configure the exporter:
+Set these optional [Stack variables](infrastructure.md#variables) and apply the instance Stack:
 
 | Variable | Meaning |
 | --- | --- |
-| `SCWRAP_INSTANCE_TRACES_URL` | The HTTPS OTLP/HTTP traces endpoint, including its path, such as `/v1/traces`. Unset turns tracing off, along with the other three. |
-| `SCWRAP_INSTANCE_TRACES_HEADERS` | A JSON object of headers sent with every export, such as a dataset name. Not for credentials: it becomes a plain-text binding, and an `authorization` key is refused. |
-| `SCWRAP_INSTANCE_TRACES_TOKEN` | The backend's ingest-only token, sent as `authorization: Bearer <token>`, stored as a Secrets Store secret. |
+| `SCWRAP_INSTANCE_TRACES_URL` | The provider's HTTPS OTLP/HTTP traces endpoint, including its path, usually ending in `/v1/traces`. Unset turns tracing off, along with every other variable here. |
+| `SCWRAP_INSTANCE_TRACES_HEADERS` | A JSON object of headers sent with every export: the provider's credential, in whatever header it wants, and settings such as a dataset name. Stored as a Secrets Store secret, so it may hold keys and an `authorization` header. |
+| `SCWRAP_INSTANCE_TRACES_TOKEN` | A shortcut for providers that take a bearer token: sent as `authorization: Bearer <token>`, stored as its own Secrets Store secret. Leave it unset when `SCWRAP_INSTANCE_TRACES_HEADERS` holds `authorization`; setting both is refused. |
+| `SCWRAP_INSTANCE_TRACES_PROTOCOL` | `http/json` (the default) or `http/protobuf`. Every OTLP/HTTP endpoint accepts protobuf; some also take JSON. |
 | `SCWRAP_INSTANCE_TRACES_LINK` | An HTTPS URL template containing `{traceId}`, which gives every result record a `traceUrl` ([Linking a record to its trace](#linking-a-record-to-its-trace)). |
 
-The exporter sends OTLP JSON over HTTP; backends that need protobuf, gRPC or another kind of credential are in [Known gaps](known-gaps.md#capabilities).
+Planning the Stack checks them: an HTTPS URL, a JSON object of valid header names to strings, a known protocol, a link with `{traceId}`. Give the instance an ingest-only credential, never one that can read or manage the backend.
+
+### Axiom
+
+Create a dataset of kind `otel:traces:v1`, such as `scwrap-traces-<stage>`, and an API token that can only ingest into it. Use the endpoint of the dataset's edge deployment:
+
+```sh copy Copy Axiom Variables
+SCWRAP_INSTANCE_TRACES_URL=https://us-east-1.aws.edge.axiom.co/v1/traces
+SCWRAP_INSTANCE_TRACES_HEADERS={"x-axiom-dataset":"scwrap-traces-<stage>"}
+SCWRAP_INSTANCE_TRACES_TOKEN=<ingest-only API token>
+SCWRAP_INSTANCE_TRACES_LINK=https://app.axiom.co/<org-id>/trace?traceDataset=scwrap-traces-<stage>&traceId={traceId}
+```
+
+[Axiom Runs dashboard](#axiom-runs-dashboard) adds a dashboard over that dataset.
+
+### Honeycomb
+
+An ingest key goes in `x-honeycomb-team`; the service name `scwrap-instance` becomes the dataset:
+
+```sh copy Copy Honeycomb Variables
+SCWRAP_INSTANCE_TRACES_URL=https://api.honeycomb.io/v1/traces
+SCWRAP_INSTANCE_TRACES_HEADERS={"x-honeycomb-team":"<ingest key>"}
+SCWRAP_INSTANCE_TRACES_PROTOCOL=http/protobuf
+```
+
+Use `https://api.eu1.honeycomb.io/v1/traces` for an EU team.
+
+### Grafana Cloud
+
+The stack's OTLP endpoint takes basic auth: the base64 of `<instance id>:<token>`, with a Cloud Access Policy token that has the `traces:write` scope. The stack's OpenTelemetry page shows the endpoint and instance ID:
+
+```sh copy Copy Grafana Cloud Variables
+SCWRAP_INSTANCE_TRACES_URL=https://otlp-gateway-<zone>.grafana.net/otlp/v1/traces
+SCWRAP_INSTANCE_TRACES_HEADERS={"authorization":"Basic <base64 of instance id:token>"}
+SCWRAP_INSTANCE_TRACES_PROTOCOL=http/protobuf
+```
+
+### Any other backend or a collector
+
+Any endpoint that speaks OTLP/HTTP works the same way: its URL, its credential header in `SCWRAP_INSTANCE_TRACES_HEADERS`, and `http/protobuf` unless it documents JSON. Backends that take only gRPC need an OpenTelemetry Collector in front of them, reachable over HTTPS.
 
 ## Where production's spans go
 
+Production uses Axiom:
+
 | | Production |
 | --- | --- |
-| Endpoint | `https://us-east-1.aws.edge.axiom.co/v1/traces` |
+| Endpoint | `https://us-east-1.aws.edge.axiom.co/v1/traces`, OTLP JSON |
 | Headers | `{"x-axiom-dataset":"scwrap-traces-production"}` |
 | Dataset | `scwrap-traces-production` (kind `otel:traces:v1`, 30-day retention) |
 | Token | An ingest-only Axiom token for that dataset alone |
 | Link | `https://app.axiom.co/jakob-kruse-yy9n/trace?traceDataset=scwrap-traces-production&traceId={traceId}` |
+| Dashboard | Scwrap Runs (production), from the [Axiom Runs dashboard](#axiom-runs-dashboard) Stack |
 
-Each Axiom-backed instance has its own dataset, `scwrap-traces-<stage>`, and its own ingest-only token. The values live in the instance's OpenBao document.
+The values live in the instance's OpenBao document.
 
 ## What a trace holds
 
@@ -37,7 +80,7 @@ Each Axiom-backed instance has its own dataset, `scwrap-traces-<stage>`, and its
 | `Runtime.fetch` | `scwrap-instance` | The Worker's handling of one request. Carries `scwrap.token.name`, the run token that authenticated it ([Named tokens](infrastructure.md#named-tokens)); MCP's `Instance.mcp` span does too. |
 | `Runtime.release` | `scwrap-instance` | Asking a Release for its input check or its schemas, a child of `Runtime.fetch` or `Instance.mcp`, with `scwrap.scraper`, `scwrap.release.revision` and `scwrap.release.digest`. When the Release is unavailable, the span fails and carries `scwrap.release.unavailable`, the reason, such as `Release sandbox failed: Missing artifact sdk/<digest>.mjs`, `Artifact digest mismatch: <key>` or `Artifact read failed: <key>: <R2 error>`; the same reason is logged as a warning, which the Worker's logs show and the span holds as an event. The caller's 503 `release_unavailable` body does not include it ([Finding why a Release was unavailable](#finding-why-a-release-was-unavailable)). |
 | `Runtime.trigger` | `scwrap-instance` | Starting a Run: checking the input and handing the Run to its owner. |
-| `Runtime.run` | `scwrap-instance` | One Run, executed by its owner after the trigger has answered, a child of `Runtime.trigger`. Carries `scwrap.result.id`, `scwrap.scraper`, `scwrap.release.revision`, `scwrap.release.digest` and `scwrap.token.name`. |
+| `Runtime.run` | `scwrap-instance` | One Run, executed by its owner after the trigger has answered, a child of `Runtime.trigger`. Carries `scwrap.result.id`, `scwrap.scraper`, `scwrap.release.revision`, `scwrap.release.digest` and `scwrap.token.name`, and when the Run ends `scwrap.run.status` (`completed` or `failed`), `scwrap.run.items`, the items stored, and for a failed Run `scwrap.run.error_tag`, the tag of its error, such as `RunTimeout`, `SchemaDrift` or the Scraper's own. |
 | `Runtime.storeItems` | `scwrap-instance` | Storing a Run's items, from the first item to the end of the stream, a child of `Runtime.run`. Carries `scwrap.store.items`, `scwrap.store.chunks`, and `scwrap.store.item_write_ms` and `scwrap.store.metadata_write_ms`, the totals over every chunk. |
 | `Runtime.writeChunk`, `Runtime.writeMetadata` | `scwrap-instance` | The two R2 writes of one chunk of up to 100 items, children of `Runtime.storeItems` with `scwrap.chunk.index`. Only the first 10 chunks get them; the totals cover the rest. |
 | `Runtime.storeResult` | `scwrap-instance` | The final write of the result record. |
@@ -55,7 +98,7 @@ An instance that exports no traces writes neither field, so a record never names
 
 ## Finding a Run's trace
 
-Open the record's `traceUrl`, or search the backend for its `traceId`. Without a `traceId`, find the trace by its `resultId`: in Axiom, open the dataset `scwrap-traces-production` and filter on that ID:
+Open the record's `traceUrl`, or search the backend for its `traceId`. Without a `traceId`, find the trace by its `resultId`, the `scwrap.result.id` attribute. In Axiom, query the dataset:
 
 ```text copy Copy APL
 ['scwrap-traces-production']
@@ -75,7 +118,7 @@ The record's `startedAt` and `endedAt` bound the time range to search. A Run's t
 
 ## Finding why a Release was unavailable
 
-A 503 `release_unavailable` answers a Run before it has a record, so search for the failing `Runtime.release` spans in the time range of the 503s:
+A 503 `release_unavailable` answers a Run before it has a record, so search for the failing `Runtime.release` spans in the time range of the 503s. In Axiom:
 
 ```text copy Copy APL
 ['scwrap-traces-production']
@@ -83,11 +126,30 @@ A 503 `release_unavailable` answers a Run before it has a record, so search for 
 | project _time, trace_id, ['attributes.custom']['scwrap.scraper'], ['attributes.custom']['scwrap.release.unavailable']
 ```
 
+## Axiom Runs dashboard
+
+For an instance that exports to Axiom, a separate, optional Alchemy Stack, `ScwrapTracesDashboard` in `apps/infra/alchemy.traces-dashboard.ts`, keeps a dashboard named `Scwrap Runs (<stage>)` as code. Instances without Axiom never run it, and the instance Stack does not depend on it. Over the last 7 days by default, it shows:
+
+- the number of Runs, failed Runs and unavailable Release answers;
+- Runs over time by `scwrap.run.status`, and the p50 and p95 Run duration;
+- each Scraper's Runs, failures, items stored, duration and last Run;
+- failures by Scraper and `scwrap.run.error_tag`;
+- unavailable Releases by Scraper, revision and reason, from the `Runtime.release` spans.
+
+It reads the dataset `scwrap-traces-<stage>`, or `SCWRAP_TRACES_AXIOM_DATASET` when that is set. Its Alchemy state sits next to the instance's, so it runs with the instance's Cloudflare credentials, plus `AXIOM_TOKEN`, an Axiom API token that can create, read, update and delete dashboards (not the instance's ingest token):
+
+```sh copy Copy Dashboard Commands
+AXIOM_TOKEN=<dashboard token> pnpm infra:traces-dashboard:plan --stage <stage>
+AXIOM_TOKEN=<dashboard token> pnpm infra:traces-dashboard:deploy --stage <stage>
+```
+
+Applying it again updates the dashboard in place; destroying the Stack deletes it. Edit the charts in `apps/infra/src/traces-dashboard.ts`; each is an APL query, so a chart you prototype in Axiom's query editor copies over as is. Production's CI deploy does not apply this Stack.
+
 ## How it is wired
 
-- The Worker builds an `OtlpTracer` from `effect/observability` for each request and flushes it with `waitUntil` after the response, so export never delays a caller.
-- The Stack turns the variables into the Worker's `TRACES_URL`, `TRACES_HEADERS` and `TRACES_LINK` bindings. Without `SCWRAP_INSTANCE_TRACES_URL` it adds none of them.
-- The Worker's `TRACES_TOKEN` binding is a Secrets Store secret, `scwrap-instance-<stage>-traces-token`, which the Stack writes from `SCWRAP_INSTANCE_TRACES_TOKEN`. Applying the Stack with a new value updates it in place. When the binding exists but the secret cannot be read, the Worker exports nothing for that request rather than sending spans without credentials.
+- The Worker builds an `OtlpTracer` from `effect/observability` for each request, with the JSON or protobuf serializer, and flushes it with `waitUntil` after the response, so export never delays a caller.
+- The Stack turns the URL, protocol and link into the Worker's `TRACES_URL`, `TRACES_PROTOCOL` (only for `http/protobuf`) and `TRACES_LINK` plain-text bindings. Without `SCWRAP_INSTANCE_TRACES_URL` it adds no tracing binding at all.
+- `TRACES_HEADERS` and `TRACES_TOKEN` are Secrets Store secrets, `scwrap-instance-<stage>-traces-headers` and `scwrap-instance-<stage>-traces-token`, which the Stack writes from their variables. Applying the Stack with a new value updates them in place. When a binding exists but its secret cannot be read, the Worker exports nothing for that request rather than sending spans without credentials.
 
 ## Keeping secrets out
 
@@ -99,4 +161,6 @@ The backend's access controls decide who can read the traces; a `traceUrl` is on
 
 - [tracing.ts](../../packages/platform-cloudflare/src/tracing.ts): the OTLP exporter
 - [runtime-entry.ts](../../packages/platform-cloudflare/src/runtime-entry.ts): the Worker's per-request tracer and the Run owner's tracer
-- [instance-secret.ts](../../apps/infra/src/instance-secret.ts): the token's Secrets Store secret
+- [instance-traces.ts](../../apps/infra/src/instance-traces.ts): the checks on the tracing variables
+- [instance-secret.ts](../../apps/infra/src/instance-secret.ts): the headers' and token's Secrets Store secrets
+- [alchemy.traces-dashboard.ts](../../apps/infra/alchemy.traces-dashboard.ts) and [traces-dashboard.ts](../../apps/infra/src/traces-dashboard.ts): the Axiom Runs dashboard

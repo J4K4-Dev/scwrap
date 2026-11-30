@@ -15,7 +15,10 @@
     "database:plan": "pnpm run alchemy:database plan",
     "database:deploy": "pnpm run alchemy:database deploy",
     "database:verify": "node src/with-credentials.ts --database database/session.sh database/verify.sh",
-    "instance:fresh": "fresh-instance/run.sh"
+    "instance:fresh": "fresh-instance/run.sh",
+    "alchemy:traces-dashboard": "node src/with-credentials.ts --instance sh -c 'CLOUDFLARE_ACCOUNT_ID=\"${CLOUDFLARE_ACCOUNT_ID:?CLOUDFLARE_ACCOUNT_ID is required}\" CLOUDFLARE_API_TOKEN=\"${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN is required}\" AXIOM_TOKEN=\"${AXIOM_TOKEN:?AXIOM_TOKEN is required}\" exec alchemy \"$@\" --config alchemy.traces-dashboard.ts' alchemy",
+    "traces-dashboard:plan": "pnpm run alchemy:traces-dashboard plan",
+    "traces-dashboard:deploy": "pnpm run alchemy:traces-dashboard deploy"
   },
   "dependencies": {
     "@effect/ai-cloudflare": "4.0.5",

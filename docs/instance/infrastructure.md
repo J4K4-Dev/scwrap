@@ -70,9 +70,8 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 | `BROWSER` | The account's [Browser Run](https://developers.cloudflare.com/browser-run/), which `browserRun` launches Chromium through in Worker releases ([Providing a Browser](../browser/providing-a-browser.md#browserrun)). |
 | `RELEASE_ENV` | Optional secret. A JSON object of strings, the only `Config` a Worker release reads: each Worker Run gets these keys plus its own `SCWRAP_RUN_ID`, its result ID. Production holds the [Apify Proxy settings](../providers/apify-proxy.md#configuration), which only the [front desk](credentials.md) reads and Worker Runs do not get, the [Workers AI](../providers/workers-ai.md) settings for Clef and `BROWSER_USE_API_KEY`. A value that is not such an object fails every Worker Run. |
 | `BROWSER_USE_API_KEY` | Optional secret. The Browser Use key the [front desk](credentials.md#how-a-run-reaches-it) opens each Browser Use session with, for Worker releases that use `browserUse`. |
-| `TRACES_URL`, `TRACES_HEADERS` | Only while the instance exports traces: the OTLP/HTTP traces endpoint and the JSON object of headers sent with every export ([Tracing](tracing.md)). |
-| `TRACES_LINK` | Optional. The URL template of a trace, which gives result records their `traceUrl`. |
-| `TRACES_TOKEN` | Optional. Secrets Store secret `scwrap-instance-<stage>-traces-token`, the ingest-only token sent as `authorization: Bearer`. Unlike the secrets above, applying the Stack updates it. |
+| `TRACES_URL`, `TRACES_PROTOCOL`, `TRACES_LINK` | Only while the instance exports traces: the OTLP/HTTP traces endpoint, `http/protobuf` when set, and the URL template of a trace ([Tracing](tracing.md)). |
+| `TRACES_HEADERS`, `TRACES_TOKEN` | Optional. Secrets Store secrets `scwrap-instance-<stage>-traces-headers` and `-traces-token`: the headers sent with every export and the bearer token. Unlike the secrets above, applying the Stack updates them. |
 
 The release Worker also exports an inert `DeploymentController` class. Production created it when the controller still lived there, and only a migration could remove it.
 
@@ -150,10 +149,7 @@ Either way the wrapper checks that every required variable is present and names 
 | `SCWRAP_INSTANCE_GRANTS` | No | The [grants table](credentials.md#grants), not secret. Becomes `GRANTS`. | |
 | `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` | No | How many days Run records and items are kept, a whole number from 1 to 3650; 30 when unset. Sets the `RunResults` lifecycle rule and becomes `RESULT_RETENTION_DAYS`. The production deploy job reads a fixed list of fields ([In CI](#in-ci)), so production keeps 30 until this name is added to that list. | |
 | `SCWRAP_INSTANCE_DEPLOY_TOKEN` | Yes | The Cloudflare deployment token. Becomes the controller Worker's `DEPLOY_API_TOKEN`. | Workers Scripts Write, Secrets Store Edit |
-| `SCWRAP_INSTANCE_TRACES_URL` | No | The HTTPS OTLP/HTTP traces endpoint, such as `https://us-east-1.aws.edge.axiom.co/v1/traces`. Unset turns tracing off ([Tracing](tracing.md#choosing-a-backend)). Becomes `TRACES_URL`. | |
-| `SCWRAP_INSTANCE_TRACES_HEADERS` | No | A JSON object of non-secret headers for every export, such as `{"x-axiom-dataset":"scwrap-traces-production"}`. No `authorization`. Becomes `TRACES_HEADERS`. | |
-| `SCWRAP_INSTANCE_TRACES_TOKEN` | No | The ingest-only token of the traces backend, sent as `authorization: Bearer`. Becomes `TRACES_TOKEN`. | Axiom: ingest into `scwrap-traces-<stage>` only |
-| `SCWRAP_INSTANCE_TRACES_LINK` | No | An HTTPS URL template containing `{traceId}`. Becomes `TRACES_LINK`, and each result record's `traceUrl`. | |
+| `SCWRAP_INSTANCE_TRACES_URL`, `…_HEADERS`, `…_TOKEN`, `…_PROTOCOL`, `…_LINK` | No | Connect a traces provider; unset turns tracing off ([Connecting your provider](tracing.md#connecting-your-provider)). | Ingest only |
 | `SCWRAP_INSTANCE_RELEASE_ENV` | No | The JSON object that becomes `RELEASE_ENV` on a fresh install. | The AI token inside it: Workers AI Read, AI Gateway Run |
 | `BROWSER_USE_API_KEY` | No | The Browser Use key. Becomes `BROWSER_USE_API_KEY` on a fresh install. | |
 | `SCWRAP_INSTANCE_TRACES_TOKEN_ID`, `SCWRAP_INSTANCE_AI_TOKEN_ID` | No | Token IDs kept for revoking them. No command reads them. | |
@@ -241,7 +237,7 @@ A relay kept awake all month by steady proxied traffic adds about $7 for memory 
 The account needs the Workers Paid plan, for Durable Objects and the proxy relay's Container, with R2 enabled. Secrets Store and AI Gateway are available on it; Browser Run is needed only for Worker releases that use `browserRun`. Installing takes about a minute and a half.
 
 1. **Choose a dedicated account, a stage and a hostname** in a zone of that account ([A dedicated account](#a-dedicated-account)). The stage becomes the Worker name `scwrap-instance-<stage>`. Do not use `e2e`: stale Stack records exist for it.
-2. **Create the account-owned tokens** listed under [Variables](#variables): the infrastructure token and the deployment token in Cloudflare, and for traces an OTLP backend ([Choosing a backend](tracing.md#choosing-a-backend)): in Axiom, a dataset `scwrap-traces-<stage>` of kind `otel:traces:v1` with an API token that can only ingest into it. For Worker releases that ask Clef, also an AI token with Workers AI Read and AI Gateway Run; its value goes into `RELEASE_ENV` as `CLOUDFLARE_AI_TOKEN`.
+2. **Create the account-owned tokens** listed under [Variables](#variables): the infrastructure token and the deployment token in Cloudflare, and, if you want traces, an ingest-only credential of your traces provider ([Connecting your provider](tracing.md#connecting-your-provider)). For Worker releases that ask Clef, also an AI token with Workers AI Read and AI Gateway Run; its value goes into `RELEASE_ENV` as `CLOUDFLARE_AI_TOKEN`.
 3. **Generate a run token and a deployer token.** Production uses random 256-bit values, such as `openssl rand -hex 32`.
 4. **Store the credentials** in your secret manager under the [variable names above](#variables), or as an OpenBao document. Add `BROWSER_USE_API_KEY` and a `SCWRAP_INSTANCE_RELEASE_ENV` object if your Releases need them.
 5. **Plan, review and deploy** with the commands above. A fresh stage plans every resource as `create`.
@@ -282,7 +278,7 @@ The instance URL must be an HTTPS origin without credentials, query, fragment or
 | --- | --- |
 | `BROWSER_USE_API_KEY`, `RELEASE_ENV` | `scwrap secrets set <name>`, below. |
 | Run token, deployer token, `DEPLOY_API_TOKEN` | A new value under its [variable](#variables), then applying the Stack. |
-| `TRACES_TOKEN` | A new value under `SCWRAP_INSTANCE_TRACES_TOKEN`, then applying the Stack, which updates the Secrets Store secret. |
+| `TRACES_HEADERS`, `TRACES_TOKEN` | A new value under `SCWRAP_INSTANCE_TRACES_HEADERS` or `SCWRAP_INSTANCE_TRACES_TOKEN`, then applying the Stack, which updates the Secrets Store secret. |
 
 `scwrap secrets set` takes the new value on standard input and the instance and deployer token like every [`scwrap` command](../deploy/cli.md#scwrap-secrets-set):
 
