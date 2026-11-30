@@ -81,7 +81,7 @@ The CLI's journal exists to keep these two promises across process restarts. If 
 
 | Schema | Describes |
 | --- | --- |
-| `Artifact` | A built Release: `id`, `revision`, `code`, `digest`, the SDK and Effect versions. It still allows `nodeCode` and `nodeDigest`, which an instance refuses ([Known gaps](../instance/known-gaps.md#deploys-and-operations)). |
+| `Artifact` | A built Release: `id`, `revision`, `code`, `digest`, the SDK and Effect versions. |
 | `DeploymentCommand` | `artifact`, `deploymentId`, `expectedGeneration` and an optional `force`. |
 | `RemovalCommand` | `remove`, the Scraper ID, plus `deploymentId`, `expectedGeneration` and an optional `force`. |
 | `RollbackCommand` | `rollback`, the Scraper ID, an optional `revision`, plus `deploymentId`, `expectedGeneration` and an optional `force` ([scwrap rollback](cli.md#scwrap-rollback)). |
@@ -89,7 +89,7 @@ The CLI's journal exists to keep these two promises across process restarts. If 
 | `Incompatibility` | A Release a platform would break: `id`, `revision`, `digest` and the `missing` names. |
 | `DeploymentStatus` | `deploymentId`, `status` (`pending` or `active`), `generation`, optional `versionId`. |
 | `DeploymentState` | What `GET /deployments?include=isolation,runs` answers: `activeRuns`, one `{ scraper, count }` per Scraper with running Runs, `generation`, `releases` with each one's `isolation`, `platformDigest`, `pendingDeploymentId`. |
-| `ReleaseIdentity` | `id`, `revision`, `digest`, and optional `isolation` and `nodeDigest`. |
+| `ReleaseIdentity` | `id`, `revision`, `digest`, and an optional `isolation`. |
 | `DeploymentFailure` | The error every deployer method fails with. |
 
 It also exports `digest`, the SHA-256 function used for artifacts; `sharedImportsOf`, `sharedExportsOf` and `missingSharedImports`, which read the names a built module imports from and exports to `scwrap-sdk.mjs`; and the constants `sdkVersion`, `effectVersion` and `sharedModule`.

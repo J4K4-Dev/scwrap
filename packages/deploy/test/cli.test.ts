@@ -1,4 +1,3 @@
-// oxlint-disable typescript/no-deprecated -- This module implements or exercises the deprecated Node release API until @scwrap/deploy 0.5.0 removes it.
 import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import {
@@ -49,7 +48,6 @@ it.effect(
       const journal = `${directory}/journal`;
       const alpha = `${directory}/alpha.mjs`;
       const beta = `${directory}/beta.mjs`;
-      const nodeEntry = `${directory}/node.mjs`;
 
       yield* fs.writeFileString(
         alpha,
@@ -57,17 +55,13 @@ it.effect(
       );
       yield* fs.writeFileString(
         beta,
-        "export default { definition: {}, stream: undefined, revision: 'beta-v7', runner: import('./node.mjs') };"
-      );
-      yield* fs.writeFileString(
-        nodeEntry,
-        "export default { browser: false, async *run() { yield { value: 17 }; } };"
+        "export default { definition: {}, stream: undefined, revision: 'beta-v7' };"
       );
       yield* fs.writeFileString(
         catalog,
         `export const projectReleases = [
       { id: 'alpha', revision: 'alpha-v2', module: ${JSON.stringify(`file://${alpha}`)} },
-      { id: 'beta', revision: 'beta-v7', module: ${JSON.stringify(`file://${beta}`)}, runner: import('./node.mjs') }
+      { id: 'beta', revision: 'beta-v7', module: ${JSON.stringify(`file://${beta}`)} }
     ];`
       );
 
@@ -171,7 +165,6 @@ it.effect(
       yield* fs.remove(catalog);
       yield* fs.remove(alpha);
       yield* fs.remove(beta);
-      yield* fs.remove(nodeEntry);
       expect(
         yield* Effect.isFailure(execute(["retry", "--journal", journal]))
       ).toBe(true);
@@ -191,10 +184,6 @@ it.effect(
         },
         expectedGeneration: alphaGeneration,
       });
-      expect(submitted[3]?.artifact.nodeCode).toContain("17");
-      expect(submitted[3]?.artifact.nodeCode).toContain("browser");
-      expect(submitted[3]?.artifact.code).not.toContain("17");
-      expect(submitted[3]?.artifact.nodeDigest).toMatch(/^[a-f0-9]{64}$/u);
       expect(submitted[3]?.deploymentId).not.toBe(submitted[0]?.deploymentId);
 
       yield* execute(["retry", "--journal", journal]);
@@ -246,7 +235,6 @@ it.effect(
       const catalog = `${directory}/catalog.mjs`;
       const alphaModule = `${directory}/alpha.mjs`;
       const betaModule = `${directory}/beta.mjs`;
-      const nodeEntry = `${directory}/node.mjs`;
       const journals = `${directory}/state/scwrap/journals`;
 
       yield* fs.writeFileString(
@@ -255,17 +243,13 @@ it.effect(
       );
       yield* fs.writeFileString(
         betaModule,
-        "export default { definition: {}, stream: undefined, revision: 'v1', runner: import('./node.mjs') };"
-      );
-      yield* fs.writeFileString(
-        nodeEntry,
-        "export default { browser: false, async *run() { yield { value: 1 }; } };"
+        "export default { definition: {}, stream: undefined, revision: 'v1' };"
       );
       yield* fs.writeFileString(
         catalog,
         `export default [
       { id: 'alpha', revision: 'v1', module: ${JSON.stringify(`file://${alphaModule}`)} },
-      { id: 'beta', revision: 'v1', module: ${JSON.stringify(`file://${betaModule}`)}, runner: import('./node.mjs') }
+      { id: 'beta', revision: 'v1', module: ${JSON.stringify(`file://${betaModule}`)} }
     ];`
       );
 
@@ -336,14 +320,10 @@ it.effect(
       const betaIdentity = {
         digest: beta?.digest ?? "",
         id: "beta",
-        nodeDigest: beta?.nodeDigest ?? "",
         revision: "v1",
       };
 
-      installed = [
-        alphaIdentity,
-        { ...betaIdentity, nodeDigest: "d".repeat(64) },
-      ];
+      installed = [alphaIdentity, { ...betaIdentity, digest: "d".repeat(64) }];
 
       yield* deploy();
       expect(submitted.slice(2).map(({ artifact }) => artifact.id)).toEqual([
@@ -359,7 +339,7 @@ it.effect(
 
       installed = [
         { ...alphaIdentity, isolation: "shared" },
-        { ...betaIdentity, isolation: "shared" },
+        { ...betaIdentity, isolation: "dynamic-worker" },
       ];
 
       yield* deploy();
@@ -369,7 +349,7 @@ it.effect(
 
       installed = [
         { ...alphaIdentity, isolation: "dynamic-worker" },
-        { ...betaIdentity, isolation: "shared" },
+        { ...betaIdentity, isolation: "dynamic-worker" },
       ];
 
       yield* deploy();

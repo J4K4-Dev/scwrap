@@ -1,4 +1,3 @@
-// oxlint-disable typescript/no-deprecated -- This module implements or exercises the deprecated Node release API until @scwrap/deploy 0.5.0 removes it.
 import {
   Config,
   Console,
@@ -8,7 +7,6 @@ import {
   FileSystem,
   Option,
   Path,
-  Predicate,
   Redacted,
   Schema,
   Stdio,
@@ -17,7 +15,6 @@ import {
 import { Argument, Command, Flag } from "effect/cli";
 
 import { createDeployer } from "./client.js";
-import type { ReleaseSource } from "./index.js";
 import {
   Artifact,
   DeploymentCommand,
@@ -42,11 +39,6 @@ const Release = Schema.Struct({
   id: Schema.NonEmptyString,
   module: Schema.NonEmptyString,
   revision: Schema.NonEmptyString,
-  runner: Schema.optionalKey(
-    Schema.declare((value): value is NonNullable<ReleaseSource["runner"]> =>
-      Predicate.isPromise(value)
-    )
-  ),
 });
 
 const Plan = Schema.Struct({
@@ -258,9 +250,6 @@ const resume = Effect.fn("DeploymentCli.resume")(function* resume(
       JSON.stringify({
         digest: artifact.digest,
         id: artifact.id,
-        ...(artifact.nodeDigest === undefined
-          ? undefined
-          : { nodeDigest: artifact.nodeDigest }),
         revision: artifact.revision,
         ...status,
       })
@@ -288,9 +277,7 @@ const sharedWorkerReleases = (
   releases: readonly (typeof ReleaseIdentity.Type)[]
 ) =>
   releases.flatMap((release) =>
-    release.isolation === "shared" && release.nodeDigest === undefined
-      ? [release.id]
-      : []
+    release.isolation === "shared" ? [release.id] : []
   );
 
 const warnShared = (ids: readonly string[]) =>
@@ -396,7 +383,6 @@ const deploy = Command.make(
             release.id === artifact.id &&
             release.revision === artifact.revision &&
             release.digest === artifact.digest &&
-            release.nodeDigest === artifact.nodeDigest &&
             !sharedWorkerReleases([release]).includes(release.id)
         )
     );

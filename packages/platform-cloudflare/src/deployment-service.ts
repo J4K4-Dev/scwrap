@@ -1,4 +1,3 @@
-// oxlint-disable typescript/no-deprecated -- This module implements or exercises the deprecated Node release API until @scwrap/deploy 0.5.0 removes it.
 import {
   DeploymentCommand as ScraperDeploymentCommand,
   PlatformRollbackCommand,
@@ -127,11 +126,16 @@ const DeploymentCommand = Schema.Union([
   PlatformRollbackCommand,
 ]);
 
+const RecordedIdentity = Schema.Struct({
+  ...ReleaseIdentity.fields,
+  nodeDigest: Schema.optionalKey(Schema.String),
+});
+
 const Manifest = Schema.Struct({
   generation: Schema.NullOr(Schema.String),
   migrationTag: Schema.optionalKey(Schema.NonEmptyString),
   platformKey: Schema.String,
-  releases: Schema.Array(ReleaseIdentity),
+  releases: Schema.Array(RecordedIdentity),
   versionId: Schema.NullOr(Schema.String),
 });
 
@@ -256,12 +260,6 @@ const retainRelease = Effect.fn("retainRelease")(function* retainRelease<R>(
 ) {
   if ((yield* deploymentDigest(artifact.code)) !== artifact.digest) {
     return yield* invalid("Invalid release digest");
-  }
-
-  if (artifact.nodeDigest !== undefined) {
-    return yield* invalid(
-      "Node releases are retired; deploy the Scraper as a Worker release"
-    );
   }
 
   const identity: typeof ReleaseIdentity.Type = {
@@ -543,7 +541,7 @@ export const deploymentService = Effect.fn("deploymentService")(
 
           entries[key] = JSON.stringify(
             appendHistory(
-              (yield* read(key, Schema.Array(ReleaseIdentity))) ?? [],
+              (yield* read(key, Schema.Array(RecordedIdentity))) ?? [],
               release,
               sameIdentity
             )
@@ -572,8 +570,10 @@ export const deploymentService = Effect.fn("deploymentService")(
         current: typeof ReleaseIdentity.Type | undefined
       ) {
         const history =
-          (yield* read(releaseHistoryKey(id), Schema.Array(ReleaseIdentity))) ??
-          [];
+          (yield* read(
+            releaseHistoryKey(id),
+            Schema.Array(RecordedIdentity)
+          )) ?? [];
 
         const target = history
           .toReversed()
@@ -1041,12 +1041,17 @@ export const deploymentService = Effect.fn("deploymentService")(
               generation: active?.generation ?? null,
               pendingDeploymentId: pending ?? null,
               platformDigest: active?.platformKey.slice(9, -5) ?? null,
-              releases: (active?.releases ?? []).map(
-                ({ isolation, ...identity }) =>
-                  options.isolation === true
-                    ? { ...identity, isolation: isolation ?? "shared" }
-                    : identity
-              ),
+              releases: (active?.releases ?? []).map((release) => {
+                const identity = {
+                  digest: release.digest,
+                  id: release.id,
+                  revision: release.revision,
+                };
+
+                return options.isolation === true
+                  ? { ...identity, isolation: release.isolation ?? "shared" }
+                  : identity;
+              }),
             };
           })
         ),

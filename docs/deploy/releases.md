@@ -75,10 +75,6 @@ export default Deployment.worker({
 
 A provider that does not cover a country the Implementation opens its page in, or routes to, fails the same check at the `implementation:` line ([The location is part of the type](../browser/browser.md#the-location-is-part-of-the-type)).
 
-## Deployment.node and Deployment.runner
-
-`@scwrap/deploy` still exports `Deployment.node` and `Deployment.runner`, deprecated in 0.4.0 and removed in 0.5.0, but an instance runs only Worker releases and refuses their artifacts ([Known gaps](../instance/known-gaps.md#deploys-and-operations)). Declare every Release with `Deployment.worker`.
-
 ## The catalog
 
 A repository deploys the Releases listed in one array, the default export of its catalog module.

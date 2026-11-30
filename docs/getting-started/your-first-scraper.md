@@ -37,7 +37,7 @@ In your Scraper repository, create `packages/quotes`. Copy `tsconfig.json`, `tsc
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@scwrap/domain": "0.4.0",
+    "@scwrap/domain": "0.5.0",
     "effect": "4.0.5"
   },
   "devDependencies": {

@@ -59,7 +59,7 @@ The seven SDK packages are published to npm by the **Publish SDKs** workflow (`.
 
 ### The SDKs
 
-The other six SDKs depend on `@scwrap/domain` as `workspace:^`, which packs as a caret range such as `^0.4.0`. A domain patch, such as `0.4.1`, ships alone: the others accept it and a Scraper still installs one domain. So a domain patch stays backward-compatible: no removed or changed export, no changed schema, and no change to the [`scwrap-sdk.mjs` contract](../deploy/how-releases-are-built.md). Anything else is a minor version, such as `0.5.0`, and every SDK moves to it together, because `^0.4.0` does not accept `0.5.0`.
+The other six SDKs depend on `@scwrap/domain` as `workspace:^`, which packs as a caret range such as `^0.5.0`. A domain patch, such as `0.5.1`, ships alone: the others accept it and a Scraper still installs one domain. So a domain patch stays backward-compatible: no removed or changed export, no changed schema, and no change to the [`scwrap-sdk.mjs` contract](../deploy/how-releases-are-built.md). Anything else is a minor version, such as `0.6.0`, and every SDK moves to it together, because `^0.5.0` does not accept `0.6.0`.
 
 ### The HTTP API and result records
 
@@ -67,7 +67,7 @@ Callers depend on the [HTTP API](../instance/http-api.md) and the result record 
 
 - **Added at any time:** a route, an optional query parameter or header, a field of a JSON answer or result record, and an answer to a request that used to fail. A caller ignores fields it does not know; `@scwrap/client` does.
 - **Never changed in place:** a route's path or method, the meaning of a status code, a field's name, type or meaning, a `status` value, and a header's meaning. Adding a `status` value counts as a change, because a caller that matches `running`, `completed` and `failed` would misread it.
-- **Changed only across two minor versions:** one SDK minor version, such as `0.4.0`, adds the new shape next to the old one and marks the old one deprecated in these docs and in [Known gaps](../instance/known-gaps.md); the next, `0.5.0`, removes the old one. `nodeDigest` in a Release identity follows this path: deprecated in 0.4.0, removed in 0.5.0.
+- **Changed only across two minor versions:** one SDK minor version, such as `0.5.0`, adds the new shape next to the old one and marks the old one deprecated in these docs and in [Known gaps](../instance/known-gaps.md); the next, `0.6.0`, removes the old one.
 - **Stored records stay readable:** result records live as long as the instance's retention, 30 days by default, so every change reads records written by the platform within that time, as `tokenName` stays optional for records written before named tokens.
 
 ## What needs sign-off

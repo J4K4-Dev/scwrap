@@ -176,21 +176,6 @@ export const buildSharedModule = () =>
     },
   }).pipe(Effect.map(({ code }) => ({ content: code, name: sharedModule })));
 
-const withoutRunner = (releaseModule: string): Plugin => ({
-  name: "scwrap-runner-stays-out",
-  setup: (builder) => {
-    builder.onResolve({ filter: /./u }, ({ importer, kind, path }) =>
-      kind === "dynamic-import" && importer === releaseModule
-        ? { namespace: "scwrap-runner", path }
-        : undefined
-    );
-    builder.onLoad({ filter: /./u, namespace: "scwrap-runner" }, () => ({
-      contents: "export default undefined;",
-      loader: "js",
-    }));
-  },
-});
-
 const prepare = Effect.fn("Deployment.prepare")(function* prepare(
   release: ReleaseSource
 ) {
@@ -218,10 +203,7 @@ const prepare = Effect.fn("Deployment.prepare")(function* prepare(
     conditions: ["workerd", "worker", "browser"],
     external: ["cloudflare:*", "node:*"],
     platform: "browser",
-    plugins:
-      release.runner === undefined
-        ? [sharedImports]
-        : [withoutRunner(source), sharedImports],
+    plugins: [sharedImports],
     stdin: {
       contents: `import release from ${JSON.stringify(source)}; export const definition=release.definition; export const stream=release.stream; export const revision=release.revision; export const maxRunDuration=release.maxRunDuration;`,
       loader: "js",
@@ -243,41 +225,19 @@ const prepare = Effect.fn("Deployment.prepare")(function* prepare(
     Object.hasOwn(deprecatedSharedExports, name)
   );
 
-  const base = {
-    code: worker.code,
-    digest: yield* digest(worker.code),
-    effectVersion,
-    id: release.id,
-    revision: release.revision,
-    sdkVersion,
-  };
-
-  if (release.runner === undefined) {
-    return {
-      artifact: yield* Schema.decodeUnknownEffect(Artifact, {
-        onExcessProperty: "error",
-      })(base),
-      deprecated,
-      inputs: worker.inputs,
-    };
-  }
-
-  const node = yield* bundle({
-    external: ["effect", "effect/*", "effect-playwright", "playwright"],
-    platform: "node",
-    stdin: {
-      contents: `import release from ${JSON.stringify(source)}; const { default: runner } = await release.runner; export const run = runner.run; export const browser = runner.browser; export const scraper = runner.scraper;`,
-      loader: "js",
-      resolveDir: fileURLToPath(new URL(".", release.module)),
-    },
-  });
-
   return {
     artifact: yield* Schema.decodeUnknownEffect(Artifact, {
       onExcessProperty: "error",
-    })({ ...base, nodeCode: node.code, nodeDigest: yield* digest(node.code) }),
+    })({
+      code: worker.code,
+      digest: yield* digest(worker.code),
+      effectVersion,
+      id: release.id,
+      revision: release.revision,
+      sdkVersion,
+    }),
     deprecated,
-    inputs: [...worker.inputs, ...node.inputs],
+    inputs: worker.inputs,
   };
 });
 

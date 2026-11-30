@@ -194,7 +194,7 @@ const artifact = Effect.fn("artifact")(function* artifact(
     effectVersion: "4.0.5",
     id,
     revision,
-    sdkVersion: "0.4.0",
+    sdkVersion: "0.5.0",
   };
 });
 
@@ -1618,6 +1618,85 @@ describe("rollback and platform compatibility", () => {
         expect((yield* h.service.catalog()).generation).toBe(
           forward.manifest.generation
         );
+      })
+  );
+
+  it.effect(
+    "reads recorded Node release identities, keeps their nodeDigest out of the catalog and never rolls back to one",
+    () =>
+      Effect.gen(function* recordedNodeReleases() {
+        const h = yield* harness();
+        const first = yield* artifact("alpha", "v1");
+        const second = yield* artifact("alpha", "v2");
+        let { generation } = h.initial.manifest;
+
+        for (const [index, next] of [first, second].entries()) {
+          ({
+            manifest: { generation },
+          } = yield* h.service.deploy(
+            JSON.stringify({
+              artifact: next,
+              deploymentId: `deploy-${index}`,
+              expectedGeneration: generation,
+            })
+          ));
+        }
+
+        const nodeDigest = "d".repeat(64);
+
+        const history = yield* Schema.decodeEffect(
+          Schema.fromJsonString(Schema.Array(Schema.Json))
+        )(h.records.get("history/releases/alpha") ?? "[]");
+
+        h.records.set(
+          "history/releases/alpha",
+          JSON.stringify([
+            ...history,
+            {
+              digest: "e".repeat(64),
+              id: "alpha",
+              nodeDigest,
+              revision: "node",
+            },
+          ])
+        );
+
+        const Entry = Schema.Record(Schema.String, Schema.Json);
+
+        const active = yield* Schema.decodeEffect(Schema.fromJsonString(Entry))(
+          h.records.get("active") ?? ""
+        );
+
+        const releases = yield* Schema.decodeUnknownEffect(Schema.Array(Entry))(
+          active.releases
+        );
+
+        h.records.set(
+          "active",
+          JSON.stringify({
+            ...active,
+            releases: releases.map((release) => ({
+              ...release,
+              nodeDigest,
+            })),
+          })
+        );
+
+        expect((yield* h.service.catalog()).releases).toEqual([
+          { digest: second.digest, id: "alpha", revision: "v2" },
+        ]);
+
+        yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "back",
+            expectedGeneration: generation,
+            rollback: "alpha",
+          })
+        );
+
+        expect((yield* h.service.catalog()).releases).toEqual([
+          { digest: first.digest, id: "alpha", revision: "v1" },
+        ]);
       })
   );
 

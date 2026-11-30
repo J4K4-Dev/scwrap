@@ -3,7 +3,6 @@ import { Schema } from "effect";
 export const ReleaseIdentity = Schema.Struct({
   digest: Schema.String,
   id: Schema.String,
-  nodeDigest: Schema.optional(Schema.String),
   revision: Schema.String,
 });
 

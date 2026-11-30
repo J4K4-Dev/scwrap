@@ -35,10 +35,10 @@ The SDKs are published on npm under the `@scwrap` scope, each with a provenance 
 | `@scwrap/captcha-templates` | The local template captcha solver. |
 | `@scwrap/ai-cloudflare` | Workers AI through AI Gateway. |
 
-All are MIT-licensed. Depend on each with an exact version, the one your instance runs; `pnpm view @scwrap/domain version` shows the newest on npm. The examples in this guide use `0.4.0`.
+All are MIT-licensed. Depend on each with an exact version, the one your instance runs; `pnpm view @scwrap/domain version` shows the newest on npm. The examples in this guide use `0.5.0`.
 
 > [!IMPORTANT]
-> The SDKs and the instance share exactly one `effect`, `4.0.5`. Every artifact records the SDK version and the Effect version it was built with, and the instance accepts only its own ([How Releases are built](../deploy/how-releases-are-built.md#versions-an-instance-accepts)). When an upgrade of your instance changes either, move your SDK dependencies to the versions it runs.
+> The SDKs and the instance share exactly one `effect`, `4.0.5`. Every artifact records the SDK version and the Effect version it was built with; the instance accepts only its own Effect version, and its own SDK version or the one before it ([How Releases are built](../deploy/how-releases-are-built.md#versions-an-instance-accepts)). When an upgrade of your instance changes either, move your SDK dependencies to the versions it runs.
 
 ## The workspace file
 
@@ -86,7 +86,7 @@ The root package holds the tools every package shares and the `scwrap` script.
   },
   "devDependencies": {
     "@effect/tsgo": "0.45.0",
-    "@scwrap/deploy": "0.4.0",
+    "@scwrap/deploy": "0.5.0",
     "effect": "4.0.5",
     "typescript": "7.0.2"
   }
