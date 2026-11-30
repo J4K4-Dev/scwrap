@@ -1,4 +1,9 @@
-import { InstanceCredentials, RunTimeout, SchemaDrift } from "@scwrap/domain";
+import {
+  InstanceCredentials,
+  RequestLimitExceeded,
+  RunTimeout,
+  SchemaDrift,
+} from "@scwrap/domain";
 import type { InstanceCredentialsService } from "@scwrap/domain";
 import type { Tracer } from "effect";
 import {
@@ -318,6 +323,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
 
   const errorSchema = Schema.Union([
     RunTimeout,
+    RequestLimitExceeded,
     rpc?.successSchema.error ?? Schema.Json,
   ]);
 

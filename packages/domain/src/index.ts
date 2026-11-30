@@ -32,6 +32,8 @@ export { QuotaExhausted } from "./quota-exhausted.js";
 
 export { RateLimited } from "./rate-limited.js";
 
+export { RequestLimitExceeded } from "./request-limit-exceeded.js";
+
 export { RunTimeout } from "./run-timeout.js";
 
 export { SchemaDrift } from "./schema-drift.js";

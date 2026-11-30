@@ -1,4 +1,10 @@
-import { InstanceCredentials, RunTimeout, SchemaDrift } from "@scwrap/domain";
+// @effect-diagnostics asyncFunction:off -- requestLimit wraps the sandbox's fetch and front-desk RPC calls, which are Promise boundaries the runtime calls.
+import {
+  InstanceCredentials,
+  RequestLimitExceeded,
+  RunTimeout,
+  SchemaDrift,
+} from "@scwrap/domain";
 import type { InstanceCredentialsService } from "@scwrap/domain";
 import { ConfigProvider, Effect, Option, Schema, Stream } from "effect";
 
@@ -15,7 +21,56 @@ export interface SandboxRun {
   readonly runId: string;
   readonly settings: Readonly<Record<string, string>>;
   readonly stopRequested?: (() => Promise<void>) | undefined;
+  readonly requestLimit?: RequestLimit | undefined;
 }
+
+type RequestLimit = ReturnType<typeof requestLimit>;
+
+const limitRefusal = /Too many (?:subrequests|API requests)/u;
+
+export const requestLimit = () => {
+  const state = { refusal: "" };
+
+  const watching =
+    <Args extends unknown[], A>(call: (...args: Args) => Promise<A>) =>
+    async (...args: Args) => {
+      try {
+        return await call(...args);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+
+        if (limitRefusal.test(message)) {
+          state.refusal = message;
+        }
+
+        throw error;
+      }
+    };
+
+  return {
+    credentials: (
+      credentials: InstanceCredentialsService
+    ): InstanceCredentialsService => ({
+      // oxlint-disable-next-line typescript/promise-function-async -- aiFetch is the front desk's RPC method, a Promise boundary.
+      aiFetch: watching((request) => credentials.aiFetch(request)),
+      browserOpen: watching(
+        // oxlint-disable-next-line typescript/promise-function-async -- browserOpen is the front desk's RPC method, a Promise boundary.
+        (provider, options) => credentials.browserOpen(provider, options)
+      ),
+      proxyFetch: watching(
+        // oxlint-disable-next-line typescript/promise-function-async -- proxyFetch is the front desk's RPC method, a Promise boundary.
+        (request, route) => credentials.proxyFetch(request, route)
+      ),
+    }),
+    exceeded: () =>
+      state.refusal === ""
+        ? undefined
+        : new RequestLimitExceeded({
+            reason: `The Run reached Cloudflare's limit on outgoing requests from one Run, 10,000 by default: ${state.refusal.split("\n")[0] ?? ""} Split the work into Runs of fewer requests.`,
+          }),
+    watching,
+  };
+};
 
 export const sandboxFrames = (
   release: ReleaseModule,
@@ -54,7 +109,14 @@ export const sandboxFrames = (
           Stream.provideService(
             InstanceCredentials,
             Option.some(options.credentials)
-          )
+          ),
+          Stream.catchCause((cause) => {
+            const exceeded = options.requestLimit?.exceeded();
+
+            return exceeded === undefined
+              ? Stream.failCause(cause)
+              : Stream.fail(exceeded);
+          })
         );
 
         const { stopRequested } = options;
@@ -70,7 +132,11 @@ export const sandboxFrames = (
                   ).pipe(Effect.catchCause(() => Effect.never))
             )
           ),
-          Schema.Union([RunTimeout, rpc.successSchema.error])
+          Schema.Union([
+            RunTimeout,
+            RequestLimitExceeded,
+            rpc.successSchema.error,
+          ])
         );
       }),
       Effect.catchTag("ReleaseUnavailable", ({ reason }) =>

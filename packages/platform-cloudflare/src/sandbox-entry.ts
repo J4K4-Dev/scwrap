@@ -3,7 +3,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import * as release from "./release.mjs";
 import { Context, Crypto, Effect, Option, Stream } from "scwrap-sdk.mjs";
 import { definitionContract } from "./release-contract.js";
-import { sandboxFrames } from "./release-sandbox.js";
+import { requestLimit, sandboxFrames } from "./release-sandbox.js";
 
 const cryptoService = Crypto.make({
   randomBytes: size => crypto.getRandomValues(new Uint8Array(size)),
@@ -25,7 +25,9 @@ export class Release extends WorkerEntrypoint {
   }
   run(input, runId, stopRequested) {
     const stop = stopRequested?.dup?.() ?? stopRequested;
-    const frames = sandboxFrames(release, input, {credentials:this.env.CREDENTIALS,runId,settings:JSON.parse(this.env.CONFIG),stopRequested:stop});
+    const limit = requestLimit();
+    globalThis.fetch = limit.watching(globalThis.fetch.bind(globalThis));
+    const frames = sandboxFrames(release, input, {credentials:limit.credentials(this.env.CREDENTIALS),requestLimit:limit,runId,settings:JSON.parse(this.env.CONFIG),stopRequested:stop});
     return Stream.toReadableStreamWith(Stream.encodeText(frames).pipe(Stream.ensuring(Effect.sync(() => stop?.[Symbol.dispose]?.()))), context);
   }
 }

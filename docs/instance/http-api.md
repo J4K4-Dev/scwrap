@@ -128,7 +128,7 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
 | `status` | `running`, `completed` or `failed`. |
 | `count` | The number of items checked and stored so far. While running, it trails the Run by up to 100 items or 5 seconds, because items are stored in chunks. |
 | `error` | `null`, or the failure as a string of at most 2,000 characters. |
-| `failure` | Only on a Run that failed with an error from the Definition's error union, or that ran out of time: that error encoded with the error schema, such as `{ "_tag": "InvalidInput", "reason": "…" }`, or `{ "_tag": "RunTimeout", "reason": "Run exceeded its maximum duration of 10m" }`. |
+| `failure` | Only on a Run that failed with an error from the Definition's error union, or that ran out of time: that error encoded with the error schema, such as `{ "_tag": "InvalidInput", "reason": "…" }`, or `{ "_tag": "RunTimeout", "reason": "Run exceeded its maximum duration of 10m" }`, or `RequestLimitExceeded` for a Run whose requests reached Cloudflare's subrequest limit ([Known gaps](known-gaps.md#runs-and-results)). |
 | `digest` | The digest of the Release's Worker module. |
 | `implementationDigest` | The digest of the code that ran, the same as `digest`. |
 | `startedAt`, `endedAt` | Milliseconds since the epoch. `endedAt` is `null` while running. |

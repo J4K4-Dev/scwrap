@@ -3,7 +3,12 @@ import { NodeCrypto } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { ErrorBody, RunList } from "@scwrap/client/protocol";
 import { digest } from "@scwrap/deploy/protocol";
-import { ProxiedHttpClient, RunTimeout, Scraper } from "@scwrap/domain";
+import {
+  ProxiedHttpClient,
+  RequestLimitExceeded,
+  RunTimeout,
+  Scraper,
+} from "@scwrap/domain";
 import { apifyProxy } from "@scwrap/platform-apify";
 import {
   Arbitrary,
@@ -23,7 +28,7 @@ import { TestClock } from "effect/testing";
 
 import { sandboxContract } from "../src/release-contract.js";
 import type { ReleaseSandbox } from "../src/release-contract.js";
-import { sandboxFrames } from "../src/release-sandbox.js";
+import { requestLimit, sandboxFrames } from "../src/release-sandbox.js";
 import {
   abandonedReason,
   activeRuns,
@@ -1084,7 +1089,8 @@ const sandboxOf = Effect.fnUntraced(function* sandboxOf(
   stream: Stream.Stream<Schema.Json>,
   checkInput: ReleaseSandbox["checkInput"] = async () =>
     await Promise.resolve(null),
-  maxRunDuration?: number
+  maxRunDuration?: number,
+  limit?: ReturnType<typeof requestLimit>
 ) {
   const context = yield* Effect.context();
   const runs: string[] = [];
@@ -1109,6 +1115,7 @@ const sandboxOf = Effect.fnUntraced(function* sandboxOf(
                   proxyFetch: async () =>
                     await Promise.reject(new Error("No proxy")),
                 },
+                requestLimit: limit,
                 runId,
                 settings: {},
               }
@@ -1249,6 +1256,77 @@ describe("isolated Releases", () => {
           });
           expect(yield* Ref.get(closed)).toBe(true);
         }
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "end a Run whose requests hit Cloudflare's subrequest limit as failed with RequestLimitExceeded, undeclared, instead of the transport error the Scraper saw",
+    () =>
+      Effect.gen(function* limited() {
+        const { env } = yield* environment;
+        const limit = requestLimit();
+
+        const refused = limit.watching(async () => {
+          await Promise.reject(
+            new Error(
+              "Too many subrequests by single Worker invocation. To configure this limit, refer to https://developers.cloudflare.com/workers/wrangler/configuration/#limits"
+            )
+          );
+        });
+
+        const { sandbox } = yield* sandboxOf(
+          Stream.concat(
+            Stream.make({ price: "1", sku: "a" }, { price: "2", sku: "b" }),
+            Stream.fromEffect(Effect.promise(refused)).pipe(
+              Stream.as({ price: "3", sku: "c" })
+            )
+          ),
+          undefined,
+          undefined,
+          limit
+        );
+
+        const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
+          sandboxFor: () => () => sandbox,
+        });
+
+        const running = {
+          ...env,
+          owners: owned.owners,
+          sandbox: () => sandboxContract(() => sandbox),
+        };
+
+        const started = yield* triggered(
+          yield* serveRuntimeRequest(
+            isolatedSpecs,
+            "generation-v1",
+            request("/scrapers/catalog/run", '{"date":"2026-11-29"}'),
+            running
+          )
+        );
+
+        yield* owned.drain;
+
+        const record = yield* readRecord(running, started.resultId).pipe(
+          Effect.flatMap(
+            Schema.decodeUnknownEffect(
+              Schema.Struct({
+                count: Schema.Int,
+                error: Schema.String,
+                failure: RequestLimitExceeded,
+                status: Schema.String,
+              })
+            )
+          )
+        );
+
+        expect(record).toMatchObject({ count: 2, status: "failed" });
+        expect(record.failure.reason).toBe(
+          "The Run reached Cloudflare's limit on outgoing requests from one Run, 10,000 by default: Too many subrequests by single Worker invocation. To configure this limit, refer to https://developers.cloudflare.com/workers/wrangler/configuration/#limits Split the work into Runs of fewer requests."
+        );
+        expect(record.error).toContain(
+          "Cloudflare's limit on outgoing requests"
+        );
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 

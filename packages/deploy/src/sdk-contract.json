@@ -179,6 +179,7 @@
     "References",
     "RegExp",
     "Request",
+    "RequestLimitExceeded",
     "RequestResolver",
     "Resource",
     "Response",
