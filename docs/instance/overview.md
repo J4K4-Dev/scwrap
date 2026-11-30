@@ -54,7 +54,7 @@ Knowing the limits saves time.
 | Triggers or schedules | A Run starts only when a caller starts it. Scheduling belongs to the caller, by design ([Scheduling Runs](scheduling.md)). |
 | Rate limiter | Every authenticated request is served until a Cloudflare limit stops it ([Rate limits](http-api.md#rate-limits)). |
 | Capabilities of its own | A Release provides every Capability itself. |
-| Per-user tokens | Every caller shares the run token, and every deployer the deployer token. |
+| User accounts | Access is by bearer token: the `default` run and deployer tokens reach everything, and [named tokens](infrastructure.md#named-tokens) give each caller or deployer its own, optionally limited to some Scrapers. Every result record names the run token that started it in `tokenName`. |
 
 [Known gaps](known-gaps.md) lists everything an instance does not do yet.
 
