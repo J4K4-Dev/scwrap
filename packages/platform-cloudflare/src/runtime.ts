@@ -7,6 +7,12 @@ import { HttpTraceContext } from "effect/http";
 import { authorizedToken, mayUse } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
 import {
+  errorResponse,
+  notFound,
+  notInitialized,
+  unauthorized,
+} from "./error-body.js";
+import {
   IdempotencyClaim,
   IdempotencyConflict,
   IdempotencyKey,
@@ -94,6 +100,7 @@ export interface RuntimeEnvironment {
   readonly RESULTS: ResultBucket;
   readonly runTokens: readonly AccessToken[];
   readonly owners: RunOwners;
+  readonly resultRetentionDays?: number | undefined;
   readonly sandbox?: ((spec: InstalledRelease) => ReleaseContract) | undefined;
   readonly traces?: TraceExport | undefined;
 }
@@ -369,7 +376,10 @@ const invoke = Effect.fnUntraced(function* invoke(
   const header = request.headers.get("idempotency-key");
 
   if (header !== null && !Schema.is(IdempotencyKey)(header)) {
-    return Response.json({ error: "invalid Idempotency-Key" }, { status: 400 });
+    return errorResponse(400, {
+      code: "invalid_idempotency_key",
+      error: "invalid Idempotency-Key",
+    });
   }
 
   const input = yield* Effect.tryPromise(request.json.bind(request)).pipe(
@@ -378,7 +388,10 @@ const invoke = Effect.fnUntraced(function* invoke(
   );
 
   if (Result.isFailure(input)) {
-    return Response.json({ error: "invalid input" }, { status: 400 });
+    return errorResponse(400, {
+      code: "invalid_input",
+      error: "invalid input",
+    });
   }
 
   const rejection = yield* releaseContract(spec, env.sandbox)
@@ -386,11 +399,17 @@ const invoke = Effect.fnUntraced(function* invoke(
     .pipe(Effect.result);
 
   if (Result.isFailure(rejection)) {
-    return Response.json({ error: "Release unavailable" }, { status: 503 });
+    return errorResponse(503, {
+      code: "release_unavailable",
+      error: "Release unavailable",
+    });
   }
 
   if (Option.isSome(rejection.success)) {
-    return Response.json({ error: "invalid input" }, { status: 400 });
+    return errorResponse(400, {
+      code: "invalid_input",
+      error: "invalid input",
+    });
   }
 
   return yield* startRun(
@@ -413,21 +432,26 @@ const invoke = Effect.fnUntraced(function* invoke(
       IdempotencyConflict: ({ reason }) =>
         Effect.succeed(
           reason === "input changed"
-            ? Response.json(
+            ? errorResponse(422, {
+                code: "idempotency_key_reused",
+                error:
+                  "Idempotency-Key was already used with a different input",
+              })
+            : errorResponse(
+                409,
                 {
-                  error:
-                    "Idempotency-Key was already used with a different input",
+                  code: "run_starting",
+                  error: "The Run for this Idempotency-Key is still starting",
                 },
-                { status: 422 }
-              )
-            : Response.json(
-                { error: "The Run for this Idempotency-Key is still starting" },
-                { headers: { "retry-after": "1" }, status: 409 }
+                { "retry-after": "1" }
               )
         ),
       RunOwnerFailure: () =>
         Effect.succeed(
-          Response.json({ error: "Run owner unavailable" }, { status: 503 })
+          errorResponse(503, {
+            code: "run_owner_unavailable",
+            error: "Run owner unavailable",
+          })
         ),
     })
   );
@@ -461,7 +485,10 @@ const trigger = Effect.fnUntraced(function* trigger(
   const spec = visibleRelease(installed, run, token);
 
   if (spec === undefined) {
-    return new Response("Unknown scraper", { status: 404 });
+    return errorResponse(404, {
+      code: "unknown_scraper",
+      error: "Unknown scraper",
+    });
   }
 
   return yield* invoke(spec, request, token, env);
@@ -497,7 +524,10 @@ const listRuns = Effect.fnUntraced(function* listRuns(
   const limit = Number(query.get("limit") ?? listLimit);
 
   if (!Number.isInteger(limit) || limit < 1 || limit > listLimit) {
-    return Response.json({ error: "invalid limit" }, { status: 400 });
+    return errorResponse(400, {
+      code: "invalid_limit",
+      error: "invalid limit",
+    });
   }
 
   return Response.json(
@@ -517,7 +547,7 @@ const readResult = Effect.fnUntraced(function* readResult(
   const stored = yield* openResult(env, id);
 
   if (Option.isNone(stored) || !mayUse(token, stored.value.record.scraper)) {
-    return new Response("Not found", { status: 404 });
+    return notFound();
   }
 
   const { partEnds, readPart, record } = stored.value;
@@ -551,13 +581,13 @@ const route = Effect.fnUntraced(function* route(
   Crypto.Crypto
 > {
   if (env.runTokens.length === 0) {
-    return new Response("Instance not initialized", { status: 503 });
+    return notInitialized();
   }
 
   const authorized = yield* authorizedToken(request, env.runTokens);
 
   if (Option.isNone(authorized)) {
-    return new Response("Unauthorized", { status: 401 });
+    return unauthorized();
   }
 
   const token = authorized.value;
@@ -573,7 +603,7 @@ const route = Effect.fnUntraced(function* route(
   if (request.method === "GET" && listed !== undefined) {
     return mayUse(token, listed)
       ? yield* listRuns(env, listed, url.searchParams)
-      : new Response("Not found", { status: 404 });
+      : notFound();
   }
 
   const run = /^\/scrapers\/(?<id>[^/]+)\/run$/u.exec(url.pathname)?.groups?.id;
@@ -587,7 +617,7 @@ const route = Effect.fnUntraced(function* route(
   )?.groups;
 
   if (request.method !== "GET" || result?.id === undefined) {
-    return new Response("Not found", { status: 404 });
+    return notFound();
   }
 
   return yield* readResult(env, token, result.id, result.items !== undefined);
@@ -604,25 +634,31 @@ export const serveRuntimeRequest = Effect.fn("Runtime.fetch")(
       Effect.catchTags({
         PlatformError: () =>
           Effect.succeed(
-            Response.json({ error: "Instance failure" }, { status: 500 })
+            errorResponse(500, {
+              code: "instance_failure",
+              error: "Instance failure",
+            })
           ),
         ResultStorageFailure: () =>
           Effect.succeed(
-            Response.json(
-              { error: "Result storage unavailable" },
-              { status: 503 }
-            )
+            errorResponse(503, {
+              code: "result_storage_unavailable",
+              error: "Result storage unavailable",
+            })
           ),
         RunOwnerFailure: () =>
           Effect.succeed(
-            Response.json({ error: "Run owner unavailable" }, { status: 503 })
+            errorResponse(503, {
+              code: "run_owner_unavailable",
+              error: "Run owner unavailable",
+            })
           ),
         SchemaError: () =>
           Effect.succeed(
-            Response.json(
-              { error: "Stored result is unreadable" },
-              { status: 500 }
-            )
+            errorResponse(500, {
+              code: "stored_result_unreadable",
+              error: "Stored result is unreadable",
+            })
           ),
       })
     );

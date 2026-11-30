@@ -22,6 +22,12 @@ import type {
   PlatformRelease,
   DeploymentService,
 } from "./deployment-service.js";
+import {
+  errorResponse,
+  notFound,
+  statusErrorResponse,
+  unauthorized,
+} from "./error-body.js";
 
 const Status = Schema.Struct({
   generation: Schema.NullOr(Schema.String),
@@ -48,6 +54,9 @@ const statusOf = (intent: {
     : { ...status, versionId: intent.manifest.versionId };
 };
 
+const tooLarge = () =>
+  errorResponse(413, { code: "too_large", error: "Request body too large" });
+
 const rotateSecret = Effect.fn("rotateSecret")(
   function* rotateSecret<R>(
     service: DeploymentService<R>,
@@ -58,7 +67,7 @@ const rotateSecret = Effect.fn("rotateSecret")(
       ?.groups?.name;
 
     if (name === undefined) {
-      return new Response(null, { status: 404 });
+      return notFound();
     }
 
     if (request.method === "DELETE") {
@@ -66,7 +75,7 @@ const rotateSecret = Effect.fn("rotateSecret")(
     }
 
     if (request.method !== "PUT") {
-      return new Response(null, { status: 404 });
+      return notFound();
     }
 
     const value = yield* Effect.tryPromise({
@@ -76,14 +85,14 @@ const rotateSecret = Effect.fn("rotateSecret")(
     });
 
     if (value.length > 64 * 1024) {
-      return new Response(null, { status: 413 });
+      return tooLarge();
     }
 
     return Response.json(yield* service.rotate(name, value));
   },
   Effect.match({
     onFailure: (error): Response =>
-      Response.json({ error: error.message }, { status: error.status }),
+      statusErrorResponse(error.status, error.message),
     onSuccess: (response): Response => response,
   })
 );
@@ -134,16 +143,19 @@ const catalogResponse = Effect.fn("catalogResponse")(function* catalogResponse<
 const platformCheckPath = "/platform-deployments/check";
 
 const outOfScope = () =>
-  Response.json(
-    { error: "This deployer token may not change this" },
-    { status: 403 }
-  );
+  errorResponse(403, {
+    code: "out_of_scope",
+    error: "This deployer token may not change this",
+  });
 
 const readBody = Effect.fn("readBody")(function* readBody(request: Request) {
   const reader = request.body?.getReader();
 
   if (reader === undefined) {
-    return new Response(null, { status: 400 });
+    return errorResponse(400, {
+      code: "invalid_request",
+      error: "Missing request body",
+    });
   }
 
   const chunks: Uint8Array[] = [];
@@ -180,7 +192,7 @@ const readBody = Effect.fn("readBody")(function* readBody(request: Request) {
     if (size > 32 * 1024 * 1024) {
       yield* Effect.promise(reader.cancel.bind(reader));
 
-      return new Response(null, { status: 413 });
+      return tooLarge();
     }
 
     chunks.push(chunk);
@@ -216,7 +228,7 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
       const intent = yield* service.status(id);
 
       return intent === undefined
-        ? new Response(null, { status: 404 })
+        ? notFound()
         : Response.json(statusOf(intent));
     }
 
@@ -226,7 +238,7 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
         path !== platformCheckPath) ||
       request.method !== "POST"
     ) {
-      return new Response(null, { status: 404 });
+      return notFound();
     }
 
     if (path === platformCheckPath && token.scrapers !== undefined) {
@@ -261,10 +273,10 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
         : ["artifact", "remove", "rollback"];
 
     if (!fields.some((field) => Object.hasOwn(command, field))) {
-      return Response.json(
-        { error: `This command is not accepted at ${path}` },
-        { status: 400 }
-      );
+      return errorResponse(400, {
+        code: "invalid_request",
+        error: `This command is not accepted at ${path}`,
+      });
     }
 
     if (!withinScope(token, command)) {
@@ -277,7 +289,7 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
   },
   Effect.match({
     onFailure: (error): Response =>
-      Response.json({ error: error.message }, { status: error.status }),
+      statusErrorResponse(error.status, error.message),
     onSuccess: (response): Response => response,
   })
 );
@@ -291,7 +303,7 @@ export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
     const authorized = yield* authorizedToken(request, deployerTokens);
 
     if (Option.isNone(authorized)) {
-      return new Response(null, { status: 401 });
+      return unauthorized();
     }
 
     const path = new URL(request.url).pathname;

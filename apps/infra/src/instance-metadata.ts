@@ -36,6 +36,7 @@ const traceBindings = (traces: InstanceTraceTarget | null) =>
 export const instanceMetadata = (options: {
   readonly bucketName: string;
   readonly resultsBucketName: string;
+  readonly resultRetentionDays: number;
   readonly instanceUrl: string;
   readonly grants: string;
   readonly runTokenDigest: string;
@@ -68,6 +69,11 @@ export const instanceMetadata = (options: {
         type: "plain_text",
       },
       { name: "RUN_TOKENS", text: options.runTokens, type: "plain_text" },
+      {
+        name: "RESULT_RETENTION_DAYS",
+        text: String(options.resultRetentionDays),
+        type: "plain_text",
+      },
       ...traceBindings(options.traces),
       { name: "BROWSER", type: "browser" },
       { name: "LOADER", type: "worker_loader" },

@@ -30,6 +30,11 @@ export const ResultRecord = Schema.Struct({
   traceUrl: Schema.optionalKey(Schema.String),
 });
 
+export const ErrorBody = Schema.Struct({
+  code: Schema.String,
+  error: Schema.String,
+});
+
 export const RunList = Schema.Struct({
   nextCursor: Schema.NullOr(Schema.String),
   runs: Schema.Array(ResultRecord),

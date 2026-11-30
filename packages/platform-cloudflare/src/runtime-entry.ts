@@ -219,7 +219,7 @@ export default class extends WorkerEntrypoint {
     if ((request.method==='GET'||request.method==='HEAD') && !apiPaths.some(path=>url.pathname===path||url.pathname.startsWith(path+'/'))) {
       return serveDocs(env.ARTIFACTS, url.pathname, request.method);
     }
-    const runtimeEnv = traces => ({RESULTS:resultsOf(env),runTokens:accessTokens(env).run,owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),traces});
+    const runtimeEnv = traces => ({RESULTS:resultsOf(env),resultRetentionDays:Number(env.RESULT_RETENTION_DAYS ?? 30),runTokens:accessTokens(env).run,owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),traces});
     if (url.pathname === '/mcp') {
       return traced(env, ctx, traces => serveInstanceMcp(installed,runtimeGeneration,request,runtimeEnv(traces)));
     }

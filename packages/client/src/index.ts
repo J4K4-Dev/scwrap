@@ -1,7 +1,7 @@
 import { Scraper } from "@scwrap/domain";
 import type { ScraperDefinition } from "@scwrap/domain";
 import type { Redacted } from "effect";
-import { Effect, Ref, Schedule, Schema, Stream } from "effect";
+import { Effect, Option, Ref, Schedule, Schema, Stream } from "effect";
 import { Ndjson } from "effect/encoding";
 import {
   FetchHttpClient,
@@ -10,11 +10,20 @@ import {
   HttpClientResponse,
 } from "effect/http";
 
-import { ResultRecord, RunList, ScraperCatalog } from "./protocol.js";
+import {
+  ErrorBody,
+  ResultRecord,
+  RunList,
+  ScraperCatalog,
+} from "./protocol.js";
 
 export class ClientFailure extends Schema.TaggedError<ClientFailure>()(
   "ClientFailure",
-  { reason: Schema.String, status: Schema.optionalKey(Schema.Int) }
+  {
+    code: Schema.optionalKey(Schema.String),
+    reason: Schema.String,
+    status: Schema.optionalKey(Schema.Int),
+  }
 ) {}
 
 interface RunOptions {
@@ -61,10 +70,23 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
     );
 
     if (!accepted.includes(response.status)) {
-      return yield* new ClientFailure({
-        reason: "Instance rejected request",
-        status: response.status,
-      });
+      const body = yield* HttpClientResponse.schemaBodyJson(ErrorBody)(
+        response
+      ).pipe(Effect.option);
+
+      return yield* new ClientFailure(
+        Option.match(body, {
+          onNone: () => ({
+            reason: "Instance rejected request",
+            status: response.status,
+          }),
+          onSome: ({ code, error }) => ({
+            code,
+            reason: error,
+            status: response.status,
+          }),
+        })
+      );
     }
 
     return response;

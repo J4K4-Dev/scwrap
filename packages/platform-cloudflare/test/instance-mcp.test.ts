@@ -104,6 +104,7 @@ const harness = Effect.gen(function* harness() {
   const env: RuntimeEnvironment = {
     RESULTS: results,
     owners: (yield* ownersIn(results, installed, { immediate: true })).owners,
+    resultRetentionDays: 7,
     runTokens: [
       { name: "default", sha256: yield* digest("test-token") },
       {
@@ -203,6 +204,7 @@ it.effect("discovers dynamic schemas and reads a connected run by ID", () =>
             tools: Schema.Array(
               Schema.Struct({
                 annotations: Schema.Struct({ readOnlyHint: Schema.Boolean }),
+                description: Schema.String,
                 name: Schema.String,
               })
             ),
@@ -223,6 +225,9 @@ it.effect("discovers dynamic schemas and reads a connected run by ID", () =>
       listed.tools.find((tool) => tool.name === "run_scraper")?.annotations
         .readOnlyHint
     ).toBe(false);
+    expect(
+      listed.tools.find((tool) => tool.name === "list_runs")?.description
+    ).toContain("deleted 7 days after");
 
     expect((yield* call("list_scrapers")).structuredContent).toMatchObject({
       generation: "generation-one",
@@ -296,6 +301,7 @@ it.effect(
         content: [
           {
             text: {
+              code: "invalid_input",
               inputSchema: {
                 schema: { properties: { multiplier: { type: "integer" } } },
               },
@@ -590,6 +596,9 @@ it.effect(
 
       expect(reused.isError).toBe(true);
       expect(JSON.stringify(reused.content)).toContain('\\"status\\":422');
+      expect(JSON.stringify(reused.content)).toContain(
+        '\\"code\\":\\"idempotency_key_reused\\"'
+      );
 
       const listed = yield* call("list_runs", { scraperId: "shop" });
 

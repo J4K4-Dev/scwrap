@@ -75,7 +75,7 @@ A failed Run answers the same way, with `status: "failed"` in the record and the
 | `cursor` | Optional. The `nextCursor` of the previous page. |
 | `limit` | Optional. The most Runs in the page, 1 to 50. Defaults to 50. |
 
-Returns `{ runs, nextCursor }`: the result records with status, `count`, `startedAt` and `endedAt`, newest first. `nextCursor` is `null` on the last page. Results are deleted 30 days after they were written.
+Returns `{ runs, nextCursor }`: the result records with status, `count`, `startedAt` and `endedAt`, newest first. `nextCursor` is `null` on the last page. Results are deleted when the instance's retention runs out, 30 days after they were written by default; the tool's description states the instance's value ([Exporting results](http-api.md#exporting-results)).
 
 ### get_run_items
 
@@ -100,6 +100,12 @@ Returns one [page](#pages), `{ items, nextCursor, result }`, of a `completed` or
 A page holds at most **100 items and 64 KiB**, whichever is reached first, and always at least one item: an item larger than 64 KiB is a page of its own. No item is skipped or cut.
 
 A cursor is the number of items before the page, as a string. A stored result never changes, so a cursor stays valid, and reading a page twice returns the same items.
+
+## Errors
+
+A tool that fails answers with an MCP error result, `isError: true`, whose content is `{ "_tag": "McpFailure", "code", "reason", "status" }`. `code` and `status` are those of the [HTTP API](http-api.md#errors), plus `result_running` (409) from `get_run_items` on a `running` result, which also carries `location`. `reason` is the message. An input that does not match also carries the Scraper's `inputSchema`.
+
+A request that never reaches a tool, such as one without a valid run token, answers with the HTTP [error body](http-api.md#errors).
 
 ## What MCP cannot do
 

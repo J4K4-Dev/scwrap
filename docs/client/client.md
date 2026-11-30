@@ -105,18 +105,19 @@ Every operation fails with `ClientFailure`:
 
 ```ts
 class ClientFailure {
+  readonly code?: string;
   readonly reason: string;
   readonly status?: number;
 }
 ```
 
-`status` is the HTTP status when the instance answered. `stream` can also fail with the Scraper's declared errors; see [stream](#stream).
+`status` is the HTTP status when the instance answered. When it answered with the [error body](../instance/http-api.md#errors), `code` is its `code` and `reason` its `error`; otherwise `reason` is `Instance rejected request`. `stream` can also fail with the Scraper's declared errors; see [stream](#stream).
 
 ## What the client does not do
 
 - **No retries.** A `start` whose response was lost may already have started a Run. Pass an `idempotencyKey` and retry with the same key: the instance returns the original Run for 24 hours ([Idempotency-Key](../instance/http-api.md#idempotency-key)). Without a key, retrying can run the Scraper twice, and you would not know the first result's ID.
 - **No cancellation.** Nothing stops a Run once it started.
-- **No long history.** `runs` lists only results younger than 30 days; older ones are deleted.
+- **No long history.** `runs` lists only results younger than the instance's retention, 30 days by default; older ones are deleted. [Export them](../instance/http-api.md#exporting-results) to keep them.
 - **No live tail.** `items` on a running result reads what is stored at that moment.
 - **No Promise API.** It is Effect-first. Wrap it with `Effect.runPromise` at the edge of your program.
 
@@ -125,7 +126,7 @@ class ClientFailure {
 
 ## The protocol
 
-`@scwrap/client/protocol` exports the schemas the client decodes with: `ResultRecord`, `ReleaseIdentity`, `ScraperCatalog` and `RunList`. It depends only on `effect`. The instance's Worker and MCP server use the same schemas, so all three agree on what a result is.
+`@scwrap/client/protocol` exports the schemas the client decodes with: `ResultRecord`, `ReleaseIdentity`, `ScraperCatalog`, `RunList` and `ErrorBody`. It depends only on `effect`. The instance's Worker and MCP server use the same schemas, so all three agree on what a result is.
 
 ## Source
 

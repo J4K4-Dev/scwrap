@@ -34,7 +34,7 @@ export class DeploymentController extends DurableObject {
   }
   async fetch(request) {
     const deployers = accessTokens(this.env).deployer;
-    if (deployers.length === 0 || !this.env.DEPLOY_API_TOKEN) return new Response('Controller not initialized',{status:503});
+    if (deployers.length === 0 || !this.env.DEPLOY_API_TOKEN) return Response.json({code:'controller_not_initialized',error:'Controller not initialized'},{status:503});
     return run(serveDeploymentRequest(await this.service, request, deployers));
   }
 }

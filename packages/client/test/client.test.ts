@@ -3,7 +3,7 @@ import { Scraper } from "@scwrap/domain";
 import { Effect, Redacted, Ref, Schema, Stream } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-import { createClient } from "../src/index.js";
+import { ClientFailure, createClient } from "../src/index.js";
 
 const definition = Scraper.make("numbers", {
   error: Schema.Never,
@@ -128,11 +128,34 @@ describe("typed client", () => {
       })
   );
 
-  it.effect("preserves the status of a rejected HTTP request", () =>
+  it.effect("preserves the status and error body of a rejected request", () =>
     Effect.gen(function* rejectedRequests() {
       const client = yield* createClient(connection);
 
-      for (const status of [400, 401, 503]) {
+      for (const [answer, expected] of [
+        [
+          Response.json(
+            { code: "unauthorized", error: "Unauthorized" },
+            { status: 401 }
+          ),
+          { code: "unauthorized", reason: "Unauthorized" },
+        ],
+        [
+          Response.json(
+            { code: "run_starting", error: "Still starting", extra: 1 },
+            { status: 409 }
+          ),
+          { code: "run_starting", reason: "Still starting" },
+        ],
+        [
+          new Response("Instance not initialized", { status: 503 }),
+          { reason: "Instance rejected request" },
+        ],
+        [
+          Response.json({ error: "no code" }, { status: 400 }),
+          { reason: "Instance rejected request" },
+        ],
+      ] as const) {
         const failure = yield* client
           .scraper(definition)
           .run({ limit: "7" })
@@ -141,17 +164,14 @@ describe("typed client", () => {
             Effect.provideService(
               HttpClient.HttpClient,
               HttpClient.make((request) =>
-                Effect.succeed(
-                  HttpClientResponse.fromWeb(
-                    request,
-                    new Response("Rejected", { status })
-                  )
-                )
+                Effect.succeed(HttpClientResponse.fromWeb(request, answer))
               )
             )
           );
 
-        expect(failure.status).toBe(status);
+        expect(failure).toStrictEqual(
+          new ClientFailure({ ...expected, status: answer.status })
+        );
       }
     })
   );

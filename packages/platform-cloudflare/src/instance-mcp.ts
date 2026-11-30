@@ -24,6 +24,7 @@ import {
 } from "effect/http";
 
 import { authorizedToken, mayUse } from "./bearer.js";
+import { errorResponse, notInitialized, unauthorized } from "./error-body.js";
 import { IdempotencyKey } from "./idempotency.js";
 import {
   listRunPage,
@@ -37,6 +38,7 @@ import {
 import type { InstalledRelease, RuntimeEnvironment } from "./runtime.js";
 
 class McpFailure extends Schema.TaggedError<McpFailure>()("McpFailure", {
+  code: Schema.String,
   inputSchema: Schema.optionalKey(Schema.Json),
   location: Schema.optionalKey(Schema.String),
   reason: Schema.String,
@@ -70,79 +72,83 @@ const answers = { failure: McpFailure, failureMode: "return" } as const;
 const answer = Effect.mapError((failure: Error) =>
   Schema.is(McpFailure)(failure)
     ? failure
-    : new McpFailure({ reason: "Instance operation failed", status: 502 })
+    : new McpFailure({
+        code: "instance_failure",
+        reason: "Instance operation failed",
+        status: 502,
+      })
 );
 
 const unavailable = Effect.mapError(
   ({ reason }: { readonly reason: string }) =>
-    new McpFailure({ reason, status: 503 })
+    new McpFailure({ code: "release_unavailable", reason, status: 503 })
 );
 
-const tools = Toolkit.make(
-  Tool.make("list_scrapers", {
-    ...answers,
-    description:
-      "List installed scraper identities and the deployment generation. Use get_scraper for input and output schemas.",
-    success: ScraperCatalog,
-  }).annotate(Tool.Readonly, true),
-  Tool.make("get_scraper", {
-    ...answers,
-    description:
-      "Read an installed scraper's release identity and Definition-derived input, output and error JSON Schemas.",
-    parameters: Schema.Struct({ scraperId }),
-    success: Schema.Struct({
-      ...ReleaseIdentity.fields,
-      errorSchema: Schema.Json,
-      inputSchema: Schema.Json,
-      outputSchema: Schema.Json,
+const toolsFor = (retentionDays: number) =>
+  Toolkit.make(
+    Tool.make("list_scrapers", {
+      ...answers,
+      description:
+        "List installed scraper identities and the deployment generation. Use get_scraper for input and output schemas.",
+      success: ScraperCatalog,
+    }).annotate(Tool.Readonly, true),
+    Tool.make("get_scraper", {
+      ...answers,
+      description:
+        "Read an installed scraper's release identity and Definition-derived input, output and error JSON Schemas.",
+      parameters: Schema.Struct({ scraperId }),
+      success: Schema.Struct({
+        ...ReleaseIdentity.fields,
+        errorSchema: Schema.Json,
+        inputSchema: Schema.Json,
+        outputSchema: Schema.Json,
+      }),
+    }).annotate(Tool.Readonly, true),
+    Tool.make("run_scraper", {
+      ...answers,
+      description:
+        "Start a run of an installed scraper with JSON input. The run continues on the instance whether or not this call stays connected. The call waits up to 20 seconds: a run that ends by then returns its result record, the first page of rows and nextCursor (a failed run returns its partial rows); a longer run returns its running record with no rows. Keep result.resultId, poll get_run until status is completed or failed, then read rows with get_run_items. Input that does not match answers with the scraper's input JSON Schema. Pass an idempotencyKey to make the call safe to retry: a repeat call with the same key and input within 24 hours returns the original run instead of starting another; the same key with a different input fails. Without a key, do not retry after a lost response: execution may already have started.",
+      parameters: Schema.Struct({
+        idempotencyKey: Schema.optionalKey(IdempotencyKey),
+        input: Schema.Json,
+        limit,
+        scraperId,
+      }),
+      success: ItemsPage,
     }),
-  }).annotate(Tool.Readonly, true),
-  Tool.make("run_scraper", {
-    ...answers,
-    description:
-      "Start a run of an installed scraper with JSON input. The run continues on the instance whether or not this call stays connected. The call waits up to 20 seconds: a run that ends by then returns its result record, the first page of rows and nextCursor (a failed run returns its partial rows); a longer run returns its running record with no rows. Keep result.resultId, poll get_run until status is completed or failed, then read rows with get_run_items. Input that does not match answers with the scraper's input JSON Schema. Pass an idempotencyKey to make the call safe to retry: a repeat call with the same key and input within 24 hours returns the original run instead of starting another; the same key with a different input fails. Without a key, do not retry after a lost response: execution may already have started.",
-    parameters: Schema.Struct({
-      idempotencyKey: Schema.optionalKey(IdempotencyKey),
-      input: Schema.Json,
-      limit,
-      scraperId,
-    }),
-    success: ItemsPage,
-  }),
-  Tool.make("get_run", {
-    ...answers,
-    description:
-      "Read stored metadata by resultId, including the original release, status and valid row count. A running record belongs to a run that is still executing; a run whose owner stopped is reported as failed. Failed output is partial.",
-    parameters: Schema.Struct({ resultId }),
-    success: ResultRecord,
-  }).annotate(Tool.Readonly, true),
-  Tool.make("list_runs", {
-    ...answers,
-    description:
-      "List the stored runs of one scraper, newest first: each run's result record with status, row count, startedAt and endedAt. Up to limit runs per page (default and maximum 50); pass the nextCursor of the previous page as cursor; nextCursor is null on the last page. Results are deleted 30 days after they were written.",
-    parameters: Schema.Struct({
-      cursor: Schema.optionalKey(Schema.String),
-      limit: Schema.optionalKey(
-        Schema.Int.check(Schema.isBetween({ maximum: 50, minimum: 1 }))
-      ),
-      scraperId,
-    }),
-    success: RunList,
-  }).annotate(Tool.Readonly, true),
-  Tool.make("get_run_items", {
-    ...answers,
-    description:
-      "Read one page of the stored rows of a completed or failed result by resultId: up to limit rows (default and maximum 100) and 64 KiB, always at least one row. Pass the nextCursor of the previous page as cursor; nextCursor is null on the last page. A running result returns an error with an authenticated HTTP location.",
-    parameters: Schema.Struct({
-      cursor: Schema.optionalKey(
-        Schema.String.check(Schema.isPattern(/^\d{1,15}$/u))
-      ),
-      limit,
-      resultId,
-    }),
-    success: ItemsPage,
-  }).annotate(Tool.Readonly, true)
-);
+    Tool.make("get_run", {
+      ...answers,
+      description:
+        "Read stored metadata by resultId, including the original release, status and valid row count. A running record belongs to a run that is still executing; a run whose owner stopped is reported as failed. Failed output is partial.",
+      parameters: Schema.Struct({ resultId }),
+      success: ResultRecord,
+    }).annotate(Tool.Readonly, true),
+    Tool.make("list_runs", {
+      ...answers,
+      description: `List the stored runs of one scraper, newest first: each run's result record with status, row count, startedAt and endedAt. Up to limit runs per page (default and maximum 50); pass the nextCursor of the previous page as cursor; nextCursor is null on the last page. Results are deleted ${retentionDays} days after they were written; copy a run's rows with get_run_items before then.`,
+      parameters: Schema.Struct({
+        cursor: Schema.optionalKey(Schema.String),
+        limit: Schema.optionalKey(
+          Schema.Int.check(Schema.isBetween({ maximum: 50, minimum: 1 }))
+        ),
+        scraperId,
+      }),
+      success: RunList,
+    }).annotate(Tool.Readonly, true),
+    Tool.make("get_run_items", {
+      ...answers,
+      description:
+        "Read one page of the stored rows of a completed or failed result by resultId: up to limit rows (default and maximum 100) and 64 KiB, always at least one row. Pass the nextCursor of the previous page as cursor; nextCursor is null on the last page. A running result returns an error with an authenticated HTTP location.",
+      parameters: Schema.Struct({
+        cursor: Schema.optionalKey(
+          Schema.String.check(Schema.isPattern(/^\d{1,15}$/u))
+        ),
+        limit,
+        resultId,
+      }),
+      success: ItemsPage,
+    }).annotate(Tool.Readonly, true)
+  );
 
 const sessionHeader = "mcp-session-id";
 
@@ -215,7 +221,10 @@ const serveSessionReplay = Effect.fnUntraced(function* serveSessionReplay<E, R>(
   const params = Schema.decodeUnknownOption(SessionId)(presented);
 
   if (Option.isNone(params)) {
-    return new Response("Unknown session", { status: 404 });
+    return errorResponse(404, {
+      code: "unknown_session",
+      error: "Unknown session",
+    });
   }
 
   const opened = yield* post({
@@ -247,13 +256,13 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
     env: RuntimeEnvironment
   ): Effect.fn.Return<Response, Error, Crypto.Crypto | Scope.Scope> {
     if (env.runTokens.length === 0) {
-      return new Response("Instance not initialized", { status: 503 });
+      return notInitialized();
     }
 
     const authorized = yield* authorizedToken(request, env.runTokens);
 
     if (Option.isNone(authorized)) {
-      return new Response("Unauthorized", { status: 401 });
+      return unauthorized();
     }
 
     const token = authorized.value;
@@ -268,7 +277,11 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
           Option.match({
             onNone: () =>
               Effect.fail(
-                new McpFailure({ reason: "Unknown result", status: 404 })
+                new McpFailure({
+                  code: "not_found",
+                  reason: "Unknown result",
+                  status: 404,
+                })
               ),
             onSome: Effect.succeed,
           })
@@ -288,6 +301,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
         !mayUse(token, stored.value.record.scraper)
       ) {
         return yield* new McpFailure({
+          code: "not_found",
           reason: "Unknown result",
           status: 404,
         });
@@ -297,6 +311,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
 
       if (result.status === "running") {
         return yield* new McpFailure({
+          code: "result_running",
           location: `${origin}/results/${id}/items`,
           reason: "Result is not terminal; read metadata again later",
           status: 409,
@@ -352,11 +367,14 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
       const { inputSchema } = yield* contract.schemas.pipe(unavailable);
 
       return yield* new McpFailure({
+        code: "invalid_input",
         inputSchema,
         reason: `Input does not match the input schema of ${id}: ${rejection.value}`,
         status: 400,
       });
     });
+
+    const tools = toolsFor(env.resultRetentionDays ?? 30);
 
     const handlers = tools.toLayer({
       get_run: ({ resultId: id }) => record(id),
@@ -368,6 +386,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
 
           if (spec === undefined) {
             return yield* new McpFailure({
+              code: "unknown_scraper",
               reason: "Unknown scraper",
               status: 404,
             });
@@ -384,7 +403,11 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
         (mayUse(token, id)
           ? listRunPage(env, id, { cursor, limit: runs ?? 50 })
           : Effect.fail(
-              new McpFailure({ reason: "Unknown scraper", status: 404 })
+              new McpFailure({
+                code: "unknown_scraper",
+                reason: "Unknown scraper",
+                status: 404,
+              })
             )
         ).pipe(answer),
       list_scrapers: () =>
@@ -395,6 +418,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
 
           if (spec === undefined) {
             return yield* new McpFailure({
+              code: "unknown_scraper",
               reason: "Unknown scraper",
               status: 404,
             });
@@ -414,11 +438,13 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
               Effect.fail(
                 reason === "input changed"
                   ? new McpFailure({
+                      code: "idempotency_key_reused",
                       reason:
                         "idempotencyKey was already used with a different input",
                       status: 422,
                     })
                   : new McpFailure({
+                      code: "run_starting",
                       reason:
                         "The run for this idempotencyKey is still starting; call run_scraper again with the same key",
                       status: 409,

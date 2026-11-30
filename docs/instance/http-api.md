@@ -13,7 +13,7 @@ Every request carries the run token:
 Authorization: Bearer <run token>
 ```
 
-A missing or wrong token answers 401, and so does the deployer token. The run token can run every installed Scraper and read every result, but it cannot deploy. Keep it on servers. [Tokens](infrastructure.md#tokens) lists which token each route takes.
+A missing or wrong token answers 401 with the [error body](#errors), and so does the deployer token. The run token can run every installed Scraper and read every result, but it cannot deploy. Keep it on servers. [Tokens](infrastructure.md#tokens) lists which token each route takes.
 
 An instance can also hold [named run tokens](infrastructure.md#named-tokens), each optionally limited to some Scrapers. Such a token sees only those Scrapers: `GET /scrapers` lists only them, and every other Scraper's run, runs list, results and items answer 404, as if it were not installed.
 
@@ -137,7 +137,7 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
 
 A `running` record belongs to a Run that is still executing. Reading it asks the Run's owner; when the owner has died or never existed, the record is first marked `failed` with the error `Run abandoned: its owner stopped before the Run ended`. Its stored items are kept; the items of its last unstored chunk are lost. A Run that a [forced deploy](deployment-service.md#forcing-a-deploy) stopped is `failed` with an error that starts `Run stopped by deploy <deploymentId>`, and keeps every item it produced. One whose owner Cloudflare reset during a deploy anyway is `failed` with an error that starts `Run cut by a deploy`.
 
-An unknown or expired ID answers 404. Results are deleted 30 days after they were written.
+An unknown or expired ID answers 404. Results are deleted when the instance's retention runs out, 30 days after they were written by default; [export them](#exporting-results) to keep them longer.
 
 ### Run duration
 
@@ -162,6 +162,63 @@ curl -sS "$SCWRAP_INSTANCE_URL/results/<resultId>/items" \
 
 Every line has passed the Definition's output schema. For a `failed` result, the lines are the items checked before the failure. For a `running` result, they are a snapshot.
 
+## Errors
+
+Every error answer from `/scrapers`, `/results` and `/mcp` has `content-type: application/json` and the same body:
+
+```json
+{ "code": "unknown_scraper", "error": "Unknown scraper" }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `code` | A stable identifier to branch on. New codes can be added; treat an unknown one by its HTTP status. |
+| `error` | A message for people. Its wording can change. |
+
+| Status | `code` | When |
+| --- | --- | --- |
+| 400 | `invalid_input` | The body is not JSON or does not match the Definition's input schema. Nothing ran. |
+| 400 | `invalid_idempotency_key` | The `Idempotency-Key` header is malformed. |
+| 400 | `invalid_limit` | The runs list `limit` is not 1 to 50. |
+| 401 | `unauthorized` | The bearer token is missing or wrong. |
+| 404 | `unknown_scraper` | No Release with this ID is installed, or the token may not use it. |
+| 404 | `not_found` | An unknown or expired result, a Scraper the token may not use on the runs list, or an unknown route. |
+| 404 | `unknown_session` | `/mcp` only: the `Mcp-Session-Id` is not one this instance issued. |
+| 409 | `run_starting` | The Run for this `Idempotency-Key` is still being handed to its owner. Retry after `retry-after` seconds with the same key. |
+| 422 | `idempotency_key_reused` | The `Idempotency-Key` was already used with a different input. Nothing ran. |
+| 500 | `instance_failure` | The instance failed unexpectedly. |
+| 500 | `stored_result_unreadable` | A stored result record does not decode. |
+| 503 | `instance_not_initialized` | The instance has no run token. |
+| 503 | `release_unavailable` | The Release's sandbox could not check the input. Nothing ran. |
+| 503 | `run_owner_unavailable` | The Run could not be handed to its owner, or its owner did not answer. Nothing ran. |
+| 503 | `result_storage_unavailable` | The results bucket did not answer. |
+
+The schema is `ErrorBody` in [`@scwrap/client/protocol`](../client/client.md#the-protocol). The [deployment routes](deployment-service.md#errors) answer with the same body, and an [MCP tool](mcp.md#errors) that fails carries the same `code`.
+
+## Exporting results
+
+Run records and items are deleted when the instance's result retention runs out: `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` days after they were written, 30 by default ([Variables](infrastructure.md#variables)). To keep them longer, copy them out before then: page through a Scraper's runs list and save the items of every Run that has ended.
+
+```sh
+scraper=earthquakes
+cursor=""
+mkdir -p "export/$scraper"
+while :; do
+  page=$(curl -sSf "$SCWRAP_INSTANCE_URL/scrapers/$scraper/runs?limit=50${cursor:+&cursor=$cursor}" \
+    -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN")
+  for id in $(jq -r '.runs[] | select(.status != "running") | .resultId' <<<"$page"); do
+    [ -e "export/$scraper/$id.ndjson" ] && continue
+    jq -c --arg id "$id" '.runs[] | select(.resultId == $id)' <<<"$page" >"export/$scraper/$id.json"
+    curl -sSf "$SCWRAP_INSTANCE_URL/results/$id/items" \
+      -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN" >"export/$scraper/$id.ndjson"
+  done
+  cursor=$(jq -r '.nextCursor // empty' <<<"$page")
+  [ -z "$cursor" ] && break
+done
+```
+
+Each Run leaves its record as `<resultId>.json` and its items as `<resultId>.ndjson`. Run it more often than the retention, such as daily: it skips Runs it already saved, and a Run still `running` is saved on a later pass. The records' `count` tells you how many lines each items file must have. With the typed client, `client.scraper(Definition).runs` and `items` do the same ([client](../client/client.md#operations)).
+
 ## Rate limits
 
 An instance has no rate limiter and no quota of its own. Every request with a valid run token is served, and every accepted Run starts at once in its own Run owner, so a caller that starts a thousand Runs gets a thousand Runs, each costing what its Scraper costs ([Monthly cost](infrastructure.md#monthly-cost)). Use [named tokens](infrastructure.md#named-tokens) to tell callers apart, and limit callers on your side.
@@ -170,9 +227,9 @@ What stops a request is a Cloudflare platform limit ([Workers limits](https://de
 
 | Answer | When |
 | --- | --- |
-| 503 `{ "error": "Run owner unavailable" }` | The Run could not be handed to its Run owner, for example while Cloudflare is overloaded or resets the object. Nothing ran; retry with the same `Idempotency-Key`. |
-| 503 `{ "error": "Release unavailable" }` | The Release's sandbox could not check the input. Nothing ran. |
-| 503 `{ "error": "Result storage unavailable" }` | R2 refused a read or write. |
+| 503 `run_owner_unavailable` | The Run could not be handed to its Run owner, for example while Cloudflare is overloaded or resets the object. Nothing ran; retry with the same `Idempotency-Key`. |
+| 503 `release_unavailable` | The Release's sandbox could not check the input. Nothing ran. |
+| 503 `result_storage_unavailable` | R2 refused a read or write. |
 | A Cloudflare error page, such as error 1102 `Worker exceeded resource limits` | The release Worker ran out of CPU time or memory for that request. It is HTML, not the instance's JSON. |
 | A `failed` Run | A limit hit inside the Run, such as the 10,000 subrequests a Run may make, the Run's maximum duration, or a vendor's limit such as Browser Run's concurrent browsers. The Scraper's error, or the `error` text, says which. |
 
@@ -189,5 +246,6 @@ Any other `GET` is answered from the docs site stored in the bucket, without a t
 ## Source
 
 - [runtime.ts](../../packages/platform-cloudflare/src/runtime.ts): `serveRuntimeRequest`
-- [protocol.ts](../../packages/client/src/protocol.ts): `ResultRecord`, `ScraperCatalog`
+- [error-body.ts](../../packages/platform-cloudflare/src/error-body.ts): the error answers
+- [protocol.ts](../../packages/client/src/protocol.ts): `ErrorBody`, `ResultRecord`, `ScraperCatalog`
 - [runtime.test.ts](../../packages/platform-cloudflare/test/runtime.test.ts)

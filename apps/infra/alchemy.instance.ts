@@ -25,6 +25,7 @@ import {
   instanceDocsProvider,
 } from "./src/instance-docs.js";
 import { instanceGrants } from "./src/instance-grants.js";
+import { instanceRetentionDays } from "./src/instance-retention.js";
 import {
   InstanceSecret,
   instanceSecretDigest,
@@ -119,14 +120,21 @@ export default Alchemy.Stack(
       forceDestroy: false,
     }).pipe(RemovalPolicy.retain());
 
+    const resultRetentionDays = yield* instanceRetentionDays(
+      "SCWRAP_INSTANCE_RESULT_RETENTION_DAYS"
+    ).pipe(Effect.orDie);
+
     const runResults = yield* Cloudflare.R2.Bucket("RunResults", {
       forceDestroy: false,
       lifecycleRules: [
         {
           deleteObjectsTransition: {
-            condition: { maxAge: 30 * 24 * 60 * 60, type: "Age" },
+            condition: {
+              maxAge: resultRetentionDays * 24 * 60 * 60,
+              type: "Age",
+            },
           },
-          id: "delete-results-after-30-days",
+          id: "delete-expired-results",
         },
       ],
     }).pipe(RemovalPolicy.retain());
@@ -159,6 +167,7 @@ export default Alchemy.Stack(
         Effect.orDie
       ),
       instanceUrl: address.origin,
+      resultRetentionDays,
       resultsBucketName: runResults.bucketName,
       runTokenDigest: yield* instanceSecretDigest(
         "SCWRAP_INSTANCE_RUN_TOKEN"

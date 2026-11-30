@@ -230,11 +230,25 @@ describe("deploy service", () => {
             tokens
           );
 
-        expect((yield* rotate("RELEASE_ENV", "{}", "run-token")).status).toBe(
-          401
+        const answer = Effect.fnUntraced(function* answer(response: Response) {
+          return {
+            body: yield* Effect.tryPromise(response.json.bind(response)),
+            status: response.status,
+          };
+        });
+
+        expect(
+          yield* answer(yield* rotate("RELEASE_ENV", "{}", "run-token"))
+        ).toStrictEqual({
+          body: { code: "unauthorized", error: "Unauthorized" },
+          status: 401,
+        });
+        expect(
+          (yield* answer(yield* rotate("DEPLOY_API_TOKEN", "new"))).body
+        ).toEqual(expect.objectContaining({ code: "not_found" }));
+        expect((yield* answer(yield* rotate("RELEASE_ENV", ""))).body).toEqual(
+          expect.objectContaining({ code: "invalid_request" })
         );
-        expect((yield* rotate("DEPLOY_API_TOKEN", "new")).status).toBe(404);
-        expect((yield* rotate("RELEASE_ENV", "")).status).toBe(400);
         expect((yield* remove("RELEASE_ENV")).status).toBe(404);
         expect((yield* rotate("RUNNER_TOKEN", "new")).status).toBe(404);
         expect(h.remote.secrets.size).toBe(0);

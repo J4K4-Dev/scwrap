@@ -25,6 +25,22 @@ Every route needs the deployer token. The run token is refused with 401. A [name
 
 The command and status schemas are in [`@scwrap/deploy/protocol`](../deploy/deploying-from-code.md#the-protocol).
 
+### Errors
+
+Every error answer has the same JSON body as the [HTTP API](http-api.md#errors), `{ "code", "error" }`. `error` is the message. The controller's `code` names the kind of refusal by status:
+
+| Status | `code` |
+| --- | --- |
+| 400 | `invalid_request` |
+| 401 | `unauthorized` |
+| 403 | `out_of_scope` |
+| 404 | `not_found` |
+| 409 | `conflict` |
+| 413 | `too_large` |
+| 503 | `unavailable`, or `controller_not_initialized` when the controller has no deployer token or Cloudflare token |
+
+Any other status has `deployment_failed`. The `scwrap` CLI prints the status and the body in its failure.
+
 ## Guarantees
 
 **One deploy at a time.** A single controller, the Durable Object named `instance`, handles every deployment and status request under one lock.

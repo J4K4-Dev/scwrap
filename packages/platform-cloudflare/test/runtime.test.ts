@@ -1,7 +1,7 @@
 // @effect-diagnostics asyncFunction:off -- The fake front desks are Promise-based RPC stubs, as on an instance.
 import { NodeCrypto } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { RunList } from "@scwrap/client/protocol";
+import { ErrorBody, RunList } from "@scwrap/client/protocol";
 import { digest } from "@scwrap/deploy/protocol";
 import { ProxiedHttpClient, RunTimeout, Scraper } from "@scwrap/domain";
 import { apifyProxy } from "@scwrap/platform-apify";
@@ -367,31 +367,73 @@ describe("shared runtime", () => {
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
-  it.effect("rejects auth, input and unknown IDs without storing a run", () =>
-    Effect.gen(function* rejectedRequests() {
-      const { env, objects } = yield* environment;
-      const specs = installed(Stream.empty);
+  it.effect(
+    "rejects auth, input and unknown IDs with a JSON error body and no run",
+    () =>
+      Effect.gen(function* rejectedRequests() {
+        const { env, objects } = yield* environment;
+        const specs = installed(Stream.empty);
 
-      const cases: readonly [Request, number][] = [
-        [
-          request("/scrapers/catalog/run", "{}", {
-            authorization: "Bearer wrong",
-          }),
-          401,
-        ],
-        [request("/scrapers/catalog/run", "{}"), 400],
-        [request("/scrapers/constructor/run", "{}"), 404],
-      ];
+        const cases: readonly [Request, number, string, RuntimeEnvironment?][] =
+          [
+            [
+              request("/scrapers/catalog/run", "{}", {
+                authorization: "Bearer wrong",
+              }),
+              401,
+              "unauthorized",
+            ],
+            [
+              request("/scrapers"),
+              503,
+              "instance_not_initialized",
+              { ...env, runTokens: [] },
+            ],
+            [request("/scrapers/catalog/run", "{}"), 400, "invalid_input"],
+            [
+              request("/scrapers/catalog/run", "not json"),
+              400,
+              "invalid_input",
+            ],
+            [
+              request("/scrapers/catalog/run", '{"date":"x"}', {
+                "idempotency-key": "",
+              }),
+              400,
+              "invalid_idempotency_key",
+            ],
+            [
+              request("/scrapers/constructor/run", "{}"),
+              404,
+              "unknown_scraper",
+            ],
+            [request("/scrapers/catalog/runs?limit=51"), 400, "invalid_limit"],
+            [request("/results/missing"), 404, "not_found"],
+            [request("/results/missing/items"), 404, "not_found"],
+            [request("/elsewhere"), 404, "not_found"],
+          ];
 
-      for (const [input, status] of cases) {
-        expect(
-          (yield* serveRuntimeRequest(specs, "generation-v1", input, env))
-            .status
-        ).toBe(status);
-      }
+        for (const [input, status, code, against = env] of cases) {
+          const response = yield* serveRuntimeRequest(
+            specs,
+            "generation-v1",
+            input,
+            against
+          );
 
-      expect((yield* Ref.get(objects)).size).toBe(0);
-    }).pipe(Effect.provide(NodeCrypto.layer))
+          expect(response.status).toBe(status);
+          expect(response.headers.get("content-type")).toContain(
+            "application/json"
+          );
+          expect(
+            yield* Effect.tryPromise(response.json.bind(response)).pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(ErrorBody))
+            )
+          ).toMatchObject({ code });
+        }
+
+        expect((yield* Ref.get(objects)).size).toBe(0);
+      }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
   it.effect(
@@ -902,7 +944,10 @@ describe("shared runtime", () => {
         expect(unavailable.status).toBe(503);
         expect(
           yield* Effect.tryPromise(unavailable.json.bind(unavailable))
-        ).toEqual({ error: "Result storage unavailable" });
+        ).toEqual({
+          code: "result_storage_unavailable",
+          error: "Result storage unavailable",
+        });
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
