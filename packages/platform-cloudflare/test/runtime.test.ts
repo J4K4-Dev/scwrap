@@ -16,6 +16,7 @@ import {
   Ref,
   Schema,
   Stream,
+  Tracer,
 } from "effect";
 import { HttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
@@ -1396,18 +1397,29 @@ describe("isolated Releases", () => {
   );
 
   it.effect(
-    "refuse input the sandbox rejects, and answer 503 when the sandbox cannot load, before starting a Run",
+    "refuse input the sandbox rejects, and answer 503 when the sandbox cannot load, before starting a Run, with the reason on its trace",
     () =>
       Effect.gen(function* refused() {
         const { env } = yield* environment;
 
-        for (const [checkInput, status] of [
-          [async () => await Promise.resolve("date is missing"), 400],
+        for (const [checkInput, status, body, reason] of [
           [
-            async () => await Promise.reject(new Error("Missing artifact")),
+            async () => await Promise.resolve("date is missing"),
+            400,
+            { code: "invalid_input", error: "invalid input" },
+            undefined,
+          ],
+          [
+            async () =>
+              await Promise.reject(
+                new Error("Missing artifact sdk/0123abcd.mjs")
+              ),
             503,
+            { code: "release_unavailable", error: "Release unavailable" },
+            "Release sandbox failed: Missing artifact sdk/0123abcd.mjs",
           ],
         ] as const) {
+          const spans: Tracer.NativeSpan[] = [];
           const { runs, sandbox } = yield* sandboxOf(Stream.empty, checkInput);
 
           const response = yield* serveRuntimeRequest(
@@ -1415,10 +1427,29 @@ describe("isolated Releases", () => {
             "generation-v1",
             request("/scrapers/catalog/run", "{}"),
             { ...env, sandbox: () => sandboxContract(() => sandbox) }
+          ).pipe(
+            Effect.withTracer(
+              Tracer.make({
+                span: (options) => {
+                  const span = new Tracer.NativeSpan(options);
+                  spans.push(span);
+
+                  return span;
+                },
+              })
+            )
           );
 
           expect(response.status).toBe(status);
+          expect(
+            yield* Effect.promise(async () => await response.json())
+          ).toEqual(body);
           expect(runs).toEqual([]);
+          expect(
+            spans
+              .find(({ name }) => name === "Runtime.release")
+              ?.attributes.get("scwrap.release.unavailable")
+          ).toBe(reason);
         }
       }).pipe(Effect.provide(NodeCrypto.layer))
   );

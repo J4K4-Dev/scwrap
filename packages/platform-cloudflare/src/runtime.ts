@@ -45,15 +45,45 @@ const noSandbox: ReleaseContract = {
   ),
 };
 
+const recordedUnavailability =
+  ({ identity }: InstalledRelease) =>
+  <A>(effect: Effect.Effect<A, ReleaseUnavailable>) =>
+    effect.pipe(
+      Effect.tapError(({ reason }) =>
+        Effect.annotateCurrentSpan({
+          "scwrap.release.unavailable": reason,
+        }).pipe(
+          Effect.andThen(
+            Effect.logWarning(
+              `Release ${identity.id}@${identity.revision} unavailable: ${reason}`
+            )
+          )
+        )
+      ),
+      Effect.withSpan("Runtime.release", {
+        attributes: {
+          "scwrap.release.digest": identity.digest,
+          "scwrap.release.revision": identity.revision,
+          "scwrap.scraper": identity.id,
+        },
+      })
+    );
+
 export const releaseContract = (
   spec: InstalledRelease,
   sandbox: ((spec: InstalledRelease) => ReleaseContract) | undefined
-) => {
-  if (spec.release !== undefined) {
-    return definitionContract(spec.release.definition);
-  }
+): ReleaseContract => {
+  const contract =
+    spec.release === undefined
+      ? (sandbox?.(spec) ?? noSandbox)
+      : definitionContract(spec.release.definition);
 
-  return sandbox === undefined ? noSandbox : sandbox(spec);
+  const recorded = recordedUnavailability(spec);
+
+  return {
+    checkInput: (input) => recorded(contract.checkInput(input)),
+    schemas: recorded(contract.schemas),
+  };
 };
 
 export interface ResultBucket {

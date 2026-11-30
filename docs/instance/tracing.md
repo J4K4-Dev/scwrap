@@ -35,6 +35,7 @@ Each Axiom-backed instance has its own dataset, `scwrap-traces-<stage>`, and its
 | Span | Service | What it is |
 | --- | --- | --- |
 | `Runtime.fetch` | `scwrap-instance` | The Worker's handling of one request. Carries `scwrap.token.name`, the run token that authenticated it ([Named tokens](infrastructure.md#named-tokens)); MCP's `Instance.mcp` span does too. |
+| `Runtime.release` | `scwrap-instance` | Asking a Release for its input check or its schemas, a child of `Runtime.fetch` or `Instance.mcp`, with `scwrap.scraper`, `scwrap.release.revision` and `scwrap.release.digest`. When the Release is unavailable, the span fails and carries `scwrap.release.unavailable`, the reason, such as `Release sandbox failed: Missing artifact sdk/<digest>.mjs`, `Artifact digest mismatch: <key>` or `Artifact read failed: <key>: <R2 error>`; the same reason is logged as a warning, which the Worker's logs show and the span holds as an event. The caller's 503 `release_unavailable` body does not include it ([Finding why a Release was unavailable](#finding-why-a-release-was-unavailable)). |
 | `Runtime.trigger` | `scwrap-instance` | Starting a Run: checking the input and handing the Run to its owner. |
 | `Runtime.run` | `scwrap-instance` | One Run, executed by its owner after the trigger has answered, a child of `Runtime.trigger`. Carries `scwrap.result.id`, `scwrap.scraper`, `scwrap.release.revision`, `scwrap.release.digest` and `scwrap.token.name`. |
 | `Runtime.storeItems` | `scwrap-instance` | Storing a Run's items, from the first item to the end of the stream, a child of `Runtime.run`. Carries `scwrap.store.items`, `scwrap.store.chunks`, and `scwrap.store.item_write_ms` and `scwrap.store.metadata_write_ms`, the totals over every chunk. |
@@ -71,6 +72,16 @@ Open the trace ID in Axiom's trace view to see the whole Run, or list its spans:
 ```
 
 The record's `startedAt` and `endedAt` bound the time range to search. A Run's trace reads `Runtime.fetch` → `Runtime.trigger` → `Runtime.run`, with the Run's storage spans below `Runtime.run`.
+
+## Finding why a Release was unavailable
+
+A 503 `release_unavailable` answers a Run before it has a record, so search for the failing `Runtime.release` spans in the time range of the 503s:
+
+```text copy Copy APL
+['scwrap-traces-production']
+| where name == "Runtime.release" and isnotempty(['attributes.custom']['scwrap.release.unavailable'])
+| project _time, trace_id, ['attributes.custom']['scwrap.scraper'], ['attributes.custom']['scwrap.release.unavailable']
+```
 
 ## How it is wired
 

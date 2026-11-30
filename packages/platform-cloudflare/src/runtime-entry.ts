@@ -35,7 +35,7 @@ export class DeploymentController extends DurableObject {
 const hexOf = async text => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),byte=>byte.toString(16).padStart(2,'0')).join('');
 const sandboxOf = (env, exports, spec, runId) => () => env.LOADER.get(spec.identity.id+'@'+spec.identity.digest+(runId===undefined?'':'@'+runId), async () => {
   const verified = async (key, digest) => {
-    const object = await env.ARTIFACTS.get(key);
+    const object = await env.ARTIFACTS.get(key).catch(cause => { throw Error('Artifact read failed: '+key+': '+(cause instanceof Error ? cause.message : String(cause))) });
     if (!object) throw Error('Missing artifact '+key);
     const text = await object.text();
     if (await hexOf(text) !== digest) throw Error('Artifact digest mismatch: '+key);
