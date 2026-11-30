@@ -37,7 +37,7 @@ It runs `turbo run check test build`. In an Amp orb (`AMP_ORB` set) it runs one 
 | Tests | Behaviour, through each package's public interface. |
 | Builds | Every package's `dist/` and this docs site. A dead link fails the docs build. |
 
-Lefthook runs `pnpm check` and `pnpm test` before every commit. Never pass `--no-verify`. If a check fails, fix the cause.
+Lefthook runs `pnpm check` and `pnpm test` before every commit, and the changeset check before every push. Never pass `--no-verify`. If a check fails, fix the cause.
 
 ## What CI does
 
@@ -53,13 +53,41 @@ Fix a red `main` before anything else.
 
 ## Publishing the SDKs
 
-The seven SDK packages are published to npm by the **Publish SDKs** workflow (`.github/workflows/publish.yml`), started by hand from `main`. It builds and tests them, packs them with `pnpm sdk:pack`, and publishes each version npm does not have yet, with provenance. It holds no npm token: npm trusts that workflow in the `npm` environment of this repository through GitHub OIDC (trusted publishing). To release, raise the `version` of the packages that changed, push, and start the workflow.
+The seven SDK packages share one version and are released with [Changesets](https://github.com/changesets/changesets). `.changeset/config.json` holds them in one `fixed` group, so a release moves all seven to the same version.
+
+### Every SDK change carries a changeset
+
+A commit that changes an SDK's `src/`, `bin/` or `README.md` comes with a changeset in `.changeset/`:
+
+```sh
+pnpm changeset
+```
+
+It asks for the bump and a summary for the changelog. Pick `patch` only for a change that keeps the domain contract below; anything else is `minor`. A change that ships nothing to npm, such as a test, needs no changeset; if the check asks for one anyway, add `pnpm changeset --empty`.
+
+`pnpm exec changeset status` enforces it twice: the Lefthook pre-push hook compares against `origin/main`, and the **Lint, typecheck, and build** CI job compares against the commit before the push, so a push without a changeset turns `main` red.
+
+### Releasing
+
+Changesets pile up on `main` until a release. The agent working on the SDKs decides when to release: when a consumer such as a Scraper repository needs a change, or when enough has piled up. Batch changes into one release, because npm sends an email for every published package version.
+
+```sh
+pnpm changeset version
+pnpm verify
+git commit -am "Release the SDKs 0.5.1"
+git tag v0.5.1
+git push --atomic origin main v0.5.1
+```
+
+`changeset version` consumes the changesets, raises the seven versions and writes each package's `CHANGELOG.md`. The tag is `v` plus that version.
+
+A pushed `v*` tag starts the **Publish SDKs** workflow (`.github/workflows/publish.yml`). It refuses a tag that is not on `main` or does not name the version of all seven packages, waits for CI to pass on the tagged commit, builds and tests the SDKs, packs them with `pnpm sdk:pack`, and publishes each version npm does not have yet, with provenance. It holds no npm token: npm trusts that workflow in the `npm` environment of this repository through GitHub OIDC (trusted publishing). A published version cannot be replaced, so a mistake ships as the next patch. To publish a tag again, start the workflow by hand on that tag.
 
 ## Compatibility
 
 ### The SDKs
 
-The other six SDKs depend on `@scwrap/domain` as `workspace:^`, which packs as a caret range such as `^0.5.0`. A domain patch, such as `0.5.1`, ships alone: the others accept it and a Scraper still installs one domain. So a domain patch stays backward-compatible: no removed or changed export, no changed schema, and no change to the [`scwrap-sdk.mjs` contract](../deploy/how-releases-are-built.md). Anything else is a minor version, such as `0.6.0`, and every SDK moves to it together, because `^0.5.0` does not accept `0.6.0`.
+The other six SDKs depend on `@scwrap/domain` as `workspace:^`, which packs as a caret range such as `^0.5.0`. Every release moves all seven to one version. A patch, such as `0.5.1`, must stay backward-compatible, because a Scraper that pins one SDK at `0.5.0` still accepts domain `0.5.1`: no removed or changed export, no changed schema, and no change to the [`scwrap-sdk.mjs` contract](../deploy/how-releases-are-built.md). Anything else is a minor version, such as `0.6.0`, because `^0.5.0` does not accept `0.6.0`.
 
 ### The HTTP API and result records
 

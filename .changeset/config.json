@@ -1,0 +1,19 @@
+{
+  "baseBranch": "main",
+  "access": "public",
+  "changelog": "@changesets/cli/changelog",
+  "commit": false,
+  "fixed": [
+    [
+      "@scwrap/domain",
+      "@scwrap/browser",
+      "@scwrap/deploy",
+      "@scwrap/client",
+      "@scwrap/platform-apify",
+      "@scwrap/captcha-templates",
+      "@scwrap/ai-cloudflare"
+    ]
+  ],
+  "changedFilePatterns": ["src/**", "bin/**", "README.md"],
+  "updateInternalDependencies": "patch"
+}

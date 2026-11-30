@@ -24,6 +24,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Set up pnpm
         uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
@@ -36,6 +37,16 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Require a changeset for every published SDK change
+        env:
+          SINCE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "${SINCE//0/}" ]; then
+            echo "No earlier commit to compare against"
+          else
+            pnpm exec changeset status --since="$SINCE"
+          fi
 
       - name: Restore credential-free build and typecheck results
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
