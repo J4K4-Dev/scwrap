@@ -1,7 +1,6 @@
 import type { Schema } from "effect";
 
 export interface InstanceTraceTarget {
-  readonly dataset: string;
   readonly url: string;
   readonly headers: string;
   readonly link: string | null;
@@ -17,7 +16,6 @@ const traceBindings = (traces: InstanceTraceTarget | null) =>
     : [
         { name: "TRACES_URL", text: traces.url, type: "plain_text" },
         { name: "TRACES_HEADERS", text: traces.headers, type: "plain_text" },
-        { name: "TRACES_DATASET", text: traces.dataset, type: "plain_text" },
         ...(traces.link === null
           ? []
           : [{ name: "TRACES_LINK", text: traces.link, type: "plain_text" }]),

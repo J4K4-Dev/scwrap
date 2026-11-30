@@ -144,7 +144,6 @@ export default Alchemy.Stack(
     const traces = Option.isNone(traceSettings)
       ? null
       : {
-          dataset: `scwrap-traces-${stage}`,
           headers: traceSettings.value.headers,
           link: traceSettings.value.link,
           token: traceSettings.value.token
@@ -238,7 +237,6 @@ export default Alchemy.Stack(
       instanceUrl: worker.instanceUrl,
       proxyRelayApplicationId: proxyRelay.applicationId,
       resultsBucket: runResults.bucketName,
-      tracesDataset: `scwrap-traces-${stage}`,
       workerName: worker.workerName,
     };
   })

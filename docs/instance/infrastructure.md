@@ -73,7 +73,6 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 | `TRACES_URL`, `TRACES_HEADERS` | Only while the instance exports traces: the OTLP/HTTP traces endpoint and the JSON object of headers sent with every export ([Tracing](tracing.md)). |
 | `TRACES_LINK` | Optional. The URL template of a trace, which gives result records their `traceUrl`. |
 | `TRACES_TOKEN` | Optional. Secrets Store secret `scwrap-instance-<stage>-traces-token`, the ingest-only token sent as `authorization: Bearer`. Unlike the secrets above, applying the Stack updates it. |
-| `TRACES_DATASET` | `scwrap-traces-<stage>`, read by no code. |
 
 The release Worker also exports an inert `DeploymentController` class. Production created it when the controller still lived there, and only a migration could remove it.
 
