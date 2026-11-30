@@ -47,6 +47,8 @@ After that, each package has its own section in the sidebar:
 
 New to Effect? Read [Effect essentials](getting-started/effect-essentials.md) first. It covers the few ideas these docs rely on.
 
+Already running scrapers in TypeScript or Python? [Porting an existing scraper](getting-started/porting-a-scraper.md) moves one onto Scwrap.
+
 ## Project
 
 | | |

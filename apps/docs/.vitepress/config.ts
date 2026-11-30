@@ -60,6 +60,7 @@ export default defineConfig({
             "calling-your-scraper",
             "adding-a-proxy",
             "adding-a-browser",
+            "porting-a-scraper",
             "effect-essentials",
           ]),
         ],
