@@ -61,7 +61,7 @@ A deploy does not abort a Run. Every Run owner is a `Runner` Durable Object of t
 
 - A Run owner that is running a Run keeps the code it started on until the Run ends, and only then adopts the new version.
 - A Run lasts at most 14 minutes ([Run duration](http-api.md#run-duration)), and its Run owner's alarm handler at most 15 ([Cloudflare limits](https://developers.cloudflare.com/durable-objects/platform/limits/#wall-time-limits-by-invocation-type)), so 900 seconds covers every Run that was active when the version was activated.
-- New Runs start on the new version, because a new Run owner is a Durable Object that is not running yet.
+- New Runs start on the new version, because a new Run owner is a Durable Object that is not running yet. For a few seconds after the controller answers `active`, a new Run owner can still start on the previous version while the catalog already lists the new Release; its Run ends `failed` with `Release <digest> of <scraper> was replaced before the Run started`, and starting it again runs the new Release ([Known gaps](known-gaps.md#deploys-and-operations)).
 - The deploy itself does not wait: the controller answers `active` as soon as Cloudflare accepted the version.
 
 A Run started on a replaced Release ends with every item it produced, and its record carries the replaced Release's `digest` and `revision`.

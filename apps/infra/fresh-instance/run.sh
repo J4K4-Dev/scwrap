@@ -146,13 +146,18 @@ run_once() {
     sleep 2
   done
   step "Running the $kind release"
-  record=$(start_run)
-  id=$(jq -r .resultId <<<"$record")
-  for _ in $(seq 1 120); do
-    record=$(instance "$url/results/$id")
-    status=$(jq -r .status <<<"$record")
-    [ "$status" = running ] || break
-    sleep 2
+  for _ in $(seq 1 10); do
+    record=$(start_run)
+    id=$(jq -r .resultId <<<"$record")
+    for _ in $(seq 1 120); do
+      record=$(instance "$url/results/$id")
+      status=$(jq -r .status <<<"$record")
+      [ "$status" = running ] || break
+      sleep 2
+    done
+    jq -e '.error // "" | test("replaced before the Run started")' <<<"$record" >/dev/null || break
+    echo "The Run owner still ran the previous version; starting the Run again" >&2
+    sleep 5
   done
   jq -c '{status, count, implementationDigest, error}' <<<"$record" >&2
   [ "$status" = completed ] || { echo "The $kind Run ended $status" >&2; return 1; }
@@ -253,16 +258,22 @@ done
 
 probe() {
   local id=$1 input=$2 polls=${3:-120} record result status
-  for _ in $(seq 1 30); do
-    record=$(instance -X POST -H 'content-type: application/json' -d "$input" "$url/scrapers/$id/run" 2>/dev/null) && break
-    sleep 2
-  done
-  [ -n "${record:-}" ] || { echo "The instance did not accept a $id Run" >&2; return 1; }
-  result=$(jq -r .resultId <<<"$record")
-  for _ in $(seq 1 "$polls"); do
-    record=$(instance "$url/results/$result")
-    status=$(jq -r .status <<<"$record")
-    [ "$status" = running ] || break
+  for _ in $(seq 1 10); do
+    record=
+    for _ in $(seq 1 30); do
+      record=$(instance -X POST -H 'content-type: application/json' -d "$input" "$url/scrapers/$id/run" 2>/dev/null) && break
+      sleep 2
+    done
+    [ -n "$record" ] || { echo "The instance did not accept a $id Run" >&2; return 1; }
+    result=$(jq -r .resultId <<<"$record")
+    for _ in $(seq 1 "$polls"); do
+      record=$(instance "$url/results/$result")
+      status=$(jq -r .status <<<"$record")
+      [ "$status" = running ] || break
+      sleep 5
+    done
+    jq -e '.error // "" | test("replaced before the Run started")' <<<"$record" >/dev/null || break
+    echo "The $id Run owner still ran the previous version; starting the Run again" >&2
     sleep 5
   done
   jq -c '{status, count, error, seconds: (((.endedAt // 0) - (.startedAt // .createdAt // 0)) / 1000)}' <<<"$record" >&2
