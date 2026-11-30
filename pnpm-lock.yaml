@@ -274,15 +274,33 @@ importers:
 
   apps/infra:
     dependencies:
+      '@effect/ai-cloudflare':
+        specifier: 4.0.5
+        version: 4.0.5(effect@4.0.5)
       '@effect/platform-node':
         specifier: 4.0.5
         version: 4.0.5(effect@4.0.5)(redis@6.3.0)
+      '@scwrap/ai-cloudflare':
+        specifier: workspace:*
+        version: link:../../packages/ai-cloudflare
+      '@scwrap/browser':
+        specifier: workspace:*
+        version: link:../../packages/browser
+      '@scwrap/captcha-templates':
+        specifier: workspace:*
+        version: link:../../packages/captcha-templates
       '@scwrap/deploy':
         specifier: workspace:*
         version: link:../../packages/deploy
+      '@scwrap/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
       '@scwrap/earthquakes':
         specifier: workspace:*
         version: link:../../packages/earthquakes
+      '@scwrap/platform-apify':
+        specifier: workspace:*
+        version: link:../../packages/platform-apify
       '@scwrap/platform-cloudflare':
         specifier: workspace:*
         version: link:../../packages/platform-cloudflare

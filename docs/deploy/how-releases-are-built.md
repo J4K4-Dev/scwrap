@@ -15,33 +15,39 @@ So the instance has exactly one copy, in a module called `scwrap-sdk.mjs`, and e
 
 | Imported by your code | In a Worker release it becomes |
 | --- | --- |
-| `effect`, `effect/http`, `effect/http-api`, `effect/encoding`, `effect/observability`, `effect/ai` | An import from `scwrap-sdk.mjs` |
-| A module of those, such as `effect/Effect`, `effect/http/HttpClient` or `effect/ai/DecisionModel` | An import from `scwrap-sdk.mjs` |
+| `effect`, `effect/ai`, `effect/encoding`, `effect/http`, `effect/http-api`, `effect/observability`, `effect/persistence`, `effect/rpc` | An import from `scwrap-sdk.mjs` |
+| A module of those, such as `effect/Effect`, `effect/http/HttpClient`, `effect/ai/DecisionModel` or `effect/persistence/KeyValueStore` | An import from `scwrap-sdk.mjs` |
 | `@scwrap/domain` | An import from `scwrap-sdk.mjs` |
 | `cloudflare:*` and `node:*` | Left as imports, which the release Worker provides at runtime (it runs with `nodejs_compat`) |
-| Your Scraper package and its other dependencies, such as `@scwrap/browser` or `@scwrap/platform-apify` | Bundled into the Release |
+| Your Scraper package and its other dependencies, such as `@scwrap/browser`, `@scwrap/platform-apify`, `@scwrap/captcha-templates` with `jpeg-js`, or `@effect/ai-cloudflare` | Bundled into the Release |
 
 This is why the `quotes` Worker release from the guide is about 2 KB: it contains the schemas and the handler, and nothing of Effect.
 
 The bundler resolves packages with the `workerd`, `worker` and `browser` export conditions, so a dependency with a Worker build gets that build.
 
+### Supported Effect imports
+
+`scwrap-sdk.mjs` shares all of `@scwrap/domain`, `effect`, `effect/ai`, `effect/encoding`, `effect/http`, `effect/http-api`, `effect/observability` and `effect/persistence`, and every module of `effect/rpc` except `Utils`, whose name `effect` already exports. A deep import of one of those modules, such as `effect/Effect` or `effect/persistence/RateLimiter`, links against the same shared copy.
+
+Every Capability provider in the SDKs builds as a Worker release on that set: `browserRun`, `browserUse`, `apifyProxy`, `AiGateway` with `@effect/ai-cloudflare`'s `CloudflareDecisionModel`, and `@scwrap/captcha-templates` with `TextCaptchaSolver.fromDecisionModel` and `firstConfident`. [`probes.test.ts`](../../apps/infra/fresh-instance/probes.test.ts) builds one Release for each, and the [fresh-instance check](../instance/infrastructure.md#testing-a-fresh-install) runs them on a new instance.
+
+Other Effect subpaths, such as `effect/cli`, `effect/sql`, `effect/cluster`, `effect/workflow` or `effect/process`, are not shared. Most need a process, a socket or a database driver that a Worker release does not have.
+
 ### Unsupported Effect imports fail the build
 
-`scwrap-sdk.mjs` shares all of `@scwrap/domain`, `effect`, `effect/http`, `effect/http-api` and `effect/encoding`; `AiError`, `DecisionModel`, `McpProtocol`, `McpServer`, `Model`, `Tool` and `Toolkit` from `effect/ai`; and `OtlpSerialization` and `OtlpTracer` from `effect/observability`. A deep import of one of those modules, such as `effect/Effect` or `effect/ai/DecisionModel`, links against the same shared copy. A Worker release that imports another Effect subpath, such as `effect/rpc`, or another name from `effect/ai` or `effect/observability`, cannot use the shared copy.
-
-The bundler does not quietly embed a second copy. It fails:
+A Worker release that imports an Effect subpath or name `scwrap-sdk.mjs` does not share cannot use the shared copy. The bundler does not quietly embed a second copy. It fails, names the import and says what to do:
 
 ```text
-Unsupported shared SDK import: effect/rpc/Rpc
+Unsupported shared SDK import: effect/cli. A Worker release links Effect from the instance's scwrap-sdk.mjs and cannot bundle a second copy. Import from @scwrap/domain, effect, effect/ai, effect/encoding, effect/http, effect/http-api, effect/observability, effect/persistence, effect/rpc instead, or share it: add it to src/shared.ts and src/sdk-contract.json in @scwrap/deploy and upgrade the instance (How Releases are built, in the Scwrap docs).
 ```
 
-A second check catches Effect arriving another way, for example through a dependency that brings its own copy:
+A second check catches Effect arriving another way, for example through a dependency that brings its own copy. It names the file and the fix:
 
 ```text
-Release embeds Effect instead of the shared SDK module
+Release embeds Effect instead of the shared SDK module: <path>/node_modules/effect/dist/Effect.js. A dependency imports its own copy of effect by path. Make it import effect by package name, with effect 4.0.5 as a peer dependency, so the build links it to scwrap-sdk.mjs.
 ```
 
-If you hit either, the Scraper needs an Effect module the instance does not share yet. That is a change to the instance platform, not to your Scraper. The current list is in [known gaps](../instance/known-gaps.md).
+Sharing another module is a change to the instance platform, not to your Scraper: add it to [`shared.ts`](../../packages/deploy/src/shared.ts) and its names to [`sdk-contract.json`](../../packages/deploy/src/sdk-contract.json), publish `@scwrap/deploy` and upgrade the instance, as the next section describes.
 
 ## The shared module is a versioned contract
 

@@ -17,7 +17,7 @@ import { build } from "esbuild";
 
 import { command } from "../src/cli.js";
 import { buildSharedModule, createDeployer } from "../src/client.js";
-import { DeploymentCommand } from "../src/protocol.js";
+import { DeploymentCommand, sharedImportsOf } from "../src/protocol.js";
 
 const run = Command.runWith(command, { renderErrors: false, version: "0.1.0" });
 
@@ -470,7 +470,7 @@ it.effect(
 );
 
 it.effect(
-  "builds a Worker release from the shared effect/ai names and refuses one it does not share",
+  "builds a Worker release from the names scwrap-sdk.mjs shares and refuses one it does not share, naming the fix",
   () =>
     Effect.gen(function* sharedNames() {
       const fs = yield* FileSystem.FileSystem;
@@ -478,13 +478,14 @@ it.effect(
 
       const release = Effect.fnUntraced(function* release(
         name: string,
-        imported: string
+        imported: string,
+        specifier: string
       ) {
         const module = `${directory}/${name}.mjs`;
 
         yield* fs.writeFileString(
           module,
-          `import { ${imported} } from "effect/ai";
+          `import { ${imported} } from "${specifier}";
 export default { definition: {}, stream: undefined, revision: "v1", used: ${imported} };`
         );
 
@@ -494,15 +495,18 @@ export default { definition: {}, stream: undefined, revision: "v1", used: ${impo
         }).prepare({ id: name, module: `file://${module}`, revision: "v1" });
       });
 
-      const shared = yield* release("shared", "Tool");
+      const shared = yield* release("shared", "LanguageModel", "effect/ai");
 
       expect(shared.artifact.code).toContain('from"scwrap-sdk.mjs"');
 
-      const unshared = yield* Effect.flip(release("unshared", "LanguageModel"));
+      const unshared = yield* Effect.flip(
+        release("unshared", "Utils", "effect/rpc")
+      );
 
       expect(String(unshared)).toContain(
-        'No matching export in "scwrap-shared:effect/ai" for import "LanguageModel"'
+        "Unsupported shared SDK import: Utils from effect/rpc. A Worker release links Effect from the instance's scwrap-sdk.mjs"
       );
+      expect(String(unshared)).not.toContain("No matching export");
     }).pipe(Effect.provide(NodeServices.layer))
 );
 
@@ -588,21 +592,46 @@ export default { definition: [Browser.key, Effect.gen, DecisionModel.DecisionMod
         "browser: maxRunDuration must be more than 0 and at most 14 minutes"
       );
 
-      yield* fs.writeFileString(
-        module,
+      const prepareSource = (source: string) =>
+        fs.writeFileString(module, source).pipe(
+          Effect.andThen(
+            createDeployer({
+              instance: "https://instance.example",
+              token: Redacted.make("unused"),
+            }).prepare({
+              id: "imports",
+              module: `file://${module}`,
+              revision: "v1",
+            })
+          )
+        );
+
+      const sharedImport = yield* prepareSource(
         `import { RpcGroup } from "effect/rpc";
-export default { definition: RpcGroup.make, stream: undefined, revision: "v1" };`
+import { RateLimiter } from "effect/persistence";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
+import { LanguageModel } from "effect/ai";
+export default { definition: [RpcGroup.make, RateLimiter.make, KeyValueStore.layerMemory, LanguageModel.generateText], stream: undefined, revision: "v1" };`
       );
 
-      const unshared = yield* Effect.flip(
-        createDeployer({
-          instance: "https://instance.example",
-          token: Redacted.make("unused"),
-        }).prepare({ id: "rpc", module: `file://${module}`, revision: "v1" })
+      expect([...sharedImportsOf(sharedImport.artifact.code)]).toEqual(
+        expect.arrayContaining([
+          "KeyValueStore",
+          "LanguageModel",
+          "RateLimiter",
+          "RpcGroup",
+        ])
       );
 
-      expect(String(unshared)).toContain(
-        "Unsupported shared SDK import: effect/rpc"
+      const unsharedModule = yield* Effect.flip(
+        prepareSource(
+          `import { Command } from "effect/cli";
+export default { definition: Command.make, stream: undefined, revision: "v1" };`
+        )
+      );
+
+      expect(String(unsharedModule)).toContain(
+        "Unsupported shared SDK import: effect/cli. A Worker release links Effect from the instance's scwrap-sdk.mjs and cannot bundle a second copy. Import from @scwrap/domain, effect, effect/ai, effect/encoding, effect/http, effect/http-api, effect/observability, effect/persistence, effect/rpc instead, or share it: add it to src/shared.ts and src/sdk-contract.json in @scwrap/deploy"
       );
     }).pipe(Effect.provide(NodeServices.layer))
 );
@@ -659,7 +688,7 @@ it.effect(
       const embedded = yield* Effect.flip(prepare("@effect/vendor/own"));
 
       expect(String(embedded)).toContain(
-        "Release embeds Effect instead of the shared SDK module"
+        "/node_modules/@effect/vendor/node_modules/effect/index.mjs. A dependency imports its own copy of effect by path."
       );
     }).pipe(Effect.provide(NodeServices.layer))
 );

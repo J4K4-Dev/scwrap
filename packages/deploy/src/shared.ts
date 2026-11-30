@@ -4,23 +4,29 @@ export const deprecatedSharedExports: Readonly<Record<string, string>> =
   sdkContract.deprecated;
 
 export const sharedNamedExports = {
-  "effect/ai": [
-    "AiError",
-    "DecisionModel",
-    "McpProtocol",
-    "McpServer",
-    "Model",
-    "Tool",
-    "Toolkit",
+  "effect/rpc": [
+    "Rpc",
+    "RpcClient",
+    "RpcClientError",
+    "RpcGroup",
+    "RpcMessage",
+    "RpcMiddleware",
+    "RpcSchema",
+    "RpcSerialization",
+    "RpcServer",
+    "RpcTest",
+    "RpcWorker",
   ],
-  "effect/observability": ["OtlpSerialization", "OtlpTracer"],
 } as const;
 
 export const sharedWholeModules = [
   "effect",
+  "effect/ai",
   "effect/encoding",
   "effect/http",
   "effect/http-api",
+  "effect/observability",
+  "effect/persistence",
 ] as const;
 
 export const sharedSource = [

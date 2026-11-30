@@ -41,6 +41,16 @@ const sharedNames = new Map<string, readonly string[]>(
   Object.entries(sharedNamedExports)
 );
 
+const unsupportedImport = (what: string) =>
+  `Unsupported shared SDK import: ${what}. A Worker release links Effect from the instance's scwrap-sdk.mjs and cannot bundle a second copy. Import from ${[
+    ...sharedSpecifiers,
+    ...sharedNames.keys(),
+  ]
+    .toSorted()
+    .join(
+      ", "
+    )} instead, or share it: add it to src/shared.ts and src/sdk-contract.json in @scwrap/deploy and upgrade the instance (How Releases are built, in the Scwrap docs).`;
+
 const sharedNamespace = (path: string) => {
   const slash = path.lastIndexOf("/");
   const parent = path.slice(0, slash);
@@ -78,7 +88,7 @@ export const sharedImports: Plugin = {
           Predicate.isObject(parent) &&
           Object.hasOwn(parent, namespace)
           ? { namespace: "scwrap-shared-module", path }
-          : { errors: [{ text: `Unsupported shared SDK import: ${path}` }] };
+          : { errors: [{ text: unsupportedImport(path) }] };
       }
     );
     builder.onResolve({ filter: /^scwrap-sdk\.mjs$/u }, ({ path }) => ({
@@ -120,7 +130,14 @@ export const sharedImports: Plugin = {
 
 const bundle = (options: BuildOptions) =>
   Effect.tryPromise({
-    catch: (cause) => new DeploymentFailure({ reason: String(cause) }),
+    catch: (cause) =>
+      new DeploymentFailure({
+        reason: String(cause).replaceAll(
+          /No matching export in "scwrap-shared:(?<specifier>[^"]+)" for import "(?<name>[^"]+)"/gu,
+          (_match, specifier: string, name: string) =>
+            unsupportedImport(`${name} from ${specifier}`)
+        ),
+      }),
     try: build.bind(undefined, {
       bundle: true,
       format: "esm",
@@ -212,9 +229,13 @@ const prepare = Effect.fn("Deployment.prepare")(function* prepare(
     },
   });
 
-  if (worker.inputs.some((input) => /node_modules\/effect\//u.test(input))) {
+  const embedded = worker.inputs.find((input) =>
+    /node_modules\/effect\//u.test(input)
+  );
+
+  if (embedded !== undefined) {
     return yield* new DeploymentFailure({
-      reason: "Release embeds Effect instead of the shared SDK module",
+      reason: `Release embeds Effect instead of the shared SDK module: ${embedded}. A dependency imports its own copy of effect by path. Make it import effect by package name, with effect ${effectVersion} as a peer dependency, so the build links it to scwrap-sdk.mjs.`,
     });
   }
 

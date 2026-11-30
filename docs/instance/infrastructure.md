@@ -254,12 +254,23 @@ Creating tokens, documents or roles needs the owner's approval.
 
 `pnpm infra:instance:fresh --stage fresh-<name>` runs steps 3 to 7 against a stage that must not exist yet, then tears it down:
 
-1. It generates the run and deployer tokens, plus [named tokens](#named-tokens) limited to Scrapers, and applies the Stack with credentials from the environment.
+1. It generates the run and deployer tokens, plus [named tokens](#named-tokens) limited to Scrapers, grants the probe Scrapers below their capabilities, and applies the Stack with credentials from the environment.
 2. It deploys the earthquakes example as a Worker release, runs it once and reads back its stored items.
 3. It checks the named tokens: a token limited to another Scraper sees no earthquakes Run and may not rotate a secret or remove the Release, and revoking one token leaves the others working.
-4. It deletes the stage's Workers, Custom Domain, Container application, Secrets Store secrets, buckets, AI Gateway and Alchemy state, and fails if a Worker of the stage is left.
+4. It deploys the Capability probes from [`fresh-instance/catalog.ts`](../../apps/infra/fresh-instance/catalog.ts), one Worker release per documented Capability, and runs each whose credential it has:
 
-It takes the same variables as the Stack except the generated tokens and the optional ones, and it refuses a stage name that does not start with `fresh-`. One run takes about three minutes. The [Fresh instance](../../.github/workflows/fresh-instance.yml) workflow runs it on demand and for every `v*` tag, with the variables as secrets of the GitHub environment `fresh-instance`. Set `SCWRAP_FRESH_KEEP=1` to keep the stage for inspection; remove it by hand afterwards.
+   | Probe | Checks | Runs when set |
+   | --- | --- | --- |
+   | `fresh-egress` | One Run fetches an IP echo directly and through `apifyProxy`; the two addresses must differ. | `APIFY_PROXY_PASSWORD` |
+   | `fresh-browser-run` | `browserRun` opens the instance's docs and reads the title. | Always |
+   | `fresh-browser-use` | `browserUse` does the same, in one Browser Use session with a 2-minute timeout. | `BROWSER_USE_API_KEY` |
+   | `fresh-captcha` | captcha-templates, `firstConfident` and Clef through `AiGateway` read a [fixture captcha](../../apps/infra/fresh-instance/fixtures/captcha.jpg). | `CLOUDFLARE_AI_TOKEN` |
+   | `fresh-throughput` | Three Runs: `SCWRAP_FRESH_ITEMS` items without requests (20,000), `SCWRAP_FRESH_FETCHES` items with one direct request each (2,000), and `SCWRAP_FRESH_PROXIED` items with one Apify Proxy request each (50, when `APIFY_PROXY_PASSWORD` is set). Each must store every item. | Always |
+
+   `SCWRAP_PROXY_GROUPS` chooses the Apify Proxy group, as on any instance. The three credentials go into the stage's `RELEASE_ENV`; none is required.
+5. It deletes the stage's Workers, Custom Domain, Container application, Secrets Store secrets, buckets, AI Gateway and Alchemy state, and fails if a Worker of the stage is left.
+
+It takes the same variables as the Stack except the generated tokens and the optional ones, and it refuses a stage name that does not start with `fresh-`. One run takes 8 to 13 minutes. The [Fresh instance](../../.github/workflows/fresh-instance.yml) workflow runs it on demand and for every `v*` tag, with the variables as secrets of the GitHub environment `fresh-instance`. Set `SCWRAP_FRESH_KEEP=1` to keep the stage for inspection; remove it by hand afterwards. Each run creates the instance's hostname anew; running stages back to back on one hostname can meet resolvers that still cache it as missing, for up to the zone's 30-minute negative TTL.
 
 ### Rules for the URL
 

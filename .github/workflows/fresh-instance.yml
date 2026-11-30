@@ -46,4 +46,8 @@ jobs:
           SCWRAP_INSTANCE_DEPLOY_TOKEN: ${{ secrets.SCWRAP_INSTANCE_DEPLOY_TOKEN }}
           SCWRAP_INSTANCE_TRACES_TOKEN: ${{ secrets.SCWRAP_INSTANCE_TRACES_TOKEN }}
           SCWRAP_INSTANCE_SHARED_ACCOUNT: ${{ vars.SCWRAP_INSTANCE_SHARED_ACCOUNT }}
+          APIFY_PROXY_PASSWORD: ${{ secrets.APIFY_PROXY_PASSWORD }}
+          SCWRAP_PROXY_GROUPS: ${{ vars.SCWRAP_PROXY_GROUPS }}
+          CLOUDFLARE_AI_TOKEN: ${{ secrets.CLOUDFLARE_AI_TOKEN }}
+          BROWSER_USE_API_KEY: ${{ secrets.BROWSER_USE_API_KEY }}
         run: pnpm infra:instance:fresh --stage "fresh-${{ github.run_id }}" < /dev/null

@@ -134,16 +134,10 @@ export default { definition: {}, stream: undefined, revision: "v1", used: [Effec
       }).prepare({ id: "release", module: `file://${module}`, revision: "v1" });
 
       expect([...sharedImportsOf(artifact.code)].toSorted()).toEqual([
-        "AiError",
-        "DecisionModel",
         "Effect",
-        "McpProtocol",
-        "McpServer",
-        "Model",
         "Schema",
         "Scraper",
         "Tool",
-        "Toolkit",
       ]);
       expect(
         missingSharedImports(artifact.code, new Set(sdkContract.exports))

@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p fresh-instance/tsconfig.json",
     "test": "node --test src/database-plan.test.ts && vitest run",
     "alchemy:instance": "node src/with-credentials.ts --instance sh -c 'CLOUDFLARE_ACCOUNT_ID=\"${CLOUDFLARE_ACCOUNT_ID:?CLOUDFLARE_ACCOUNT_ID is required}\" CLOUDFLARE_API_TOKEN=\"${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN is required}\" exec alchemy \"$@\" --config alchemy.instance.ts' alchemy",
     "instance:bundle": "pnpm --filter @scwrap/docs --filter \"@scwrap/platform-cloudflare...\" build",
@@ -18,9 +18,15 @@
     "instance:fresh": "fresh-instance/run.sh"
   },
   "dependencies": {
+    "@effect/ai-cloudflare": "4.0.5",
     "@effect/platform-node": "4.0.5",
+    "@scwrap/ai-cloudflare": "workspace:*",
+    "@scwrap/browser": "workspace:*",
+    "@scwrap/captcha-templates": "workspace:*",
     "@scwrap/deploy": "workspace:*",
+    "@scwrap/domain": "workspace:*",
     "@scwrap/earthquakes": "workspace:*",
+    "@scwrap/platform-apify": "workspace:*",
     "@scwrap/platform-cloudflare": "workspace:*",
     "alchemy": "2.0.0-beta.80",
     "effect": "4.0.5"

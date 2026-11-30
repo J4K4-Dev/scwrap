@@ -35,6 +35,11 @@ named_run_tokens() {
 SCWRAP_INSTANCE_RUN_TOKENS=$(named_run_tokens with-other)
 SCWRAP_INSTANCE_DEPLOYER_TOKENS=$(jq -cn --arg t "$other_deployer" '{other: {token: $t, scrapers: ["other-scraper"]}}')
 export SCWRAP_INSTANCE_RUN_TOKENS SCWRAP_INSTANCE_DEPLOYER_TOKENS
+SCWRAP_INSTANCE_GRANTS='{"fresh-egress":["proxy:apify"],"fresh-throughput":["proxy:apify"],"fresh-browser-run":["browser:browser-run"],"fresh-browser-use":["browser:browser-use"],"fresh-captcha":["ai:workers-ai"]}'
+SCWRAP_INSTANCE_RELEASE_ENV=$(jq -cn --arg gateway "scwrap-captcha-$stage" \
+  '{CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID, SCWRAP_CAPTCHA_GATEWAY_ID: $gateway}
+  + (env | with_entries(select(.key == "APIFY_PROXY_PASSWORD" or .key == "SCWRAP_PROXY_GROUPS" or .key == "CLOUDFLARE_AI_TOKEN") | select(.value != "")))')
+export SCWRAP_INSTANCE_GRANTS SCWRAP_INSTANCE_RELEASE_ENV
 
 url=${SCWRAP_INSTANCE_URL%/}
 api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
@@ -170,8 +175,18 @@ deploy_release() {
   jq -r --arg f "$field" 'select(.id == "earthquakes") | .[$f]' <<<"$output" | tail -n1
 }
 
+install() { (cd "$repo" && pnpm infra:instance:deploy --stage "$stage" --no-input --yes </dev/null); }
+
 step "Installing $stage at $url"
-(cd "$repo" && pnpm infra:instance:deploy --stage "$stage" --no-input --yes </dev/null)
+install || { step "Applying the Stack again to resume the install"; install; }
+
+step "Waiting until $url answers five times in a row"
+answered=0
+for _ in $(seq 1 90); do
+  if curl -s --max-time 10 -o /dev/null "$url/"; then answered=$((answered + 1)); else answered=0; fi
+  [ "$answered" -ge 5 ] && break
+  sleep 2
+done
 
 step "Building the example Scraper and the scwrap CLI"
 (cd "$repo" && pnpm --filter "@scwrap/earthquakes..." --filter "@scwrap/deploy..." build >/dev/null)
@@ -224,4 +239,79 @@ expect_status 200 "The team token after revoking another" "$team_token" "$url/re
 expect_status 200 "The default run token after revoking another" "$SCWRAP_INSTANCE_RUN_TOKEN" "$url/results/$scoped_id"
 echo "Scoped tokens see only their Scrapers; revoking one left the others working" >&2
 
-step "The Worker release ran on fresh stage $stage"
+probe_ids=(fresh-egress fresh-throughput fresh-browser-run fresh-browser-use fresh-captcha)
+
+step "Deploying the Capability probes: ${probe_ids[*]}"
+if ! output=$(cd "$repo" && SCWRAP_CATALOG=apps/infra/fresh-instance/catalog.ts pnpm -s scwrap deploy "${probe_ids[@]}" </dev/null); then
+  printf '%s\n' "$output" >&2
+  exit 1
+fi
+for _ in $(seq 1 30); do
+  [ "$(instance "$url/scrapers" | jq '[.scrapers[].id | select(startswith("fresh-"))] | length')" = "${#probe_ids[@]}" ] && break
+  sleep 2
+done
+
+probe() {
+  local id=$1 input=$2 polls=${3:-120} record result status
+  for _ in $(seq 1 30); do
+    record=$(instance -X POST -H 'content-type: application/json' -d "$input" "$url/scrapers/$id/run" 2>/dev/null) && break
+    sleep 2
+  done
+  [ -n "${record:-}" ] || { echo "The instance did not accept a $id Run" >&2; return 1; }
+  result=$(jq -r .resultId <<<"$record")
+  for _ in $(seq 1 "$polls"); do
+    record=$(instance "$url/results/$result")
+    status=$(jq -r .status <<<"$record")
+    [ "$status" = running ] || break
+    sleep 5
+  done
+  jq -c '{status, count, error, seconds: (((.endedAt // 0) - (.startedAt // .createdAt // 0)) / 1000)}' <<<"$record" >&2
+  [ "$status" = completed ] || { echo "The $id Run ended $status" >&2; return 1; }
+  instance "$url/results/$result/items"
+}
+
+if [ -n "${APIFY_PROXY_PASSWORD:-}" ]; then
+  step "Comparing a Worker release's direct and Apify Proxy egress"
+  egress=$(probe fresh-egress '{}')
+  direct=$(jq -r 'select(.via == "direct") | .ip' <<<"$egress")
+  proxied=$(jq -r 'select(.via == "apify-proxy") | .ip' <<<"$egress")
+  echo "direct $direct, through apifyProxy $proxied" >&2
+  [ -n "$direct" ] && [ -n "$proxied" ] && [ "$direct" != "$proxied" ] ||
+    { echo "apifyProxy did not change the egress address" >&2; exit 1; }
+else
+  step "Skipping the proxy probes: APIFY_PROXY_PASSWORD is not set"
+fi
+
+step "Opening a page with browserRun"
+probe fresh-browser-run "$(jq -cn --arg u "$url/" '{url: $u}')" | jq -ce 'select(.status == 200 and .title != "")' >&2
+
+if [ -n "${BROWSER_USE_API_KEY:-}" ]; then
+  step "Opening a page with browserUse (one Browser Use session)"
+  probe fresh-browser-use "$(jq -cn --arg u "$url/" '{url: $u}')" | jq -ce 'select(.status == 200 and .title != "")' >&2
+else
+  step "Skipping browserUse: BROWSER_USE_API_KEY is not set"
+fi
+
+if [ -n "${CLOUDFLARE_AI_TOKEN:-}" ]; then
+  step "Reading a captcha with captcha-templates and Clef through AiGateway"
+  probe fresh-captcha "$(jq -cn --rawfile jpeg <(base64 -w0 "$here/fixtures/captcha.jpg") '{jpegBase64: $jpeg, length: 4}')" |
+    jq -ce 'select(.solver == "clef" and (.text | length) == 4)' >&2
+else
+  step "Skipping the captcha probe: CLOUDFLARE_AI_TOKEN is not set"
+fi
+
+throughput() {
+  local items=$1 fetch_every=$2 via=$3 target=$4 lines
+  step "Throughput: $items items, a $via fetch every $fetch_every"
+  lines=$(probe fresh-throughput "$(jq -cn --argjson items "$items" --argjson every "$fetch_every" --arg via "$via" --arg target "$target" \
+    '{items: $items, fetchEvery: $every, fetchUrl: $target, via: $via, concurrency: 6}')" 180 | wc -l)
+  [ "$lines" = "$items" ] || { echo "Stored $lines items of $items" >&2; return 1; }
+}
+
+throughput "${SCWRAP_FRESH_ITEMS:-20000}" 0 direct "$url/"
+throughput "${SCWRAP_FRESH_FETCHES:-2000}" 1 direct "$url/"
+if [ -n "${APIFY_PROXY_PASSWORD:-}" ]; then
+  throughput "${SCWRAP_FRESH_PROXIED:-50}" 1 apify-proxy https://api.ipify.org/
+fi
+
+step "The Worker release and the Capability probes ran on fresh stage $stage"
