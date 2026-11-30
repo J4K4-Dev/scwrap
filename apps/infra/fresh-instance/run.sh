@@ -156,8 +156,8 @@ for _ in $(seq 1 90); do
   sleep 2
 done
 
-step "Building the example Scraper and the scwrap CLI"
-(cd "$repo" && pnpm --filter "@scwrap/earthquakes..." --filter "@scwrap/deploy..." build >/dev/null)
+step "Building the example Scraper, the Capability probes and the scwrap CLI"
+(cd "$repo" && pnpm --filter "@scwrap/infra^..." build >/dev/null)
 
 step "Deploying the Worker release"
 digest=$(deploy_release digest SCWRAP_CATALOG=apps/infra/src/instance-scrapers.ts)
