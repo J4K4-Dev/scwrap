@@ -11,6 +11,7 @@ import { Stage } from "alchemy/Stage";
 import { Config, Effect, Layer, Option, Schema } from "effect";
 
 import { checkDedicatedAccount } from "./src/instance-account.js";
+import { instanceRequest } from "./src/instance-api.js";
 import {
   InstanceContainer,
   instanceContainerProvider,
@@ -104,11 +105,22 @@ export default Alchemy.Stack(
       Effect.orDie
     );
 
-    const compatibility = yield* checkPlatformCompatibility({
-      deployerToken: yield* Config.Redacted("SCWRAP_INSTANCE_DEPLOYER_TOKEN"),
-      instanceUrl: address.origin,
-      platform,
-    }).pipe(Effect.catch((error) => Effect.die(error.message)));
+    const installed =
+      (yield* instanceRequest(
+        accountId,
+        "GET",
+        `/workers/scripts/${workerName}-controller/settings`
+      ).pipe(Effect.orDie)).status !== 404;
+
+    const compatibility = installed
+      ? yield* checkPlatformCompatibility({
+          deployerToken: yield* Config.Redacted(
+            "SCWRAP_INSTANCE_DEPLOYER_TOKEN"
+          ),
+          instanceUrl: address.origin,
+          platform,
+        }).pipe(Effect.catch((error) => Effect.die(error.message)))
+      : "compatible";
 
     if (compatibility !== "compatible") {
       yield* Effect.logWarning(

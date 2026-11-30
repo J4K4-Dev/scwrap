@@ -12,6 +12,7 @@
         "alchemy.instance.ts",
         "alchemy.traces-dashboard.ts",
         "src/database.ts",
+        "src/instance-setup.ts",
         "src/instance-scrapers.ts"
       ]
     },

@@ -12,8 +12,8 @@ apps/docs/.vitepress/dist/
 
 # varlock: keep .env.schema, exclude local values and generated types
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.schema
 env.d.ts
 .amp/portals/
 .amp/paused/

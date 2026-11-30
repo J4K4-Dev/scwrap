@@ -12,8 +12,7 @@ infra=$(cd "$here/.." && pwd)
 repo=$(cd "$infra/../.." && pwd)
 started=$(date +%s)
 
-for name in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN SCWRAP_INSTANCE_URL \
-  SCWRAP_INSTANCE_ZONE_ID SCWRAP_INSTANCE_DEPLOY_TOKEN; do
+for name in CLOUDFLARE_API_TOKEN SCWRAP_INSTANCE_URL SCWRAP_INSTANCE_DEPLOY_TOKEN; do
   if [ -z "${!name:-}" ]; then
     echo "Missing $name" >&2
     exit 2
@@ -21,9 +20,17 @@ for name in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN SCWRAP_INSTANCE_URL \
 done
 
 export SCWRAP_CREDENTIAL_SOURCE=env CI=1
-SCWRAP_INSTANCE_RUN_TOKEN=$(openssl rand -hex 32)
-SCWRAP_INSTANCE_DEPLOYER_TOKEN=$(openssl rand -hex 32)
-export SCWRAP_INSTANCE_RUN_TOKEN SCWRAP_INSTANCE_DEPLOYER_TOKEN
+env_file="$repo/.env.$stage"
+if [ -e "$env_file" ]; then
+  echo "$env_file already exists; choose a new fresh-<name>." >&2
+  exit 2
+fi
+trap 'rm -f "$env_file"' EXIT
+(cd "$repo" && pnpm -s infra:instance:setup --stage "$stage" </dev/null)
+set -a
+# shellcheck source=/dev/null
+. "$env_file"
+set +a
 team_token=$(openssl rand -hex 32)
 other_token=$(openssl rand -hex 32)
 other_deployer=$(openssl rand -hex 32)
@@ -55,23 +62,6 @@ instance() { curl -fsS -K <(bearer "$SCWRAP_INSTANCE_RUN_TOKEN") "$@"; }
 
 alchemy() { (cd "$infra" && pnpm -s exec alchemy "$@" --config alchemy.instance.ts --no-input); }
 
-delete_object() {
-  cloudflare -o /dev/null -X DELETE "$api/r2/buckets/$1/objects/$(jq -rn --arg k "$2" '$k|@uri')"
-}
-
-empty_bucket() {
-  local bucket=$1 keys
-  while :; do
-    keys=$(cloudflare "$api/r2/buckets/$bucket/objects?per_page=1000" | jq -r '.result[]?.key')
-    [ -n "$keys" ] || return 0
-    while IFS= read -r key; do
-      delete_object "$bucket" "$key" &
-      while [ "$(jobs -rp | wc -l)" -ge 16 ]; do wait -n; done
-    done <<<"$keys"
-    wait
-  done
-}
-
 teardown() {
   local status=$?
   trap - EXIT
@@ -80,35 +70,8 @@ teardown() {
     exit "$status"
   fi
   step "Tearing down $stage"
-  local app
-  for app in $(cloudflare "$api/containers/applications" |
-    jq -r --arg s "-$stage-" '.result[]? | select((.name | startswith("scwrapinstance-")) and (.name | contains($s))) | .id'); do
-    cloudflare -o /dev/null -X DELETE "$api/containers/applications/$app"
-  done
-  for script in "$worker-controller" "$worker"; do
-    cloudflare -o /dev/null -X DELETE "$api/workers/scripts/$script?force=true"
-  done
-  local store
-  store=$(cloudflare "$api/secrets_store/stores" | jq -r '.result[0].id // empty')
-  if [ -n "$store" ]; then
-    for secret in $(cloudflare "$api/secrets_store/stores/$store/secrets?per_page=100" |
-      jq -r --arg w "$worker-" '.result[]? | select(.name | startswith($w)) | .id'); do
-      cloudflare -o /dev/null -X DELETE "$api/secrets_store/stores/$store/secrets/$secret"
-    done
-  fi
-  for bucket in $(cloudflare "$api/r2/buckets?per_page=1000" |
-    jq -r --arg s "-$stage-" '.result.buckets[]? | select((.name | startswith("scwrapinstance-")) and (.name | contains($s))) | .name'); do
-    empty_bucket "$bucket"
-    cloudflare -o /dev/null -X DELETE "$api/r2/buckets/$bucket"
-  done
-  cloudflare -o /dev/null -X DELETE "$api/ai-gateway/gateways/scwrap-captcha-$stage"
-  alchemy state delete --recursive "ScwrapInstance/$stage" >/dev/null 2>&1 || true
-  local left
-  left=$(cloudflare "$api/workers/scripts" | jq -r --arg w "$worker" '[.result[]? | select(.id | startswith($w))] | length')
-  if [ "$left" != 0 ]; then
-    echo "Teardown left $left Worker(s) named $worker*" >&2
-    status=1
-  fi
+  (cd "$repo" && pnpm -s infra:instance:destroy --stage "$stage" --yes </dev/null) || status=1
+  rm -f "$env_file"
   step "Done, exit $status"
   exit "$status"
 }

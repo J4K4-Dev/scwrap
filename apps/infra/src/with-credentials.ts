@@ -10,6 +10,12 @@ import {
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { CommandExited } from "./command-exited.ts";
+import {
+  cloudflareIds,
+  environmentFile,
+  environmentFileValues,
+  stageOf,
+} from "./instance-environment.ts";
 
 class CredentialsFailed extends Schema.TaggedError<CredentialsFailed>()(
   "CredentialsFailed",
@@ -24,13 +30,11 @@ const failed = (step: string) => (cause: unknown) =>
   new CredentialsFailed({ cause, step });
 
 const InstanceFields = Schema.Struct({
-  CLOUDFLARE_ACCOUNT_ID: Schema.NonEmptyString,
   CLOUDFLARE_API_TOKEN: Schema.NonEmptyString,
   SCWRAP_INSTANCE_DEPLOYER_TOKEN: Schema.NonEmptyString,
   SCWRAP_INSTANCE_DEPLOY_TOKEN: Schema.NonEmptyString,
   SCWRAP_INSTANCE_RUN_TOKEN: Schema.NonEmptyString,
   SCWRAP_INSTANCE_URL: Schema.NonEmptyString,
-  SCWRAP_INSTANCE_ZONE_ID: Schema.NonEmptyString,
 });
 
 const InstanceDocument = Schema.StructWithRest(InstanceFields, [
@@ -49,21 +53,6 @@ const openBaoSettings = new Set([
   "PERSONAL_OPENBAO_SECRET_ID",
   "SCWRAP_OPENBAO_MIGRATION_TOKEN",
 ]);
-
-const stageOf = (args: readonly string[]) => {
-  const index = args.findLastIndex(
-    (arg) => arg === "--stage" || arg.startsWith("--stage=")
-  );
-
-  const stage =
-    args[index]?.startsWith("--stage=") === true
-      ? args[index].slice("--stage=".length)
-      : args[index + 1];
-
-  return index !== -1 && stage !== undefined && /^[a-z0-9-]+$/u.test(stage)
-    ? Option.some(stage)
-    : Option.none();
-};
 
 const openBao = Effect.fn("Credentials.openBao")(function* openBao() {
   const address = (yield* Config.schema(
@@ -217,6 +206,13 @@ NodeRuntime.runMain(
       });
     }
 
+    const fromFile =
+      instance && Option.isSome(stage)
+        ? yield* environmentFileValues(environmentFile(stage.value)).pipe(
+            Effect.mapError(failed("read the stage's .env file"))
+          )
+        : {};
+
     const configured = Option.isSome(
       yield* Config.option(
         Config.NonEmptyString("SCWRAP_OPENBAO_ADDR").pipe(
@@ -228,7 +224,13 @@ NodeRuntime.runMain(
     const source = yield* Config.Literals(
       ["env", "openbao"],
       "SCWRAP_CREDENTIAL_SOURCE"
-    ).pipe(Config.withDefault(database || configured ? "openbao" : "env"));
+    ).pipe(
+      Config.withDefault(
+        database || (configured && Object.keys(fromFile).length === 0)
+          ? "openbao"
+          : "env"
+      )
+    );
 
     if (database && source === "env") {
       return yield* new CredentialsFailed({
@@ -280,28 +282,34 @@ NodeRuntime.runMain(
           });
 
     const inherited = Object.entries(process.env).filter(
-      ([key]) =>
-        !openBaoSettings.has(key) &&
+      (entry): entry is [string, string] =>
+        entry[1] !== undefined &&
+        entry[1] !== "" &&
+        !openBaoSettings.has(entry[0]) &&
         !(
           instance &&
           source === "openbao" &&
-          (key.startsWith("SCWRAP_INSTANCE_") || key === "BROWSER_USE_API_KEY")
+          ((entry[0].startsWith("SCWRAP_INSTANCE_") &&
+            entry[0] !== "SCWRAP_INSTANCE_SHARED_ACCOUNT") ||
+            entry[0] === "BROWSER_USE_API_KEY")
         )
     );
 
-    const env = {
-      ...Object.fromEntries(inherited),
-      ...loaded,
-    };
+    const supplied = { ...Object.fromEntries(inherited), ...loaded };
+    const merged = source === "env" ? { ...fromFile, ...supplied } : supplied;
 
-    const missing = instance ? missingFields(env) : [];
+    const missing = instance ? missingFields(merged) : [];
 
     if (missing.length > 0) {
       return yield* new CredentialsFailed({
         cause: new Error(`Missing ${missing.join(", ")}`),
-        step: `Instance credentials are missing ${missing.join(", ")}`,
+        step: `Instance credentials are missing ${missing.join(", ")}. Run pnpm infra:instance:setup --stage ${Option.getOrElse(stage, () => "<stage>")} to create them.`,
       });
     }
+
+    const env = instance
+      ? { ...merged, ...(yield* cloudflareIds(merged)) }
+      : merged;
 
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 

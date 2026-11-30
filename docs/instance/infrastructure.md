@@ -1,33 +1,138 @@
 ---
 title: Infrastructure
-description: The ScwrapInstance Stack declares an instance's two Workers, proxy relay Container, buckets, docs and hostname. Each instance has its own credentials.
+description: Set up your own Scwrap instance in a Cloudflare account with three values, then the reference for what the ScwrapInstance Stack creates and how it is configured.
 ---
 
-An instance's infrastructure is one Alchemy Stack, `ScwrapInstance`, in [`apps/infra/alchemy.instance.ts`](../../apps/infra/alchemy.instance.ts). Each stage of the Stack is one instance, with its own state, resources and credentials.
+An instance is one stage of the Alchemy Stack `ScwrapInstance` in [`apps/infra/alchemy.instance.ts`](../../apps/infra/alchemy.instance.ts): two Workers, a proxy relay Container and two R2 buckets in your Cloudflare account, at a hostname of your own. Each stage has its own state, resources and credentials.
 
-Production is stage `production`: Stack `ScwrapInstance/production`, release Worker `scwrap-instance-production` and controller Worker `scwrap-instance-production-controller`, at `https://scwrap.j4k4.dev`. CI deploys it on every push to `main`. Other stages are deployed by hand from an Amp orb.
+## Setting up a new instance
 
-> [!WARNING]
-> Deploying an instance creates or changes Cloudflare resources. Ask the owner first. Approval must name the instance and its hostname. Planning is read-only and needs no approval.
+You need a Cloudflare account on the Workers Paid plan ($5 a month, [Monthly cost](#monthly-cost)) with R2 enabled, a domain in that account, and Node.js and pnpm ([Requirements](../getting-started/installation.md#requirements)). The whole setup takes about five minutes.
+
+1. **Get the repository.**
+
+   ```sh
+   git clone https://github.com/J4K4-Dev/scwrap.git && cd scwrap && pnpm install
+   ```
+
+2. **Run the setup** with a stage name of your choice, such as `acme`. The stage names the Workers, `scwrap-instance-<stage>`.
+
+   ```sh
+   pnpm infra:instance:setup --stage acme
+   ```
+
+   It asks for three values and writes them, with everything it derives or generates, to `.env.acme` in the repository root, which Git ignores:
+
+   | It asks for | What to enter |
+   | --- | --- |
+   | Instance URL | An HTTPS origin on a domain in the account, such as `https://scwrap.example.com`. The hostname must not be in use yet. |
+   | Infrastructure token | Open [Create the infrastructure token](https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22c1fde68c7bcc44588cbb6ddbc16d6480%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%225e33b7d77788455c9fdf18cbd38ee5a0%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22adc8fa2bc6124928a8b3314dc63a1235%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22bdbcd690c763475a985e8641dddc09f7%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22bf7481a1826f439697cb59a20b22293e%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22e086da7e2179491d91ee5f35b3ca210a%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%226c8a3737f07f46369c1ea1f22138daaf%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22c8fed203ed3043cba015a93ad1616f1f%22%2C%22type%22%3A%22edit%22%7D%5D&name=scwrap-instance), choose the account, keep every permission it selects, create the token and paste it. |
+   | Deployment token | Open [Create the deployment token](https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22e086da7e2179491d91ee5f35b3ca210a%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22adc8fa2bc6124928a8b3314dc63a1235%22%2C%22type%22%3A%22edit%22%7D%5D&name=scwrap-instance-deploy), the same way. The instance keeps it to install Releases. |
+
+   It finds the account ID and the zone of your hostname with the infrastructure token, and generates the run token and the deployer token. Run it again at any time: it keeps what the file holds and asks only for what is missing.
+
+3. **Deploy the instance.**
+
+   ```sh
+   pnpm infra:instance:deploy --stage acme
+   ```
+
+   Alchemy shows the plan, every resource as `create`, and asks `Deploy?` before it applies it; it takes about a minute and a half. When the account already holds other Workers or Secrets Store secrets, the command stops and lists them; put the instance in an account of its own, or add `SCWRAP_INSTANCE_SHARED_ACCOUNT=accept` to `.env.acme` ([A dedicated account](#a-dedicated-account)).
+
+4. **Deploy the example Scraper and run it.** The [`scwrap` CLI](../deploy/cli.md) reads the instance URL and deployer token from the environment, so load the file first:
+
+   ```sh
+   set -a; . ./.env.acme; set +a
+   pnpm turbo run build --filter='@scwrap/infra^...'
+   pnpm scwrap deploy earthquakes
+   curl -sS -H "authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN" -H 'content-type: application/json' \
+     -d '{"minMagnitude":"2.5","period":"day"}' "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run"
+   ```
+
+   A new Release takes a few seconds to reach the edge; until then the run answers `unknown_scraper`, so try again. The answer holds a `resultId`. Read the Run with `GET /results/<resultId>` and its items with `GET /results/<resultId>/items` ([HTTP API](http-api.md)), or connect an MCP client to `/mcp` ([MCP](mcp.md)).
+
+Give callers the run token, `SCWRAP_INSTANCE_RUN_TOKEN`, and your Scraper repository's deploys the deployer token, `SCWRAP_INSTANCE_DEPLOYER_TOKEN` ([Tokens](#tokens)). Deploy your own Scrapers from their repository ([Installation](../getting-started/installation.md)). Running `pnpm infra:instance:deploy --stage acme` again upgrades the platform and keeps every installed Release.
+
+Keep `.env.acme` safe: it holds every credential of the instance. To keep them in a secret manager instead, store the same names there and start the commands with them in the environment, such as `op run -- pnpm infra:instance:deploy --stage acme`; values in the environment take precedence over the file.
+
+### Removing an instance
+
+```sh
+pnpm infra:instance:destroy --stage acme
+```
+
+It asks you to type the stage name, then deletes the stage's Workers with their Durable Objects, its Custom Domain, Container application, Secrets Store secrets, buckets with every Run and item in them, AI Gateway and Alchemy state, and checks that none of them is left. It touches nothing named for another stage. `.env.acme` stays; delete it and the two Cloudflare tokens yourself.
+
+## Variables
+
+`pnpm infra:instance:*` reads a stage's variables from the process environment and from `.env.<stage>` in the repository root; the environment wins. Every name is declared in `.env.schema`.
+
+| Variable | Required | Is |
+| --- | --- | --- |
+| `SCWRAP_INSTANCE_URL` | Yes | The instance's HTTPS origin ([Rules for the URL](#rules-for-the-url)). |
+| `CLOUDFLARE_API_TOKEN` | Yes | The infrastructure token Alchemy uses: Account Settings Read, Secrets Store Read and Write, Workers Containers Write, Workers R2 Storage Write, Workers Scripts Write, AI Gateway Write, Zone Read. |
+| `SCWRAP_INSTANCE_DEPLOY_TOKEN` | Yes | The deployment token, Workers Scripts Write and Secrets Store Write. Becomes the controller Worker's `DEPLOY_API_TOKEN`. |
+| `SCWRAP_INSTANCE_RUN_TOKEN` | Generated | The run token, a random value of at least 32 characters. Its digest becomes `RUN_TOKEN_SHA256`. |
+| `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | Generated | The deployer token, the `scwrap` CLI's bearer, a random value. Its digest becomes `DEPLOYER_TOKEN_SHA256`. |
+| `CLOUDFLARE_ACCOUNT_ID` | Derived | The account the instance lives in. When unset, the only account the infrastructure token reaches; a token that reaches several needs it set. |
+| `SCWRAP_INSTANCE_ZONE_ID` | Derived | The zone of the hostname. When unset, the zone of the account whose name the hostname ends in, found with Zone Read. |
+| `SCWRAP_INSTANCE_SHARED_ACCOUNT` | No | `accept` to run in an account that holds other Workers or secrets ([A dedicated account](#a-dedicated-account)). |
+| `SCWRAP_INSTANCE_RUN_TOKENS`, `SCWRAP_INSTANCE_DEPLOYER_TOKENS` | No | [Named tokens](#named-tokens), each optionally limited to some Scrapers. |
+| `SCWRAP_INSTANCE_GRANTS` | No | The [grants table](credentials.md#grants), not secret. Becomes `GRANTS`. |
+| `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` | No | How many days Run records and items are kept, a whole number from 1 to 3650; 30 when unset. Sets the `RunResults` lifecycle rule and becomes `RESULT_RETENTION_DAYS`. |
+| `SCWRAP_INSTANCE_RELEASE_ENV` | No | The JSON object that becomes `RELEASE_ENV` on a fresh install, such as the [Apify Proxy](../providers/apify-proxy.md#configuration) and [Workers AI](../providers/workers-ai.md) settings. An AI token inside it needs Workers AI Read and AI Gateway Run. |
+| `BROWSER_USE_API_KEY` | No | The Browser Use key. Becomes `BROWSER_USE_API_KEY` on a fresh install. |
+| `SCWRAP_INSTANCE_TRACES_URL`, `…_HEADERS`, `…_TOKEN`, `…_PROTOCOL`, `…_LINK` | No | Connect a traces provider with an ingest-only credential. Without `SCWRAP_INSTANCE_TRACES_URL` the instance exports no traces ([Connecting your provider](tracing.md#connecting-your-provider)). |
+
+The wrapper, [`with-credentials.ts --instance`](../../apps/infra/src/with-credentials.ts), names every missing required variable without printing any value, derives the two IDs, and starts the command with the variables in its environment. Credentials never reach a log or a shell argument.
 
 ## Commands
 
 ```sh
-CI=1 pnpm infra:instance:plan --stage production --no-input --detailed
-pnpm infra:instance:deploy --stage production --detailed
+pnpm infra:instance:setup --stage <stage>
+CI=1 pnpm infra:instance:plan --stage <stage> --no-input --detailed
+pnpm infra:instance:deploy --stage <stage> --detailed
+pnpm infra:instance:destroy --stage <stage>
 ```
 
-Both require `--stage` and take that instance's credentials from the environment or OpenBao (see [Credentials](#credentials)). Both build the docs site and the platform first.
+Plan and deploy build the docs site and the platform first. Planning is read-only. When you deploy by hand, never pass `--yes`, never approve the creation or upgrade of Alchemy's state store as a side effect, and never adopt existing resources. A stage selects state, not credentials: check that the account, zone, stage and hostname are the ones you mean before you deploy.
 
-When you run them by hand:
+### In CI
 
-- Never pass `--yes`.
-- Never approve the creation or upgrade of Alchemy's state store as a side effect.
-- Never adopt existing resources.
+To deploy an instance from GitHub Actions, add the three required values and the two generated tokens as secrets of a GitHub environment and pass them to the deploy step:
+
+```yaml
+- name: Deploy the instance
+  env:
+    CI: "1"
+    CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    SCWRAP_INSTANCE_URL: ${{ secrets.SCWRAP_INSTANCE_URL }}
+    SCWRAP_INSTANCE_DEPLOY_TOKEN: ${{ secrets.SCWRAP_INSTANCE_DEPLOY_TOKEN }}
+    SCWRAP_INSTANCE_RUN_TOKEN: ${{ secrets.SCWRAP_INSTANCE_RUN_TOKEN }}
+    SCWRAP_INSTANCE_DEPLOYER_TOKEN: ${{ secrets.SCWRAP_INSTANCE_DEPLOYER_TOKEN }}
+  run: pnpm infra:instance:deploy --stage <stage> --no-input --yes < /dev/null
+```
+
+This repository's own deploy job in [`ci.yml`](../../.github/workflows/ci.yml) deploys production from OpenBao instead (below), and runs only in this repository: its `if:` guard names this repository's `github.repository_id`. In a copy, put your repository's ID there and replace its two OpenBao steps with the `env` block above.
+
+### Using OpenBao
+
+The maintainer's production instance, stage `production` at `https://scwrap.j4k4.dev`, keeps its variables in an OpenBao document instead of a file. The wrapper reads a stage's document when an OpenBao address is set and the stage has no `.env.<stage>` file, or when `SCWRAP_CREDENTIAL_SOURCE=openbao`; `SCWRAP_CREDENTIAL_SOURCE=env` turns it off.
+
+| Setting | Default | Is |
+| --- | --- | --- |
+| `SCWRAP_OPENBAO_ADDR` | `PERSONAL_OPENBAO_ADDR` | The server's HTTPS address. |
+| `SCWRAP_OPENBAO_MOUNT` | `scwrap` | The KV v2 mount that holds `instances/<stage>`. |
+| `SCWRAP_OPENBAO_LOGIN` | `amp` | `amp` exchanges a short-lived Amp orb identity token for a role through the `amp` auth method and revokes the session when the command ends. `token` uses an existing token. |
+| `SCWRAP_OPENBAO_ROLE` | `personal-manager` | The role of the `amp` login. |
+| `SCWRAP_OPENBAO_AUDIENCE` | `urn:openbao:amp:personal:manager` | The audience of the Amp identity token. |
+| `SCWRAP_OPENBAO_TOKEN` | | The token of the `token` login. |
+
+The document's fields replace any `SCWRAP_INSTANCE_*` and `BROWSER_USE_API_KEY` values already in the environment, except `SCWRAP_INSTANCE_SHARED_ACCOUNT`, which production plans set there, and a missing document stops the command. Production's document is `scwrap/instances/production`. CI's deploy job reads it through the GitHub OIDC role `scwrap-production` and revokes its token before deploying; it reads only the fields it lists, so add a new variable to that list once the document holds it.
 
 ## What the Stack creates
 
-Before it creates or changes anything, the Stack builds the platform and asks the running controller to check it against the installed Releases ([Compatibility check](deployment-service.md#compatibility-check)). A platform that would break one stops plan and apply with the Releases named.
+Before it creates or changes anything, the Stack builds the platform and, when the stage's controller Worker exists, asks it to check the platform against the installed Releases ([Compatibility check](deployment-service.md#compatibility-check)). A platform that would break one stops plan and apply with the Releases named. A new stage skips the check, so nothing looks up its hostname before the Custom Domain exists and resolvers do not cache it as missing.
 
 The Stack creates resources in this order.
 
@@ -95,7 +200,7 @@ The release Worker's secrets are installed when it is first created, and later u
 
 Callers and deployers hold different bearer tokens. Each route group checks only its own, and either group can hold several [named tokens](#named-tokens).
 
-| Token | OpenBao field | Accepted on | Held by |
+| Token | Variable | Accepted on | Held by |
 | --- | --- | --- | --- |
 | Run token | `SCWRAP_INSTANCE_RUN_TOKEN` | `/scrapers`, `/results`, `/mcp` | `@scwrap/client` callers, MCP clients, raw HTTP |
 | Deployer token | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | `/deployments`, `/platform-deployments` | CI, the `scwrap` CLI and the Stack's installer |
@@ -122,80 +227,7 @@ A name is lowercase letters, digits and hyphens, and not `default`. A token is a
 
 A token without `scrapers` reaches every Scraper, and only an unlimited deployer token can upgrade the platform or rotate secrets. Each result record carries `tokenName`, and every request's span carries `scwrap.token.name` ([Tracing](tracing.md)).
 
-To revoke one token, delete its entry and apply the Stack. The others keep working. In production CI, also add each variable to the deploy job's list of OpenBao keys in `.github/workflows/ci.yml` once its document holds it: the job reads only the keys it lists, and fails on a key the document lacks.
-
-## Credentials
-
-Each instance has its own credentials and its own Cloudflare tokens. `pnpm infra:instance:*` runs through [`with-credentials.ts --instance`](../../apps/infra/src/with-credentials.ts), which takes them from one of two sources:
-
-| Source | Chosen when | Reads |
-| --- | --- | --- |
-| `env` | No OpenBao address is set, or `SCWRAP_CREDENTIAL_SOURCE=env`. | The variables below from the command's own environment: GitHub Actions secrets, `op run`, `doppler run` or any tool that starts a command with secrets in its environment. Needs no OpenBao and no Amp. |
-| `openbao` | `SCWRAP_OPENBAO_ADDR` or `PERSONAL_OPENBAO_ADDR` is set, or `SCWRAP_CREDENTIAL_SOURCE=openbao`. | The KV v2 document `<mount>/instances/<stage>` from an OpenBao or Vault server. |
-
-Either way the wrapper checks that every required variable is present and names the missing ones without printing any value, then starts the command with them in its environment. Credentials never reach a file, a log or a shell argument.
-
-### Variables
-
-| Variable | Required | Is | Cloudflare permissions |
-| --- | --- | --- | --- |
-| `CLOUDFLARE_ACCOUNT_ID` | Yes | The account the instance lives in. | |
-| `CLOUDFLARE_API_TOKEN` | Yes | The infrastructure token Alchemy uses. | Account Settings Read, Secrets Store Read/Write, Workers Containers Write, Workers R2 Storage Write, Workers Scripts Write, AI Gateway Write |
-| `SCWRAP_INSTANCE_URL` | Yes | The instance's HTTPS origin ([Rules for the URL](#rules-for-the-url)). | |
-| `SCWRAP_INSTANCE_ZONE_ID` | Yes | The zone of its hostname. | |
-| `SCWRAP_INSTANCE_RUN_TOKEN` | Yes | The run token, a random value you generate. Its digest becomes `RUN_TOKEN_SHA256`. | |
-| `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | Yes | The deployer token, the `scwrap` CLI's bearer, a random value. Its digest becomes `DEPLOYER_TOKEN_SHA256`. | |
-| `SCWRAP_INSTANCE_RUN_TOKENS`, `SCWRAP_INSTANCE_DEPLOYER_TOKENS` | No | [Named tokens](#named-tokens), each optionally limited to some Scrapers. | |
-| `SCWRAP_INSTANCE_GRANTS` | No | The [grants table](credentials.md#grants), not secret. Becomes `GRANTS`. | |
-| `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` | No | How many days Run records and items are kept, a whole number from 1 to 3650; 30 when unset. Sets the `RunResults` lifecycle rule and becomes `RESULT_RETENTION_DAYS`. The production deploy job reads a fixed list of fields ([In CI](#in-ci)), so production keeps 30 until this name is added to that list. | |
-| `SCWRAP_INSTANCE_DEPLOY_TOKEN` | Yes | The Cloudflare deployment token. Becomes the controller Worker's `DEPLOY_API_TOKEN`. | Workers Scripts Write, Secrets Store Edit |
-| `SCWRAP_INSTANCE_TRACES_URL`, `…_HEADERS`, `…_TOKEN`, `…_PROTOCOL`, `…_LINK` | No | Connect a traces provider; unset turns tracing off ([Connecting your provider](tracing.md#connecting-your-provider)). | Ingest only |
-| `SCWRAP_INSTANCE_RELEASE_ENV` | No | The JSON object that becomes `RELEASE_ENV` on a fresh install. | The AI token inside it: Workers AI Read, AI Gateway Run |
-| `BROWSER_USE_API_KEY` | No | The Browser Use key. Becomes `BROWSER_USE_API_KEY` on a fresh install. | |
-| `SCWRAP_INSTANCE_TRACES_TOKEN_ID`, `SCWRAP_INSTANCE_AI_TOKEN_ID` | No | Token IDs kept for revoking them. No command reads them. | |
-
-Every name is declared in `.env.schema`. Never put credentials in Amp settings, repository files or shell arguments.
-
-### Reading them from OpenBao
-
-These settings choose the server, the document and the login. None of them reaches the command.
-
-| Setting | Default | Is |
-| --- | --- | --- |
-| `SCWRAP_OPENBAO_ADDR` | `PERSONAL_OPENBAO_ADDR` | The server's HTTPS address. |
-| `SCWRAP_OPENBAO_MOUNT` | `scwrap` | The KV v2 mount that holds `instances/<stage>`. |
-| `SCWRAP_OPENBAO_LOGIN` | `amp` | `amp` exchanges a short-lived Amp orb identity token for a role through the `amp` auth method and revokes the session when the command ends. `token` uses an existing token. |
-| `SCWRAP_OPENBAO_ROLE` | `personal-manager` | The role of the `amp` login. |
-| `SCWRAP_OPENBAO_AUDIENCE` | `urn:openbao:amp:personal:manager` | The audience of the Amp identity token. |
-| `SCWRAP_OPENBAO_TOKEN` | | The token of the `token` login. |
-
-The document's fields replace any `SCWRAP_INSTANCE_*` and `BROWSER_USE_API_KEY` values already in the environment. A missing document stops the command. Production's document is `scwrap/instances/production` (KV v2 API path `scwrap/data/instances/production`), read with the `amp` login.
-
-### In CI
-
-The deploy job in [`ci.yml`](../../.github/workflows/ci.yml) reads production's document through the GitHub OIDC role `scwrap-production` and revokes its token before deploying. It runs only in this repository.
-
-A copy of the repository deploys from repository secrets instead. Add every required variable above as a secret of a GitHub environment and replace the two OpenBao steps with an `env` block on the deploy steps:
-
-```yaml
-- name: Deploy the instance
-  env:
-    CI: "1"
-    CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-    CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-    SCWRAP_INSTANCE_URL: ${{ secrets.SCWRAP_INSTANCE_URL }}
-    SCWRAP_INSTANCE_ZONE_ID: ${{ secrets.SCWRAP_INSTANCE_ZONE_ID }}
-    SCWRAP_INSTANCE_RUN_TOKEN: ${{ secrets.SCWRAP_INSTANCE_RUN_TOKEN }}
-    SCWRAP_INSTANCE_DEPLOYER_TOKEN: ${{ secrets.SCWRAP_INSTANCE_DEPLOYER_TOKEN }}
-    SCWRAP_INSTANCE_DEPLOY_TOKEN: ${{ secrets.SCWRAP_INSTANCE_DEPLOY_TOKEN }}
-    SCWRAP_INSTANCE_TRACES_TOKEN: ${{ secrets.SCWRAP_INSTANCE_TRACES_TOKEN }}
-    BROWSER_USE_API_KEY: ${{ secrets.BROWSER_USE_API_KEY }}
-  run: pnpm infra:instance:deploy --stage <stage> --no-input --yes < /dev/null
-```
-
-The job's `if:` guard names this repository's `github.repository_id`; put your repository's ID there.
-
-A stage selects state, not credentials. Before you plan, check that the account, zone, stage, hostname and state store are the ones you mean.
+To revoke one token, delete its entry and apply the Stack. The others keep working.
 
 ## A dedicated account
 
@@ -232,25 +264,11 @@ For example, 3,000 Runs a month of 2 minutes each, with the relay awake 60 hours
 
 A relay kept awake all month by steady proxied traffic adds about $7 for memory and disk. The vendors a Release uses bill separately: Browser Run and Workers AI on the Cloudflare bill, and Browser Use, Apify Proxy and Axiom on their own terms.
 
-## Setting up a new instance
+## Testing a fresh install
 
-The account needs the Workers Paid plan, for Durable Objects and the proxy relay's Container, with R2 enabled. Secrets Store and AI Gateway are available on it; Browser Run is needed only for Worker releases that use `browserRun`. Installing takes about a minute and a half.
+`pnpm infra:instance:fresh --stage fresh-<name>` runs the whole setup against a stage that must not exist yet, then removes it:
 
-1. **Choose a dedicated account, a stage and a hostname** in a zone of that account ([A dedicated account](#a-dedicated-account)). The stage becomes the Worker name `scwrap-instance-<stage>`. Do not use `e2e`: stale Stack records exist for it.
-2. **Create the account-owned tokens** listed under [Variables](#variables): the infrastructure token and the deployment token in Cloudflare, and, if you want traces, an ingest-only credential of your traces provider ([Connecting your provider](tracing.md#connecting-your-provider)). For Worker releases that ask Clef, also an AI token with Workers AI Read and AI Gateway Run; its value goes into `RELEASE_ENV` as `CLOUDFLARE_AI_TOKEN`.
-3. **Generate a run token and a deployer token.** Production uses random 256-bit values, such as `openssl rand -hex 32`.
-4. **Store the credentials** in your secret manager under the [variable names above](#variables), or as an OpenBao document. Add `BROWSER_USE_API_KEY` and a `SCWRAP_INSTANCE_RELEASE_ENV` object if your Releases need them.
-5. **Plan, review and deploy** with the commands above. A fresh stage plans every resource as `create`.
-6. **Deploy Releases** with the [`scwrap` CLI](../deploy/cli.md): the example from this repository, and your own from your Scraper repository ([Installation](../getting-started/installation.md)). Applying the Stack again upgrades the platform and keeps every installed Release.
-7. **Check it** on the real instance: an authenticated catalog read, one Run of a Worker release and its stored items.
-
-Creating tokens, documents or roles needs the owner's approval.
-
-### Testing a fresh install
-
-`pnpm infra:instance:fresh --stage fresh-<name>` runs steps 3 to 7 against a stage that must not exist yet, then tears it down:
-
-1. It generates the run and deployer tokens, plus [named tokens](#named-tokens) limited to Scrapers, grants the probe Scrapers below their capabilities, and applies the Stack with credentials from the environment.
+1. It runs `infra:instance:setup` without prompts, which generates the run and deployer tokens, adds [named tokens](#named-tokens) limited to Scrapers, grants the probe Scrapers below their capabilities, and applies the Stack.
 2. It deploys the earthquakes example as a Worker release, runs it once and reads back its stored items.
 3. It checks the named tokens: a token limited to another Scraper sees no earthquakes Run and may not rotate a secret or remove the Release, and revoking one token leaves the others working.
 4. It deploys the Capability probes from [`fresh-instance/catalog.ts`](../../apps/infra/fresh-instance/catalog.ts), one Worker release per documented Capability, and runs each whose credential it has:
@@ -264,11 +282,11 @@ Creating tokens, documents or roles needs the owner's approval.
    | `fresh-throughput` | Three Runs: `SCWRAP_FRESH_ITEMS` items without requests (20,000), `SCWRAP_FRESH_FETCHES` items with one direct request each (2,000), and `SCWRAP_FRESH_PROXIED` items with one Apify Proxy request each (50, when `APIFY_PROXY_PASSWORD` is set). Each must store every item. | Always |
 
    `SCWRAP_PROXY_GROUPS` chooses the Apify Proxy group, as on any instance. The three credentials go into the stage's `RELEASE_ENV`; none is required.
-5. It deletes the stage's Workers, Custom Domain, Container application, Secrets Store secrets, buckets, AI Gateway and Alchemy state, and fails if a Worker of the stage is left.
+5. It removes the stage with `infra:instance:destroy`, which fails if anything of the stage is left.
 
-It takes the same variables as the Stack except the generated tokens and the optional ones, and it refuses a stage name that does not start with `fresh-`. One run takes 8 to 13 minutes. The [Fresh instance](../../.github/workflows/fresh-instance.yml) workflow runs it on demand and for every `v*` tag, with the variables as secrets of the GitHub environment `fresh-instance`. Set `SCWRAP_FRESH_KEEP=1` to keep the stage for inspection; remove it by hand afterwards. Each run creates the instance's hostname anew; running stages back to back on one hostname can meet resolvers that still cache it as missing, for up to the zone's 30-minute negative TTL.
+It takes the three required [variables](#variables) from the environment, and it refuses a stage name that does not start with `fresh-`. One run takes 8 to 13 minutes. The [Fresh instance](../../.github/workflows/fresh-instance.yml) workflow runs it on demand and for every `v*` tag, with the variables as secrets of the GitHub environment `fresh-instance`. Set `SCWRAP_FRESH_KEEP=1` to keep the stage for inspection; remove it with `infra:instance:destroy` afterwards. Each run creates the instance's hostname anew; running stages back to back on one hostname can meet resolvers that still cache it as missing, for up to the zone's 30-minute negative TTL.
 
-### Rules for the URL
+## Rules for the URL
 
 The instance URL must be an HTTPS origin without credentials, query, fragment or a path. workers.dev URLs are refused. So are cloud-backed `alchemy dev` and resource adoption.
 

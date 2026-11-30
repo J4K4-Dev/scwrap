@@ -1,8 +1,10 @@
 import { NodeHttpServer, NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer, Schema, Stream } from "effect";
+import { Effect, FileSystem, Layer, Schema, Stream } from "effect";
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+
+import { environmentFile } from "./instance-environment.ts";
 
 const credentials = {
   CLOUDFLARE_ACCOUNT_ID: "account-from-env",
@@ -26,7 +28,8 @@ const text = <E, R>(stream: Stream.Stream<Uint8Array, E, R>) =>
   stream.pipe(Stream.decodeText, Stream.mkString);
 
 const withCredentials = Effect.fn("withCredentials")(function* withCredentials(
-  environment: Readonly<Record<string, string>>
+  environment: Readonly<Record<string, string>>,
+  stage = "second-team"
 ) {
   const child = yield* (yield* ChildProcessSpawner.ChildProcessSpawner).spawn(
     ChildProcess.make(
@@ -40,7 +43,7 @@ const withCredentials = Effect.fn("withCredentials")(function* withCredentials(
         printEnvironment,
         "--",
         "--stage",
-        "second-team",
+        stage,
       ],
       { env: { PATH: "/usr/bin:/bin", ...environment }, extendEnv: false }
     )
@@ -153,5 +156,39 @@ describe("with-credentials --instance", () => {
           },
         ]);
       }).pipe(Effect.scoped, Effect.provide(openBao))
+  );
+
+  it.effect(
+    "uses the stage's .env file instead of a configured OpenBao, under values set in the environment",
+    () =>
+      Effect.gen(function* fromFile() {
+        const fs = yield* FileSystem.FileSystem;
+        const stage = "with-credentials-file-test";
+        const file = environmentFile(stage);
+
+        yield* Effect.acquireRelease(
+          fs.writeFileString(
+            file,
+            Object.entries(credentials)
+              .map(([key, value]) => `${key}=${value}\n`)
+              .join("")
+          ),
+          () => fs.remove(file).pipe(Effect.ignore)
+        );
+
+        const { code, stdout } = yield* withCredentials(
+          {
+            PERSONAL_OPENBAO_ADDR: "https://openbao.invalid",
+            SCWRAP_INSTANCE_RUN_TOKEN: "run-token-set-in-environment",
+          },
+          stage
+        );
+
+        expect(code).toBe(0);
+        expect(yield* Schema.decodeEffect(Printed)(stdout)).toStrictEqual({
+          ...credentials,
+          SCWRAP_INSTANCE_RUN_TOKEN: "run-token-set-in-environment",
+        });
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   );
 });

@@ -47,7 +47,7 @@ Lefthook runs `pnpm check` and `pnpm test` before every commit. Never pass `--no
 | Test | Two parallel suites alongside the build job, each building its own prerequisites: Captcha (`@scwrap/captcha-templates`) and Other packages. |
 | Deploy production | Waits for every job above. Deploys the `ScwrapInstance/production` Stack, up to four attempts 20, 40 and 60 seconds apart, then runs `pnpm scwrap deploy --changed` for the catalog, then checks the deployed catalog. It keeps the journal as a workflow artifact. |
 
-The first two jobs hold no credentials. The deploy job reads the production document from OpenBao through GitHub OIDC ([Infrastructure](../instance/infrastructure.md#credentials)).
+The first two jobs hold no credentials. The deploy job reads the production document from OpenBao through GitHub OIDC ([Infrastructure](../instance/infrastructure.md#using-openbao)).
 
 Fix a red `main` before anything else.
 
@@ -93,7 +93,7 @@ CI deploys production. Deploy by hand only for another instance, or when the own
 
 ## Credentials
 
-This repository's credentials come from personal OpenBao. An infra command in an orb exchanges the Amp project's workload identity for a short-lived token through [with-credentials.ts](../../apps/infra/src/with-credentials.ts), which also takes credentials from plain environment variables ([Credentials](../instance/infrastructure.md#credentials)). Nothing is stored in Amp settings, repository files or shell arguments.
+This repository's credentials come from personal OpenBao. An infra command in an orb exchanges the Amp project's workload identity for a short-lived token through [with-credentials.ts](../../apps/infra/src/with-credentials.ts), which also takes credentials from plain environment variables ([Variables](../instance/infrastructure.md#variables)). Nothing is stored in Amp settings, repository files or shell arguments.
 
 ## Names
 
