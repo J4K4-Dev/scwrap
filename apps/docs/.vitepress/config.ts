@@ -107,6 +107,7 @@ export default defineConfig({
         items: section("instance", [
           "overview",
           "http-api",
+          "scheduling",
           "mcp",
           "tracing",
           "deployment-service",

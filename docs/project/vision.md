@@ -28,9 +28,16 @@ One Definition can have several Implementations, such as an official API and a b
 - **Everything is pluggable.** Storage and execution stay out of Scraper packages. The domain SDK is platform-neutral, so a Scraper runs the same in a test, a script or an instance.
 - **Everything is declared.** An instance's infrastructure is the `ScwrapInstance` Stack. Its Scrapers are the Releases of the catalogs deployed to it, one catalog module per repository.
 - **Failures are typed.** Each Scraper declares its errors. Shared errors are the ones a caller can react to: retry on `RateLimited`, stop on `Blocked`, repair on `SchemaDrift`.
+
+## Non-goals
+
+These are decisions, not gaps. Scwrap will not grow them.
+
+- **No scheduler.** An instance has no timetables, triggers or cron of its own, and never will. A scheduler brings catch-up, overlap and missed-run rules into the instance, and every caller already has a cron that does that job. Something outside the instance starts every Run; [Scheduling Runs](../instance/scheduling.md) shows a GitHub Actions schedule and a Cron Trigger Worker doing it with an `Idempotency-Key`.
+- **Not hosted.** Scwrap is software you deploy, not a service: every instance runs in its owner's Cloudflare account, and the owner decides which repositories deploy to it.
 - **No pricing and no fallback.** Scrapers are the whole model. Nothing sells, meters or silently swaps one source for another.
 
 ## Next
 
-1. Close the instance's [known gaps](../instance/known-gaps.md), in this order: secrets scoped per Release, for `RELEASE_ENV`.
+1. Close the instance's [known gaps](../instance/known-gaps.md), starting with secrets scoped per Release. Each Release in its own sandbox gets `CONFIG`, which is `RELEASE_ENV` without the Apify Proxy settings, `BROWSER_USE_API_KEY` and `CLOUDFLARE_AI_TOKEN`, but every sandbox gets the same `CONFIG`.
 2. Operations on top of Runs: Canaries that detect breakage before callers do, Incidents from failure patterns, and Repair tasks handed to agents.

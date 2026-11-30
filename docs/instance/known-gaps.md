@@ -10,6 +10,7 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 | Gap | What it means |
 | --- | --- |
 | The controller's `DEPLOY_API_TOKEN` has Workers Scripts Write and Secrets Store Edit for the whole account, and Cloudflare's per-Worker token scope does not limit the Workers Scripts API ([A dedicated account](infrastructure.md#a-dedicated-account)). | A holder of an unlimited deployer token can reach every Worker and Secrets Store secret in the account through a platform upload. Run each instance in a dedicated account, give unlimited deployer tokens only to CI and the owner, and other deployers a [named token](infrastructure.md#named-tokens) limited to their Scrapers. |
+| Every Release in its own sandbox gets the same `CONFIG`: `RELEASE_ENV` without the Apify Proxy settings, `BROWSER_USE_API_KEY` and `CLOUDFLARE_AI_TOKEN` ([Each Release in its own sandbox](credentials.md#each-release-in-its-own-sandbox)). | A key put in `RELEASE_ENV` for one Scraper can be read by every Release on the instance. Keep vendor keys behind the front desk, and put only settings every Release may read in `RELEASE_ENV`. |
 | Worker releases an instance installed before it ran sandboxes still share the release Worker's isolate, its `BROWSER` binding and its secrets, `BROWSER_USE_API_KEY` and `RELEASE_ENV`. Such a Run gets `RELEASE_ENV` as its `Config`, without the Apify Proxy settings the [front desk](credentials.md) keeps. `GET /deployments?include=isolation` and `scwrap deployments` mark these Releases `"isolation": "shared"` ([Each Release in its own sandbox](credentials.md#each-release-in-its-own-sandbox)). | Their code can read every secret and every Scraper's results, so a deployer token limited to some Scrapers does not limit what such a Release's code reads. A Worker release installed before sandboxes moves into its own when it is deployed again; `scwrap deploy --changed` does that for its catalog. |
 
 ## Capabilities
@@ -21,7 +22,7 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 | Each Run of a Release in its own sandbox loads a fresh Dynamic Worker, reading the Release and `scwrap-sdk.mjs` from the bucket. | Every Run pays a cold load before it scrapes; state at module level does not carry over between Runs. |
 | `scwrap-sdk.mjs` shares only `@scwrap/domain`, `effect`, `effect/http`, `effect/http-api`, `effect/encoding`, seven `effect/ai` names and `OtlpSerialization` and `OtlpTracer` from `effect/observability` ([How Releases are built](../deploy/how-releases-are-built.md#unsupported-effect-imports-fail-the-build)). | A Worker release that imports another Effect subpath, such as `effect/rpc` or `effect/persistence`, or another `effect/ai` or `effect/observability` name, cannot run on an instance. |
 | An MCP session on protocol `2025-11-25` is not stored on the instance: its `Mcp-Session-Id` carries the client's `initialize` parameters ([MCP server](mcp.md#how-it-is-built)). | `GET /mcp` and `DELETE /mcp` answer 405, so the server sends no notifications outside a request's own answer and a session cannot be ended; a session ID never expires, and every request still needs a valid run token. |
-| `browserUse` logs a Browser Use session it cannot verify as stopped instead of failing the Run. | A leaked session keeps running, and costing, until its Browser Use timeout: 10 minutes for `browserUse`. |
+| `browserUse` logs a Browser Use session it cannot verify as stopped instead of failing the Run. | A leaked session keeps running, and costing, until its Browser Use timeout: 10 minutes for `browserUse`, 1 to 240 minutes for `browserUseWith` ([browserUse](../browser/providing-a-browser.md#browseruse)). |
 
 ## Runs and results
 
@@ -35,7 +36,6 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 | A result record does not link to its trace. | Find a Run's trace in Axiom by its `resultId` ([Tracing](tracing.md#finding-a-runs-trace)). |
 | Results expire 30 days after they were written. | Read or copy a result within 30 days. |
 | Items are stored in chunks of up to 100 items, 4 MiB or 5 seconds, each chunk costing two R2 writes, one of them to the same `metadata` key. | A running record's `count` trails the Run, and a Run owner that dies mid-Run loses its last unstored chunk. Storage shares the Run's subrequest budget, 10,000 by default, with the Scraper's own requests: about 500,000 items in full chunks, or about 10,000 for a Worker release that fetches once per item (not tested). |
-| No triggers or schedules. | Something outside the instance must start every Run. |
 
 ## Deploys and operations
 
@@ -51,4 +51,4 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 
 ## What comes next
 
-The order these are meant to close in is in the [vision](../project/vision.md#next): secrets scoped per Release, for `RELEASE_ENV`.
+The order these are meant to close in is in the [vision](../project/vision.md#next), starting with secrets scoped per Release. What an instance will not do, such as scheduling Runs, is listed under the vision's [non-goals](../project/vision.md#non-goals).

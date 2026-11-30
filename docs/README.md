@@ -7,7 +7,7 @@ Welcome to the Scwrap documentation.
 
 Scwrap ("scraper wrapper") gives every scraper the same shape. You describe what a Scraper takes, returns and how it can fail. You write the scraping code as an Effect Layer, usually with an AI agent. You deploy it as a Release into your own Scwrap instance in your Cloudflare account, and any program or agent with the instance's run token can run it.
 
-The Scwrap repository is what you deploy: the instance's Stack, the SDKs, the `scwrap` CLI and one example Scraper. You install the instance once from your copy of the repository ([Setting up a new instance](instance/infrastructure.md#setting-up-a-new-instance)). Your own Scrapers live in a separate repository of your own, which installs the SDKs and deploys its Releases to the instance with the `scwrap` CLI ([Installation](getting-started/installation.md)). Several repositories can deploy to one instance, and upgrading the instance keeps every installed Release. Scwrap is not hosted and has no scheduler, and choosing sources you are allowed to scrape is up to you. [Known gaps](instance/known-gaps.md) lists what an instance does not do yet.
+The Scwrap repository is what you deploy: the instance's Stack, the SDKs, the `scwrap` CLI and one example Scraper. You install the instance once from your copy of the repository ([Setting up a new instance](instance/infrastructure.md#setting-up-a-new-instance)). Your own Scrapers live in a separate repository of your own, which installs the SDKs and deploys its Releases to the instance with the `scwrap` CLI ([Installation](getting-started/installation.md)). Several repositories can deploy to one instance, and upgrading the instance keeps every installed Release. Scwrap is not hosted and has no scheduler ([Non-goals](project/vision.md#non-goals)), and choosing sources you are allowed to scrape is up to you. [Known gaps](instance/known-gaps.md) lists what an instance does not do yet.
 
 | Feature | Description |
 | --- | --- |
@@ -46,6 +46,14 @@ After that, each package has its own section in the sidebar:
 | [Example Scraper](catalog/scrapers.md) | `@scwrap/earthquakes` | The example Scraper in the Scwrap repository and what it returns. |
 
 New to Effect? Read [Effect essentials](getting-started/effect-essentials.md) first. It covers the few ideas these docs rely on.
+
+## Project
+
+| | |
+| --- | --- |
+| Status | In active development, before 1.0. The SDKs are at 0.4 on npm, and a minor version such as 0.5 may break them ([Compatibility](project/shipping-safely.md#compatibility)). The maintainer's production instance runs at `https://scwrap.j4k4.dev` and is deployed from `main` on every push. |
+| Licence | MIT ([LICENSE](../LICENSE)). Borrowed code keeps its own notice ([PROVENANCE.md](../PROVENANCE.md)). |
+| Maintainer | Jakob Kruse. Report problems and ask questions in [J4K4-Dev/scwrap](https://github.com/J4K4-Dev/scwrap/issues). |
 
 ## Coding with agents
 

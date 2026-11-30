@@ -45,6 +45,8 @@ A Release is its module's default export. The bundler imports it from there.
 
 The Release wraps `Scraper.run` around the Implementation and its services. On the instance, that Stream is what a Run executes.
 
+A Release's callers rely on two contracts: its Definition's input, output and errors, which change only when you change the Definition, and the instance's HTTP API and result record, which change only by the rules in [Compatibility](../project/shipping-safely.md#the-http-api-and-result-records).
+
 ### The instance supplies nothing
 
 `services` must satisfy the Implementation completely. Its type is a Layer that provides the Implementation's requirements and itself requires nothing, so a missing Capability is a compile error on the Release:

@@ -72,6 +72,8 @@ For each open, `browserUse`:
 browserUseWith({ timeoutMinutes: 5 })
 ```
 
+`timeoutMinutes` is a whole number from 1 to 240, the range Browser Use accepts; on an instance the front desk refuses any other value, and the open fails with `BrowserError`. A longer session timeout does not make a Run longer: the Run still ends at its maximum duration, 10 minutes unless the Release sets [`maxRunDuration`](../deploy/releases.md#deployment-worker), at most 14, and ending it closes the page's scope and stops the session ([Run duration](../instance/http-api.md#run-duration)). The session timeout only bounds a session that was never stopped.
+
 ## nodeBrowser
 
 `nodeBrowser` launches a local Chromium with Playwright, for acceptance tests and scripts. It uses Playwright's own Chromium when one is installed (`pnpm --filter <package> exec playwright install chromium`), and `/usr/bin/google-chrome` otherwise. It covers no location.

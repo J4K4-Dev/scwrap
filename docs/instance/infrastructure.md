@@ -206,6 +206,30 @@ Cloudflare cannot narrow this token today:
 
 The Stack checks the account before it plans or deploys. When the account holds Workers or Secrets Store secrets that are not the stage's own or the Alchemy state store's, it stops and lists them. Set `SCWRAP_INSTANCE_SHARED_ACCOUNT=accept` to run in a shared account anyway; it then logs the same list as a warning on every plan and deploy. Production runs in a shared account with that setting.
 
+## Monthly cost
+
+An instance runs on the account's Workers Paid plan, $5 a month, and most of a small instance's usage fits in what the plan includes. These are Cloudflare's list prices as of 2026-11-30; check the linked pages before you rely on them.
+
+| Part | Included each month | Beyond that | What an instance uses |
+| --- | --- | --- | --- |
+| [Workers](https://developers.cloudflare.com/workers/platform/pricing/#workers) | 10 million requests, 30 million CPU ms | $0.30 per million requests, $0.02 per million CPU ms | Every API request, including each read while a caller polls a Run. |
+| [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) | 1 million requests, 400,000 GB-s | $0.15 per million requests, $12.50 per million GB-s | Each Run owner is billed at 128 MB for as long as its Run runs: 15 GB-s for a 2-minute Run, 75 GB-s for 10 minutes. The included duration covers about 890 hours of Runs. |
+| [Dynamic Workers](https://developers.cloudflare.com/dynamic-workers/pricing/) (`LOADER`) | 1,000 Dynamic Workers | $0.002 per Dynamic Worker per day | Each Run loads its Release under an ID of its own, so every Run counts as one Dynamic Worker: about $0.002 per Run beyond the first 1,000 of the month. Their requests and CPU time count as Workers usage. |
+| [R2](https://developers.cloudflare.com/r2/pricing/) | 10 GB-month, 1 million Class A and 10 million Class B operations | $0.015 per GB-month, $4.50 per million Class A, $0.36 per million Class B | Run records and items, kept 30 days, plus Release artifacts and the docs. Each stored chunk of items is two Class A writes. |
+| [Containers](https://developers.cloudflare.com/containers/pricing/) (`ProxyRelay`, `basic`) | 25 GiB-hours memory, 375 vCPU-minutes, 200 GB-hours disk | $0.009 per GiB-hour, $0.072 per vCPU-hour, $0.000252 per GB-hour | Only while the relay is awake: from a proxied request until 10 minutes after the last one. Awake, the `basic` instance bills 1 GiB of memory and 4 GB of disk per hour, and CPU only while it works. |
+
+For example, 3,000 Runs a month of 2 minutes each, with the relay awake 60 hours:
+
+| Item | Cost |
+| --- | --- |
+| Workers Paid plan | $5.00 |
+| Workers, Durable Objects (45,000 GB-s), R2 | $0, within the included usage |
+| Dynamic Workers: 3,000 − 1,000 included, at $0.002 | $4.00 |
+| Container: 60 − 25 GiB-hours of memory, 240 − 200 GB-hours of disk | about $0.33 |
+| **Total** | **about $9.30** |
+
+A relay kept awake all month by steady proxied traffic adds about $7 for memory and disk. The vendors a Release uses bill separately: Browser Run and Workers AI on the Cloudflare bill, and Browser Use, Apify Proxy and Axiom on their own terms.
+
 ## Setting up a new instance
 
 The account needs the Workers Paid plan, for Durable Objects and the proxy relay's Container, with R2 enabled. Secrets Store and AI Gateway are available on it; Browser Run is needed only for Worker releases that use `browserRun`. Installing takes about a minute and a half.

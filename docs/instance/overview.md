@@ -51,7 +51,8 @@ Knowing the limits saves time.
 
 | It has no | So |
 | --- | --- |
-| Triggers or schedules | A Run starts only when a caller starts it. Scheduling belongs to the caller. |
+| Triggers or schedules | A Run starts only when a caller starts it. Scheduling belongs to the caller, by design ([Scheduling Runs](scheduling.md)). |
+| Rate limiter | Every authenticated request is served until a Cloudflare limit stops it ([Rate limits](http-api.md#rate-limits)). |
 | Capabilities of its own | A Release provides every Capability itself. |
 | Per-user tokens | Every caller shares the run token, and every deployer the deployer token. |
 

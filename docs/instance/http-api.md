@@ -159,6 +159,26 @@ curl -sS "$SCWRAP_INSTANCE_URL/results/<resultId>/items" \
 
 Every line has passed the Definition's output schema. For a `failed` result, the lines are the items checked before the failure. For a `running` result, they are a snapshot.
 
+## Rate limits
+
+An instance has no rate limiter and no quota of its own. Every request with a valid run token is served, and every accepted Run starts at once in its own Run owner, so a caller that starts a thousand Runs gets a thousand Runs, each costing what its Scraper costs ([Monthly cost](infrastructure.md#monthly-cost)). Use [named tokens](infrastructure.md#named-tokens) to tell callers apart, and limit callers on your side.
+
+What stops a request is a Cloudflare platform limit ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [Durable Objects limits](https://developers.cloudflare.com/durable-objects/platform/limits/)). A caller sees one of these:
+
+| Answer | When |
+| --- | --- |
+| 503 `{ "error": "Run owner unavailable" }` | The Run could not be handed to its Run owner, for example while Cloudflare is overloaded or resets the object. Nothing ran; retry with the same `Idempotency-Key`. |
+| 503 `{ "error": "Release unavailable" }` | The Release's sandbox could not check the input. Nothing ran. |
+| 503 `{ "error": "Result storage unavailable" }` | R2 refused a read or write. |
+| A Cloudflare error page, such as error 1102 `Worker exceeded resource limits` | The release Worker ran out of CPU time or memory for that request. It is HTML, not the instance's JSON. |
+| A `failed` Run | A limit hit inside the Run, such as the 10,000 subrequests a Run may make, the Run's maximum duration, or a vendor's limit such as Browser Run's concurrent browsers. The Scraper's error, or the `error` text, says which. |
+
+A Workers spending limit set on the account ([Spend management](https://developers.cloudflare.com/workers/platform/spend-management/)) rejects new invocations once it is reached; callers then see Cloudflare's error instead of the instance's answers.
+
+## Compatibility
+
+Routes, answers and the result record change only by the rules in [Shipping safely](../project/shipping-safely.md#the-http-api-and-result-records): new fields and routes can appear at any time, so ignore fields you do not know, and nothing is changed or removed without a deprecation through one SDK minor version.
+
 ## Docs
 
 Any other `GET` is answered from the docs site stored in the bucket, without a token. The docs are public, like the repository they are built from. The API paths (`/scrapers`, `/results`, `/mcp`, `/deployments`, `/platform-deployments`, `/internal`) each require their bearer token and answer `401` without it.
