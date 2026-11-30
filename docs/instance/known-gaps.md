@@ -34,7 +34,6 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 | Letting Runs finish through a deploy is best effort on Cloudflare's side, which can reset a Run owner early, for example during a Workers runtime update. | Such a Run ends `failed`, saying a deploy cut it when the generation changed and that its owner stopped otherwise, and the items of its last unstored chunk are lost. Retry it. |
 | A Release in its own sandbox that keeps running 30 seconds after a [forced deploy](deployment-service.md#forcing-a-deploy) asked it to stop, such as one stuck in synchronous code, is cut off from the Run owner's side, where its finalizers do not run. | Its items are stored, but its browser is not closed: a Browser Use session keeps running, and costing, until its Browser Use timeout. |
 | A Release in its own sandbox that awaits a promise that never settles, with no timer or I/O pending, is cancelled by the Workers runtime after a few seconds. | The Run ends `failed` with `ReadableStream received over RPC disconnected prematurely`, and the item it was about to send is lost. Give such a wait a timeout. |
-| A finished Run is not pushed to anyone. | Callers poll the result record; MCP `run_scraper` waits at most 20 seconds. |
 | Results expire when the instance's retention runs out, `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` days after they were written (30 by default, at most 3650). The instance keeps no archive. | [Export results](http-api.md#exporting-results) before then. Changing the setting changes the lifecycle rule for objects already stored too. |
 | Items are stored in chunks of up to 100 items, 4 MiB or 5 seconds, each chunk costing two R2 writes, one of them to the same `metadata` key. | A running record's `count` trails the Run, and a Run owner that dies mid-Run loses its last unstored chunk. Storage shares the Run's subrequest budget, 10,000 by default, with the Scraper's own requests: about 500,000 items in full chunks, or about 10,000 for a Worker release that fetches once per item (not tested). |
 
@@ -52,4 +51,4 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 
 ## What comes next
 
-The order these are meant to close in is in the [vision](../project/vision.md#next), starting with secrets scoped per Release. What an instance will not do, such as scheduling Runs, is listed under the vision's [non-goals](../project/vision.md#non-goals).
+The order these are meant to close in is in the [vision](../project/vision.md#next), starting with secrets scoped per Release. What an instance will not do, such as scheduling Runs or calling back when one ends, is listed under the vision's [non-goals](../project/vision.md#non-goals).

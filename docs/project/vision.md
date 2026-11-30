@@ -34,6 +34,7 @@ One Definition can have several Implementations, such as an official API and a b
 These are decisions, not gaps. Scwrap will not grow them.
 
 - **No scheduler.** An instance has no timetables, triggers or cron of its own, and never will. A scheduler brings catch-up, overlap and missed-run rules into the instance, and every caller already has a cron that does that job. Something outside the instance starts every Run; [Scheduling Runs](../instance/scheduling.md) shows a GitHub Actions schedule and a Cron Trigger Worker doing it with an `Idempotency-Key`.
+- **No completion webhooks.** An instance never calls back when a Run ends. Starting a Run answers with its `resultId` at once; the caller reads the record until it is no longer `running` with [`GET /results/<resultId>`](../instance/http-api.md#get-results-lt-resultid-gt), or lists a Scraper's Runs with [`GET /scrapers/<id>/runs`](../instance/http-api.md#get-scrapers-lt-id-gt-runs). The same cron that starts Runs can check them ([Scheduling Runs](../instance/scheduling.md)).
 - **Not hosted.** Scwrap is software you deploy, not a service: every instance runs in its owner's Cloudflare account, and the owner decides which repositories deploy to it.
 - **No pricing and no fallback.** Scrapers are the whole model. Nothing sells, meters or silently swaps one source for another.
 
