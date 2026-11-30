@@ -29,7 +29,6 @@ const InstanceFields = Schema.Struct({
   SCWRAP_INSTANCE_DEPLOYER_TOKEN: Schema.NonEmptyString,
   SCWRAP_INSTANCE_DEPLOY_TOKEN: Schema.NonEmptyString,
   SCWRAP_INSTANCE_RUN_TOKEN: Schema.NonEmptyString,
-  SCWRAP_INSTANCE_TRACES_TOKEN: Schema.NonEmptyString,
   SCWRAP_INSTANCE_URL: Schema.NonEmptyString,
   SCWRAP_INSTANCE_ZONE_ID: Schema.NonEmptyString,
 });

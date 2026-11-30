@@ -95,7 +95,27 @@ export interface RuntimeEnvironment {
   readonly runTokens: readonly AccessToken[];
   readonly owners: RunOwners;
   readonly sandbox?: ((spec: InstalledRelease) => ReleaseContract) | undefined;
+  readonly traces?: TraceExport | undefined;
 }
+
+interface TraceExport {
+  readonly link: string | undefined;
+}
+
+const traceOf = (
+  traces: TraceExport | undefined,
+  span: Option.Option<{ readonly traceId: string }>
+) => {
+  if (traces === undefined || Option.isNone(span)) {
+    return {};
+  }
+
+  const { traceId } = span.value;
+
+  return traces.link === undefined
+    ? { traceId }
+    : { traceId, traceUrl: traces.link.replaceAll("{traceId}", traceId) };
+};
 
 const StoredLayout = Schema.Struct({
   chunkEnds: Schema.optionalKey(Schema.Array(Schema.Int)),
@@ -222,10 +242,12 @@ const begin = Effect.fnUntraced(function* begin(
   spec: InstalledRelease,
   input: Schema.Json,
   token: AccessToken,
-  env: Pick<RuntimeEnvironment, "owners">,
+  env: Pick<RuntimeEnvironment, "owners" | "traces">,
   resultId: string
 ) {
   const startedAt = yield* Clock.currentTimeMillis;
+  const span = yield* Effect.currentSpan.pipe(Effect.option);
+  const trace = traceOf(env.traces, span);
 
   const record = {
     count: 0,
@@ -240,9 +262,8 @@ const begin = Effect.fnUntraced(function* begin(
     startedAt,
     status: "running" as const,
     tokenName: token.name,
+    ...trace,
   };
-
-  const span = yield* Effect.currentSpan.pipe(Effect.option);
 
   yield* env.owners.start(
     {
@@ -253,6 +274,7 @@ const begin = Effect.fnUntraced(function* begin(
       startedAt,
       tokenName: token.name,
       trace: Option.isSome(span) ? HttpTraceContext.toHeaders(span.value) : {},
+      ...trace,
     },
     record
   );
@@ -264,7 +286,7 @@ export const startRun = Effect.fn("Runtime.trigger")(function* startRun(
   spec: InstalledRelease,
   input: Schema.Json,
   token: AccessToken,
-  env: Pick<RuntimeEnvironment, "RESULTS" | "owners">,
+  env: Pick<RuntimeEnvironment, "RESULTS" | "owners" | "traces">,
   idempotencyKey?: string
 ): Effect.fn.Return<
   {

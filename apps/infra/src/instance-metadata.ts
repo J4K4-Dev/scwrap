@@ -1,5 +1,38 @@
 import type { Schema } from "effect";
 
+export interface InstanceTraceTarget {
+  readonly dataset: string;
+  readonly url: string;
+  readonly headers: string;
+  readonly link: string | null;
+  readonly token: {
+    readonly storeId: string;
+    readonly secretName: string;
+  } | null;
+}
+
+const traceBindings = (traces: InstanceTraceTarget | null) =>
+  traces === null
+    ? []
+    : [
+        { name: "TRACES_URL", text: traces.url, type: "plain_text" },
+        { name: "TRACES_HEADERS", text: traces.headers, type: "plain_text" },
+        { name: "TRACES_DATASET", text: traces.dataset, type: "plain_text" },
+        ...(traces.link === null
+          ? []
+          : [{ name: "TRACES_LINK", text: traces.link, type: "plain_text" }]),
+        ...(traces.token === null
+          ? []
+          : [
+              {
+                name: "TRACES_TOKEN",
+                secret_name: traces.token.secretName,
+                store_id: traces.token.storeId,
+                type: "secrets_store_secret",
+              },
+            ]),
+      ];
+
 export const instanceMetadata = (options: {
   readonly bucketName: string;
   readonly resultsBucketName: string;
@@ -7,12 +40,7 @@ export const instanceMetadata = (options: {
   readonly grants: string;
   readonly runTokenDigest: string;
   readonly runTokens: string;
-  readonly traces: {
-    readonly dataset: string;
-    readonly url: string;
-    readonly storeId: string;
-    readonly secretName: string;
-  };
+  readonly traces: InstanceTraceTarget | null;
 }) =>
   ({
     bindings: [
@@ -40,18 +68,7 @@ export const instanceMetadata = (options: {
         type: "plain_text",
       },
       { name: "RUN_TOKENS", text: options.runTokens, type: "plain_text" },
-      { name: "TRACES_URL", text: options.traces.url, type: "plain_text" },
-      {
-        name: "TRACES_DATASET",
-        text: options.traces.dataset,
-        type: "plain_text",
-      },
-      {
-        name: "TRACES_TOKEN",
-        secret_name: options.traces.secretName,
-        store_id: options.traces.storeId,
-        type: "secrets_store_secret",
-      },
+      ...traceBindings(options.traces),
       { name: "BROWSER", type: "browser" },
       { name: "LOADER", type: "worker_loader" },
     ],

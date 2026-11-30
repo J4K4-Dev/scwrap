@@ -13,8 +13,7 @@ repo=$(cd "$infra/../.." && pwd)
 started=$(date +%s)
 
 for name in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN SCWRAP_INSTANCE_URL \
-  SCWRAP_INSTANCE_ZONE_ID SCWRAP_INSTANCE_DEPLOY_TOKEN \
-  SCWRAP_INSTANCE_TRACES_TOKEN; do
+  SCWRAP_INSTANCE_ZONE_ID SCWRAP_INSTANCE_DEPLOY_TOKEN; do
   if [ -z "${!name:-}" ]; then
     echo "Missing $name" >&2
     exit 2

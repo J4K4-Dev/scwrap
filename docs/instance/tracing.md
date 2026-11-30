@@ -1,19 +1,34 @@
 ---
 title: Tracing
-description: An instance exports its spans over OTLP to its own Axiom dataset. One Run is one trace, from the Worker's request to the Run's final record.
+description: An instance can export its spans over OTLP/HTTP to any traces backend; production uses Axiom. One Run is one trace, from the Worker's request to the Run's final record, and the record names it.
 ---
 
-An instance exports the spans of every Run to Axiom. The release Worker sends them to the instance's dataset, and a Run's owner continues the trace of the request that started it, so one Run is one trace.
+An instance can export the spans of every Run to an OTLP/HTTP traces endpoint. The release Worker sends them, and a Run's owner continues the trace of the request that started it, so one Run is one trace. Tracing is optional: an instance without a traces endpoint exports nothing.
 
-## Where spans go
+## Choosing a backend
+
+Four optional [Stack variables](infrastructure.md#variables) configure the exporter:
+
+| Variable | Meaning |
+| --- | --- |
+| `SCWRAP_INSTANCE_TRACES_URL` | The HTTPS OTLP/HTTP traces endpoint, including its path, such as `/v1/traces`. Unset turns tracing off, along with the other three. |
+| `SCWRAP_INSTANCE_TRACES_HEADERS` | A JSON object of headers sent with every export, such as a dataset name. Not for credentials: it becomes a plain-text binding, and an `authorization` key is refused. |
+| `SCWRAP_INSTANCE_TRACES_TOKEN` | The backend's ingest-only token, sent as `authorization: Bearer <token>`, stored as a Secrets Store secret. |
+| `SCWRAP_INSTANCE_TRACES_LINK` | An HTTPS URL template containing `{traceId}`, which gives every result record a `traceUrl` ([Linking a record to its trace](#linking-a-record-to-its-trace)). |
+
+The exporter sends OTLP JSON over HTTP; backends that need protobuf, gRPC or another kind of credential are in [Known gaps](known-gaps.md#capabilities).
+
+## Where production's spans go
 
 | | Production |
 | --- | --- |
-| Dataset | `scwrap-traces-production` (kind `otel:traces:v1`, 30-day retention) |
 | Endpoint | `https://us-east-1.aws.edge.axiom.co/v1/traces` |
+| Headers | `{"x-axiom-dataset":"scwrap-traces-production"}` |
+| Dataset | `scwrap-traces-production` (kind `otel:traces:v1`, 30-day retention) |
 | Token | An ingest-only Axiom token for that dataset alone |
+| Link | `https://app.axiom.co/jakob-kruse-yy9n/trace?traceDataset=scwrap-traces-production&traceId={traceId}` |
 
-Each instance has its own dataset, `scwrap-traces-<stage>`, and its own ingest-only token. The Stack output `tracesDataset` names it.
+Each Axiom-backed instance has its own dataset, `scwrap-traces-<stage>`, and its own ingest-only token. The values live in the instance's OpenBao document.
 
 ## What a trace holds
 
@@ -31,9 +46,15 @@ Every span comes from `scwrap-instance`. A Release in its own sandbox exports no
 
 The trace ID does not leave the instance. Requests a Scraper sends to the sites it scrapes carry no `traceparent` or `b3` header.
 
+## Linking a record to its trace
+
+While an instance exports traces, every result record carries `traceId`, the Run's 32-hex OTLP trace ID, set when the Run starts and kept in every later write of the record. With `SCWRAP_INSTANCE_TRACES_LINK` set, it also carries `traceUrl`, the template with `{traceId}` replaced. Production's `traceUrl` opens the Run's trace in Axiom's trace view.
+
+An instance that exports no traces writes neither field, so a record never names a trace that went nowhere. Records written before the fields existed have neither.
+
 ## Finding a Run's trace
 
-Every result record has a `resultId`. In Axiom, open the dataset `scwrap-traces-production` and filter on that ID:
+Open the record's `traceUrl`, or search the backend for its `traceId`. Without a `traceId`, find the trace by its `resultId`: in Axiom, open the dataset `scwrap-traces-production` and filter on that ID:
 
 ```text copy Copy APL
 ['scwrap-traces-production']
@@ -54,13 +75,14 @@ The record's `startedAt` and `endedAt` bound the time range to search. A Run's t
 ## How it is wired
 
 - The Worker builds an `OtlpTracer` from `effect/observability` for each request and flushes it with `waitUntil` after the response, so export never delays a caller.
-- The Worker's `TRACES_TOKEN` binding is a Secrets Store secret, `scwrap-instance-<stage>-traces-token`, which the Stack writes from `SCWRAP_INSTANCE_TRACES_TOKEN`. Applying the Stack with a new value updates it in place.
+- The Stack turns the variables into the Worker's `TRACES_URL`, `TRACES_HEADERS` and `TRACES_LINK` bindings. Without `SCWRAP_INSTANCE_TRACES_URL` it adds none of them.
+- The Worker's `TRACES_TOKEN` binding is a Secrets Store secret, `scwrap-instance-<stage>-traces-token`, which the Stack writes from `SCWRAP_INSTANCE_TRACES_TOKEN`. Applying the Stack with a new value updates it in place. When the binding exists but the secret cannot be read, the Worker exports nothing for that request rather than sending spans without credentials.
 
 ## Keeping secrets out
 
 Spans are exported as recorded. Never put a credential in a span name, a span attribute or an error message, and hold credentials as `Redacted`. HTTP client spans record no headers unless a Scraper opts in, and Effect redacts `authorization` and similar headers when it does.
 
-Axiom access controls who can read the traces.
+The backend's access controls decide who can read the traces; a `traceUrl` is only a link.
 
 ## Source
 

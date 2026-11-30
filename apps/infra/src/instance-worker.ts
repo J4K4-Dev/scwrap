@@ -12,6 +12,7 @@ import { Hex } from "effect/encoding";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { instanceMetadata } from "./instance-metadata.js";
+import type { InstanceTraceTarget } from "./instance-metadata.js";
 
 interface BootstrapProps {
   readonly accountId: string;
@@ -23,12 +24,7 @@ interface BootstrapProps {
   readonly sourceDigest: string;
   readonly runTokenDigest: string;
   readonly runTokens: string;
-  readonly traces: {
-    readonly dataset: string;
-    readonly url: string;
-    readonly storeId: string;
-    readonly secretName: string;
-  };
+  readonly traces: InstanceTraceTarget | null;
 }
 
 interface WorkerProps extends BootstrapProps {
@@ -80,7 +76,7 @@ export const instanceSourceDigest = Effect.fn("InstanceWorker.sourceDigest")(
             resultsBucketName: "",
             runTokenDigest: "",
             runTokens: "",
-            traces: { dataset: "", secretName: "", storeId: "", url: "" },
+            traces: null,
           }),
           metadata: platform.metadata,
           modules: platform.modules,

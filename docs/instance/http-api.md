@@ -117,7 +117,9 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
   "scraper": "earthquakes",
   "startedAt": 1795099990000,
   "status": "completed",
-  "tokenName": "default"
+  "tokenName": "default",
+  "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "traceUrl": "https://app.axiom.co/jakob-kruse-yy9n/trace?traceDataset=scwrap-traces-production&traceId=4bf92f3577b34da6a3ce929d0e0e4736"
 }
 ```
 
@@ -131,6 +133,7 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
 | `implementationDigest` | The digest of the code that ran, the same as `digest`. |
 | `startedAt`, `endedAt` | Milliseconds since the epoch. `endedAt` is `null` while running. |
 | `tokenName` | The name of the run token that started the Run: `default` for the instance's run token, or a [named token](infrastructure.md#named-tokens). Records written before named tokens existed have none. |
+| `traceId`, `traceUrl` | The Run's trace: its 32-hex OTLP trace ID, and a link to it when the instance has a [trace link](tracing.md#linking-a-record-to-its-trace). Only on records of an instance that exports traces. |
 
 A `running` record belongs to a Run that is still executing. Reading it asks the Run's owner; when the owner has died or never existed, the record is first marked `failed` with the error `Run abandoned: its owner stopped before the Run ended`. Its stored items are kept; the items of its last unstored chunk are lost. A Run that a [forced deploy](deployment-service.md#forcing-a-deploy) stopped is `failed` with an error that starts `Run stopped by deploy <deploymentId>`, and keeps every item it produced. One whose owner Cloudflare reset during a deploy anyway is `failed` with an error that starts `Run cut by a deploy`.
 

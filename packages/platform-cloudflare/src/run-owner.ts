@@ -13,6 +13,7 @@ import {
   Ref,
   Schema,
   Stream,
+  Struct,
 } from "effect";
 import { Headers, HttpClient, HttpTraceContext } from "effect/http";
 
@@ -47,6 +48,8 @@ export const RunStart = Schema.Struct({
     Schema.withDecodingDefaultKey(Effect.succeed("default"))
   ),
   trace: Schema.Record(Schema.String, Schema.String),
+  traceId: Schema.optionalKey(Schema.String),
+  traceUrl: Schema.optionalKey(Schema.String),
 });
 
 const StartRequest = Schema.Struct({
@@ -277,6 +280,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     startedAt: run.startedAt,
     status: "running" as const,
     tokenName: run.tokenName,
+    ...Struct.pick(run, ["traceId", "traceUrl"]),
   };
 
   const validate = Schema.decodeUnknownEffect(

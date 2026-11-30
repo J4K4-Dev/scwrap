@@ -194,6 +194,67 @@ describe("shared runtime", () => {
   );
 
   it.effect(
+    "names a Run's trace in its record from start to end only while the instance exports traces",
+    () =>
+      Effect.gen(function* traceLink() {
+        const { owning } = yield* environment;
+        const specs = installed(Stream.make({ price: "1", sku: "alpha" }));
+        const { drain, env } = yield* owning(specs);
+
+        const start = (traces?: RuntimeEnvironment["traces"]) =>
+          serveRuntimeRequest(
+            specs,
+            "generation-v1",
+            request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
+            { ...env, traces }
+          ).pipe(
+            Effect.flatMap((response) =>
+              Effect.tryPromise(response.json.bind(response))
+            ),
+            Effect.flatMap(
+              Schema.decodeUnknownEffect(
+                Schema.Struct({
+                  resultId: Schema.String,
+                  traceId: Schema.optionalKey(Schema.String),
+                  traceUrl: Schema.optionalKey(Schema.String),
+                })
+              )
+            )
+          );
+
+        const linked = yield* start({
+          link: "https://traces.test/t/{traceId}?view={traceId}",
+        });
+
+        const bare = yield* start({ link: undefined });
+        const untraced = yield* start();
+
+        yield* drain;
+
+        const linkedRecord = yield* readRecord(env, linked.resultId);
+        const bareRecord = yield* readRecord(env, bare.resultId);
+        const untracedRecord = yield* readRecord(env, untraced.resultId);
+
+        expect(linked.traceId).toMatch(/^[0-9a-f]{32}$/u);
+        expect(bare.traceId).toMatch(/^[0-9a-f]{32}$/u);
+        expect(bare.traceId).not.toBe(linked.traceId);
+        expect(linkedRecord).toMatchObject({
+          status: "completed",
+          traceId: linked.traceId,
+          traceUrl: `https://traces.test/t/${linked.traceId}?view=${linked.traceId}`,
+        });
+        expect(bareRecord).toMatchObject({
+          status: "completed",
+          traceId: bare.traceId,
+        });
+        expect(bareRecord).not.toHaveProperty("traceUrl");
+        expect(untraced).not.toHaveProperty("traceId");
+        expect(untracedRecord).toMatchObject({ status: "completed" });
+        expect(untracedRecord).not.toHaveProperty("traceId");
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
     "gives a Worker release RELEASE_ENV and its own SCWRAP_RUN_ID as Config, keeps the front desk's proxy settings out of it, and fails the Run on a malformed RELEASE_ENV",
     () =>
       Effect.gen(function* releaseSettings() {

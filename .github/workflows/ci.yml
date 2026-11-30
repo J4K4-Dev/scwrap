@@ -181,6 +181,9 @@ jobs:
             scwrap/data/instances/production SCWRAP_INSTANCE_DEPLOY_TOKEN ;
             scwrap/data/instances/production SCWRAP_INSTANCE_GRANTS ;
             scwrap/data/instances/production SCWRAP_INSTANCE_TRACES_TOKEN ;
+            scwrap/data/instances/production SCWRAP_INSTANCE_TRACES_URL ;
+            scwrap/data/instances/production SCWRAP_INSTANCE_TRACES_HEADERS ;
+            scwrap/data/instances/production SCWRAP_INSTANCE_TRACES_LINK ;
             scwrap/data/instances/production BROWSER_USE_API_KEY
 
       - name: Revoke the OpenBao token before deploying

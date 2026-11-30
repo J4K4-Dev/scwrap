@@ -26,6 +26,8 @@ export const ResultRecord = Schema.Struct({
   startedAt: Schema.Finite,
   status: Schema.Literals(["running", "completed", "failed"]),
   tokenName: Schema.optionalKey(Schema.String),
+  traceId: Schema.optionalKey(Schema.String),
+  traceUrl: Schema.optionalKey(Schema.String),
 });
 
 export const RunList = Schema.Struct({

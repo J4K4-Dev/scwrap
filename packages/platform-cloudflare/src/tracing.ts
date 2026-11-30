@@ -4,16 +4,19 @@ import { OtlpSerialization, OtlpTracer } from "effect/observability";
 
 export interface TraceTarget {
   readonly url: string;
-  readonly dataset: string;
-  readonly token: Redacted.Redacted;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly token: Redacted.Redacted | undefined;
 }
 
 export const traceExport = (target: TraceTarget, serviceName: string) =>
   OtlpTracer.layer({
-    headers: {
-      authorization: `Bearer ${Redacted.value(target.token)}`,
-      "x-axiom-dataset": target.dataset,
-    },
+    headers:
+      target.token === undefined
+        ? target.headers
+        : {
+            ...target.headers,
+            authorization: `Bearer ${Redacted.value(target.token)}`,
+          },
     resource: { serviceName },
     url: target.url,
   }).pipe(Layer.provide([OtlpSerialization.layerJson, FetchHttpClient.layer]));

@@ -79,6 +79,7 @@ The items before a failure arrive first, so a consumer sees the valid prefix and
 | `failure` | Present when the Run failed with an error from the Definition's error union: that error, encoded with the error schema. |
 | `scraper`, `revision`, `digest`, `implementationDigest` | Which Release produced the result. |
 | `input`, `startedAt`, `endedAt` | What was asked and when. |
+| `traceId`, `traceUrl` | Optional. The Run's trace and a link to it, when the instance exports traces ([Tracing](../instance/tracing.md#linking-a-record-to-its-trace)). |
 
 A failed Run is a value, not an error. `start` and `run` fail only when a call itself fails: the network, the token, an answer that is not a result record.
 

@@ -8,7 +8,7 @@ import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Cloudflare from "alchemy/Cloudflare";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stage } from "alchemy/Stage";
-import { Config, Effect, Layer, Schema } from "effect";
+import { Config, Effect, Layer, Option, Schema } from "effect";
 
 import { checkDedicatedAccount } from "./src/instance-account.js";
 import {
@@ -31,6 +31,7 @@ import {
   instanceSecretProvider,
 } from "./src/instance-secret.js";
 import { instanceTokens } from "./src/instance-tokens.js";
+import { instanceTraces } from "./src/instance-traces.js";
 import {
   InstanceBootstrap,
   InstanceWorker,
@@ -130,14 +131,26 @@ export default Alchemy.Stack(
       ],
     }).pipe(RemovalPolicy.retain());
 
-    const tracesToken = yield* InstanceSecret("TracesToken", {
-      accountId,
-      digest: yield* instanceSecretDigest("SCWRAP_INSTANCE_TRACES_TOKEN").pipe(
-        Effect.orDie
-      ),
-      secretName: `${workerName}-traces-token`,
-      variable: "SCWRAP_INSTANCE_TRACES_TOKEN",
-    });
+    const traceSettings = yield* instanceTraces().pipe(Effect.orDie);
+
+    const traces = Option.isNone(traceSettings)
+      ? null
+      : {
+          dataset: `scwrap-traces-${stage}`,
+          headers: traceSettings.value.headers,
+          link: traceSettings.value.link,
+          token: traceSettings.value.token
+            ? yield* InstanceSecret("TracesToken", {
+                accountId,
+                digest: yield* instanceSecretDigest(
+                  "SCWRAP_INSTANCE_TRACES_TOKEN"
+                ).pipe(Effect.orDie),
+                secretName: `${workerName}-traces-token`,
+                variable: "SCWRAP_INSTANCE_TRACES_TOKEN",
+              })
+            : null,
+          url: traceSettings.value.url,
+        };
 
     const releaseTarget = {
       accountId,
@@ -154,12 +167,7 @@ export default Alchemy.Stack(
         Effect.orDie
       ),
       sourceDigest,
-      traces: {
-        dataset: `scwrap-traces-${stage}`,
-        secretName: tracesToken.secretName,
-        storeId: tracesToken.storeId,
-        url: "https://us-east-1.aws.edge.axiom.co/v1/traces",
-      },
+      traces,
       workerName,
     };
 

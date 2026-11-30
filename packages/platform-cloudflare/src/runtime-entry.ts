@@ -18,12 +18,12 @@ const cryptoService = Crypto.make({
   digest: (algorithm, bytes) => Effect.promise(() => crypto.subtle.digest(algorithm, bytes).then(value => new Uint8Array(value))),
 });
 const run = effect => Effect.runPromise(effect.pipe(Effect.provideService(Crypto.Crypto, cryptoService)));
-const traced = async (env, ctx, effect, settle = closing => ctx.waitUntil(closing)) => {
-  const token = env.TRACES_TOKEN ? await env.TRACES_TOKEN.get().catch(() => null) : null;
-  if (!token) return run(effect);
+const traced = async (env, ctx, effectFor, settle = closing => ctx.waitUntil(closing)) => {
+  const token = env.TRACES_URL && env.TRACES_TOKEN ? await env.TRACES_TOKEN.get().catch(() => null) : null;
+  if (!env.TRACES_URL || (env.TRACES_TOKEN && !token)) return run(effectFor(undefined));
   const scope = Scope.makeUnsafe();
-  const tracer = await run(Layer.buildWithScope(traceExport({url:env.TRACES_URL,dataset:env.TRACES_DATASET,token:Redacted.make(token)},'scwrap-instance'),scope));
-  try { return await run(effect.pipe(Effect.provideContext(tracer))) }
+  const tracer = await run(Layer.buildWithScope(traceExport({url:env.TRACES_URL,headers:JSON.parse(env.TRACES_HEADERS || '{}'),token:token ? Redacted.make(token) : undefined},'scwrap-instance'),scope));
+  try { return await run(effectFor({link:env.TRACES_LINK || undefined}).pipe(Effect.provideContext(tracer))) }
   finally { await settle(run(Scope.close(scope,Exit.void))) }
 };
 export class DeploymentController extends DurableObject {
@@ -114,7 +114,7 @@ export class Runner extends DurableObject {
   }
   async alarm() {
     if (await this.ctx.storage.get('claim') !== undefined) return run(this.keeper().alarm);
-    if (await this.ctx.storage.get('run') !== undefined) return traced(this.env, this.ctx, this.owner().alarm, closing => closing);
+    if (await this.ctx.storage.get('run') !== undefined) return traced(this.env, this.ctx, () => this.owner().alarm, closing => closing);
   }
 }
 
@@ -219,11 +219,11 @@ export default class extends WorkerEntrypoint {
     if ((request.method==='GET'||request.method==='HEAD') && !apiPaths.some(path=>url.pathname===path||url.pathname.startsWith(path+'/'))) {
       return serveDocs(env.ARTIFACTS, url.pathname, request.method);
     }
-    const runtimeEnv = {RESULTS:resultsOf(env),runTokens:accessTokens(env).run,owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec))};
+    const runtimeEnv = traces => ({RESULTS:resultsOf(env),runTokens:accessTokens(env).run,owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),traces});
     if (url.pathname === '/mcp') {
-      return traced(env, ctx, serveInstanceMcp(installed,runtimeGeneration,request,runtimeEnv));
+      return traced(env, ctx, traces => serveInstanceMcp(installed,runtimeGeneration,request,runtimeEnv(traces)));
     }
-    return traced(env, ctx, serveRuntimeRequest(installed,runtimeGeneration,request,runtimeEnv));
+    return traced(env, ctx, traces => serveRuntimeRequest(installed,runtimeGeneration,request,runtimeEnv(traces)));
   }
 }
 `;
