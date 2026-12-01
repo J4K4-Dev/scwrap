@@ -27,6 +27,15 @@ export default defineConfig({
   cleanUrls: true,
   description:
     "Write Scrapers with Effect, deploy them into a private Cloudflare instance and call them over HTTPS or MCP.",
+  head: [
+    [
+      "script",
+      {
+        async: "",
+        src: "https://ampcode.com/w/pw_xGoNKg6gUyrPE17v5C5nhCUxrmggy5DqtFLLQj1eg9g.js",
+      },
+    ],
+  ],
   markdown: {
     config: (md) => {
       md.use(repositoryLinks(fileURLToPath(docsDirectory))).use(mermaidFences);
