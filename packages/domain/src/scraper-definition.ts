@@ -72,6 +72,22 @@ const decodeInput = <Input extends Schema.Top>(
     )
   );
 
+type ScraperClient<
+  Tag extends string,
+  Input extends Schema.Top,
+  Output extends Schema.Top,
+  Error extends Schema.Top,
+> = (
+  tag: Tag,
+  payload: Input["Type"]
+) => Stream.Stream<
+  Output["Type"],
+  Error["Type"],
+  | Error["DecodingServices"]
+  | Input["EncodingServices"]
+  | Output["DecodingServices"]
+>;
+
 const run = Effect.fn("Scraper.run")(
   function* startRun<
     Tag extends string,
@@ -98,7 +114,11 @@ const run = Effect.fn("Scraper.run")(
 
     const payload = yield* decodeInput(rpc.payloadSchema, rpc._tag, input);
 
-    const client = yield* RpcTest.makeClient(definition, { flatten: true });
+    const flat = yield* RpcTest.makeClient(definition, { flatten: true });
+
+    // SAFETY: a Definition holds one streaming Rpc tagged rpc._tag, so the flat client answers this call with that Rpc's item Stream.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- effect/rpc types the flat client with ExtractTag, which stays unresolved while the Definition's Tag is generic.
+    const client = flat as ScraperClient<Tag, Input, Output, Error>;
 
     const encodeItem = Schema.encodeUnknownEffect(rpc.successSchema.success);
 

@@ -1,14 +1,7 @@
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import {
-  Config,
-  Crypto,
-  Effect,
-  FileSystem,
-  Path,
-  Redacted,
-  Schema,
-} from "effect";
+import { Config, Effect, FileSystem, Path, Redacted, Schema } from "effect";
+import { Digest } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
@@ -71,13 +64,13 @@ export const instanceDocsDigest = Effect.fn("InstanceDocs.digest")(
   function* digest(directory: string) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const crypto = yield* Crypto.Crypto;
+    const crypto = yield* Digest.Digest;
 
     const entries = yield* Effect.forEach(
       yield* files(directory),
       (file) =>
         fs.readFile(path.join(directory, file)).pipe(
-          Effect.flatMap((bytes) => crypto.digest("SHA-256", bytes)),
+          Effect.flatMap((bytes) => crypto.digest(Digest.sha256, bytes)),
           Effect.map((bytes) => [file, Hex.encode(bytes)])
         ),
       { concurrency: 16 }
@@ -85,7 +78,7 @@ export const instanceDocsDigest = Effect.fn("InstanceDocs.digest")(
 
     return Hex.encode(
       yield* crypto.digest(
-        "SHA-256",
+        Digest.sha256,
         new TextEncoder().encode(JSON.stringify(entries))
       )
     );

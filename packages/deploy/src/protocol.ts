@@ -4,7 +4,7 @@ export const sdkVersion = "0.5.0";
 
 const previousSdkVersion = "0.4.0";
 
-export const effectVersion = "4.0.5";
+export const effectVersion = "4.2.0";
 
 export const sharedModule = "scwrap-sdk.mjs";
 
@@ -108,7 +108,7 @@ export const sharedExportsOf = (code: string) => {
     ),
     ...[
       ...code.matchAll(
-        /\bexport\s+(?:const|let|var|function\*?|async\s+function\*?|class)\s+(?<name>[\w$]+)/gu
+        /\bexport\s+(?:const|let|var|function\*?|async\s+function\*?|class)\s+(?<name>[\w$]+)(?![\w${])/gu
       ),
     ].map((match) => match.groups?.name ?? ""),
     ...(/\bexport\s+default\b/u.test(code) ? ["default"] : []),

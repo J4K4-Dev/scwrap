@@ -47,10 +47,10 @@ pnpm --filter '{./releases}^...' build
 
 In the Scwrap repository, the catalog's package is `@scwrap/infra`: `pnpm turbo run build --filter='@scwrap/infra^...'`.
 
-`deploy` also checks the installed `effect`. The SDKs and the instance share exactly one, `4.0.5`, and any other version stops the build:
+`deploy` also checks the installed `effect`. The SDKs and the instance share exactly one, `4.2.0`, and any other version stops the build:
 
 ```text
-Releases build against effect 4.0.6, but the instance shares effect 4.0.5. Install effect 4.0.5 exactly.
+Releases build against effect 4.2.1, but the instance shares effect 4.2.0. Install effect 4.2.0 exactly.
 ```
 
 ## scwrap deployments

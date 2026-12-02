@@ -1,7 +1,8 @@
 import { NodeServices } from "@effect/platform-node";
 import { buildSharedModule, sharedImports } from "@scwrap/deploy/client";
 import { digest as textDigest } from "@scwrap/deploy/protocol";
-import { Crypto, Effect, Path, Schema } from "effect";
+import { Effect, Path, Schema } from "effect";
+import { Digest } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import { build } from "esbuild";
 import type { BuildOptions } from "esbuild";
@@ -59,8 +60,8 @@ export const buildPlatform = Effect.fn("Platform.build")(
     });
 
     const relayDigest = Hex.encode(
-      yield* (yield* Crypto.Crypto).digest(
-        "SHA-256",
+      yield* (yield* Digest.Digest).digest(
+        Digest.sha256,
         new TextEncoder().encode(relay)
       )
     );
@@ -132,8 +133,8 @@ export const buildController = Effect.fn("Controller.build")(
     });
 
     const digest = Hex.encode(
-      yield* (yield* Crypto.Crypto).digest(
-        "SHA-256",
+      yield* (yield* Digest.Digest).digest(
+        Digest.sha256,
         new TextEncoder().encode(content)
       )
     );

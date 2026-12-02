@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { PlannedResource } from "alchemy/Report";
+import type { PlannedResource } from "alchemy/Events";
 
 import { assertSafeDatabasePlan } from "./database-plan.ts";
 

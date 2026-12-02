@@ -71,19 +71,19 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@effect/platform-node-shared": "4.0.5",
+    "@effect/platform-node-shared": "4.2.0",
     "@scwrap/domain": "workspace:^",
     "esbuild": "0.21.5"
   },
   "devDependencies": {
-    "@effect/platform-node": "4.0.5",
-    "@effect/vitest": "4.0.5",
+    "@effect/platform-node": "4.2.0",
+    "@effect/vitest": "4.2.0",
     "@types/node": "24.13.6",
-    "effect": "4.0.5",
+    "effect": "4.2.0",
     "typescript": "7.0.2",
-    "vitest": "5.0.1"
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
-    "effect": "4.0.5"
+    "effect": "4.2.0"
   }
 }

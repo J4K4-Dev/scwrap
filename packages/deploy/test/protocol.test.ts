@@ -12,7 +12,7 @@ import {
 const worker = {
   code: "export const revision = 'v1';",
   digest: "a".repeat(64),
-  effectVersion: "4.0.5",
+  effectVersion: "4.2.0",
   id: "earthquakes",
   revision: "v1",
   sdkVersion: "0.5.0",

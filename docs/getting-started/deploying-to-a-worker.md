@@ -17,7 +17,7 @@ First add the Scraper and the deployment SDK to `releases/package.json` and run 
 "dependencies": {
   "@scwrap/deploy": "0.5.0",
   "@scwrap/quotes": "workspace:*",
-  "effect": "4.0.5"
+  "effect": "4.2.0"
 }
 ```
 

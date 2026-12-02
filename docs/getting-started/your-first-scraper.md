@@ -38,10 +38,10 @@ In your Scraper repository, create `packages/quotes`. Copy `tsconfig.json`, `tsc
   },
   "dependencies": {
     "@scwrap/domain": "0.5.0",
-    "effect": "4.0.5"
+    "effect": "4.2.0"
   },
   "devDependencies": {
-    "@effect/vitest": "4.0.5",
+    "@effect/vitest": "4.2.0",
     "@types/node": "24.13.6",
     "typescript": "7.0.2",
     "vitest": "5.0.1"

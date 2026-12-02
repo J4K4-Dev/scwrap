@@ -38,17 +38,17 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@effect/ai-cloudflare": "4.0.5",
+    "@effect/ai-cloudflare": "4.2.0",
     "@scwrap/domain": "workspace:^"
   },
   "devDependencies": {
-    "@effect/vitest": "4.0.5",
+    "@effect/vitest": "4.2.0",
     "@types/node": "24.13.6",
-    "effect": "4.0.5",
+    "effect": "4.2.0",
     "typescript": "7.0.2",
-    "vitest": "5.0.1"
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
-    "effect": "4.0.5"
+    "effect": "4.2.0"
   }
 }

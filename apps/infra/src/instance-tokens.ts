@@ -2,7 +2,8 @@ import {
   AccessTokenList,
   tokenName,
 } from "@scwrap/platform-cloudflare/deployments";
-import { Config, Crypto, Effect, Option, Redacted, Schema } from "effect";
+import { Config, Effect, Option, Redacted, Schema } from "effect";
+import { Digest } from "effect/crypto";
 import { Hex } from "effect/encoding";
 
 const NamedTokens = Schema.fromJsonString(
@@ -46,13 +47,13 @@ export const instanceTokens = Effect.fn("InstanceTokens.digests")(
       return yield* new InstanceTokensInvalid({ variable });
     }
 
-    const crypto = yield* Crypto.Crypto;
+    const crypto = yield* Digest.Digest;
 
     const tokens = yield* Effect.forEach(
       Object.entries(named).toSorted(([a], [b]) => a.localeCompare(b)),
       ([name, { scrapers, token }]) =>
         crypto
-          .digest("SHA-256", new TextEncoder().encode(token))
+          .digest(Digest.sha256, new TextEncoder().encode(token))
           .pipe(
             Effect.map((bytes) =>
               scrapers === undefined

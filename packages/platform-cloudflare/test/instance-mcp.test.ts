@@ -4,7 +4,7 @@ import { ResultRecord, RunList } from "@scwrap/client/protocol";
 import { digest } from "@scwrap/deploy/protocol";
 import { Scraper } from "@scwrap/domain";
 import { Effect, Fiber, Ref, Schema, Stream } from "effect";
-import type { Crypto } from "effect";
+import type { SecureRandom } from "effect/crypto";
 import { TestClock } from "effect/testing";
 
 import { serveInstanceMcp } from "../src/instance-mcp.js";
@@ -624,7 +624,7 @@ it.effect(
       const legacy = (
         body: Schema.Json,
         session?: string
-      ): Effect.Effect<Response, Error, Crypto.Crypto> => {
+      ): Effect.Effect<Response, Error, SecureRandom.SecureRandom> => {
         const headers = new Headers({
           accept: "application/json, text/event-stream",
           authorization: "Bearer test-token",

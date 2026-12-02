@@ -1,4 +1,4 @@
-import type { PlannedResource } from "alchemy/Report";
+import type { PlannedResource } from "alchemy/Events";
 
 export const assertSafeDatabasePlan = (
   resources: readonly PlannedResource[]

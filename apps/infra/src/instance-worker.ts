@@ -7,7 +7,8 @@ import { deepEqual, isResolved } from "alchemy/Diff";
 import type { Diff } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { Config, Crypto, Effect, Option, Redacted, Schema } from "effect";
+import { Config, Effect, Option, Redacted, Schema } from "effect";
+import { Digest } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
@@ -64,10 +65,10 @@ export const instanceSourceDigest = Effect.fn("InstanceWorker.sourceDigest")(
   function* sourceDigest(
     platform: Effect.Success<ReturnType<typeof buildPlatform>>
   ) {
-    const crypto = yield* Crypto.Crypto;
+    const crypto = yield* Digest.Digest;
 
     const bytes = yield* crypto.digest(
-      "SHA-256",
+      Digest.sha256,
       new TextEncoder().encode(
         JSON.stringify({
           instance: instanceMetadata({

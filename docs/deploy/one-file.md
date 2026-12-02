@@ -98,7 +98,7 @@ A Scraper that needs more becomes a package in a [Scraper repository](../getting
 
 ## The toolchain
 
-The first `check` or `deploy` of a CLI version installs a toolchain with `npm` into `$XDG_CACHE_HOME/scwrap/toolchain/<version>` (or `$HOME/.cache/scwrap/toolchain/<version>`): the seven SDKs at the CLI's own version, `effect` 4.0.5, TypeScript and `@effect/tsgo`, with install scripts turned off. This takes a few seconds once; later runs reuse it. Delete the directory to install it again.
+The first `check` or `deploy` of a CLI version installs a toolchain with `npm` into `$XDG_CACHE_HOME/scwrap/toolchain/<version>` (or `$HOME/.cache/scwrap/toolchain/<version>`): the seven SDKs at the CLI's own version, `effect` 4.2.0, TypeScript and `@effect/tsgo`, with install scripts turned off. This takes a few seconds once; later runs reuse it. Delete the directory to install it again.
 
 Each run copies the file into a new directory inside the toolchain, typechecks and builds it there, and removes that directory when it ends.
 

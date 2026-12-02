@@ -1,7 +1,7 @@
 export const sandboxEntry = `
 import { WorkerEntrypoint } from "cloudflare:workers";
 import * as release from "./release.mjs";
-import { Context, Crypto, Effect, Option, Stream } from "scwrap-sdk.mjs";
+import { Context, Crypto, Digest, Effect, Layer, Option, SecureRandom, Stream } from "scwrap-sdk.mjs";
 import { definitionContract } from "./release-contract.js";
 import { requestLimit, sandboxFrames } from "./release-sandbox.js";
 
@@ -9,7 +9,7 @@ const cryptoService = Crypto.make({
   randomBytes: size => crypto.getRandomValues(new Uint8Array(size)),
   digest: (algorithm, bytes) => Effect.promise(() => crypto.subtle.digest(algorithm, bytes).then(value => new Uint8Array(value))),
 });
-const context = Context.make(Crypto.Crypto, cryptoService);
+const context = Context.add(Effect.runSync(Effect.scoped(Layer.build(Layer.mergeAll(SecureRandom.layerWebCrypto, Digest.layerWebCrypto)))), Crypto.Crypto, cryptoService);
 const run = effect => Effect.runPromise(effect.pipe(Effect.provideContext(context)));
 const contract = () => definitionContract(release.definition);
 

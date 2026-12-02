@@ -1,17 +1,13 @@
 export const controllerEntry = `
 import { DurableObject } from "cloudflare:workers";
-import { Crypto, Effect, Redacted } from "effect";
+import { Effect, Redacted } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { deploymentService, DeploymentError } from "./deployment-service.js";
 import { deploymentCloud } from "./deployment-cloud.js";
 import { serveDeploymentRequest } from "./deployment-http.js";
 import { accessTokens } from "./bearer.js";
 
-const cryptoService = Crypto.make({
-  randomBytes: size => crypto.getRandomValues(new Uint8Array(size)),
-  digest: (algorithm, bytes) => Effect.promise(() => crypto.subtle.digest(algorithm, bytes).then(value => new Uint8Array(value))),
-});
-const run = effect => Effect.runPromise(effect.pipe(Effect.provideService(Crypto.Crypto, cryptoService)));
+const run = effect => Effect.runPromise(effect);
 const io = operation => Effect.tryPromise({try: operation, catch: () => new DeploymentError({message:"Deployment storage unavailable",status:503})});
 
 export class DeploymentController extends DurableObject {

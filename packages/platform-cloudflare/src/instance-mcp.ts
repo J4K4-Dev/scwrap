@@ -5,7 +5,6 @@ import {
   ScraperCatalog,
 } from "@scwrap/client/protocol";
 import {
-  Crypto,
   Deferred,
   Effect,
   Layer,
@@ -16,6 +15,7 @@ import {
 } from "effect";
 import type { Scope } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
+import { SecureRandom } from "effect/crypto";
 import {
   HttpEffect,
   HttpRouter,
@@ -254,7 +254,11 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
     generation: string | null,
     request: Request,
     env: RuntimeEnvironment
-  ): Effect.fn.Return<Response, Error, Crypto.Crypto | Scope.Scope> {
+  ): Effect.fn.Return<
+    Response,
+    Error,
+    SecureRandom.SecureRandom | Scope.Scope
+  > {
     if (env.runTokens.length === 0) {
       return notInitialized();
     }
@@ -268,7 +272,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
     const token = authorized.value;
 
     const { origin } = new URL(request.url);
-    const crypto = yield* Crypto.Crypto;
+    const secureRandom = yield* SecureRandom.SecureRandom;
 
     const record = (id: string) =>
       readResultRecord(env, id).pipe(
@@ -433,7 +437,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
             env,
             idempotencyKey
           ).pipe(
-            Effect.provideService(Crypto.Crypto, crypto),
+            Effect.provideService(SecureRandom.SecureRandom, secureRandom),
             Effect.catchTag("IdempotencyConflict", ({ reason }) =>
               Effect.fail(
                 reason === "input changed"
@@ -479,7 +483,14 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
     } as const;
 
     const serve = Effect.fnUntraced(function* serve(
-      transport: ReturnType<typeof McpServer.layerHttp>
+      transport: ReturnType<
+        typeof McpServer.layerHttp<
+          readonly [
+            McpProtocol.ProtocolAdapter,
+            ...McpProtocol.ProtocolAdapter[],
+          ]
+        >
+      >
     ) {
       const handle = yield* HttpRouter.toHttpEffect(
         McpServer.toolkit(tools).pipe(

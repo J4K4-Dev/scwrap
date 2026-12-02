@@ -1,7 +1,8 @@
 import { ResultRecord } from "@scwrap/client/protocol";
 import { digest } from "@scwrap/deploy/protocol";
 import type { PlatformError } from "effect";
-import { Clock, Crypto, Effect, Option, Result, Schema, Stream } from "effect";
+import { Clock, Effect, Option, Result, Schema, Stream } from "effect";
+import { SecureRandom } from "effect/crypto";
 import { HttpTraceContext } from "effect/http";
 
 import { authorizedToken, mayUse } from "./bearer.js";
@@ -330,9 +331,9 @@ export const startRun = Effect.fn("Runtime.trigger")(function* startRun(
   | ResultStorageFailure
   | RunOwnerFailure
   | Schema.SchemaError,
-  Crypto.Crypto
+  SecureRandom.SecureRandom
 > {
-  const resultId = yield* (yield* Crypto.Crypto).randomUUIDv4();
+  const resultId = yield* (yield* SecureRandom.SecureRandom).uuidV4();
 
   yield* Effect.annotateCurrentSpan({
     "scwrap.release.digest": spec.identity.digest,
@@ -604,7 +605,7 @@ const route = Effect.fnUntraced(function* route(
   | ResultStorageFailure
   | RunOwnerFailure
   | PlatformError.PlatformError,
-  Crypto.Crypto
+  SecureRandom.SecureRandom
 > {
   if (env.runTokens.length === 0) {
     return notInitialized();
@@ -655,7 +656,7 @@ export const serveRuntimeRequest = Effect.fn("Runtime.fetch")(
     generation: string | null,
     request: Request,
     env: RuntimeEnvironment
-  ): Effect.fn.Return<Response, never, Crypto.Crypto> {
+  ): Effect.fn.Return<Response, never, SecureRandom.SecureRandom> {
     return yield* route(installed, generation, request, env).pipe(
       Effect.catchTags({
         PlatformError: () =>

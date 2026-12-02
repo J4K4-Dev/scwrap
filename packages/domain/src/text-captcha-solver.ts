@@ -62,11 +62,11 @@ const characterDecisions = (length: number, letters: readonly string[]) => {
         positionKey(index),
         Decision.classify({
           criteria,
-          instructions: `The image is a text captcha with exactly ${length} ${characters}, each one of ${letters.join("")}, read left to right and partly crossed by lines and dots. Which character is the ${positionOf(index, length)} character?`,
+          instructions: `The image in captcha is a text captcha with exactly ${length} ${characters}, each one of ${letters.join("")}, read left to right and partly crossed by lines and dots. Which character is the ${positionOf(index, length)} character?`,
         }),
       ])
     ),
-    input: Schema.String,
+    input: Schema.Struct({ captcha: Decision.Image }),
   });
 };
 
@@ -138,8 +138,12 @@ export class TextCaptchaSolver extends Context.Service<
 
           const response = yield* model
             .decide(characterDecisions(captcha.length, letters), {
-              images: [{ data: prepared.image, mediaType: prepared.mediaType }],
-              input: `A ${captcha.length}-character text captcha image.`,
+              input: {
+                captcha: {
+                  data: prepared.image,
+                  mediaType: prepared.mediaType,
+                },
+              },
             })
             .pipe(
               Effect.mapError(

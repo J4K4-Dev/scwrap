@@ -1,4 +1,4 @@
-import type * as Axiom from "alchemy/Axiom";
+import type * as Axiom from "@alchemy.run/axiom";
 
 const runs = (dataset: string) => `['${dataset}']
 | where name == "Runtime.run"

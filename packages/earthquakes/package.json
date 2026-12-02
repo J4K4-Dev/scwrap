@@ -28,12 +28,12 @@
   },
   "dependencies": {
     "@scwrap/domain": "workspace:*",
-    "effect": "4.0.5"
+    "effect": "4.2.0"
   },
   "devDependencies": {
-    "@effect/vitest": "4.0.5",
+    "@effect/vitest": "4.2.0",
     "@types/node": "24.13.6",
     "typescript": "7.0.2",
-    "vitest": "5.0.1"
+    "vitest": "5.1.2"
   }
 }

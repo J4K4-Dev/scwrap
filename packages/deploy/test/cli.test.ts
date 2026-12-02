@@ -1,10 +1,11 @@
-import { NodeServices } from "@effect/platform-node";
+import { NodeCrypto, NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import {
   ConfigProvider,
   Console,
   Effect,
   FileSystem,
+  Layer,
   Path,
   Predicate,
   Redacted,
@@ -223,7 +224,7 @@ it.effect(
       expect(reads).toBe(1);
     }).pipe(
       Effect.scoped,
-      Effect.provide(NodeServices.layer),
+      Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
       Effect.provideService(ConfigProvider.ConfigProvider, environment)
     )
 );
@@ -340,7 +341,7 @@ it.effect(
       expect(yield* fs.readDirectory(journals)).toHaveLength(2);
     }).pipe(
       Effect.scoped,
-      Effect.provide(NodeServices.layer),
+      Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
       Effect.provideService(ConfigProvider.ConfigProvider, environment)
     )
 );
@@ -428,7 +429,7 @@ it.effect(
         ).toBe(true);
       }
     }).pipe(
-      Effect.provide(NodeServices.layer),
+      Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
       Effect.provideService(ConfigProvider.ConfigProvider, environment)
     )
 );
@@ -471,7 +472,7 @@ export default { definition: {}, stream: undefined, revision: "v1", used: ${impo
         "Unsupported shared SDK import: Utils from effect/rpc. A Worker release links Effect from the instance's scwrap-sdk.mjs"
       );
       expect(String(unshared)).not.toContain("No matching export");
-    }).pipe(Effect.provide(NodeServices.layer))
+    }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)))
 );
 
 it.effect(
@@ -595,9 +596,9 @@ export default { definition: Command.make, stream: undefined, revision: "v1" };`
       );
 
       expect(String(unsharedModule)).toContain(
-        "Unsupported shared SDK import: effect/cli. A Worker release links Effect from the instance's scwrap-sdk.mjs and cannot bundle a second copy. Import from @scwrap/domain, effect, effect/ai, effect/encoding, effect/http, effect/http-api, effect/observability, effect/persistence, effect/rpc instead, or share it: add it to src/shared.ts and src/sdk-contract.json in @scwrap/deploy"
+        "Unsupported shared SDK import: effect/cli. A Worker release links Effect from the instance's scwrap-sdk.mjs and cannot bundle a second copy. Import from @scwrap/domain, effect, effect/ai, effect/crypto, effect/encoding, effect/http, effect/http-api, effect/observability, effect/persistence, effect/rpc instead, or share it: add it to src/shared.ts and src/sdk-contract.json in @scwrap/deploy"
       );
-    }).pipe(Effect.provide(NodeServices.layer))
+    }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)))
 );
 
 it.effect(
@@ -654,7 +655,7 @@ it.effect(
       expect(String(embedded)).toContain(
         "/node_modules/@effect/vendor/node_modules/effect/index.mjs. A dependency imports its own copy of effect by path."
       );
-    }).pipe(Effect.provide(NodeServices.layer))
+    }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)))
 );
 
 it.effect(
@@ -777,7 +778,7 @@ it.effect(
         /^3 Runs are active \(earthquakes: 2, quotes: 1\)\. Stopping them before the deploy/u
       );
     }).pipe(
-      Effect.provide(NodeServices.layer),
+      Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
       Effect.provideService(ConfigProvider.ConfigProvider, environment)
     )
 );
@@ -912,6 +913,9 @@ it.effect(
         "node_modules",
         "package.json",
       ]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))
+    ),
   60_000
 );

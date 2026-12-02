@@ -193,7 +193,7 @@ const artifact = Effect.fn("artifact")(function* artifact(
   return {
     code,
     digest: yield* digest(code),
-    effectVersion: "4.0.5",
+    effectVersion: "4.2.0",
     id,
     revision,
     sdkVersion: "0.5.0",

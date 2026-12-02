@@ -1,15 +1,8 @@
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import {
-  Config,
-  Crypto,
-  Effect,
-  Option,
-  Redacted,
-  Schedule,
-  Schema,
-} from "effect";
+import { Config, Effect, Option, Redacted, Schedule, Schema } from "effect";
+import { Digest } from "effect/crypto";
 import { Hex } from "effect/encoding";
 
 import {
@@ -44,8 +37,8 @@ export const instanceSecretDigest = Effect.fn("InstanceSecret.digest")(
   function* digest(variable: string) {
     const value = yield* Config.Redacted(variable);
 
-    const bytes = yield* (yield* Crypto.Crypto).digest(
-      "SHA-256",
+    const bytes = yield* (yield* Digest.Digest).digest(
+      Digest.sha256,
       new TextEncoder().encode(Redacted.value(value))
     );
 

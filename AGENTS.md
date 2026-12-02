@@ -17,11 +17,11 @@ We build the way [rat-stack](https://ratstack.sh) does: Effect for the hard part
 
 ## Stack contract
 
-Keep dependencies exact. Pins follow rat-stack's `pins.md` except Effect and Alchemy, which are ahead of it (see below).
+Keep dependencies exact. Pins follow rat-stack's `pins.md` except Effect, `@effect/tsgo` and Alchemy, which are ahead of it (see below).
 
 - pnpm `11.3.0` workspaces + Turborepo (`apps/*`, `packages/*`); Node `>=24.18.0`. Do not install with npm or Bun.
-- Effect `4.0.5` (stable) with `@effect/vitest` and `@effect/platform-node` `4.0.5`; `@effect/tsgo` stays on rat-stack's `0.45.0`. 4.0 promoted the `effect/unstable/*` modules: import `effect/http/*`, `effect/process`, `effect/ai` and `Arbitrary` from `effect`, never `effect/unstable/*`. 4.0.5 is the first release whose `DecisionModel` takes images.
-- Alchemy `2.0.0-beta.80` for every cloud resource, declared from `apps/infra/alchemy.instance.ts` (the instance) and `alchemy.database.ts` (the database Stack). beta.79, rat-stack's pin, imports `effect/unstable/*` and fails to load on Effect 4.
+- Effect `4.2.0` (stable) with `@effect/vitest` and `@effect/platform-node` `4.2.0`, and `@effect/tsgo` `0.74.1`. 4.0 promoted the `effect/unstable/*` modules: import `effect/http/*`, `effect/process`, `effect/ai` and `Arbitrary` from `effect`, never `effect/unstable/*`. Since 4.1 randomness and hashing live in `effect/crypto` (`SecureRandom`, `Digest`), and a `DecisionModel` takes images as `Decision.Image` input fields.
+- Alchemy `2.0.0-beta.87` for every cloud resource, declared from `apps/infra/alchemy.instance.ts` (the instance) and `alchemy.database.ts` (the database Stack). Its providers are separate packages at the same version: `@alchemy.run/cloudflare`, `@alchemy.run/planetscale`, `@alchemy.run/railway` and `@alchemy.run/axiom`. beta.79, rat-stack's pin, imports `effect/unstable/*` and fails to load on Effect 4.
 - TypeScript `7.0.2` strict, patched by `@effect/tsgo` in `prepare`, so the Effect language service diagnostics in `tsconfig.base.json` fail `tsc`.
 - `@effect/vitest` for every Effect test: `it.effect`, `it.effect.prop`, `it.layer`. Running Effects by hand in tests is a lint error.
 - Oxlint with `@scwrap/oxlint-rules`: every Oxlint category minus the rules it turns off, the vendored anti-slop rules, and our own plugins; Oxfmt for formatting.
@@ -94,7 +94,7 @@ The fence wins over prose. If a hook or check fails, fix the cause.
 
 ## Source-first Effect and Alchemy work
 
-Before writing or reviewing Effect code, read the installed `node_modules/effect/AGENTS.md` (for example `packages/domain/node_modules/effect/AGENTS.md`); it matches the pinned version. Then read pinned sources from `.agent_sources/` rather than memory: the Effect 4 API differs from Effect 3 (`Schema.TaggedError`, not `Data.TaggedError`; `Schema.optionalKey`/`withDecodingDefault`, not `optionalWith`). For Alchemy, read `node_modules/alchemy/src/Cloudflare/` and rat-stack's `skills/learn-alchemy`.
+Before writing or reviewing Effect code, read the installed `node_modules/effect/AGENTS.md` (for example `packages/domain/node_modules/effect/AGENTS.md`); it matches the pinned version. Then read pinned sources from `.agent_sources/` rather than memory: the Effect 4 API differs from Effect 3 (`Schema.TaggedError`, not `Data.TaggedError`; `Schema.optionalKey`/`withDecodingDefault`, not `optionalWith`). For Alchemy, read `node_modules/@alchemy.run/cloudflare/src/` and rat-stack's `skills/learn-alchemy`.
 
 ## Project law
 

@@ -69,19 +69,19 @@
   "dependencies": {
     "@cloudflare/playwright": "1.4.0",
     "@scwrap/domain": "workspace:^",
-    "playwright-core": "1.63.0"
+    "playwright-core": "1.65.2"
   },
   "devDependencies": {
-    "@effect/vitest": "4.0.5",
+    "@effect/vitest": "4.2.0",
     "@types/node": "24.13.6",
-    "effect": "4.0.5",
-    "playwright": "1.63.0",
+    "effect": "4.2.0",
+    "playwright": "1.65.2",
     "typescript": "7.0.2",
-    "vitest": "5.0.1"
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
-    "effect": "4.0.5",
-    "playwright": "1.63.0"
+    "effect": "4.2.0",
+    "playwright": "1.65.2"
   },
   "peerDependenciesMeta": {
     "playwright": {

@@ -1,7 +1,6 @@
 import {
   Config,
   Console,
-  Crypto,
   DateTime,
   Effect,
   FileSystem,
@@ -13,6 +12,7 @@ import {
   Stream,
 } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
+import { SecureRandom } from "effect/crypto";
 
 import { createDeployer } from "./client.js";
 import { checkFile, loadRelease, Release } from "./one-file.js";
@@ -192,7 +192,7 @@ const newJournal = Effect.fn("DeploymentCli.newJournal")(
   function* newJournal() {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const crypto = yield* Crypto.Crypto;
+    const secureRandom = yield* SecureRandom.SecureRandom;
     const journals = path.join(yield* stateDirectory, "scwrap", "journals");
 
     yield* fs.makeDirectory(journals, { mode: 0o700, recursive: true });
@@ -204,7 +204,7 @@ const newJournal = Effect.fn("DeploymentCli.newJournal")(
 
     return path.join(
       journals,
-      `${started}-${(yield* crypto.randomUUIDv4()).slice(0, 8)}`
+      `${started}-${(yield* secureRandom.uuidV4()).slice(0, 8)}`
     );
   }
 );
@@ -215,7 +215,7 @@ const resume = Effect.fn("DeploymentCli.resume")(function* resume(
   const { client, instance } = yield* deployer();
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const crypto = yield* Crypto.Crypto;
+  const secureRandom = yield* SecureRandom.SecureRandom;
   const plan = yield* readJson(path.join(directory, "plan.json"), Plan);
 
   if (plan.instance !== instance) {
@@ -248,7 +248,7 @@ const resume = Effect.fn("DeploymentCli.resume")(function* resume(
 
       command = {
         artifact,
-        deploymentId: yield* crypto.randomUUIDv4(),
+        deploymentId: yield* secureRandom.uuidV4(),
         expectedGeneration: generation,
         ...(plan.force === true ? { force: true as const } : undefined),
       };
@@ -475,12 +475,12 @@ const submitOnce = Effect.fn("DeploymentCli.submitOnce")(function* submitOnce(
   force: boolean
 ) {
   const { client } = yield* deployer();
-  const crypto = yield* Crypto.Crypto;
+  const secureRandom = yield* SecureRandom.SecureRandom;
   const { activeRuns, generation } = yield* client.readDeployments();
 
   const deploymentId = Option.isSome(chosen)
     ? chosen.value
-    : yield* crypto.randomUUIDv4();
+    : yield* secureRandom.uuidV4();
 
   yield* announceActiveRuns(activeRuns, force);
 

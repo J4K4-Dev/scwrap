@@ -51,8 +51,8 @@
           "cryptoRandomUUID": "error",
           "cryptoRandomUUIDInEffect": "error",
           "nodeBuiltinImport": "error",
-          "importFromBarrel": "off",
           "strictEffectProvide": "off",
+          "unstableApiUsage": "off",
           "lazyEffect": "off",
           "strictBooleanExpressions": "off"
         }

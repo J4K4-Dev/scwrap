@@ -1,7 +1,7 @@
 export const runtimeEntry = `
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { installed, runtimeGeneration } from "installed-releases.mjs";
-import { Crypto, Effect, Exit, FetchHttpClient, Layer, Redacted, Scope } from "scwrap-sdk.mjs";
+import { Effect, Exit, FetchHttpClient, Layer, Redacted, Scope, SecureRandom } from "scwrap-sdk.mjs";
 import { serveRuntimeRequest, ResultStorageFailure } from "./runtime.js";
 import { activeRuns, runOwner, RunOwnerFailure } from "./run-owner.js";
 import { idempotencyKeeper } from "./idempotency.js";
@@ -13,11 +13,8 @@ import { aiFetch, browserClose, browserOpen, proxyFetch } from "./credentials.js
 import { sandboxContract, verifiedArtifact } from "./release-contract.js";
 import { accessTokens } from "./bearer.js";
 
-const cryptoService = Crypto.make({
-  randomBytes: size => crypto.getRandomValues(new Uint8Array(size)),
-  digest: (algorithm, bytes) => Effect.promise(() => crypto.subtle.digest(algorithm, bytes).then(value => new Uint8Array(value))),
-});
-const run = effect => Effect.runPromise(effect.pipe(Effect.provideService(Crypto.Crypto, cryptoService)));
+const secureRandom = SecureRandom.make(size => crypto.getRandomValues(new Uint8Array(size)));
+const run = effect => Effect.runPromise(effect.pipe(Effect.provideService(SecureRandom.SecureRandom, secureRandom)));
 const traceTarget = async env => {
   if (!env.TRACES_URL) return undefined;
   const secret = binding => binding ? binding.get().catch(() => null) : '';

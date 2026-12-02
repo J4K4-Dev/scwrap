@@ -23,8 +23,12 @@
     "instance:destroy": "node src/with-credentials.ts --instance src/instance-destroy.sh"
   },
   "dependencies": {
-    "@effect/ai-cloudflare": "4.0.5",
-    "@effect/platform-node": "4.0.5",
+    "@alchemy.run/axiom": "2.0.0-beta.87",
+    "@alchemy.run/cloudflare": "2.0.0-beta.87",
+    "@alchemy.run/planetscale": "2.0.0-beta.87",
+    "@alchemy.run/railway": "2.0.0-beta.87",
+    "@effect/ai-cloudflare": "4.2.0",
+    "@effect/platform-node": "4.2.0",
     "@scwrap/ai-cloudflare": "workspace:*",
     "@scwrap/browser": "workspace:*",
     "@scwrap/captcha-templates": "workspace:*",
@@ -33,13 +37,13 @@
     "@scwrap/earthquakes": "workspace:*",
     "@scwrap/platform-apify": "workspace:*",
     "@scwrap/platform-cloudflare": "workspace:*",
-    "alchemy": "2.0.0-beta.80",
-    "effect": "4.0.5"
+    "alchemy": "2.0.0-beta.87",
+    "effect": "4.2.0"
   },
   "devDependencies": {
-    "@effect/vitest": "4.0.5",
+    "@effect/vitest": "4.2.0",
     "@types/node": "24.13.6",
     "typescript": "7.0.2",
-    "vitest": "5.0.1"
+    "vitest": "5.1.2"
   }
 }

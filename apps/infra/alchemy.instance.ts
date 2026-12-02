@@ -1,3 +1,4 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import { checkPlatformCompatibility } from "@scwrap/platform-cloudflare/deployments";
 import {
   buildController,
@@ -5,7 +6,6 @@ import {
 } from "@scwrap/platform-cloudflare/platform-build";
 import * as Alchemy from "alchemy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
-import * as Cloudflare from "alchemy/Cloudflare";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stage } from "alchemy/Stage";
 import { Config, Effect, Layer, Option, Schema } from "effect";

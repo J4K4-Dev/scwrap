@@ -164,8 +164,19 @@ describe("TextCaptchaSolver.fromDecisionModel", () => {
         const [request] = asked;
         const decisions = Object.entries(request?.decisions ?? {});
 
-        expect(request?.images).toStrictEqual([
-          { data: Uint8Array.from(prepared), mediaType: "image/png" },
+        expect(
+          request?.images?.map((sent) => ({
+            image: sent.image,
+            path: sent.path,
+          }))
+        ).toStrictEqual([
+          {
+            image: {
+              data: Buffer.from(prepared).toString("base64"),
+              mediaType: "image/png",
+            },
+            path: ["captcha"],
+          },
         ]);
 
         expect(decisions.map(([key]) => key)).toStrictEqual(

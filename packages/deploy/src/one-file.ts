@@ -1,12 +1,5 @@
-import {
-  Config,
-  Crypto,
-  Effect,
-  FileSystem,
-  Path,
-  Schema,
-  Stream,
-} from "effect";
+import { Config, Effect, FileSystem, Path, Schema, Stream } from "effect";
+import { SecureRandom } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { build } from "esbuild";
 
@@ -24,7 +17,7 @@ const sdks = [
 ] as const;
 
 const toolchainPins = {
-  "@effect/tsgo": "0.45.0",
+  "@effect/tsgo": "0.74.1",
   typescript: "7.0.2",
 };
 
@@ -98,7 +91,7 @@ const install = Effect.fn("OneFile.install")(function* install(
       },
       overrides: {
         "@effect/platform-node-shared": effectVersion,
-        "playwright-core": "1.63.0",
+        "playwright-core": "1.65.2",
       },
       private: true,
       type: "module",
@@ -133,7 +126,7 @@ const install = Effect.fn("OneFile.install")(function* install(
 const toolchain = Effect.fn("OneFile.toolchain")(function* toolchain() {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const crypto = yield* Crypto.Crypto;
+  const secureRandom = yield* SecureRandom.SecureRandom;
   const version = yield* cliVersion();
   const parent = path.join(yield* cacheDirectory, "scwrap", "toolchain");
   const directory = path.join(parent, version);
@@ -143,7 +136,7 @@ const toolchain = Effect.fn("OneFile.toolchain")(function* toolchain() {
   }
 
   yield* fs.makeDirectory(parent, { recursive: true });
-  const staging = `${directory}.${yield* crypto.randomUUIDv4()}`;
+  const staging = `${directory}.${yield* secureRandom.uuidV4()}`;
 
   yield* fs.makeDirectory(staging);
   yield* Effect.logInfo(

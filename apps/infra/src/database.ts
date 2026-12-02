@@ -1,4 +1,4 @@
-import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import { NodeCrypto, NodeRuntime, NodeServices } from "@effect/platform-node";
 import { AlchemyContextLive } from "alchemy/AlchemyContext";
 import { apply } from "alchemy/Apply";
 import { provideFreshArtifactStore } from "alchemy/Artifacts";
@@ -79,6 +79,7 @@ NodeRuntime.runMain(
         layerNonInteractive()
       ).pipe(
         Layer.provideMerge(NodeServices.layer),
+        Layer.provideMerge(NodeCrypto.layer),
         Layer.provideMerge(FetchHttpClient.layer)
       )
     )
