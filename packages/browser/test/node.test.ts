@@ -78,29 +78,30 @@ const stalledPixel = nodeBrowser({
 });
 
 it.effect(
-  "opens a page without waiting for a stalled subresource unless asked to wait for load",
+  "waits for every subresource unless asked to open the page once the document is parsed",
   () =>
     Effect.gen(function* stalled() {
       const opened = yield* Browser.open({ timeout: "2 seconds" });
 
-      expect(yield* navigate(opened, "https://site.test/", "Site")).toBe(200);
+      const waitedForLoad = yield* navigate(
+        opened,
+        "https://site.test/",
+        "Site"
+      ).pipe(Effect.flip);
+
+      expect(waitedForLoad).toBeInstanceOf(BrowserError);
+      expect(waitedForLoad).toHaveProperty("operation", "goto");
+
+      expect(
+        yield* navigate(opened, "https://site.test/", "Site", {
+          waitUntil: "domcontentloaded",
+        })
+      ).toBe(200);
       expect(
         yield* opened.evaluate(
           () => document.querySelector("#ready")?.textContent
         )
       ).toBe("ready");
-
-      const waitedForLoad = yield* navigate(
-        opened,
-        "https://site.test/",
-        "Site",
-        {
-          waitUntil: "load",
-        }
-      ).pipe(Effect.flip);
-
-      expect(waitedForLoad).toBeInstanceOf(BrowserError);
-      expect(waitedForLoad).toHaveProperty("operation", "goto");
     }).pipe(Effect.scoped, Effect.provide(stalledPixel)),
   60_000
 );

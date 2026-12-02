@@ -92,7 +92,7 @@ Missing 'Browser<"FR">' in the expected Layer context. effect(missingLayerContex
 
 ```ts
 export interface NavigationOptions {
-  readonly waitUntil?: "domcontentloaded" | "load";
+  readonly waitUntil?: "commit" | "domcontentloaded" | "load" | "networkidle";
 }
 
 export interface Page {
@@ -114,7 +114,7 @@ export interface Page {
 
 | Method | Does |
 | --- | --- |
-| `goto(url, options?)` | Opens `url` and returns the HTTP status of the answer, `0` when there was none. It returns once the document is parsed (`domcontentloaded`), without waiting for images, ads and trackers; pass `{ waitUntil: "load" }` to wait for every subresource as well. It does not judge the status; [`navigate`](#page-helpers) does. |
+| `goto(url, options?)` | Opens `url` and returns the HTTP status of the answer, `0` when there was none. `waitUntil` takes Playwright's values: `load`, the default, waits for the page's `load` event, which comes after every image, script, ad and tracker; `domcontentloaded` returns once the HTML is parsed ([Open before load](browser-implementations.md#open-before-load)); `networkidle` waits until no request ran for 500 ms; `commit` returns as soon as the answer starts arriving. It does not judge the status; [`navigate`](#page-helpers) does. |
 | `evaluate(script, arg?)` | Runs `script` inside the page and returns its awaited result. |
 | `click(selector)` | Clicks the element `selector` matches. |
 | `waitFor(predicate, arg?)` | Waits until `predicate`, run inside the page, is true. `predicate` is a function or a JavaScript expression in a string. |

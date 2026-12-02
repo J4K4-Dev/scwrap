@@ -8,7 +8,7 @@ import type { CountryCode } from "./proxied-http-client.js";
 type Code = typeof CountryCode.Type;
 
 export interface NavigationOptions {
-  readonly waitUntil?: "domcontentloaded" | "load";
+  readonly waitUntil?: "commit" | "domcontentloaded" | "load" | "networkidle";
 }
 
 export interface Page {

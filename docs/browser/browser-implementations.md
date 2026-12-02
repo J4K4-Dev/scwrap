@@ -39,7 +39,7 @@ A 403 becomes `Blocked` and a 429 `RateLimited`, the same as for an HTTP Scraper
 
 ## Wait for content, not for load
 
-`goto` and `navigate` return once the document is parsed, not when every image, ad and tracker has loaded: on a page with dozens of third-party subresources, `load` can take longer than the page's `timeout` while the data you need rendered long before. The parsed document may not have rendered its data either. Wait for the thing you came for, and include the explicit "nothing here" state, so an empty result is told apart from a page that never rendered.
+A page that finished loading may not have rendered its data. Wait for the thing you came for, and include the explicit "nothing here" state, so an empty result is told apart from a page that never rendered.
 
 `QuotesBrowserLive` waits for the first quote and turns a timeout into `SchemaDrift`:
 
@@ -59,12 +59,6 @@ yield* page
 
 For a source with an explicit empty state, wait for a predicate that is true for either the rows or that state.
 
-Pass `{ waitUntil: "load" }` to `navigate` or `goto` only when the source needs every subresource before it can be read, such as a page that renders its data from a script it loads late without a selector to wait for:
-
-```ts
-yield* navigate(page, url, "Quotes", { waitUntil: "load" });
-```
-
 Decide what a timeout means for this source and map it:
 
 | The wait timed out because | Fail with |
@@ -74,6 +68,16 @@ Decide what a timeout means for this source and map it:
 | The site never answered | `UpstreamDown` |
 
 Every page operation, waits included, is bounded by the `timeout` the page was opened with, so no single step can hang the Run: `Browser.open({ timeout: "15 seconds" })`.
+
+## Open before load
+
+`goto` and `navigate` wait for the page's `load` event, which fires after every image, script, ad and tracker on the page has loaded. On a page with dozens of third-party subresources that can take longer than the page's `timeout`, while the data you need rendered long before. For such a source, pass `{ waitUntil: "domcontentloaded" }`, which returns once the HTML is parsed:
+
+```ts
+yield* navigate(page, url, "Quotes", { waitUntil: "domcontentloaded" });
+```
+
+The page is then still loading, so the Implementation must wait for everything it touches itself: `waitFor` the rows or the explicit empty state, and handle anything that appears late, such as a consent banner a script inserts after a few seconds. A banner that appears after the Implementation checked for it covers the page and makes every later `click` time out. Keep the default when the source works with it.
 
 ## Read with evaluate, then decode
 

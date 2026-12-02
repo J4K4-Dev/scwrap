@@ -39,7 +39,7 @@ const pageOf = (raw: Playwright.Page): Page => ({
     Effect.tryPromise({
       catch: failure("goto"),
       try: raw.goto.bind(raw, url, {
-        waitUntil: options?.waitUntil ?? "domcontentloaded",
+        waitUntil: options?.waitUntil ?? "load",
       }),
     }).pipe(Effect.map((response) => response?.status() ?? 0)),
   waitFor: (predicate, arg) =>
