@@ -222,6 +222,8 @@ const openResult = Effect.fnUntraced(function* openResult(
   });
 });
 
+const chunkReadConcurrency = 4;
+
 export const readResultRecord = (
   env: Pick<RuntimeEnvironment, "RESULTS" | "owners">,
   id: string
@@ -244,7 +246,9 @@ export const readResultItems = Effect.fn("Runtime.readItems")(
             first === -1
               ? Stream.empty
               : Stream.range(first, partEnds.length - 1).pipe(
-                  Stream.mapEffect(readPart),
+                  Stream.mapEffect(readPart, {
+                    concurrency: chunkReadConcurrency,
+                  }),
                   Stream.flatMap((text) =>
                     Stream.fromIterable(
                       text.split("\n").filter((line) => line !== "")
@@ -588,7 +592,7 @@ const readResult = Effect.fnUntraced(function* readResult(
 
   const lines = Stream.range(0, partEnds.length - 1).pipe(
     Stream.take(partEnds.length),
-    Stream.mapEffect(readPart),
+    Stream.mapEffect(readPart, { concurrency: chunkReadConcurrency }),
     Stream.encodeText
   );
 

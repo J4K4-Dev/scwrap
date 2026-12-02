@@ -563,11 +563,29 @@ describe("shared runtime", () => {
           status: stored === size ? "completed" : "failed",
         });
 
+        const laterChunksFirst = {
+          ...env,
+          RESULTS: {
+            ...env.RESULTS,
+            get: (key: string) =>
+              Effect.forEach(
+                Array.from({
+                  length:
+                    8 -
+                    Number(
+                      /chunks\/(?<index>\d+)$/u.exec(key)?.groups?.index ?? 8
+                    ),
+                }),
+                () => Effect.yieldNow
+              ).pipe(Effect.andThen(env.RESULTS.get(key))),
+          },
+        };
+
         const output = yield* serveRuntimeRequest(
           {},
           "v2",
           request(`/results/${answer.resultId}/items`),
-          env
+          laterChunksFirst
         );
 
         expect(yield* Effect.tryPromise(output.text.bind(output))).toBe(
@@ -759,6 +777,60 @@ describe("shared runtime", () => {
         expect(yield* readRecord(env, caller.resultId)).toMatchObject({
           error: cutByDeployReason,
           status: "failed",
+        });
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "waits a minute for a Run owner on the previous version to catch up before failing the Run as replaced",
+    () =>
+      Effect.gen(function* catchingUp() {
+        const { env: base, objects } = yield* environment;
+        const specs = installed(Stream.make({ price: "1", sku: "a" }));
+
+        const ownerCode = {
+          catalog: {
+            ...specs.catalog,
+            identity: { ...specs.catalog.identity, digest: "release-v0" },
+          },
+        } satisfies Readonly<Record<string, InstalledRelease>>;
+
+        const owned = yield* ownersIn(resultsIn(objects), ownerCode);
+        const env = { ...base, owners: owned.owners };
+
+        const start = (date: string) =>
+          serveRuntimeRequest(
+            specs,
+            "v1",
+            request("/scrapers/catalog/run", JSON.stringify({ date })),
+            env
+          ).pipe(Effect.flatMap(triggered));
+
+        const stuck = yield* start("stuck");
+
+        yield* Effect.forEach(Array.from({ length: 12 }), () => owned.drain);
+
+        expect(yield* readRecord(env, stuck.resultId)).toMatchObject({
+          status: "running",
+        });
+
+        yield* owned.drain;
+
+        expect(yield* readRecord(env, stuck.resultId)).toMatchObject({
+          error:
+            "Release release-v1 of catalog was replaced before the Run started",
+          status: "failed",
+        });
+
+        const late = yield* start("late");
+
+        yield* Effect.forEach(Array.from({ length: 3 }), () => owned.drain);
+        Object.assign(ownerCode, specs);
+        yield* owned.drain;
+
+        expect(yield* readRecord(env, late.resultId)).toMatchObject({
+          count: 1,
+          status: "completed",
         });
       }).pipe(Effect.provide(NodeCrypto.layer))
   );

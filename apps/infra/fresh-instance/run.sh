@@ -109,18 +109,13 @@ run_once() {
     sleep 2
   done
   step "Running the $kind release"
-  for _ in $(seq 1 10); do
-    record=$(start_run)
-    id=$(jq -r .resultId <<<"$record")
-    for _ in $(seq 1 120); do
-      record=$(instance "$url/results/$id")
-      status=$(jq -r .status <<<"$record")
-      [ "$status" = running ] || break
-      sleep 2
-    done
-    jq -e '.error // "" | test("replaced before the Run started")' <<<"$record" >/dev/null || break
-    echo "The Run owner still ran the previous version; starting the Run again" >&2
-    sleep 5
+  record=$(start_run)
+  id=$(jq -r .resultId <<<"$record")
+  for _ in $(seq 1 120); do
+    record=$(instance "$url/results/$id")
+    status=$(jq -r .status <<<"$record")
+    [ "$status" = running ] || break
+    sleep 2
   done
   jq -c '{status, count, implementationDigest, error}' <<<"$record" >&2
   [ "$status" = completed ] || { echo "The $kind Run ended $status" >&2; return 1; }
@@ -221,27 +216,24 @@ done
 
 probe() {
   local id=$1 input=$2 polls=${3:-120} record result status
-  for _ in $(seq 1 10); do
-    record=
-    for _ in $(seq 1 30); do
-      record=$(instance -X POST -H 'content-type: application/json' -d "$input" "$url/scrapers/$id/run" 2>/dev/null) && break
-      sleep 2
-    done
-    [ -n "$record" ] || { echo "The instance did not accept a $id Run" >&2; return 1; }
-    result=$(jq -r .resultId <<<"$record")
-    for _ in $(seq 1 "$polls"); do
-      record=$(instance "$url/results/$result")
-      status=$(jq -r .status <<<"$record")
-      [ "$status" = running ] || break
-      sleep 5
-    done
-    jq -e '.error // "" | test("replaced before the Run started")' <<<"$record" >/dev/null || break
-    echo "The $id Run owner still ran the previous version; starting the Run again" >&2
+  record=
+  for _ in $(seq 1 30); do
+    record=$(instance -X POST -H 'content-type: application/json' -d "$input" "$url/scrapers/$id/run" 2>/dev/null) && break
+    sleep 2
+  done
+  [ -n "$record" ] || { echo "The instance did not accept a $id Run" >&2; return 1; }
+  result=$(jq -r .resultId <<<"$record")
+  for _ in $(seq 1 "$polls"); do
+    record=$(instance "$url/results/$result")
+    status=$(jq -r .status <<<"$record")
+    [ "$status" = running ] || break
     sleep 5
   done
   jq -c '{status, count, error, seconds: (((.endedAt // 0) - (.startedAt // .createdAt // 0)) / 1000)}' <<<"$record" >&2
   [ "$status" = completed ] || { echo "The $id Run ended $status" >&2; return 1; }
+  local reading=$SECONDS
   instance "$url/results/$result/items"
+  echo "Read the $id items in $((SECONDS - reading)) seconds" >&2
 }
 
 if [ -n "${APIFY_PROXY_PASSWORD:-}" ]; then
@@ -283,7 +275,8 @@ throughput() {
 }
 
 throughput "${SCWRAP_FRESH_ITEMS:-20000}" 0 direct "$url/"
-throughput "${SCWRAP_FRESH_FETCHES:-2000}" 1 direct "$url/"
+step "Release Worker limits: $(cloudflare "$api/workers/scripts/$worker/settings" | jq -c '.result.limits')"
+throughput "${SCWRAP_FRESH_FETCHES:-12000}" 1 direct "$url/"
 if [ -n "${APIFY_PROXY_PASSWORD:-}" ]; then
   throughput "${SCWRAP_FRESH_PROXIED:-50}" 1 apify-proxy https://api.ipify.org/
 fi

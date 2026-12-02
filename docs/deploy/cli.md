@@ -215,7 +215,7 @@ Reinstalls the platform an upgrade replaced and keeps every installed Release. W
 pnpm scwrap platform rollback
 ```
 
-It needs an unlimited deployer token. The instance refuses, with 409 and nothing changed, a platform whose `scwrap-sdk.mjs` lacks a name an installed Release imports, and a platform from before a [Durable Object class](../instance/deployment-service.md#durable-object-classes) the release Worker has since added. [Rolling back the platform](../instance/deployment-service.md#rolling-back) covers what to do afterwards.
+It needs an unlimited deployer token. The instance refuses, with 409 and nothing changed, a platform whose `scwrap-sdk.mjs` lacks a name an installed Release imports, and a platform from before a [Durable Object class](../instance/deployment-service.md#durable-object-classes) the release Worker has since added. It restores the platform's code but keeps the current run tokens and grants. [Rolling back the platform](../instance/deployment-service.md#rolling-back) covers what to do afterwards.
 
 ## scwrap secrets set
 

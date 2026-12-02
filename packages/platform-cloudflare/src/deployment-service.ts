@@ -295,6 +295,25 @@ const verifiedArtifact = Effect.fn("verifiedArtifact")(
   }
 );
 
+const AccessBinding = Schema.Struct({
+  name: Schema.Literals(["GRANTS", "RUN_TOKENS", "RUN_TOKEN_SHA256"]),
+});
+
+const accessBindings = Effect.fnUntraced(function* accessBindings(
+  platform: typeof PlatformRelease.Type
+) {
+  const bindings = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Json))(
+    platform.metadata.bindings ?? []
+  ).pipe(Effect.mapError(() => invalid("Invalid platform bindings")));
+
+  const isAccess = Schema.is(AccessBinding);
+
+  return {
+    access: bindings.filter(isAccess),
+    other: bindings.filter((binding) => !isAccess(binding)),
+  };
+});
+
 const platformDigestOf = (platformKey: string) =>
   platformKey.slice("platform/".length, -".json".length);
 
@@ -623,9 +642,29 @@ export const deploymentService = Effect.fn("deploymentService")(
           return yield* invalid("No earlier platform is recorded", 404);
         }
 
-        yield* platformOf(artifacts, platformKey);
+        const restored = yield* platformOf(artifacts, platformKey);
 
-        return platformKey;
+        if (current === undefined) {
+          return platformKey;
+        }
+
+        const kept = (yield* accessBindings(
+          yield* platformOf(artifacts, current)
+        )).access;
+
+        const { access, other } = yield* accessBindings(restored);
+
+        if (JSON.stringify(access) === JSON.stringify(kept)) {
+          return platformKey;
+        }
+
+        return yield* retainPlatform(
+          {
+            ...restored,
+            metadata: { ...restored.metadata, bindings: [...other, ...kept] },
+          },
+          artifacts
+        );
       }
     );
 

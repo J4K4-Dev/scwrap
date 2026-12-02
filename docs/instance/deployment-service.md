@@ -61,7 +61,7 @@ A deploy does not abort a Run. Every Run owner is a `Runner` Durable Object of t
 
 - A Run owner that is running a Run keeps the code it started on until the Run ends, and only then adopts the new version.
 - A Run lasts at most 14 minutes ([Run duration](http-api.md#run-duration)), and its Run owner's alarm handler at most 15 ([Cloudflare limits](https://developers.cloudflare.com/durable-objects/platform/limits/#wall-time-limits-by-invocation-type)), so 900 seconds covers every Run that was active when the version was activated.
-- New Runs start on the new version, because a new Run owner is a Durable Object that is not running yet. For a few seconds after the controller answers `active`, a new Run owner can still start on the previous version while the catalog already lists the new Release; its Run ends `failed` with `Release <digest> of <scraper> was replaced before the Run started`, and starting it again runs the new Release ([Known gaps](known-gaps.md#deploys-and-operations)).
+- New Runs start on the new version, because a new Run owner is a Durable Object that is not running yet. For a few seconds after the controller answers `active`, a new Run owner can still start on the previous version while the catalog already lists the new Release. Such an owner does not run the Run on code that lacks its Release: it sets its alarm again every 5 seconds, up to 12 times, and runs the Run once it wakes on the new version. An owner still on another version after that minute ends the Run `failed` with `Release <digest> of <scraper> was replaced before the Run started`, which is also how a Run ends whose Release a later deploy really replaced before it started ([Known gaps](known-gaps.md#deploys-and-operations)).
 - The deploy itself does not wait: the controller answers `active` as soon as Cloudflare accepted the version.
 
 A Run started on a replaced Release ends with every item it produced, and its record carries the replaced Release's `digest` and `revision`.
@@ -150,7 +150,7 @@ A rollback lasts until the next deploy of the same thing. CI deploys the catalog
 1. Run `pnpm scwrap platform rollback` with an unlimited deployer token. The previous platform is active once it prints `"status":"active"`.
 2. Revert the platform change on `main` and push. The Stack then installs the platform `main` builds, which is the one already active unless something else changed.
 
-A platform rollback restores that platform's whole manifest, its plain-text bindings included, and keeps the Worker's secrets. A run token rotated or revoked after that platform was installed works again until the Stack is applied. The controller Worker is not part of a platform rollback: the Stack uploads it, so reverting `main` rolls it back on the next apply.
+A platform rollback restores that platform's code and its other plain-text bindings, and keeps the Worker's secrets and the current access bindings: `RUN_TOKENS`, `RUN_TOKEN_SHA256` and `GRANTS` stay as the replaced platform had them, so a run token rotated or revoked since, or a grant removed since, stays that way. When those bindings differ, the controller retains the restored platform with the current ones as a new platform, so `scwrap deployments` then shows a platform digest of its own. The controller Worker is not part of a platform rollback: the Stack uploads it, so reverting `main` rolls it back on the next apply.
 
 ## Durable Object classes
 

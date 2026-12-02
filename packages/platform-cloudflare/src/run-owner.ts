@@ -66,6 +66,7 @@ const StartRequest = Schema.Struct({
 const Ownership = Schema.Struct({
   attempted: Schema.Boolean,
   generation: Schema.optionalKey(Schema.String),
+  releaseChecks: Schema.optionalKey(Schema.Int),
   run: RunStart,
 });
 
@@ -135,6 +136,10 @@ const chunkAgeMillis = 5000;
 const watchdogMillis = 16 * 60 * 1000;
 
 const stopWaitMillis = 45_000;
+
+const releaseCheckMillis = 5000;
+
+const releaseChecks = 12;
 
 export const abandonedReason =
   "Run abandoned: its owner stopped before the Run ended";
@@ -701,7 +706,12 @@ export const runOwner = (
       return;
     }
 
-    const { attempted, generation, run } = ownership.value;
+    const {
+      attempted,
+      generation,
+      releaseChecks: checked = 0,
+      run,
+    } = ownership.value;
 
     if (attempted) {
       yield* abandon(
@@ -719,16 +729,29 @@ export const runOwner = (
       return;
     }
 
+    const spec = Object.hasOwn(installed, run.scraper)
+      ? installed[run.scraper]
+      : undefined;
+
+    if (spec?.identity.digest !== run.digest && checked < releaseChecks) {
+      yield* storage.write({
+        attempted: false,
+        releaseChecks: checked + 1,
+        run,
+      });
+      yield* storage.setAlarm(
+        (yield* Clock.currentTimeMillis) + releaseCheckMillis
+      );
+
+      return;
+    }
+
     yield* storage.write(
       env.generation === undefined
         ? { attempted: true, run }
         : { attempted: true, generation: env.generation, run }
     );
     yield* storage.setAlarm((yield* Clock.currentTimeMillis) + watchdogMillis);
-
-    const spec = Object.hasOwn(installed, run.scraper)
-      ? installed[run.scraper]
-      : undefined;
 
     const running =
       spec?.identity.digest === run.digest

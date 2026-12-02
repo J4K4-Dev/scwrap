@@ -45,6 +45,7 @@ const harness = Effect.fn("harness")(function* harness() {
     loseUpload: false,
     migrationTag: "v1",
     migrations: new Array<Schema.Json>(),
+    platforms: new Array<Readonly<Record<string, Schema.Json>>>(),
     secrets: new Map<string, string>(),
     stale: "bootstrap",
     staleReads: 0,
@@ -125,8 +126,9 @@ const harness = Effect.fn("harness")(function* harness() {
 
         return Effect.void;
       }),
-    upload: (_platform, modules, tag) =>
+    upload: (uploaded, modules, tag) =>
       Effect.gen(function* upload() {
+        remote.platforms.push(uploaded.metadata);
         remote.uploads += 1;
         const id = `version-${remote.uploads}`;
         versions.set(tag, { id, modules });
@@ -1740,6 +1742,78 @@ describe("rollback and platform compatibility", () => {
           platformDigest: before,
           releases: [{ digest: release.digest, id: "alpha", revision: "v1" }],
         });
+      })
+  );
+
+  it.effect(
+    "keeps the current run tokens and grants when it rolls the platform back",
+    () =>
+      Effect.gen(function* platformRollbackAccess() {
+        const h = yield* harness();
+
+        const withBindings = (names: readonly string[], version: string) => ({
+          ...sdkPlatform(names),
+          metadata: {
+            ...platform.metadata,
+            bindings: [
+              {
+                name: "RUN_TOKENS",
+                text: `tokens-${version}`,
+                type: "plain_text",
+              },
+              {
+                name: "INSTANCE_URL",
+                text: `url-${version}`,
+                type: "plain_text",
+              },
+              {
+                name: "RUN_TOKEN_SHA256",
+                text: `sha-${version}`,
+                type: "plain_text",
+              },
+              { name: "GRANTS", text: `grants-${version}`, type: "plain_text" },
+            ],
+          },
+        });
+
+        const old = yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "old",
+            expectedGeneration: h.initial.manifest.generation,
+            platform: withBindings(["Effect"], "old"),
+          })
+        );
+
+        const upgraded = yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "new",
+            expectedGeneration: old.manifest.generation,
+            platform: withBindings(["Effect", "Schema"], "new"),
+          })
+        );
+
+        yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "platform-back",
+            expectedGeneration: upgraded.manifest.generation,
+            rollbackPlatform: null,
+          })
+        );
+
+        const restored = h.remote.platforms.at(-1);
+
+        expect(restored?.bindings).toEqual([
+          { name: "INSTANCE_URL", text: "url-old", type: "plain_text" },
+          { name: "RUN_TOKENS", text: "tokens-new", type: "plain_text" },
+          { name: "RUN_TOKEN_SHA256", text: "sha-new", type: "plain_text" },
+          { name: "GRANTS", text: "grants-new", type: "plain_text" },
+        ]);
+        expect(
+          [...h.versions.values()]
+            .at(-1)
+            ?.modules.find((module) => module.name === "scwrap-sdk.mjs")
+            ?.content
+        ).toBe(sdkPlatform(["Effect"]).modules[1]?.content);
       })
   );
 
