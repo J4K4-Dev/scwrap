@@ -38,6 +38,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     readonly immediate?: boolean;
     readonly releaseEnv?: string | undefined;
     readonly sandboxFor?: RunOwnerEnvironment["sandboxFor"];
+    readonly stopBrowserSession?: RunOwnerEnvironment["stopBrowserSession"];
   } = {}
 ) {
   const {
@@ -54,9 +55,11 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     immediate = false,
     releaseEnv,
     sandboxFor,
+    stopBrowserSession = () => Effect.die("Unexpected browser session stop"),
   } = options;
 
   const storage = yield* Ref.make(new Map<string, unknown>());
+  const sessions = yield* Ref.make(new Map<string, unknown>());
   const alarms = yield* Ref.make(new Set<string>());
 
   const live = new Map<string, ReturnType<typeof runOwner>>();
@@ -85,11 +88,26 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
         read: Ref.get(storage).pipe(
           Effect.map((stored) => stored.get(resultId))
         ),
+        readSessions: Ref.get(sessions).pipe(
+          Effect.map((stored) => stored.get(resultId))
+        ),
         setAlarm: () => Ref.update(alarms, (set) => new Set(set).add(resultId)),
         write: (ownership) =>
           Ref.update(storage, (stored) =>
             new Map(stored).set(resultId, ownership)
           ),
+        writeSessions: (open) =>
+          Ref.update(sessions, (stored) => {
+            const next = new Map(stored);
+
+            if (open.length === 0) {
+              next.delete(resultId);
+            } else {
+              next.set(resultId, open);
+            }
+
+            return next;
+          }),
       },
       installed,
       {
@@ -98,6 +116,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
         credentialsFor,
         generation: generation?.(),
         sandboxFor,
+        stopBrowserSession,
       }
     );
 
@@ -158,5 +177,22 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     Effect.asVoid
   );
 
-  return { alarms, claims, drain, fire, owners, stop, storage };
+  const browserSessions = {
+    closed: (resultId: string, id: string) =>
+      owner(resultId).sessionClosed(id).pipe(Effect.orDie),
+    opened: (resultId: string, id: string, expiresAt: number) =>
+      owner(resultId).sessionOpened({ expiresAt, id }).pipe(Effect.orDie),
+    stored: sessions,
+  };
+
+  return {
+    alarms,
+    browserSessions,
+    claims,
+    drain,
+    fire,
+    owners,
+    stop,
+    storage,
+  };
 });

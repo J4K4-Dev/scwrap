@@ -21,7 +21,7 @@ Today it hands out four capabilities, all to Worker releases:
 
 A browser works the same way: `browserUse` and `browserRun` call the stub's `browserOpen(provider, options)` when a page opens.
 
-- For `browser-use`, the front desk checks the grant, creates a Browser Use session with the instance's `BROWSER_USE_API_KEY` secret, the page's country and the provider's timeout, and returns a session stub. Playwright connects through the stub's `fetch`, which the front desk answers with the session's CDP WebSocket. When the page's scope closes, the provider calls the stub's `close()`, and the front desk stops the session and checks that it stopped.
+- For `browser-use`, the front desk checks the grant, creates a Browser Use session with the instance's `BROWSER_USE_API_KEY` secret, the page's country and the provider's timeout, records it with the Run's owner, and returns a session stub. Playwright connects through the stub's `fetch`, which the front desk answers with the session's CDP WebSocket. When the page's scope closes, the provider calls the stub's `close()`, and the front desk stops the session, checks that it stopped, and tells the Run owner. The Run owner stops whatever the Release leaves open ([Browser Use sessions end with their Run](#browser-use-sessions-end-with-their-run)).
 - For `browser-run`, the front desk checks the grant and returns a session stub whose `fetch` goes to the release Worker's `BROWSER` binding. `@cloudflare/playwright` launches Chromium through it.
 
 A refusal fails the open with `BrowserError`. The Release never sees the Browser Use key or the CDP URL.
@@ -29,6 +29,17 @@ A refusal fails the open with `BrowserError`. The Release never sees the Browser
 Workers AI goes through the stub's `aiFetch(request)`. The front desk checks the grant, refuses any URL outside `https://api.cloudflare.com/client/v4/accounts/{account}/ai/` for the instance's `CLOUDFLARE_ACCOUNT_ID`, replaces the request's `Authorization` header with the instance's `CLOUDFLARE_AI_TOKEN`, and sends it. A refusal fails the request as an `AiError`.
 
 The front desk reads `APIFY_PROXY_PASSWORD`, `APIFY_PROXY_HOSTNAME`, `APIFY_PROXY_PORT` and `SCWRAP_PROXY_GROUPS` from `RELEASE_ENV`, and the Run owner removes those keys from the `Config` every Worker Run gets.
+
+### Browser Use sessions end with their Run
+
+Browser Use bills every minute a session runs, so the Run owner keeps a list of the Browser Use sessions its Run opened, in its Durable Object storage:
+
+1. The front desk records each session with the Run owner, `run-<resultId>`, before it hands the session to the Release. A Run owner whose Run has ended, or that cannot be reached, refuses the record; the front desk then stops the session at once and the open fails with `BrowserError`.
+2. A session the Release closes is stopped by the front desk and taken off the list.
+3. When the Run ends, however it ends (`completed`, `failed`, `RunTimeout`, stopped or cut off by a [forced deploy](deployment-service.md#forcing-a-deploy), or abandoned after its owner was reset), the Run owner stops every session still on the list and checks that each one stopped.
+4. A session that does not stop stays on the list. The Run owner tries again from its alarm after 15 seconds, then 30, 60 and so on, at most 10 minutes apart, until the session stops or its Browser Use timeout has passed. Each attempt is a `RunOwner.stopBrowserSessions` span with `scwrap.browser_sessions.stopped` and `scwrap.browser_sessions.left`.
+
+So a Release stuck in synchronous code, or one whose finalizers never run, does not keep its Browser Use session after the Run. `browser-run` sessions are not on the list: Browser Run ends an idle browser by itself.
 
 ## Each Release in its own sandbox
 

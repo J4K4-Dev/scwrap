@@ -66,13 +66,15 @@ For each open, `browserUse`:
 4. Connects to the session with `@cloudflare/playwright` and opens the page.
 5. When the scope closes, stops the session and reads back that it is `stopped`, retrying twice.
 
+On an instance, the Run's owner also stops every Browser Use session the Run opened and did not stop, once the Run ends, and keeps retrying a stop that fails ([Browser Use sessions end with their Run](../instance/credentials.md#browser-use-sessions-end-with-their-run)).
+
 `browserUse` gives each session a 10-minute timeout at Browser Use, its last resort against a session that was never stopped. `browserUseWith({ timeoutMinutes })` builds the same provider with another timeout:
 
 ```ts
 browserUseWith({ timeoutMinutes: 5 })
 ```
 
-`timeoutMinutes` is a whole number from 1 to 240, the range Browser Use accepts; on an instance the front desk refuses any other value, and the open fails with `BrowserError`. A longer session timeout does not make a Run longer: the Run still ends at its maximum duration, 10 minutes unless the Release sets [`maxRunDuration`](../deploy/releases.md#deployment-worker), at most 14, and ending it closes the page's scope and stops the session ([Run duration](../instance/http-api.md#run-duration)). The session timeout only bounds a session that was never stopped.
+`timeoutMinutes` is a whole number from 1 to 240, the range Browser Use accepts; on an instance the front desk refuses any other value, and the open fails with `BrowserError`. A longer session timeout does not make a Run longer: the Run still ends at its maximum duration, 10 minutes unless the Release sets [`maxRunDuration`](../deploy/releases.md#deployment-worker), at most 14, and ending it closes the page's scope and stops the session ([Run duration](../instance/http-api.md#run-duration)). The session timeout only bounds a session that nobody managed to stop.
 
 ## nodeBrowser
 

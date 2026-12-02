@@ -13,6 +13,7 @@ import { apifyProxy } from "@scwrap/platform-apify";
 import {
   Arbitrary,
   Config,
+  Deferred,
   Effect,
   Fiber,
   Latch,
@@ -26,6 +27,7 @@ import {
 import { HttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 
+import { CredentialsRefused } from "../src/credentials.js";
 import { sandboxContract } from "../src/release-contract.js";
 import type { ReleaseSandbox } from "../src/release-contract.js";
 import { requestLimit, sandboxFrames } from "../src/release-sandbox.js";
@@ -1131,6 +1133,15 @@ const sandboxOf = Effect.fnUntraced(function* sandboxOf(
   return { runs, sandbox };
 });
 
+const hour = 60 * 60_000;
+
+interface OwnedSessions {
+  readonly browserSessions: Effect.Success<
+    ReturnType<typeof ownersIn>
+  >["browserSessions"];
+  readonly resultId: string;
+}
+
 describe("isolated Releases", () => {
   it.effect(
     "store what the Release's sandbox sends without a Definition in the platform, with the sandbox rejecting the item that breaks the output schema",
@@ -1495,6 +1506,177 @@ describe("isolated Releases", () => {
           "error",
           expect.stringMatching(/^Run stopped by deploy forced\n/u)
         );
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "stop the Browser Use session a Run's sandbox left open once the Run completes, fails or is cut off by a forced deploy, and not the one it closed itself",
+    () =>
+      Effect.gen(function* leftOpen() {
+        const { env } = yield* environment;
+
+        for (const [tail, status] of [
+          [Stream.empty, "completed"],
+          [Stream.die(new Error("Site changed")), "failed"],
+          [Stream.never, "failed"],
+        ] as const) {
+          const stops: string[] = [];
+          const emitted = yield* Latch.make(false);
+          const run = yield* Deferred.make<OwnedSessions>();
+
+          const { sandbox } = yield* sandboxOf(
+            Stream.unwrap(
+              Effect.gen(function* openSessions() {
+                const { browserSessions, resultId } =
+                  yield* Deferred.await(run);
+
+                yield* browserSessions.opened(resultId, "leaked", hour);
+                yield* browserSessions.opened(resultId, "closed", hour);
+                yield* browserSessions.closed(resultId, "closed");
+
+                return Stream.make({ price: "1", sku: "a" }).pipe(
+                  Stream.concat(
+                    Stream.fromEffect(emitted.open).pipe(Stream.drain)
+                  ),
+                  Stream.concat(tail)
+                );
+              })
+            )
+          );
+
+          const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
+            sandboxFor: () => () => sandbox,
+            stopBrowserSession: (id) => Effect.sync(() => stops.push(id)),
+          });
+
+          const running = {
+            ...env,
+            owners: owned.owners,
+            sandbox: () => sandboxContract(() => sandbox),
+          };
+
+          const started = yield* triggered(
+            yield* serveRuntimeRequest(
+              isolatedSpecs,
+              "generation-v1",
+              request("/scrapers/catalog/run", '{"date":"2026-11-29"}'),
+              running
+            )
+          );
+
+          yield* Deferred.succeed(run, {
+            browserSessions: owned.browserSessions,
+            resultId: started.resultId,
+          });
+
+          const owner = yield* Effect.forkChild(owned.drain);
+
+          yield* emitted.await;
+
+          if (tail === Stream.never) {
+            yield* Effect.forkChild(
+              owned.stop(started.resultId, "Run stopped by deploy forced")
+            );
+            yield* TestClock.adjust("30 seconds");
+          }
+
+          yield* Fiber.join(owner);
+
+          expect(yield* readRecord(running, started.resultId)).toMatchObject({
+            count: 1,
+            status,
+          });
+          expect(stops).toEqual(["leaked"]);
+          expect(
+            (yield* Ref.get(owned.browserSessions.stored)).has(started.resultId)
+          ).toBe(false);
+        }
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "retry stopping a Run's leftover Browser Use session on later alarms until it stops, drop one past its timeout, and refuse a session opened after the Run ended",
+    () =>
+      Effect.gen(function* retried() {
+        const { env } = yield* environment;
+        const stops: string[] = [];
+        const run = yield* Deferred.make<OwnedSessions>();
+
+        const { sandbox } = yield* sandboxOf(
+          Stream.unwrap(
+            Effect.gen(function* openSessions() {
+              const { browserSessions, resultId } = yield* Deferred.await(run);
+
+              yield* browserSessions.opened(resultId, "stubborn", hour);
+              yield* browserSessions.opened(resultId, "expiring", 2 * 60_000);
+
+              return Stream.make({ price: "1", sku: "a" });
+            })
+          )
+        );
+
+        const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
+          sandboxFor: () => () => sandbox,
+          stopBrowserSession: (id) =>
+            Effect.suspend(() => {
+              stops.push(id);
+
+              return id === "stubborn" && stops.length > 3
+                ? Effect.void
+                : Effect.fail(
+                    new CredentialsRefused({
+                      reason: "Browser Use answered 503",
+                    })
+                  );
+            }),
+        });
+
+        const started = yield* triggered(
+          yield* serveRuntimeRequest(
+            isolatedSpecs,
+            "generation-v1",
+            request("/scrapers/catalog/run", '{"date":"2026-11-29"}'),
+            {
+              ...env,
+              owners: owned.owners,
+              sandbox: () => sandboxContract(() => sandbox),
+            }
+          )
+        );
+
+        yield* Deferred.succeed(run, {
+          browserSessions: owned.browserSessions,
+          resultId: started.resultId,
+        });
+
+        const left = Ref.get(owned.browserSessions.stored).pipe(
+          Effect.map((stored) => stored.get(started.resultId))
+        );
+
+        yield* owned.drain;
+
+        expect(stops.toSorted()).toEqual(["expiring", "stubborn"]);
+        expect(yield* left).toEqual([
+          { expiresAt: hour, id: "stubborn", stopAttempts: 1 },
+          { expiresAt: 2 * 60_000, id: "expiring", stopAttempts: 1 },
+        ]);
+        expect(
+          yield* owned.browserSessions.opened(started.resultId, "late", hour)
+        ).toBe(false);
+
+        yield* TestClock.adjust("3 minutes");
+        yield* owned.drain;
+
+        expect(stops.slice(2)).toEqual(["stubborn"]);
+        expect(yield* left).toEqual([
+          { expiresAt: hour, id: "stubborn", stopAttempts: 2 },
+        ]);
+
+        yield* owned.drain;
+        yield* owned.drain;
+
+        expect(stops.slice(2)).toEqual(["stubborn", "stubborn"]);
+        expect(yield* left).toBeUndefined();
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 

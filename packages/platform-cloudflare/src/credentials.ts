@@ -5,7 +5,8 @@ import type {
   ProxyRoute,
 } from "@scwrap/domain";
 import { apifyProxyEndpoint } from "@scwrap/platform-apify";
-import { ConfigProvider, Effect, Redacted, Schema } from "effect";
+import { Clock, ConfigProvider, Effect, Redacted, Schema } from "effect";
+import type { Cause } from "effect";
 import type { HttpClient } from "effect/http";
 
 import { openBrowserUse, stopBrowserUse } from "./browser-use.js";
@@ -207,12 +208,20 @@ const browserUseKey = (env: FrontDeskEnvironment) =>
     Effect.mapError(refused("Browser Use is not configured on the instance"))
   );
 
+export interface OpenedBrowserSession {
+  readonly id: string;
+  readonly expiresAt: number;
+}
+
 export const browserOpen = Effect.fn("Credentials.browserOpen")(
   function* browserOpen(
     env: FrontDeskEnvironment,
     identity: CredentialsIdentity,
     provider: FrontDeskBrowserProvider,
-    options: Parameters<InstanceCredentialsService["browserOpen"]>[1]
+    options: Parameters<InstanceCredentialsService["browserOpen"]>[1],
+    record: (
+      session: OpenedBrowserSession
+    ) => Effect.Effect<boolean, Cause.UnknownError>
   ): Effect.fn.Return<
     { readonly cdpUrl: string | null; readonly id: string | null },
     CredentialsRefused,
@@ -236,10 +245,34 @@ export const browserOpen = Effect.fn("Credentials.browserOpen")(
       BrowserRequest
     )(options).pipe(Effect.mapError(refused("Invalid browser options")));
 
-    const session = yield* openBrowserUse(yield* browserUseKey(env), {
+    const key = yield* browserUseKey(env);
+
+    const session = yield* openBrowserUse(key, {
       country,
       timeoutMinutes,
     }).pipe(Effect.mapError(refused("Browser Use session creation failed")));
+
+    const recorded = yield* record({
+      expiresAt:
+        (yield* Clock.currentTimeMillis) + (timeoutMinutes + 1) * 60 * 1000,
+      id: session.id,
+    }).pipe(Effect.orElseSucceed(() => false));
+
+    if (!recorded) {
+      yield* stopBrowserUse(key, session.id).pipe(
+        Effect.tapError(() =>
+          Effect.logError(
+            `Browser Use session ${session.id} could not be stopped; its timeout remains active`
+          )
+        ),
+        Effect.ignore
+      );
+
+      return yield* new CredentialsRefused({
+        reason:
+          "The Run's owner did not record the Browser Use session, so it was stopped: the Run has ended or its owner is unavailable",
+      });
+    }
 
     return { cdpUrl: Redacted.value(session.cdpUrl), id: session.id };
   }

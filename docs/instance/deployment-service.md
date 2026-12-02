@@ -84,7 +84,7 @@ A command with `force: true` stops the active Runs instead of letting them finis
 Run stopped by deploy <deploymentId> before it ended; the items it produced until then are stored
 ```
 
-A sandbox that has not ended its stream 30 seconds later is cut off by its owner. The controller waits up to 45 seconds per Run owner, then activates the version with the `immediate` strategy, which resets every Run owner that is still running. Forcing needs an unlimited deployer token: every version replaces the Run owners of every Scraper, so a [named token](infrastructure.md#named-tokens) that sends `force` gets 403.
+A sandbox that has not ended its stream 30 seconds later is cut off by its owner, which then stops the Browser Use sessions the Run still holds ([Browser Use sessions end with their Run](credentials.md#browser-use-sessions-end-with-their-run)). The controller waits up to 45 seconds per Run owner, then activates the version with the `immediate` strategy, which resets every Run owner that is still running. Forcing needs an unlimited deployer token: every version replaces the Run owners of every Scraper, so a [named token](infrastructure.md#named-tokens) that sends `force` gets 403.
 
 ## Generation
 

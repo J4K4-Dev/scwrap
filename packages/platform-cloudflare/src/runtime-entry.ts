@@ -84,8 +84,10 @@ export class Runner extends DurableObject {
       read: io(() => ctx.storage.get('run')),
       write: ownership => io(() => ctx.storage.put('run', ownership)),
       clear: io(() => ctx.storage.delete('run').then(() => ctx.storage.deleteAlarm())).pipe(Effect.asVoid),
+      readSessions: io(() => ctx.storage.get('browserSessions')),
+      writeSessions: sessions => io(() => sessions.length === 0 ? ctx.storage.delete('browserSessions') : ctx.storage.put('browserSessions', sessions)).pipe(Effect.asVoid),
       setAlarm: at => io(() => ctx.storage.setAlarm(at)),
-    }, installed, {RESULTS:resultsOf(this.env),generation:runtimeGeneration,RELEASE_ENV:this.env.RELEASE_ENV,sandboxFor:(spec,runId)=>sandboxOf(this.env,this.ctx.exports,spec,runId),credentialsFor:props=>this.ctx.exports.Credentials({props})});
+    }, installed, {RESULTS:resultsOf(this.env),generation:runtimeGeneration,RELEASE_ENV:this.env.RELEASE_ENV,sandboxFor:(spec,runId)=>sandboxOf(this.env,this.ctx.exports,spec,runId),credentialsFor:props=>this.ctx.exports.Credentials({props}),stopBrowserSession:id=>browserClose(deskOf(this.env),id).pipe(Effect.provide(FetchHttpClient.layer))});
   }
   keeper() {
     const ctx = this.ctx;
@@ -109,19 +111,24 @@ export class Runner extends DurableObject {
     if (url.host === 'owner') {
       const body = await request.json();
       const owner = this.owner();
-      await run(url.pathname === '/start' ? owner.start(body) : url.pathname === '/stop' ? owner.stop(String(body.reason)) : owner.settle(String(body.resultId)));
+      if (url.pathname === '/session-opened') return Response.json(await run(owner.sessionOpened(body)));
+      await run(url.pathname === '/start' ? owner.start(body) : url.pathname === '/stop' ? owner.stop(String(body.reason)) : url.pathname === '/session-closed' ? owner.sessionClosed(String(body.id)) : owner.settle(String(body.resultId)));
       return new Response(null,{status:204});
     }
     return new Response(null,{status:404});
   }
   async alarm() {
     if (await this.ctx.storage.get('claim') !== undefined) return run(this.keeper().alarm);
-    if (await this.ctx.storage.get('run') !== undefined) return traced(this.env, this.ctx, () => this.owner().alarm, closing => closing);
+    if (await this.ctx.storage.get('run') !== undefined || await this.ctx.storage.get('browserSessions') !== undefined) return traced(this.env, this.ctx, () => this.owner().alarm, closing => closing);
   }
 }
 
 const relayOf = env => env.PROXY_RELAY.get(env.PROXY_RELAY.idFromName('relay-'+__PROXY_RELAY_DIGEST__));
 const deskOf = env => ({BROWSER_USE_API_KEY:env.BROWSER_USE_API_KEY,GRANTS:env.GRANTS,RELEASE_ENV:env.RELEASE_ENV,relay:relayed=>relayOf(env).fetch(relayed)});
+const sessionCall = (env, runId, path, body) => env.RUNNER.get(env.RUNNER.idFromName('run-'+runId)).fetch(new Request('http://owner/'+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})).then(response => {
+  if (!response.ok) throw Error('Run owner returned '+response.status);
+  return path === 'session-opened' ? response.json() : undefined;
+});
 const answered = promise => promise.catch(error=>{throw new Error(String(error?.message??error))});
 const fetching = effect => run(effect.pipe(Effect.provide(FetchHttpClient.layer)));
 export class Credentials extends WorkerEntrypoint {
@@ -135,8 +142,9 @@ export class Credentials extends WorkerEntrypoint {
   }
   async browserOpen(provider, options) {
     const {runId, scraperId} = this.ctx.props;
-    const opened = await answered(fetching(browserOpen(deskOf(this.env),{runId,scraperId},provider,options)));
-    return {session:this.ctx.exports.BrowserSession({props:{cdpUrl:opened.cdpUrl,id:opened.id,scraperId}}),sessionId:opened.id};
+    const record = session => Effect.tryPromise(() => sessionCall(this.env,runId,'session-opened',session)).pipe(Effect.map(recorded => recorded === true));
+    const opened = await answered(fetching(browserOpen(deskOf(this.env),{runId,scraperId},provider,options,record)));
+    return {session:this.ctx.exports.BrowserSession({props:{cdpUrl:opened.cdpUrl,id:opened.id,runId,scraperId}}),sessionId:opened.id};
   }
 }
 export class BrowserSession extends WorkerEntrypoint {
@@ -145,7 +153,9 @@ export class BrowserSession extends WorkerEntrypoint {
     return cdpUrl === null ? this.env.BROWSER.fetch(request) : fetch(cdpUrl.replace(/^ws/,'http'),{headers:{Upgrade:'websocket'}});
   }
   async close() {
-    await answered(fetching(browserClose(deskOf(this.env),this.ctx.props.id)));
+    const {id, runId} = this.ctx.props;
+    await answered(fetching(browserClose(deskOf(this.env),id)));
+    if (id !== null) await sessionCall(this.env,runId,'session-closed',{id}).catch(() => undefined);
   }
 }
 

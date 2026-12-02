@@ -1,7 +1,8 @@
 // @effect-diagnostics asyncFunction:off -- The fake relay stands in for the proxy Container's Promise-based fetch.
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Predicate } from "effect";
+import { Cause, Effect, Predicate } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import { TestClock } from "effect/testing";
 
 import {
   aiFetch,
@@ -158,18 +159,27 @@ const browserDesk = (grants: Record<string, readonly string[]>) => ({
 
 describe("front desk browser capability", () => {
   it.effect(
-    "opens a granted Scraper's Browser Use session with the instance's key and the page's country, and stops it on close",
+    "opens a granted Scraper's Browser Use session with the instance's key and the page's country, records it with its Run owner until it expires, and stops it on close",
     () =>
       Effect.gen(function* granted() {
         const api = browserUseApi();
         const env = browserDesk({ "fff-schedule": ["browser:browser-use"] });
+        const recorded: unknown[] = [];
+
+        yield* TestClock.setTime(1000);
 
         const opened = yield* browserOpen(
           env,
           { runId: "run-1", scraperId: "fff-schedule" },
           "browser-use",
-          { country: "GB", timeoutMinutes: 3 }
+          { country: "GB", timeoutMinutes: 3 },
+          (session) =>
+            Effect.sync(() => recorded.push(session)).pipe(Effect.as(true))
         ).pipe(Effect.provideService(HttpClient.HttpClient, api.client));
+
+        expect(recorded).toEqual([
+          { expiresAt: 1000 + 4 * 60_000, id: sessionId },
+        ]);
 
         yield* browserClose(env, opened.id).pipe(
           Effect.provideService(HttpClient.HttpClient, api.client)
@@ -212,7 +222,8 @@ describe("front desk browser capability", () => {
               browserDesk(grants),
               { runId: "run-1", scraperId: "fff-schedule" },
               provider,
-              {}
+              {},
+              () => Effect.die("Unexpected session record")
             ).pipe(Effect.provideService(HttpClient.HttpClient, api.client))
           );
 
@@ -222,6 +233,38 @@ describe("front desk browser capability", () => {
         }
 
         expect(api.calls).toEqual([]);
+      })
+  );
+
+  it.effect(
+    "stops a Browser Use session its Run owner did not record, so a Run that has ended or an unreachable owner leaves no session open",
+    () =>
+      Effect.gen(function* unrecorded() {
+        for (const record of [
+          () => Effect.succeed(false),
+          () => Effect.fail(new Cause.UnknownError("Run owner returned 500")),
+        ]) {
+          const api = browserUseApi();
+
+          const failure = yield* Effect.flip(
+            browserOpen(
+              browserDesk({ "fff-schedule": ["browser:browser-use"] }),
+              { runId: "run-1", scraperId: "fff-schedule" },
+              "browser-use",
+              {},
+              record
+            ).pipe(Effect.provideService(HttpClient.HttpClient, api.client))
+          );
+
+          expect(failure.message).toMatch(
+            /^The Run's owner did not record the Browser Use session, so it was stopped/u
+          );
+          expect(api.calls.map(({ method }) => method)).toEqual([
+            "POST",
+            "PATCH",
+            "GET",
+          ]);
+        }
       })
   );
 });

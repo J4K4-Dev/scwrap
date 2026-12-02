@@ -24,7 +24,7 @@ import {
 import { Headers, HttpClient, HttpTraceContext } from "effect/http";
 
 import { frontDeskSettings, ReleaseEnv } from "./credentials.js";
-import type { CredentialsIdentity } from "./credentials.js";
+import type { CredentialsIdentity, CredentialsRefused } from "./credentials.js";
 import {
   runLimitMillis,
   runTimeout,
@@ -69,12 +69,34 @@ const Ownership = Schema.Struct({
   run: RunStart,
 });
 
+const BrowserSessions = Schema.Array(
+  Schema.Struct({
+    expiresAt: Schema.Finite,
+    id: Schema.String,
+    stopAttempts: Schema.Int.pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed(0))
+    ),
+  })
+);
+
+const OpenedSession = Schema.Struct({
+  expiresAt: Schema.Finite,
+  id: Schema.String,
+});
+
+const sessionStopBackoffMillis = (attempts: number) =>
+  Math.min(15_000 * 2 ** attempts, 10 * 60 * 1000);
+
 export interface RunOwnerStorage {
   readonly read: Effect.Effect<unknown, ResultStorageFailure>;
   readonly write: (
     ownership: typeof Ownership.Encoded
   ) => Effect.Effect<void, ResultStorageFailure>;
   readonly clear: Effect.Effect<void, ResultStorageFailure>;
+  readonly readSessions: Effect.Effect<unknown, ResultStorageFailure>;
+  readonly writeSessions: (
+    sessions: typeof BrowserSessions.Encoded
+  ) => Effect.Effect<void, ResultStorageFailure>;
   readonly setAlarm: (
     atMillis: number
   ) => Effect.Effect<void, ResultStorageFailure>;
@@ -87,6 +109,9 @@ export interface RunOwnerEnvironment {
   readonly credentialsFor: (
     identity: CredentialsIdentity
   ) => InstanceCredentialsService;
+  readonly stopBrowserSession: (
+    id: string
+  ) => Effect.Effect<void, CredentialsRefused>;
   readonly sandboxFor?:
     | ((release: InstalledRelease, resultId: string) => () => ReleaseSandbox)
     | undefined;
@@ -606,10 +631,73 @@ export const runOwner = (
   const finished = Latch.makeUnsafe(false);
   const executing = Ref.makeUnsafe(false);
 
+  const sessions = storage.readSessions.pipe(
+    Effect.flatMap((stored) =>
+      stored === undefined || stored === null
+        ? Effect.succeed([])
+        : Schema.decodeUnknownEffect(BrowserSessions)(stored)
+    )
+  );
+
+  const stopSessions = Effect.fn("RunOwner.stopBrowserSessions")(
+    function* stopSessions() {
+      const recorded = yield* sessions;
+
+      if (recorded.length === 0) {
+        return;
+      }
+
+      const now = yield* Clock.currentTimeMillis;
+      const open = recorded.filter(({ expiresAt }) => expiresAt > now);
+
+      if (open.length > 0) {
+        yield* storage.setAlarm(
+          now +
+            sessionStopBackoffMillis(
+              Math.min(...open.map(({ stopAttempts }) => stopAttempts))
+            )
+        );
+      }
+
+      const stopped = yield* Effect.forEach(
+        open,
+        ({ id }) =>
+          env.stopBrowserSession(id).pipe(
+            Effect.as([id]),
+            Effect.catchCause(() =>
+              Effect.logWarning(
+                `Browser Use session ${id} could not be stopped yet; its Run owner retries`
+              ).pipe(Effect.as([]))
+            )
+          ),
+        { concurrency: 5 }
+      );
+
+      const ended = new Set(stopped.flat());
+      const attempted = new Set(open.map(({ id }) => id));
+
+      const left = (yield* sessions)
+        .filter(({ expiresAt, id }) => expiresAt > now && !ended.has(id))
+        .map((session) =>
+          attempted.has(session.id)
+            ? { ...session, stopAttempts: session.stopAttempts + 1 }
+            : session
+        );
+
+      yield* Effect.annotateCurrentSpan({
+        "scwrap.browser_sessions.left": left.length,
+        "scwrap.browser_sessions.stopped": ended.size,
+      });
+      yield* storage.writeSessions(left);
+    }
+  );
+
   const alarm = Effect.gen(function* alarm() {
     const ownership = yield* owned;
 
     if (Option.isNone(ownership)) {
+      yield* stopSessions();
+
       return;
     }
 
@@ -626,6 +714,7 @@ export const runOwner = (
           : abandonedReason
       );
       yield* storage.clear;
+      yield* stopSessions();
 
       return;
     }
@@ -654,11 +743,52 @@ export const runOwner = (
       Option.isSome(parent)
         ? running.pipe(Effect.withParentSpan(parent.value))
         : running
-    ).pipe(Effect.andThen(storage.clear), Effect.ensuring(finished.open));
+    ).pipe(
+      Effect.andThen(storage.clear),
+      Effect.ensuring(
+        stopSessions().pipe(
+          Effect.tapCause((cause) =>
+            Effect.logError("Stopping the Run's browser sessions failed", cause)
+          ),
+          Effect.ignore
+        )
+      ),
+      Effect.ensuring(finished.open)
+    );
   });
 
   return {
     alarm,
+    sessionClosed: (id: string) =>
+      sessions.pipe(
+        Effect.flatMap((current) =>
+          current.some((session) => session.id === id)
+            ? storage.writeSessions(
+                current.filter((session) => session.id !== id)
+              )
+            : Effect.void
+        )
+      ),
+    sessionOpened: (body: Schema.Json) =>
+      Schema.decodeUnknownEffect(OpenedSession)(body).pipe(
+        Effect.flatMap((session) =>
+          owned.pipe(
+            Effect.flatMap((ownership) =>
+              Option.isSome(ownership) && ownership.value.attempted
+                ? sessions.pipe(
+                    Effect.flatMap((current) =>
+                      storage.writeSessions([
+                        ...current,
+                        { ...session, stopAttempts: 0 },
+                      ])
+                    ),
+                    Effect.as(true)
+                  )
+                : Effect.succeed(false)
+            )
+          )
+        )
+      ),
     settle: (resultId: string) =>
       owned.pipe(
         Effect.flatMap((ownership) =>
