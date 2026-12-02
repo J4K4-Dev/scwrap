@@ -46,7 +46,7 @@ export { Browser, clickUntilChanged, navigate } from "./browser.js";
 
 export { BrowserError } from "./browser-error.js";
 
-export type { BrowserOptions, Page } from "./browser.js";
+export type { BrowserOptions, NavigationOptions, Page } from "./browser.js";
 
 export { CountryCode } from "./proxied-http-client.js";
 

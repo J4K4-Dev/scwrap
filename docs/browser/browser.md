@@ -91,8 +91,15 @@ Missing 'Browser<"FR">' in the expected Layer context. effect(missingLayerContex
 ## The page
 
 ```ts
+export interface NavigationOptions {
+  readonly waitUntil?: "domcontentloaded" | "load";
+}
+
 export interface Page {
-  readonly goto: (url: string) => Effect.Effect<number, BrowserError>;
+  readonly goto: (
+    url: string,
+    options?: NavigationOptions
+  ) => Effect.Effect<number, BrowserError>;
   readonly evaluate: <A, Arg = undefined>(
     script: (arg: Arg) => A,
     arg?: Arg
@@ -107,7 +114,7 @@ export interface Page {
 
 | Method | Does |
 | --- | --- |
-| `goto(url)` | Opens `url` and returns the HTTP status of the answer, `0` when there was none. It does not judge the status; [`navigate`](#page-helpers) does. |
+| `goto(url, options?)` | Opens `url` and returns the HTTP status of the answer, `0` when there was none. It returns once the document is parsed (`domcontentloaded`), without waiting for images, ads and trackers; pass `{ waitUntil: "load" }` to wait for every subresource as well. It does not judge the status; [`navigate`](#page-helpers) does. |
 | `evaluate(script, arg?)` | Runs `script` inside the page and returns its awaited result. |
 | `click(selector)` | Clicks the element `selector` matches. |
 | `waitFor(predicate, arg?)` | Waits until `predicate`, run inside the page, is true. `predicate` is a function or a JavaScript expression in a string. |
@@ -151,7 +158,7 @@ Next to the port, `@scwrap/domain` holds the two steps every browser Implementat
 
 | Helper | Does | Fails with |
 | --- | --- | --- |
-| `navigate(page, url, source)` | Opens `url` and returns the HTTP status of a 2xx answer. | `Blocked` for 401 and 403, `RateLimited` for 429, `UpstreamDown` for any other status, and `BrowserError`. `source` names the site in the reason, as in `Quotes answered 403`. |
+| `navigate(page, url, source, options?)` | Opens `url` like `goto`, with the same `options`, and returns the HTTP status of a 2xx answer. | `Blocked` for 401 and 403, `RateLimited` for 429, `UpstreamDown` for any other status, and `BrowserError`. `source` names the site in the reason, as in `Quotes answered 403`. |
 | `clickUntilChanged(page, selector, signature, onStall)` | Clicks `selector`, then waits until `signature`, a function evaluated in the page, returns a different string than before the click. | What `onStall` returns when the page did not change, and `BrowserError` when the click or the first evaluation failed. |
 
 **Example** (Load more quotes, and a click that loads nothing is `SchemaDrift`)

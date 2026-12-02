@@ -39,7 +39,7 @@ A 403 becomes `Blocked` and a 429 `RateLimited`, the same as for an HTTP Scraper
 
 ## Wait for content, not for load
 
-A page that finished loading may not have rendered its data. Wait for the thing you came for, and include the explicit "nothing here" state, so an empty result is told apart from a page that never rendered.
+`goto` and `navigate` return once the document is parsed, not when every image, ad and tracker has loaded: on a page with dozens of third-party subresources, `load` can take longer than the page's `timeout` while the data you need rendered long before. The parsed document may not have rendered its data either. Wait for the thing you came for, and include the explicit "nothing here" state, so an empty result is told apart from a page that never rendered.
 
 `QuotesBrowserLive` waits for the first quote and turns a timeout into `SchemaDrift`:
 
@@ -58,6 +58,12 @@ yield* page
 ```
 
 For a source with an explicit empty state, wait for a predicate that is true for either the rows or that state.
+
+Pass `{ waitUntil: "load" }` to `navigate` or `goto` only when the source needs every subresource before it can be read, such as a page that renders its data from a script it loads late without a selector to wait for:
+
+```ts
+yield* navigate(page, url, "Quotes", { waitUntil: "load" });
+```
 
 Decide what a timeout means for this source and map it:
 

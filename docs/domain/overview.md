@@ -15,7 +15,7 @@ Because of that, a Scraper runs the same in a test, in a script and on an instan
 | `Blocked`, `RateLimited`, `UpstreamDown`, `QuotaExhausted`, `SchemaDrift`, `InvalidInput` | The Shared errors. | [Errors](errors.md) |
 | `Download`, `retryHttpClient`, `httpFailure`, `httpStatusFailure`, `isTransientHttpFailure`, `decodeScrapedRecord`, `cleanText`, `clockTime`, `numericDate`, `localTimeToUtc` | Helpers for HTTP sources and for decoding scraped data, text and dates. | [HTTP helpers](http.md) |
 | `ProxiedHttpClient`, `ProxyRoute`, `CountryCode` | The Capability for proxy routes. | [Proxied HTTP client](proxied-http-client.md) |
-| `Browser`, `Page`, `BrowserOptions`, `BrowserError`, `navigate`, `clickUntilChanged` | The Capability for a real browser, and the page helpers. | [The Browser Capability](../browser/browser.md) |
+| `Browser`, `Page`, `BrowserOptions`, `NavigationOptions`, `BrowserError`, `navigate`, `clickUntilChanged` | The Capability for a real browser, and the page helpers. | [The Browser Capability](../browser/browser.md) |
 | `TextCaptchaSolver`, `TextCaptcha`, `TextCaptchaReading`, `CaptchaUnreadable`, `firstConfident` | The Capability for text captchas. | [Captcha solving](captcha-solving.md) |
 | `FakeSite`, `ScraperTest`, from `@scwrap/domain/testing` | The test kit: a fake site and a typed Run. | [Test kit](testing.md) |
 

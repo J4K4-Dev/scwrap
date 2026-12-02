@@ -7,8 +7,15 @@ import type { CountryCode } from "./proxied-http-client.js";
 
 type Code = typeof CountryCode.Type;
 
+export interface NavigationOptions {
+  readonly waitUntil?: "domcontentloaded" | "load";
+}
+
 export interface Page {
-  readonly goto: (url: string) => Effect.Effect<number, BrowserError>;
+  readonly goto: (
+    url: string,
+    options?: NavigationOptions
+  ) => Effect.Effect<number, BrowserError>;
   readonly evaluate: <A, Arg = undefined>(
     script: (arg: Arg) => A,
     arg?: Arg
@@ -60,9 +67,10 @@ export class Browser<
 export const navigate = Effect.fn("Browser.navigate")(function* navigate(
   page: Page,
   url: string,
-  source: string
+  source: string,
+  options?: NavigationOptions
 ) {
-  const status = yield* page.goto(url);
+  const status = yield* page.goto(url, options);
 
   return status >= 200 && status < 300
     ? status

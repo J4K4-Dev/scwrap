@@ -35,10 +35,12 @@ const pageOf = (raw: Playwright.Page): Page => ({
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Playwright's Unboxed argument type cannot be named for a generic Arg.
         raw.evaluate<Awaited<A>, never>(script as never, arg as never),
     }),
-  goto: (url) =>
+  goto: (url, options) =>
     Effect.tryPromise({
       catch: failure("goto"),
-      try: raw.goto.bind(raw, url, {}),
+      try: raw.goto.bind(raw, url, {
+        waitUntil: options?.waitUntil ?? "domcontentloaded",
+      }),
     }).pipe(Effect.map((response) => response?.status() ?? 0)),
   waitFor: (predicate, arg) =>
     Effect.tryPromise({
