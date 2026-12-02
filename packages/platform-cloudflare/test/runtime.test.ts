@@ -29,12 +29,8 @@ import {
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 
-<<<<<<< Updated upstream
 import { CredentialsRefused } from "../src/credentials.js";
-import { sandboxContract } from "../src/release-contract.js";
-=======
 import { sandboxContract, verifiedArtifact } from "../src/release-contract.js";
->>>>>>> Stashed changes
 import type { ReleaseSandbox } from "../src/release-contract.js";
 import { requestLimit, sandboxFrames } from "../src/release-sandbox.js";
 import {
