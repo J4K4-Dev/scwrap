@@ -43,10 +43,12 @@ SCWRAP_INSTANCE_RUN_TOKENS=$(named_run_tokens with-other)
 SCWRAP_INSTANCE_DEPLOYER_TOKENS=$(jq -cn --arg t "$other_deployer" '{other: {token: $t, scrapers: ["other-scraper"]}}')
 export SCWRAP_INSTANCE_RUN_TOKENS SCWRAP_INSTANCE_DEPLOYER_TOKENS
 SCWRAP_INSTANCE_GRANTS='{"fresh-egress":["proxy:apify"],"fresh-throughput":["proxy:apify"],"fresh-browser-run":["browser:browser-run"],"fresh-browser-use":["browser:browser-use"],"fresh-captcha":["ai:workers-ai"]}'
-SCWRAP_INSTANCE_RELEASE_ENV=$(jq -cn --arg gateway "scwrap-captcha-$stage" \
-  '{CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID, SCWRAP_CAPTCHA_GATEWAY_ID: $gateway}
+SCWRAP_INSTANCE_RELEASE_ENV=$(jq -cn \
+  '{CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID}
   + (env | with_entries(select(.key == "APIFY_PROXY_PASSWORD" or .key == "SCWRAP_PROXY_GROUPS" or .key == "CLOUDFLARE_AI_TOKEN") | select(.value != "")))')
-export SCWRAP_INSTANCE_GRANTS SCWRAP_INSTANCE_RELEASE_ENV
+SCWRAP_INSTANCE_SCRAPER_SETTINGS=$(jq -cn --arg gateway "scwrap-captcha-$stage" \
+  '{"fresh-captcha": {CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID, SCWRAP_CAPTCHA_GATEWAY_ID: $gateway}}')
+export SCWRAP_INSTANCE_GRANTS SCWRAP_INSTANCE_RELEASE_ENV SCWRAP_INSTANCE_SCRAPER_SETTINGS
 
 url=${SCWRAP_INSTANCE_URL%/}
 api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"

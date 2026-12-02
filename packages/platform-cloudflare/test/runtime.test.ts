@@ -30,6 +30,7 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 
 import { CredentialsRefused } from "../src/credentials.js";
+import type { SettingsEnvironment } from "../src/credentials.js";
 import {
   definitionContract,
   sandboxContract,
@@ -93,12 +94,12 @@ const environment = Effect.gen(function* environment() {
 
   const owning = Effect.fnUntraced(function* owning(
     specs: Readonly<Record<string, InstalledRelease>>,
-    releaseEnv?: string,
+    settings?: SettingsEnvironment,
     credentialsFor?: CredentialsFor
   ) {
     const owned = yield* ownersIn(results, specs, {
       credentialsFor,
-      releaseEnv,
+      settings,
     });
 
     return {
@@ -168,12 +169,12 @@ const readRecord = Effect.fnUntraced(function* readRecord(
 const runToEnd = Effect.fnUntraced(function* runToEnd(
   specs: Readonly<Record<string, InstalledRelease>>,
   input: Request,
-  releaseEnv?: string,
+  settings?: SettingsEnvironment,
   credentialsFor?: CredentialsFor
 ) {
   const { owning } = yield* environment;
 
-  const { drain, env } = yield* owning(specs, releaseEnv, credentialsFor);
+  const { drain, env } = yield* owning(specs, settings, credentialsFor);
 
   const started = yield* triggered(
     yield* serveRuntimeRequest(specs, "generation-v1", input, env)
@@ -293,7 +294,7 @@ describe("runtime", () => {
   );
 
   it.effect(
-    "gives a Worker release RELEASE_ENV and its own SCWRAP_RUN_ID as Config, keeps the front desk's proxy settings out of it, and fails the Run on a malformed RELEASE_ENV",
+    "gives a Worker release only its own Scraper's SCRAPER_SETTINGS and its SCWRAP_RUN_ID as Config, falls back to RELEASE_ENV without the front desk's keys while SCRAPER_SETTINGS is unset, and fails the Run on a malformed table",
     () =>
       Effect.gen(function* releaseSettings() {
         const settings = installed(
@@ -312,35 +313,84 @@ describe("runtime", () => {
           )
         );
 
-        const configured = yield* runToEnd(
+        const itemsOf = Effect.fnUntraced(function* itemsOf(
+          ran: Effect.Success<ReturnType<typeof runToEnd>>
+        ) {
+          const output = yield* serveRuntimeRequest(
+            {},
+            "generation-v2",
+            request(`/results/${ran.record.resultId}/items`),
+            ran.env
+          );
+
+          return yield* Effect.tryPromise(output.text.bind(output));
+        });
+
+        const releaseEnv =
+          '{"APIFY_PROXY_PASSWORD":"proxy-secret","SCWRAP_CAPTCHA_GATEWAY_ID":"shared"}';
+
+        const own = yield* runToEnd(
           settings,
           request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
-          '{"APIFY_PROXY_PASSWORD":"proxy-secret","SCWRAP_CAPTCHA_GATEWAY_ID":"captcha"}'
+          {
+            RELEASE_ENV: releaseEnv,
+            SCRAPER_SETTINGS: JSON.stringify({
+              catalog: { SCWRAP_CAPTCHA_GATEWAY_ID: "own" },
+              other: {
+                APIFY_PROXY_PASSWORD: "other-secret",
+                SCWRAP_CAPTCHA_GATEWAY_ID: "other",
+              },
+            }),
+          }
         );
 
-        expect(configured.record.status).toBe("completed");
-
-        const output = yield* serveRuntimeRequest(
-          {},
-          "generation-v2",
-          request(`/results/${configured.record.resultId}/items`),
-          configured.env
+        expect(own.record.status).toBe("completed");
+        expect(yield* itemsOf(own)).toBe(
+          `${JSON.stringify({ price: "hidden", sku: `own/${own.record.resultId}` })}\n`
         );
 
-        expect(yield* Effect.tryPromise(output.text.bind(output))).toBe(
-          `${JSON.stringify({ price: "hidden", sku: `captcha/${configured.record.resultId}` })}\n`
-        );
-
-        const malformed = yield* runToEnd(
+        const unlisted = yield* runToEnd(
           settings,
           request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
-          '{"APIFY_PROXY_PASSWORD":1}'
+          {
+            RELEASE_ENV: releaseEnv,
+            SCRAPER_SETTINGS:
+              '{"other":{"SCWRAP_CAPTCHA_GATEWAY_ID":"other-gateway"}}',
+          }
         );
 
-        expect(malformed.record.status).toBe("failed");
-        expect(JSON.stringify(malformed.answered)).not.toContain(
-          "proxy-secret"
+        expect(unlisted.record.status).toBe("failed");
+        expect(JSON.stringify(unlisted.answered)).not.toContain(
+          "other-gateway"
         );
+
+        const shared = yield* runToEnd(
+          settings,
+          request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
+          { RELEASE_ENV: releaseEnv }
+        );
+
+        expect(shared.record.status).toBe("completed");
+        expect(yield* itemsOf(shared)).toBe(
+          `${JSON.stringify({ price: "hidden", sku: `shared/${shared.record.resultId}` })}\n`
+        );
+
+        for (const malformed of [
+          { RELEASE_ENV: '{"APIFY_PROXY_PASSWORD":1}' },
+          {
+            RELEASE_ENV: releaseEnv,
+            SCRAPER_SETTINGS: '{"catalog":{"SCWRAP_CAPTCHA_GATEWAY_ID":1}}',
+          },
+        ]) {
+          const failed = yield* runToEnd(
+            settings,
+            request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
+            malformed
+          );
+
+          expect(failed.record.status).toBe("failed");
+          expect(JSON.stringify(failed.answered)).not.toContain("proxy-secret");
+        }
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
@@ -1198,12 +1248,14 @@ const sandboxOf = Effect.fnUntraced(function* sandboxOf(
 ) {
   const context = yield* Effect.context();
   const runs: string[] = [];
+  const received: unknown[] = [];
 
   const sandbox: ReleaseSandbox = {
     checkInput,
     maxRunDuration: async () => await Promise.resolve(maxRunDuration ?? null),
-    run: async (input, runId) => {
+    run: async (input, { runId, settings }) => {
       runs.push(runId);
+      received.push(settings);
 
       return await Promise.resolve(
         Stream.toReadableStreamWith(
@@ -1221,7 +1273,7 @@ const sandboxOf = Effect.fnUntraced(function* sandboxOf(
                 },
                 requestLimit: limit,
                 runId,
-                settings: {},
+                settings,
               }
             )
           ),
@@ -1232,7 +1284,7 @@ const sandboxOf = Effect.fnUntraced(function* sandboxOf(
     schemas: async () => await Promise.reject(new Error("Unused")),
   };
 
-  return { runs, sandbox };
+  return { received, runs, sandbox };
 });
 
 const hour = 60 * 60_000;
@@ -1246,17 +1298,23 @@ interface OwnedSessions {
 
 describe("isolated Releases", () => {
   it.effect(
-    "store what the Release's sandbox sends without a Definition in the platform, with the sandbox rejecting the item that breaks the output schema",
+    "store what the Release's sandbox sends without a Definition in the platform, hand the sandbox only its own Scraper's settings, with the sandbox rejecting the item that breaks the output schema",
     () =>
       Effect.gen(function* isolated() {
         const { env } = yield* environment;
 
-        const { runs, sandbox } = yield* sandboxOf(
+        const { received, runs, sandbox } = yield* sandboxOf(
           Stream.make({ price: "1", sku: "a" }, { price: 2, sku: "b" })
         );
 
         const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
           sandboxFor: () => () => sandbox,
+          settings: {
+            SCRAPER_SETTINGS: JSON.stringify({
+              catalog: { SITE_KEY: "own" },
+              other: { SITE_KEY: "other" },
+            }),
+          },
         });
 
         const running = {
@@ -1279,6 +1337,7 @@ describe("isolated Releases", () => {
         const answered = yield* readRecord(running, started.resultId);
 
         expect(runs).toEqual([started.resultId]);
+        expect(received).toEqual([{ SITE_KEY: "own" }]);
         expect(answered).toMatchObject({ count: 1, status: "failed" });
         expect(JSON.stringify(answered)).toContain(
           "Output schema rejected item"
@@ -1455,7 +1514,7 @@ describe("isolated Releases", () => {
         const sandbox: ReleaseSandbox = {
           checkInput: async () => await Promise.resolve(null),
           maxRunDuration: async () => await Promise.resolve(null),
-          run: async (input, runId, stopRequested) => {
+          run: async (input, { runId, settings, stopRequested }) => {
             const reader = Stream.toReadableStreamWith(
               Stream.encodeText(
                 sandboxFrames(
@@ -1484,7 +1543,7 @@ describe("isolated Releases", () => {
                         await Promise.reject(new Error("No proxy")),
                     },
                     runId,
-                    settings: {},
+                    settings,
                     stopRequested,
                   }
                 )

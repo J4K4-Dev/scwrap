@@ -213,10 +213,10 @@ It needs an unlimited deployer token. The instance refuses, with 409 and nothing
 
 ## scwrap secrets set
 
-Replaces one of the release Worker's secrets, `BROWSER_USE_API_KEY` or `RELEASE_ENV`, with the value on standard input. The instance answers 404 for any other name. One trailing newline is dropped.
+Replaces one of the release Worker's secrets, `BROWSER_USE_API_KEY`, `RELEASE_ENV` or `SCRAPER_SETTINGS`, with the value on standard input. The instance answers 404 for any other name. One trailing newline is dropped.
 
 ```sh
-pnpm scwrap secrets set RELEASE_ENV < release-env.json
+pnpm scwrap secrets set SCRAPER_SETTINGS < scraper-settings.json
 ```
 
 It prints the name, the generation and the new Worker version. The controller refuses while a deployment is pending (409). [Rotating secrets](../instance/infrastructure.md#rotating-secrets) describes what a rotation does to Runs.

@@ -139,10 +139,16 @@ export interface ReleaseSandbox {
   readonly schemas: () => Promise<ReleaseSchemas>;
   readonly run: (
     input: Schema.Json,
-    runId: string,
-    stopRequested: () => Promise<void>,
-    trace: Readonly<Record<string, string>>
+    run: SandboxRunArguments & {
+      readonly trace: Readonly<Record<string, string>>;
+    }
   ) => Promise<ReadableStream<Uint8Array>>;
+}
+
+export interface SandboxRunArguments {
+  readonly runId: string;
+  readonly settings: Readonly<Record<string, string>>;
+  readonly stopRequested: () => Promise<void>;
 }
 
 const messageOf = (cause: unknown) =>
@@ -227,8 +233,7 @@ export const sandboxContract = (
 export const sandboxItems = (
   sandbox: () => ReleaseSandbox,
   input: Schema.Json,
-  runId: string,
-  stopRequested: () => Promise<void>
+  options: SandboxRunArguments
 ) =>
   Stream.unwrap(
     Effect.currentSpan.pipe(
@@ -239,7 +244,7 @@ export const sandboxItems = (
           catch: (cause) =>
             new RunnerFailure({ reason: sandboxFailure(cause) }),
           // oxlint-disable-next-line typescript/promise-function-async -- run is the sandbox's RPC method, a Promise boundary.
-          try: () => sandbox().run(input, runId, stopRequested, trace),
+          try: () => sandbox().run(input, { ...options, trace }),
         })
       ),
       Effect.map((body) => readRunnerItems(new Response(body)))

@@ -113,6 +113,9 @@ const platformFor = Effect.fn("InstanceWorker.platform")(function* platformFor(
       RELEASE_ENV: yield* Config.Redacted("SCWRAP_INSTANCE_RELEASE_ENV").pipe(
         Config.withDefault(Redacted.make("{}"))
       ),
+      SCRAPER_SETTINGS: yield* Config.Redacted(
+        "SCWRAP_INSTANCE_SCRAPER_SETTINGS"
+      ).pipe(Config.withDefault(Redacted.make("{}"))),
     },
     platform: {
       metadata: { ...metadata, ...instanceMetadata(news) },

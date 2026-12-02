@@ -16,7 +16,8 @@ import {
 } from "effect";
 import { Headers, HttpClient, HttpTraceContext } from "effect/http";
 
-import type { CredentialsRefused } from "./credentials.js";
+import { scraperSettings } from "./credentials.js";
+import type { CredentialsRefused, SettingsEnvironment } from "./credentials.js";
 import {
   runLimitMillis,
   runTimeout,
@@ -94,14 +95,14 @@ export interface RunOwnerStorage {
   ) => Effect.Effect<void, ResultStorageFailure>;
 }
 
-export interface RunOwnerEnvironment {
+export interface RunOwnerEnvironment extends SettingsEnvironment {
   readonly RESULTS: ResultBucket;
   readonly generation?: string | undefined;
   readonly stopBrowserSession: (
     id: string
   ) => Effect.Effect<void, CredentialsRefused>;
   readonly sandboxFor?:
-    | ((release: InstalledRelease, resultId: string) => () => ReleaseSandbox)
+    | ((release: InstalledRelease) => () => ReleaseSandbox)
     | undefined;
 }
 
@@ -282,7 +283,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
 
   const { resultId } = run;
 
-  const sandbox = env.sandboxFor?.(spec, resultId);
+  const sandbox = env.sandboxFor?.(spec);
 
   const limit = runLimitMillis(
     sandbox === undefined
@@ -333,12 +334,27 @@ const execute = Effect.fn("Runtime.run")(function* execute(
   const stream =
     sandbox === undefined
       ? Stream.die("This instance runs no sandboxes")
-      : sandboxItems(
-          sandbox,
-          run.input,
-          resultId,
-          // oxlint-disable-next-line typescript/promise-function-async -- The sandbox awaits this over RPC; it settles when a deploy asks the Run to stop.
-          () => Effect.runPromiseWith(services)(Effect.asVoid(stopRequest))
+      : Stream.unwrap(
+          scraperSettings(env, spec.identity.id).pipe(
+            Effect.mapError(
+              () =>
+                new RunOwnerFailure({
+                  reason:
+                    env.SCRAPER_SETTINGS === undefined
+                      ? "RELEASE_ENV is not a JSON object of strings"
+                      : "SCRAPER_SETTINGS is not a JSON object from Scraper IDs to objects of strings",
+                })
+            ),
+            Effect.map((settings) =>
+              sandboxItems(sandbox, run.input, {
+                runId: resultId,
+                settings,
+                // oxlint-disable-next-line typescript/promise-function-async -- The sandbox awaits this over RPC; it settles when a deploy asks the Run to stop.
+                stopRequested: () =>
+                  Effect.runPromiseWith(services)(Effect.asVoid(stopRequest)),
+              })
+            )
+          )
         );
 
   const storing = yield* Ref.make<StoreState>({

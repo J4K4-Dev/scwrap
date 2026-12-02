@@ -323,7 +323,7 @@ export default Deployment.worker({
 });
 ```
 
-It needs `BROWSER_USE_API_KEY` in the instance's `RELEASE_ENV` secret ([Infrastructure](../instance/infrastructure.md#bindings)).
+It needs the instance's `BROWSER_USE_API_KEY` secret ([Infrastructure](../instance/infrastructure.md#bindings)) and the Scraper's `browser:browser-use` [grant](../instance/credentials.md#grants).
 
 ## Where to go from here
 

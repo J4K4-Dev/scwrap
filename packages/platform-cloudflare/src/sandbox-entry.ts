@@ -23,11 +23,10 @@ export class Release extends WorkerEntrypoint {
   maxRunDuration() {
     return release.maxRunDuration ?? null;
   }
-  run(input, runId, stopRequested, trace) {
+  run(input, {runId, settings, credentials, stopRequested, trace, traces, tracesProtocol}) {
     const stop = stopRequested?.dup?.() ?? stopRequested;
     const limit = requestLimit();
-    globalThis.fetch = limit.watching(globalThis.fetch.bind(globalThis));
-    const frames = sandboxFrames(release, input, {credentials:limit.credentials(this.env.CREDENTIALS),requestLimit:limit,runId,settings:JSON.parse(this.env.CONFIG),stopRequested:stop,traces:this.env.TRACES?{desk:this.env.TRACES,protocol:this.env.TRACES_PROTOCOL,parent:trace??{}}:undefined});
+    const frames = sandboxFrames(release, input, {credentials:limit.credentials(credentials),requestLimit:limit,runId,settings,stopRequested:stop,traces:traces?{desk:traces,protocol:tracesProtocol,parent:trace??{}}:undefined});
     return Stream.toReadableStreamWith(Stream.encodeText(frames).pipe(Stream.ensuring(Effect.sync(() => stop?.[Symbol.dispose]?.()))), context);
   }
 }

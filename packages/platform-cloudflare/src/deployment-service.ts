@@ -110,7 +110,11 @@ export interface ReleaseRuns<R = never> {
   readonly stop: (reason: string) => Effect.Effect<void, DeploymentError, R>;
 }
 
-const rotatableSecrets = ["BROWSER_USE_API_KEY", "RELEASE_ENV"] as const;
+const rotatableSecrets = [
+  "BROWSER_USE_API_KEY",
+  "RELEASE_ENV",
+  "SCRAPER_SETTINGS",
+] as const;
 
 const retiredSecrets = [
   "BROWSER_ENDPOINT",

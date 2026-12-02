@@ -466,7 +466,7 @@ A browser Implementation is the biggest rewrite. Playwright's `page.goto`, `wait
 
 ## Other secrets
 
-A credential the front desk does not cover, such as an API key for the site itself, goes in the instance's `RELEASE_ENV` secret, a JSON object, and the Implementation reads it with `Config.Redacted`. Setting it needs an unlimited deployer token ([`scwrap secrets set`](../deploy/cli.md#scwrap-secrets-set)). Every Release on the instance reads the same `RELEASE_ENV`, so a value there is visible to every Scraper's code ([Known gaps](../instance/known-gaps.md#security)). Put a key there only when every Release on the instance may read it.
+A credential the front desk does not cover, such as an API key for the site itself, goes under the Scraper's ID in the instance's [`SCRAPER_SETTINGS`](../instance/credentials.md#settings) secret, and the Implementation reads it with `Config.Redacted`. Only that Scraper's Runs get it. Setting it needs an unlimited deployer token ([`scwrap secrets set`](../deploy/cli.md#scwrap-secrets-set)).
 
 ## Scrapers written in Python
 
@@ -518,7 +518,7 @@ Its Release provides `FetchHttpClient.layer`, like the first one. Know what this
 
 - The Python service is a second deployment you run, secure and scale yourself, on a public HTTPS address.
 - The front desk cannot help it. Its proxies, browsers and captcha keys stay in the Python service's own configuration.
-- `HN_SERVICE_URL` and `HN_SERVICE_TOKEN` live in `RELEASE_ENV`, which [every Release can read](#other-secrets).
+- `HN_SERVICE_URL` and `HN_SERVICE_TOKEN` live in the Scraper's entry of `SCRAPER_SETTINGS` ([Other secrets](#other-secrets)).
 - The service answers once with every item, so a failure halfway loses them all. `Download` waits at most 30 seconds for that answer, so a slower scrape needs its own `HttpClient` call with a longer timeout, within the Run's maximum duration.
 - The trace ends at the HTTP call; what happens inside the service is not in it.
 - The tests cover the call and the output check, not the scraping.

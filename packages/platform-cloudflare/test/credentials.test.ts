@@ -9,7 +9,7 @@ import {
   browserClose,
   browserOpen,
   proxyFetch,
-  sandboxSettings,
+  scraperSettings,
 } from "../src/credentials.js";
 import { relayHeader } from "../src/relay-protocol.js";
 
@@ -380,24 +380,41 @@ describe("front desk AI capability", () => {
   );
 });
 
-describe("sandbox settings", () => {
+describe("Scraper settings", () => {
   it.effect(
-    "hand an isolated Release the instance's settings without any credential the front desk holds",
+    "hand a Release only its own Scraper's entry, and while SCRAPER_SETTINGS is unset the instance's RELEASE_ENV without any credential the front desk holds",
     () =>
       Effect.gen(function* settings() {
+        const table = JSON.stringify({
+          catalog: { SITE_KEY: "catalog-key" },
+          other: { SITE_KEY: "other-key" },
+        });
+
         expect(
-          yield* sandboxSettings(
-            JSON.stringify({
-              ACTOR_RUN_ID: "instance",
-              APIFY_PROXY_HOSTNAME: "proxy.apify.com",
-              APIFY_PROXY_PASSWORD: "proxy-secret",
-              APIFY_PROXY_PORT: "8000",
-              BROWSER_USE_API_KEY: "browser-secret",
-              CLOUDFLARE_ACCOUNT_ID: "acct-1",
-              CLOUDFLARE_AI_TOKEN: "ai-secret",
-              SCWRAP_CAPTCHA_GATEWAY_ID: "captcha",
-              SCWRAP_PROXY_GROUPS: "RESIDENTIAL",
-            })
+          yield* scraperSettings({ SCRAPER_SETTINGS: table }, "catalog")
+        ).toEqual({ SITE_KEY: "catalog-key" });
+        expect(
+          yield* scraperSettings({ SCRAPER_SETTINGS: table }, "unlisted")
+        ).toEqual({});
+        expect(
+          yield* scraperSettings({ SCRAPER_SETTINGS: table }, "constructor")
+        ).toEqual({});
+        expect(
+          yield* scraperSettings(
+            {
+              RELEASE_ENV: JSON.stringify({
+                ACTOR_RUN_ID: "instance",
+                APIFY_PROXY_HOSTNAME: "proxy.apify.com",
+                APIFY_PROXY_PASSWORD: "proxy-secret",
+                APIFY_PROXY_PORT: "8000",
+                BROWSER_USE_API_KEY: "browser-secret",
+                CLOUDFLARE_ACCOUNT_ID: "acct-1",
+                CLOUDFLARE_AI_TOKEN: "ai-secret",
+                SCWRAP_CAPTCHA_GATEWAY_ID: "captcha",
+                SCWRAP_PROXY_GROUPS: "RESIDENTIAL",
+              }),
+            },
+            "catalog"
           )
         ).toEqual({
           ACTOR_RUN_ID: "instance",

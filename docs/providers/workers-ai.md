@@ -37,7 +37,7 @@ const Clef = CloudflareDecisionModel.layer({ model: "clef" }).pipe(
 | `CLOUDFLARE_ACCOUNT_ID` | The account that owns the gateway. |
 | `CLOUDFLARE_AI_TOKEN` | The API token, redacted. Read only outside an instance. |
 
-In a Worker release on an instance, `AiGateway.layerConfig` sends every request through the instance's [front desk](../instance/credentials.md) instead and reads no token. The front desk needs the Scraper's `ai:workers-ai` grant ([Grants](../instance/credentials.md#grants)), accepts only URLs under the instance account's Workers AI API (`https://api.cloudflare.com/client/v4/accounts/{account}/ai/`), and puts the instance's `CLOUDFLARE_AI_TOKEN` from `RELEASE_ENV` in the `Authorization` header. A refusal fails the request as an `AiError`.
+In a Worker release on an instance, `AiGateway.layerConfig` sends every request through the instance's [front desk](../instance/credentials.md) instead and reads no token. The front desk needs the Scraper's `ai:workers-ai` grant ([Grants](../instance/credentials.md#grants)), accepts only URLs under the instance account's Workers AI API (`https://api.cloudflare.com/client/v4/accounts/{account}/ai/`), and puts the instance's `CLOUDFLARE_AI_TOKEN` from `RELEASE_ENV` in the `Authorization` header. The Release itself still reads `CLOUDFLARE_ACCOUNT_ID` and its gateway through `Config`, so both go in its Scraper's entry of [`SCRAPER_SETTINGS`](../instance/credentials.md#settings). A refusal fails the request as an `AiError`.
 
 ### Requests
 

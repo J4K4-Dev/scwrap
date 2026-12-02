@@ -80,7 +80,8 @@ It asks you to type the stage name, then deletes the stage's Workers with their 
 | `SCWRAP_INSTANCE_RUN_TOKENS`, `SCWRAP_INSTANCE_DEPLOYER_TOKENS` | No | [Named tokens](#named-tokens), each optionally limited to some Scrapers. |
 | `SCWRAP_INSTANCE_GRANTS` | No | The [grants table](credentials.md#grants), not secret. Becomes `GRANTS`. |
 | `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` | No | How many days Run records and items are kept, a whole number from 1 to 3650; 30 when unset. Sets the `RunResults` lifecycle rule and becomes `RESULT_RETENTION_DAYS`. |
-| `SCWRAP_INSTANCE_RELEASE_ENV` | No | The JSON object that becomes `RELEASE_ENV` on a fresh install, such as the [Apify Proxy](../providers/apify-proxy.md#configuration) and [Workers AI](../providers/workers-ai.md) settings. An AI token inside it needs Workers AI Read and AI Gateway Run. |
+| `SCWRAP_INSTANCE_RELEASE_ENV` | No | The JSON object that becomes `RELEASE_ENV` on a fresh install: the [Apify Proxy](../providers/apify-proxy.md#configuration) and [Workers AI](../providers/workers-ai.md) settings the front desk reads. An AI token inside it needs Workers AI Read and AI Gateway Run. |
+| `SCWRAP_INSTANCE_SCRAPER_SETTINGS` | No | The JSON object from Scraper IDs to their [settings](credentials.md#settings) that becomes `SCRAPER_SETTINGS` on a fresh install; `{}` when unset. |
 | `BROWSER_USE_API_KEY` | No | The Browser Use key. Becomes `BROWSER_USE_API_KEY` on a fresh install. |
 | `SCWRAP_INSTANCE_TRACES_URL`, `…_HEADERS`, `…_TOKEN`, `…_PROTOCOL`, `…_LINK` | No | Connect a traces provider with an ingest-only credential. Without `SCWRAP_INSTANCE_TRACES_URL` the instance exports no traces ([Connecting your provider](tracing.md#connecting-your-provider)). |
 
@@ -173,7 +174,8 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 | `RUN_TOKENS` | The named run tokens as a JSON array of name, digest and optional Scraper IDs ([Named tokens](#named-tokens)). |
 | `LOADER` | The Worker Loader that runs each [isolated Release](credentials.md#each-release-in-its-own-sandbox) in its own Dynamic Worker. |
 | `BROWSER` | The account's [Browser Run](https://developers.cloudflare.com/browser-run/), which `browserRun` launches Chromium through in Worker releases ([Providing a Browser](../browser/providing-a-browser.md#browserrun)). |
-| `RELEASE_ENV` | Optional secret. A JSON object of strings, the only `Config` a Worker release reads: each Worker Run gets these keys plus its own `SCWRAP_RUN_ID`, its result ID. Production holds the [Apify Proxy settings](../providers/apify-proxy.md#configuration), which only the [front desk](credentials.md) reads and Worker Runs do not get, the [Workers AI](../providers/workers-ai.md) settings for Clef and `BROWSER_USE_API_KEY`. A value that is not such an object fails every Worker Run. |
+| `RELEASE_ENV` | Optional secret. A JSON object of strings that only the [front desk](credentials.md) reads: the [Apify Proxy settings](../providers/apify-proxy.md#configuration), `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_AI_TOKEN` for [Workers AI](../providers/workers-ai.md). |
+| `SCRAPER_SETTINGS` | Optional secret. A JSON object from Scraper IDs to objects of strings, the only `Config` a Worker release reads: each Run gets its own Scraper's entry plus its own `SCWRAP_RUN_ID`, its result ID ([Settings](credentials.md#settings)). A value that is not such an object fails every Worker Run. While it is unset, every Run gets `RELEASE_ENV` without the keys the front desk holds. |
 | `BROWSER_USE_API_KEY` | Optional secret. The Browser Use key the [front desk](credentials.md#how-a-run-reaches-it) opens each Browser Use session with, for Worker releases that use `browserUse`. |
 | `TRACES_URL`, `TRACES_PROTOCOL`, `TRACES_LINK` | Only while the instance exports traces: the OTLP/HTTP traces endpoint, `http/protobuf` when set, and the URL template of a trace ([Tracing](tracing.md)). |
 | `TRACES_HEADERS`, `TRACES_TOKEN` | Optional. Secrets Store secrets `scwrap-instance-<stage>-traces-headers` and `-traces-token`: the headers sent with every export and the bearer token. Unlike the secrets above, applying the Stack updates them. |
@@ -281,7 +283,7 @@ A relay kept awake all month by steady proxied traffic adds about $7 for memory 
    | `fresh-captcha` | captcha-templates, `firstConfident` and Clef through `AiGateway` read a [fixture captcha](../../apps/infra/fresh-instance/fixtures/captcha.jpg). | `CLOUDFLARE_AI_TOKEN` |
    | `fresh-throughput` | Three Runs: `SCWRAP_FRESH_ITEMS` items without requests (20,000), `SCWRAP_FRESH_FETCHES` items with one direct request each (2,000), and `SCWRAP_FRESH_PROXIED` items with one Apify Proxy request each (50, when `APIFY_PROXY_PASSWORD` is set). Each must store every item. | Always |
 
-   `SCWRAP_PROXY_GROUPS` chooses the Apify Proxy group, as on any instance. The three credentials go into the stage's `RELEASE_ENV`; none is required.
+   `SCWRAP_PROXY_GROUPS` chooses the Apify Proxy group, as on any instance. The three credentials go into the stage's `RELEASE_ENV`, and `fresh-captcha`'s gateway into its entry of `SCRAPER_SETTINGS`; none is required.
 5. It removes the stage with `infra:instance:destroy`, which fails if anything of the stage is left.
 
 It takes the three required [variables](#variables) from the environment, and it refuses a stage name that does not start with `fresh-`. One run takes 8 to 13 minutes. The [Fresh instance](../../.github/workflows/fresh-instance.yml) workflow runs it on demand and for every `v*` tag, with the variables as secrets of the GitHub environment `fresh-instance`. Set `SCWRAP_FRESH_KEEP=1` to keep the stage for inspection; remove it with `infra:instance:destroy` afterwards. Each run creates the instance's hostname anew; running stages back to back on one hostname can meet resolvers that still cache it as missing, for up to the zone's 30-minute negative TTL. The workflow therefore resolves through Cloudflare's 1.1.1.1, which answered for a recreated hostname within seconds where other resolvers still cached it as missing; elsewhere, point the machine at it too or wait out the TTL.
@@ -294,7 +296,7 @@ The instance URL must be an HTTPS origin without credentials, query, fragment or
 
 | Secret | Rotate it with |
 | --- | --- |
-| `BROWSER_USE_API_KEY`, `RELEASE_ENV` | `scwrap secrets set <name>`, below. |
+| `BROWSER_USE_API_KEY`, `RELEASE_ENV`, `SCRAPER_SETTINGS` | `scwrap secrets set <name>`, below. |
 | Run token, deployer token, `DEPLOY_API_TOKEN` | A new value under its [variable](#variables), then applying the Stack. |
 | `TRACES_HEADERS`, `TRACES_TOKEN` | A new value under `SCWRAP_INSTANCE_TRACES_HEADERS` or `SCWRAP_INSTANCE_TRACES_TOKEN`, then applying the Stack, which updates the Secrets Store secret. |
 

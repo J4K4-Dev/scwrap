@@ -40,5 +40,5 @@ These are decisions, not gaps. Scwrap will not grow them.
 
 ## Next
 
-1. Close the instance's [known gaps](../instance/known-gaps.md), starting with secrets scoped per Release. Each Release in its own sandbox gets `CONFIG`, which is `RELEASE_ENV` without the Apify Proxy settings, `BROWSER_USE_API_KEY` and `CLOUDFLARE_AI_TOKEN`, but every sandbox gets the same `CONFIG`.
+1. Close the instance's [known gaps](../instance/known-gaps.md), starting with those under [Security](../instance/known-gaps.md#security).
 2. Operations on top of Runs: Canaries that detect breakage before callers do, Incidents from failure patterns, and Repair tasks handed to agents.

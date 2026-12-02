@@ -7,7 +7,12 @@ import {
 } from "@scwrap/domain";
 import type { InstanceCredentialsService } from "@scwrap/domain";
 import { ConfigProvider, Effect, Option, Schema, Stream } from "effect";
-import { Headers, HttpClient, HttpTraceContext } from "effect/http";
+import {
+  FetchHttpClient,
+  Headers,
+  HttpClient,
+  HttpTraceContext,
+} from "effect/http";
 
 import {
   firstRequest,
@@ -125,6 +130,11 @@ export const sandboxFrames = (
           Stream.provideService(
             InstanceCredentials,
             Option.some(options.credentials)
+          ),
+          Stream.provideService(
+            FetchHttpClient.Fetch,
+            options.requestLimit?.watching(globalThis.fetch.bind(globalThis)) ??
+              globalThis.fetch
           ),
           Stream.catchCause((cause) => {
             const exceeded = options.requestLimit?.exceeded();

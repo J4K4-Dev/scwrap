@@ -82,6 +82,7 @@ export const buildPlatform = Effect.fn("Platform.build")(
       define: {
         __PROXY_RELAY_DIGEST__: JSON.stringify(relayDigest),
         __PROXY_RELAY_SOURCE__: JSON.stringify(relay),
+        __SANDBOX_DIGEST__: JSON.stringify(yield* textDigest(sandbox)),
         __SANDBOX_SOURCE__: JSON.stringify(sandbox),
         __SHARED_SDK_DIGEST__: JSON.stringify(
           yield* textDigest(shared.content)

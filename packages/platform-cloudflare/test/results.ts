@@ -2,8 +2,10 @@
 import type { InstanceCredentialsService } from "@scwrap/domain";
 import { Effect, Option, Ref, Stream } from "effect";
 
-import { sandboxSettings } from "../src/credentials.js";
-import type { CredentialsIdentity } from "../src/credentials.js";
+import type {
+  CredentialsIdentity,
+  SettingsEnvironment,
+} from "../src/credentials.js";
 import { idempotencyKeeper } from "../src/idempotency.js";
 import {
   definitionContract,
@@ -26,8 +28,7 @@ export interface TestRelease extends InstalledRelease {
 
 const inProcessSandbox = Effect.fnUntraced(function* inProcessSandbox(
   installed: Readonly<Record<string, TestRelease>>,
-  credentialsFor: CredentialsFor,
-  releaseEnv: string | undefined
+  credentialsFor: CredentialsFor
 ) {
   const context = yield* Effect.context();
   const run = Effect.runPromiseWith(context);
@@ -46,17 +47,19 @@ const inProcessSandbox = Effect.fnUntraced(function* inProcessSandbox(
         Option.getOrNull(await run(contract.checkInput(input))),
       maxRunDuration: async () =>
         await Promise.resolve(release.maxRunDuration ?? null),
-      run: async (input, runId, stopRequested) =>
-        Stream.toReadableStreamWith(
-          Stream.encodeText(
-            sandboxFrames(release, input, {
-              credentials: credentialsFor({ runId, scraperId: identity.id }),
-              runId,
-              settings: await run(sandboxSettings(releaseEnv)),
-              stopRequested,
-            })
-          ),
-          context
+      run: async (input, { runId, settings, stopRequested }) =>
+        await Promise.resolve(
+          Stream.toReadableStreamWith(
+            Stream.encodeText(
+              sandboxFrames(release, input, {
+                credentials: credentialsFor({ runId, scraperId: identity.id }),
+                runId,
+                settings,
+                stopRequested,
+              })
+            ),
+            context
+          )
         ),
       schemas: async () => await run(contract.schemas),
     };
@@ -94,7 +97,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     readonly credentialsFor?: CredentialsFor | undefined;
     readonly generation?: () => string;
     readonly immediate?: boolean;
-    readonly releaseEnv?: string | undefined;
+    readonly settings?: SettingsEnvironment | undefined;
     readonly sandboxFor?: RunOwnerEnvironment["sandboxFor"];
     readonly stopBrowserSession?: RunOwnerEnvironment["stopBrowserSession"];
   } = {}
@@ -111,15 +114,11 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     }),
     generation,
     immediate = false,
-    releaseEnv,
+    settings,
     stopBrowserSession = () => Effect.die("Unexpected browser session stop"),
   } = options;
 
-  const sandboxOf = yield* inProcessSandbox(
-    installed,
-    credentialsFor,
-    releaseEnv
-  );
+  const sandboxOf = yield* inProcessSandbox(installed, credentialsFor);
 
   const sandboxFor =
     options.sandboxFor ?? ((spec: InstalledRelease) => () => sandboxOf(spec));
@@ -180,6 +179,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
       },
       installed,
       {
+        ...settings,
         RESULTS: results,
         generation: generation?.(),
         sandboxFor,

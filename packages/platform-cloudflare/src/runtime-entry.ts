@@ -9,7 +9,7 @@ import { serveInstanceMcp } from "./instance-mcp.js";
 import { RunnerFailure } from "./runner-protocol.js";
 import { makeRunner } from "./runner-lifecycle.js";
 import { forwardTraces, traceExport } from "./tracing.js";
-import { aiFetch, browserClose, browserOpen, proxyFetch, sandboxSettings } from "./credentials.js";
+import { aiFetch, browserClose, browserOpen, proxyFetch } from "./credentials.js";
 import { sandboxContract, verifiedArtifact } from "./release-contract.js";
 import { accessTokens } from "./bearer.js";
 
@@ -39,19 +39,27 @@ export class DeploymentController extends DurableObject {
   }
 }
 
-const sandboxOf = (env, exports, spec, runId) => () => env.LOADER.get(spec.identity.id+'@'+spec.identity.digest+(runId===undefined?'':'@'+runId), async () => {
-  const verified = (key, digest) => run(verifiedArtifact(artifact => env.ARTIFACTS.get(artifact), key, digest)).catch(error => { throw new Error(String(error?.reason ?? error?.message ?? error)) });
-  const [code, shared] = await Promise.all([verified('releases/'+spec.identity.digest+'.mjs',spec.identity.digest),verified('sdk/'+__SHARED_SDK_DIGEST__+'.mjs',__SHARED_SDK_DIGEST__)]);
+const sandboxOf = (env, exports, spec) => () => {
   const scraperId = spec.identity.id;
+  const release = env.LOADER.get(scraperId+'@'+spec.identity.digest+'@'+__SANDBOX_DIGEST__+'@'+__SHARED_SDK_DIGEST__, async () => {
+    const verified = (key, digest) => run(verifiedArtifact(artifact => env.ARTIFACTS.get(artifact), key, digest)).catch(error => { throw new Error(String(error?.reason ?? error?.message ?? error)) });
+    const [code, shared] = await Promise.all([verified('releases/'+spec.identity.digest+'.mjs',spec.identity.digest),verified('sdk/'+__SHARED_SDK_DIGEST__+'.mjs',__SHARED_SDK_DIGEST__)]);
+    return {
+      compatibilityDate: '2026-11-12',
+      compatibilityFlags: ['nodejs_compat'],
+      mainModule: 'sandbox.mjs',
+      modules: {'sandbox.mjs':{js:__SANDBOX_SOURCE__},'release.mjs':{js:code},'scwrap-sdk.mjs':{js:shared}},
+      env: {},
+      globalOutbound: exports.Egress({props:{scraperId}}),
+    };
+  }).getEntrypoint('Release');
   return {
-    compatibilityDate: '2026-11-12',
-    compatibilityFlags: ['nodejs_compat'],
-    mainModule: 'sandbox.mjs',
-    modules: {'sandbox.mjs':{js:__SANDBOX_SOURCE__},'release.mjs':{js:code},'scwrap-sdk.mjs':{js:shared}},
-    env: runId === undefined ? {} : {CONFIG:JSON.stringify(await run(sandboxSettings(env.RELEASE_ENV))),CREDENTIALS:exports.Credentials({props:{runId,scraperId}}),...(env.TRACES_URL?{TRACES:exports.Traces({props:{runId,scraperId}}),TRACES_PROTOCOL:env.TRACES_PROTOCOL||'http/json'}:{})},
-    globalOutbound: exports.Egress({props:{scraperId}}),
+    checkInput: input => release.checkInput(input),
+    schemas: () => release.schemas(),
+    maxRunDuration: () => release.maxRunDuration(),
+    run: (input, options) => release.run(input, {...options, credentials:exports.Credentials({props:{runId:options.runId,scraperId}}), ...(env.TRACES_URL ? {traces:exports.Traces({props:{runId:options.runId,scraperId}}),tracesProtocol:env.TRACES_PROTOCOL||'http/json'} : {})}),
   };
-}).getEntrypoint('Release');
+};
 
 const resultsOf = env => ({
   get:key=>Effect.tryPromise({try:async()=>{const object=await env.RESULTS.get(key);return object===null?null:object.text()},catch:()=>new ResultStorageFailure({operation:'get'})}),
@@ -85,7 +93,7 @@ export class Runner extends DurableObject {
       readSessions: io(() => ctx.storage.get('browserSessions')),
       writeSessions: sessions => io(() => sessions.length === 0 ? ctx.storage.delete('browserSessions') : ctx.storage.put('browserSessions', sessions)).pipe(Effect.asVoid),
       setAlarm: at => io(() => ctx.storage.setAlarm(at)),
-    }, installed, {RESULTS:resultsOf(this.env),generation:runtimeGeneration,sandboxFor:(spec,runId)=>sandboxOf(this.env,this.ctx.exports,spec,runId),stopBrowserSession:id=>browserClose(deskOf(this.env),id).pipe(Effect.provide(FetchHttpClient.layer))});
+    }, installed, {RESULTS:resultsOf(this.env),generation:runtimeGeneration,RELEASE_ENV:this.env.RELEASE_ENV,SCRAPER_SETTINGS:this.env.SCRAPER_SETTINGS,sandboxFor:spec=>sandboxOf(this.env,this.ctx.exports,spec),stopBrowserSession:id=>browserClose(deskOf(this.env),id).pipe(Effect.provide(FetchHttpClient.layer))});
   }
   keeper() {
     const ctx = this.ctx;

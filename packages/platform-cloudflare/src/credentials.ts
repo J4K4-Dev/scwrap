@@ -16,27 +16,43 @@ const ReleaseEnv = Schema.fromJsonString(
   Schema.Record(Schema.String, Schema.String)
 );
 
-const frontDeskSettings: ReadonlySet<string> = new Set([
+const frontDeskHeld: ReadonlySet<string> = new Set([
   "APIFY_PROXY_HOSTNAME",
   "APIFY_PROXY_PASSWORD",
   "APIFY_PROXY_PORT",
+  "BROWSER_USE_API_KEY",
+  "CLOUDFLARE_AI_TOKEN",
   "SCWRAP_PROXY_GROUPS",
 ]);
 
-const sandboxHeld: ReadonlySet<string> = new Set([
-  ...frontDeskSettings,
-  "BROWSER_USE_API_KEY",
-  "CLOUDFLARE_AI_TOKEN",
-]);
+const ScraperSettings = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String))
+);
 
-export const sandboxSettings = (releaseEnv: string | undefined) =>
-  Schema.decodeEffect(ReleaseEnv)(releaseEnv ?? "{}").pipe(
-    Effect.map((settings) =>
-      Object.fromEntries(
-        Object.entries(settings).filter(([name]) => !sandboxHeld.has(name))
-      )
-    )
-  );
+export interface SettingsEnvironment {
+  readonly RELEASE_ENV?: string | undefined;
+  readonly SCRAPER_SETTINGS?: string | undefined;
+}
+
+export const scraperSettings = Effect.fn("Credentials.settings")(
+  function* scraperSettings(env: SettingsEnvironment, scraperId: string) {
+    if (env.SCRAPER_SETTINGS === undefined) {
+      const shared = yield* Schema.decodeEffect(ReleaseEnv)(
+        env.RELEASE_ENV ?? "{}"
+      );
+
+      return Object.fromEntries(
+        Object.entries(shared).filter(([name]) => !frontDeskHeld.has(name))
+      );
+    }
+
+    const table = yield* Schema.decodeEffect(ScraperSettings)(
+      env.SCRAPER_SETTINGS
+    );
+
+    return Object.hasOwn(table, scraperId) ? (table[scraperId] ?? {}) : {};
+  }
+);
 
 const Capability = Schema.Literals([
   "proxy:apify",
