@@ -1,9 +1,9 @@
 ---
 title: Scheduling Runs
-description: An instance has no scheduler. Start Runs on a timetable from any cron, such as a GitHub Actions schedule or a Cloudflare Cron Trigger Worker, with an Idempotency-Key.
+description: Scwrap has no scheduling. To run a Scraper on a timetable, start its Runs from a scheduler outside Scwrap, such as a GitHub Actions cron or a Cloudflare Cron Trigger, with an Idempotency-Key.
 ---
 
-An instance has no scheduler and no triggers, by design ([Non-goals](../project/vision.md#non-goals)). A Run starts only when a caller sends `POST /scrapers/<id>/run`. To run a Scraper on a timetable, let any cron send that request.
+Scwrap has no scheduling: it never starts a Run by itself, by design ([Non-goals](../project/vision.md#non-goals)). A Run starts only when a caller sends `POST /scrapers/<id>/run`. To run a Scraper on a timetable, send that request from a scheduler outside Scwrap, such as a GitHub Actions cron or a Cloudflare Cron Trigger.
 
 Whatever the scheduler, send an [`Idempotency-Key`](http-api.md#idempotency-key) built from the job's name and its planned time, such as `earthquakes-2026-11-30`. A scheduler that fires twice, or a retry after a lost response, then starts one Run instead of two, as long as the repeat comes within 24 hours.
 

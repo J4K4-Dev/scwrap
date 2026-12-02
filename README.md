@@ -14,7 +14,7 @@ You deploy an instance once from this repository. Your Scrapers live in a reposi
 
 - Not a data provider. You choose the sources, and you are responsible for being allowed to scrape them.
 - Not hosted. Your instance runs in your Cloudflare account, and you pay for it and for any proxy or browser vendor it uses.
-- No scheduler. Something outside the instance starts every Run.
+- No scheduling. To run a Scraper on a timetable, start its Runs from a scheduler outside Scwrap, such as a GitHub Actions cron or a Cloudflare Cron Trigger ([Scheduling Runs](docs/instance/scheduling.md)).
 
 [Known gaps](docs/instance/known-gaps.md) lists what an instance does not do yet, including what still ties a new instance to the maintainer's setup.
 

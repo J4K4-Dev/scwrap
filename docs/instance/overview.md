@@ -31,7 +31,7 @@ flowchart LR
 | Results bucket | A private R2 bucket | Holds every Run's record, items and listing index. A lifecycle rule deletes each object when the instance's result retention runs out, 30 days after it was written by default. |
 | Artifacts bucket | A private R2 bucket | Holds Release artifacts, platform manifests and the docs site. Nothing expires. |
 
-There is nothing else. An instance has no database, no queue and no scheduler.
+There is nothing else. An instance has no database, no queue and no scheduling.
 
 ## What happens in a Run
 
