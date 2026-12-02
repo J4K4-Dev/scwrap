@@ -174,6 +174,7 @@ Every error answer from `/scrapers`, `/results` and `/mcp` has `content-type: ap
 | --- | --- |
 | `code` | A stable identifier to branch on. New codes can be added; treat an unknown one by its HTTP status. |
 | `error` | A message for people. Its wording can change. |
+| `reason` | Only on 503 `release_unavailable`: why the Release could not answer, one of the codes below. New codes can be added. |
 
 | Status | `code` | When |
 | --- | --- | --- |
@@ -189,7 +190,7 @@ Every error answer from `/scrapers`, `/results` and `/mcp` has `content-type: ap
 | 500 | `instance_failure` | The instance failed unexpectedly. |
 | 500 | `stored_result_unreadable` | A stored result record does not decode. |
 | 503 | `instance_not_initialized` | The instance has no run token. |
-| 503 | `release_unavailable` | The Release's sandbox could not check the input. Nothing ran. |
+| 503 | `release_unavailable` | The Release's sandbox could not check the input. Nothing ran. `reason` says why: `artifact_read_failed` (the bucket read failed three times), `artifact_missing`, `artifact_digest_mismatch`, `sandbox_failed` (the sandbox loaded but failed), or `no_sandbox` (the instance runs no sandboxes). |
 | 503 | `run_owner_unavailable` | The Run could not be handed to its owner, or its owner did not answer. Nothing ran. |
 | 503 | `result_storage_unavailable` | The results bucket did not answer. |
 
@@ -228,7 +229,7 @@ What stops a request is a Cloudflare platform limit ([Workers limits](https://de
 | Answer | When |
 | --- | --- |
 | 503 `run_owner_unavailable` | The Run could not be handed to its Run owner, for example while Cloudflare is overloaded or resets the object. Nothing ran; retry with the same `Idempotency-Key`. |
-| 503 `release_unavailable` | The Release's sandbox could not check the input. Nothing ran. |
+| 503 `release_unavailable` | The Release's sandbox could not check the input. Nothing ran. Its `reason` says why ([Errors](#errors)). |
 | 503 `result_storage_unavailable` | R2 refused a read or write. |
 | A Cloudflare error page, such as error 1102 `Worker exceeded resource limits` | The release Worker ran out of CPU time or memory for that request. It is HTML, not the instance's JSON. |
 | A `failed` Run | A limit hit inside the Run, such as the 10,000 subrequests a Run may make, the Run's maximum duration, or a vendor's limit such as Browser Run's concurrent browsers. The Scraper's error, or the `error` text, says which. |

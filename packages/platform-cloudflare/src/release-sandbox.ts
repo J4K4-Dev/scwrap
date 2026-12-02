@@ -7,6 +7,7 @@ import {
 } from "@scwrap/domain";
 import type { InstanceCredentialsService } from "@scwrap/domain";
 import { ConfigProvider, Effect, Option, Schema, Stream } from "effect";
+import { Headers, HttpClient, HttpTraceContext } from "effect/http";
 
 import {
   firstRequest,
@@ -15,6 +16,8 @@ import {
 } from "./release-contract.js";
 import { encodeFrames, RunnerFailure } from "./runner-protocol.js";
 import type { ReleaseModule } from "./runtime.js";
+import { sandboxTraceExport } from "./tracing.js";
+import type { TracesDesk } from "./tracing.js";
 
 export interface SandboxRun {
   readonly credentials: InstanceCredentialsService;
@@ -22,6 +25,13 @@ export interface SandboxRun {
   readonly settings: Readonly<Record<string, string>>;
   readonly stopRequested?: (() => Promise<void>) | undefined;
   readonly requestLimit?: RequestLimit | undefined;
+  readonly traces?:
+    | {
+        readonly desk: TracesDesk;
+        readonly protocol: string | undefined;
+        readonly parent: Readonly<Record<string, string>>;
+      }
+    | undefined;
 }
 
 type RequestLimit = ReturnType<typeof requestLimit>;
@@ -119,25 +129,46 @@ export const sandboxFrames = (
           })
         );
 
-        const { stopRequested } = options;
+        const { stopRequested, traces } = options;
 
-        return encodeFrames(
-          withinRunLimit(items, runLimitMillis(release.maxRunDuration)).pipe(
-            Stream.interruptWhen(
-              stopRequested === undefined
-                ? Effect.never
-                : Effect.tryPromise(
-                    // oxlint-disable-next-line typescript/promise-function-async -- stopRequested is the Run owner's RPC stub, a Promise boundary.
-                    () => stopRequested()
-                  ).pipe(Effect.catchCause(() => Effect.never))
-            )
+        const bounded = withinRunLimit(
+          items,
+          runLimitMillis(release.maxRunDuration)
+        ).pipe(
+          Stream.interruptWhen(
+            stopRequested === undefined
+              ? Effect.never
+              : Effect.tryPromise(
+                  // oxlint-disable-next-line typescript/promise-function-async -- stopRequested is the Run owner's RPC stub, a Promise boundary.
+                  () => stopRequested()
+                ).pipe(Effect.catchCause(() => Effect.never))
           ),
-          Schema.Union([
-            RunTimeout,
-            RequestLimitExceeded,
-            rpc.successSchema.error,
-          ])
+          Stream.provideService(HttpClient.TracerPropagationEnabled, false)
         );
+
+        const errors = Schema.Union([
+          RunTimeout,
+          RequestLimitExceeded,
+          rpc.successSchema.error,
+        ]);
+
+        return traces === undefined
+          ? encodeFrames(bounded, errors)
+          : encodeFrames(
+              bounded.pipe(
+                Stream.withSpan("Sandbox.run", {
+                  attributes: { "scwrap.result.id": options.runId },
+                  parent: Option.getOrUndefined(
+                    HttpTraceContext.fromHeaders(
+                      Headers.fromInput(traces.parent)
+                    )
+                  ),
+                })
+              ),
+              errors
+            ).pipe(
+              Stream.provide(sandboxTraceExport(traces.desk, traces.protocol))
+            );
       }),
       Effect.catchTag("ReleaseUnavailable", ({ reason }) =>
         Effect.succeed(

@@ -78,17 +78,24 @@ The values live in the instance's OpenBao document.
 | Span | Service | What it is |
 | --- | --- | --- |
 | `Runtime.fetch` | `scwrap-instance` | The Worker's handling of one request. Carries `scwrap.token.name`, the run token that authenticated it ([Named tokens](infrastructure.md#named-tokens)); MCP's `Instance.mcp` span does too. |
-| `Runtime.release` | `scwrap-instance` | Asking a Release for its input check or its schemas, a child of `Runtime.fetch` or `Instance.mcp`, with `scwrap.scraper`, `scwrap.release.revision` and `scwrap.release.digest`. When the Release is unavailable, the span fails and carries `scwrap.release.unavailable`, the reason, such as `Release sandbox failed: Missing artifact sdk/<digest>.mjs`, `Artifact digest mismatch: <key>` or `Artifact read failed: <key>: <R2 error>`; the same reason is logged as a warning, which the Worker's logs show and the span holds as an event. The caller's 503 `release_unavailable` body does not include it ([Finding why a Release was unavailable](#finding-why-a-release-was-unavailable)). |
+| `Runtime.release` | `scwrap-instance` | Asking a Release for its input check or its schemas, a child of `Runtime.fetch` or `Instance.mcp`, with `scwrap.scraper`, `scwrap.release.revision` and `scwrap.release.digest`. When the Release is unavailable, the span fails and carries `scwrap.release.unavailable`, the reason, such as `Release sandbox failed: Missing artifact sdk/<digest>.mjs`, `Artifact digest mismatch: <key>` or `Artifact read failed: <key>: <R2 error>`; the same reason is logged as a warning, which the Worker's logs show and the span holds as an event. The caller's 503 `release_unavailable` body carries only its code, such as `artifact_missing` ([Errors](http-api.md#errors), [Finding why a Release was unavailable](#finding-why-a-release-was-unavailable)). |
 | `Runtime.trigger` | `scwrap-instance` | Starting a Run: checking the input and handing the Run to its owner. |
 | `Runtime.run` | `scwrap-instance` | One Run, executed by its owner after the trigger has answered, a child of `Runtime.trigger`. Carries `scwrap.result.id`, `scwrap.scraper`, `scwrap.release.revision`, `scwrap.release.digest` and `scwrap.token.name`, and when the Run ends `scwrap.run.status` (`completed` or `failed`), `scwrap.run.items`, the items stored, and for a failed Run `scwrap.run.error_tag`, the tag of its error, such as `RunTimeout`, `SchemaDrift` or the Scraper's own. |
 | `Runtime.storeItems` | `scwrap-instance` | Storing a Run's items, from the first item to the end of the stream, a child of `Runtime.run`. Carries `scwrap.store.items`, `scwrap.store.chunks`, and `scwrap.store.item_write_ms` and `scwrap.store.metadata_write_ms`, the totals over every chunk. |
 | `Runtime.writeChunk`, `Runtime.writeMetadata` | `scwrap-instance` | The two R2 writes of one chunk of up to 100 items, children of `Runtime.storeItems` with `scwrap.chunk.index`. Only the first 10 chunks get them; the totals cover the rest. |
 | `Runtime.storeResult` | `scwrap-instance` | The final write of the result record. |
-| `Scraper.run` and below | `scwrap-instance` | The Release's own spans, for a Release in the shared isolate: every `Effect.fn` step, `Download.*`, `Browser`, proxy and captcha spans, with their annotations. |
+| `Sandbox.run` | `scwrap-instance` | A Release in its own sandbox running one Run, a child of `Runtime.run`, with `scwrap.result.id` ([Spans from a Release's sandbox](#spans-from-a-releases-sandbox)). |
+| `Scraper.run` and below | `scwrap-instance` | The Release's own spans: every `Effect.fn` step, `Download.*`, `Browser`, proxy and captcha spans, with their annotations. Below `Sandbox.run` for a Release in its own sandbox, below `Runtime.run` for one in the shared isolate. |
 
-Every span comes from `scwrap-instance`. A Release in its own sandbox exports no spans of its own ([Known gaps](known-gaps.md#capabilities)).
+Every span comes from `scwrap-instance`.
 
 The trace ID does not leave the instance. Requests a Scraper sends to the sites it scrapes carry no `traceparent` or `b3` header.
+
+## Spans from a Release's sandbox
+
+A Release in its own sandbox holds no traces credential. While the instance exports traces, its env gets `TRACES`, a stub of the release Worker's `Traces` entrypoint, and `TRACES_PROTOCOL`. The sandbox's own `OtlpTracer` sends its spans to that stub, and the entrypoint posts them to `SCWRAP_INSTANCE_TRACES_URL` with the instance's headers and token, whatever address and headers the sandbox used. The Run owner hands the sandbox its `Runtime.run` span as a `traceparent`, so the sandbox's `Sandbox.run` span and the Scraper's steps below it belong to the Run's trace.
+
+The sandbox exports every 5 seconds and once more when its Run ends. An instance without a traces endpoint gives the sandbox no `TRACES`, and the sandbox exports nothing ([Known gaps](known-gaps.md#capabilities)).
 
 ## Linking a record to its trace
 
@@ -114,11 +121,11 @@ Open the trace ID in Axiom's trace view to see the whole Run, or list its spans:
 | project _time, ['service.name'], name, span_id, parent_span_id, duration
 ```
 
-The record's `startedAt` and `endedAt` bound the time range to search. A Run's trace reads `Runtime.fetch` → `Runtime.trigger` → `Runtime.run`, with the Run's storage spans below `Runtime.run`.
+The record's `startedAt` and `endedAt` bound the time range to search. A Run's trace reads `Runtime.fetch` → `Runtime.trigger` → `Runtime.run`, with the Run's storage spans and, for a Release in its own sandbox, `Sandbox.run` with the Scraper's steps below `Runtime.run`.
 
 ## Finding why a Release was unavailable
 
-A 503 `release_unavailable` answers a Run before it has a record, so search for the failing `Runtime.release` spans in the time range of the 503s. In Axiom:
+A 503 `release_unavailable` answers a Run before it has a record. Its `reason` code, such as `artifact_read_failed`, names the kind of failure; for the full message, search for the failing `Runtime.release` spans in the time range of the 503s. In Axiom:
 
 ```text copy Copy APL
 ['scwrap-traces-production']
@@ -159,8 +166,9 @@ The backend's access controls decide who can read the traces; a `traceUrl` is on
 
 ## Source
 
-- [tracing.ts](../../packages/platform-cloudflare/src/tracing.ts): the OTLP exporter
-- [runtime-entry.ts](../../packages/platform-cloudflare/src/runtime-entry.ts): the Worker's per-request tracer and the Run owner's tracer
+- [tracing.ts](../../packages/platform-cloudflare/src/tracing.ts): the OTLP exporter, the sandbox's exporter and the front desk's forwarding
+- [release-sandbox.ts](../../packages/platform-cloudflare/src/release-sandbox.ts): the sandbox's `Sandbox.run` span
+- [runtime-entry.ts](../../packages/platform-cloudflare/src/runtime-entry.ts): the Worker's per-request tracer, the Run owner's tracer and the `Traces` entrypoint
 - [instance-traces.ts](../../apps/infra/src/instance-traces.ts): the checks on the tracing variables
 - [instance-secret.ts](../../apps/infra/src/instance-secret.ts): the headers' and token's Secrets Store secrets
 - [alchemy.traces-dashboard.ts](../../apps/infra/alchemy.traces-dashboard.ts) and [traces-dashboard.ts](../../apps/infra/src/traces-dashboard.ts): the Axiom Runs dashboard

@@ -1,9 +1,19 @@
 import {
   defaultRunDurationMillis,
+  digest,
   maxRunDurationMillis,
 } from "@scwrap/deploy/protocol";
 import { RunTimeout } from "@scwrap/domain";
-import { Duration, Effect, Option, Predicate, Schema, Stream } from "effect";
+import {
+  Duration,
+  Effect,
+  Option,
+  Predicate,
+  Schedule,
+  Schema,
+  Stream,
+} from "effect";
+import { HttpTraceContext } from "effect/http";
 
 import { readRunnerItems, RunnerFailure } from "./runner-protocol.js";
 
@@ -28,9 +38,19 @@ interface ReleaseSchemas {
   readonly outputSchema: Schema.Json;
 }
 
+const UnavailableCode = Schema.Literals([
+  "artifact_read_failed",
+  "artifact_missing",
+  "artifact_digest_mismatch",
+  "sandbox_failed",
+  "no_sandbox",
+  "no_scraper",
+  "no_json_schema",
+]);
+
 export class ReleaseUnavailable extends Schema.TaggedError<ReleaseUnavailable>()(
   "ReleaseUnavailable",
-  { reason: Schema.String }
+  { reason: Schema.String, reasonCode: UnavailableCode }
 ) {}
 
 export interface ReleaseContract {
@@ -65,7 +85,11 @@ export const withinRunLimit = <A, E, R>(
 export const firstRequest = (definition: ReleaseDefinition) =>
   Effect.fromNullishOr(definition.requests.values().next().value).pipe(
     Effect.mapError(
-      () => new ReleaseUnavailable({ reason: "Release defines no Scraper" })
+      () =>
+        new ReleaseUnavailable({
+          reason: "Release defines no Scraper",
+          reasonCode: "no_scraper",
+        })
     )
   );
 
@@ -74,7 +98,11 @@ const jsonSchemaOf = (schema: RuntimeSchema) =>
     Schema.toJsonSchemaDocument(schema)
   ).pipe(
     Effect.mapError(
-      () => new ReleaseUnavailable({ reason: "Schema has no JSON Schema" })
+      () =>
+        new ReleaseUnavailable({
+          reason: "Schema has no JSON Schema",
+          reasonCode: "no_json_schema",
+        })
     )
   );
 
@@ -112,25 +140,85 @@ export interface ReleaseSandbox {
   readonly run: (
     input: Schema.Json,
     runId: string,
-    stopRequested: () => Promise<void>
+    stopRequested: () => Promise<void>,
+    trace: Readonly<Record<string, string>>
   ) => Promise<ReadableStream<Uint8Array>>;
 }
 
+const messageOf = (cause: unknown) =>
+  cause instanceof Error ? cause.message : String(cause);
+
 const sandboxFailure = (cause: unknown) =>
-  `Release sandbox failed: ${cause instanceof Error ? cause.message : String(cause)}`;
+  `Release sandbox failed: ${messageOf(cause)}`;
+
+const artifactFailures = [
+  ["Artifact read failed", "artifact_read_failed"],
+  ["Missing artifact", "artifact_missing"],
+  ["Artifact digest mismatch", "artifact_digest_mismatch"],
+] as const;
+
+const sandboxUnavailable = (cause: unknown) => {
+  const reason = sandboxFailure(cause);
+
+  return new ReleaseUnavailable({
+    reason,
+    reasonCode:
+      artifactFailures.find(([prefix]) => reason.includes(prefix))?.[1] ??
+      "sandbox_failed",
+  });
+};
+
+interface ArtifactObject {
+  readonly text: () => Promise<string>;
+}
+
+export const verifiedArtifact = Effect.fnUntraced(function* verifiedArtifact(
+  read: (key: string) => Promise<ArtifactObject | null>,
+  key: string,
+  expectedDigest: string
+) {
+  const text = yield* Effect.tryPromise({
+    catch: (cause) =>
+      new ReleaseUnavailable({
+        reason: `Artifact read failed: ${key}: ${messageOf(cause)}`,
+        reasonCode: "artifact_read_failed",
+      }),
+    // oxlint-disable-next-line typescript/promise-function-async -- read is the R2 bucket binding, a Promise boundary.
+    try: () =>
+      // oxlint-disable-next-line typescript/promise-function-async -- text reads the R2 object body, a Promise boundary.
+      read(key).then((object) => object?.text() ?? null),
+  }).pipe(
+    Effect.retry({ schedule: Schedule.exponential("100 millis"), times: 2 })
+  );
+
+  if (text === null) {
+    return yield* new ReleaseUnavailable({
+      reason: `Missing artifact ${key}`,
+      reasonCode: "artifact_missing",
+    });
+  }
+
+  if ((yield* digest(text).pipe(Effect.orDie)) !== expectedDigest) {
+    return yield* new ReleaseUnavailable({
+      reason: `Artifact digest mismatch: ${key}`,
+      reasonCode: "artifact_digest_mismatch",
+    });
+  }
+
+  return text;
+});
 
 export const sandboxContract = (
   sandbox: () => ReleaseSandbox
 ): ReleaseContract => ({
   checkInput: (input) =>
     Effect.tryPromise({
-      catch: (cause) =>
-        new ReleaseUnavailable({ reason: sandboxFailure(cause) }),
+      catch: sandboxUnavailable,
       // oxlint-disable-next-line typescript/promise-function-async -- checkInput is the sandbox's RPC method, a Promise boundary.
       try: () => sandbox().checkInput(input),
     }).pipe(Effect.map(Option.fromNullishOr)),
   schemas: Effect.tryPromise({
-    catch: (cause) => new ReleaseUnavailable({ reason: sandboxFailure(cause) }),
+    catch: sandboxUnavailable,
     // oxlint-disable-next-line typescript/promise-function-async -- schemas is the sandbox's RPC method, a Promise boundary.
     try: () => sandbox().schemas(),
   }),
@@ -143,9 +231,17 @@ export const sandboxItems = (
   stopRequested: () => Promise<void>
 ) =>
   Stream.unwrap(
-    Effect.tryPromise({
-      catch: (cause) => new RunnerFailure({ reason: sandboxFailure(cause) }),
-      // oxlint-disable-next-line typescript/promise-function-async -- run is the sandbox's RPC method, a Promise boundary.
-      try: () => sandbox().run(input, runId, stopRequested),
-    }).pipe(Effect.map((body) => readRunnerItems(new Response(body))))
+    Effect.currentSpan.pipe(
+      Effect.map((span) => ({ ...HttpTraceContext.toHeaders(span) })),
+      Effect.orElseSucceed(() => ({})),
+      Effect.flatMap((trace) =>
+        Effect.tryPromise({
+          catch: (cause) =>
+            new RunnerFailure({ reason: sandboxFailure(cause) }),
+          // oxlint-disable-next-line typescript/promise-function-async -- run is the sandbox's RPC method, a Promise boundary.
+          try: () => sandbox().run(input, runId, stopRequested, trace),
+        })
+      ),
+      Effect.map((body) => readRunnerItems(new Response(body)))
+    )
   );

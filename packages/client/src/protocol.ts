@@ -32,6 +32,7 @@ export const ResultRecord = Schema.Struct({
 export const ErrorBody = Schema.Struct({
   code: Schema.String,
   error: Schema.String,
+  reason: Schema.optionalKey(Schema.String),
 });
 
 export const RunList = Schema.Struct({

@@ -19,16 +19,22 @@ import {
   Latch,
   Layer,
   Option,
+  Redacted,
   Ref,
+  Result,
   Schema,
   Stream,
   Tracer,
 } from "effect";
-import { HttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 
+<<<<<<< Updated upstream
 import { CredentialsRefused } from "../src/credentials.js";
 import { sandboxContract } from "../src/release-contract.js";
+=======
+import { sandboxContract, verifiedArtifact } from "../src/release-contract.js";
+>>>>>>> Stashed changes
 import type { ReleaseSandbox } from "../src/release-contract.js";
 import { requestLimit, sandboxFrames } from "../src/release-sandbox.js";
 import {
@@ -40,12 +46,32 @@ import type { RunOwnerEnvironment } from "../src/run-owner.js";
 import { readRunnerItems } from "../src/runner-protocol.js";
 import { ResultStorageFailure, serveRuntimeRequest } from "../src/runtime.js";
 import type { InstalledRelease, RuntimeEnvironment } from "../src/runtime.js";
+import { forwardTraces } from "../src/tracing.js";
 import { ownersIn, resultsIn } from "./results.js";
 
 const definition = Scraper.make("catalog", {
   error: Schema.Never,
   input: Schema.Struct({ date: Schema.String }),
   output: Schema.Struct({ price: Schema.FiniteFromString, sku: Schema.String }),
+});
+
+const OtlpSpans = Schema.Struct({
+  resourceSpans: Schema.Array(
+    Schema.Struct({
+      scopeSpans: Schema.Array(
+        Schema.Struct({
+          spans: Schema.Array(
+            Schema.Struct({
+              name: Schema.String,
+              parentSpanId: Schema.optionalKey(Schema.String),
+              spanId: Schema.String,
+              traceId: Schema.String,
+            })
+          ),
+        })
+      ),
+    })
+  ),
 });
 
 const summary = Schema.Struct({
@@ -1771,7 +1797,11 @@ describe("isolated Releases", () => {
                 new Error("Missing artifact sdk/0123abcd.mjs")
               ),
             503,
-            { code: "release_unavailable", error: "Release unavailable" },
+            {
+              code: "release_unavailable",
+              error: "Release unavailable",
+              reason: "artifact_missing",
+            },
             "Release sandbox failed: Missing artifact sdk/0123abcd.mjs",
           ],
         ] as const) {
@@ -1808,5 +1838,190 @@ describe("isolated Releases", () => {
           ).toBe(reason);
         }
       }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "retry a failed artifact read, but not a missing or altered artifact, and name each reason",
+    () =>
+      Effect.gen(function* artifacts() {
+        const text = "export const release = 1;";
+        const expected = yield* digest(text);
+        const reads: string[] = [];
+
+        const bucket =
+          (failures: number, stored: string | null) => async (key: string) => {
+            reads.push(key);
+
+            if (reads.length <= failures) {
+              return await Promise.reject(new Error("R2 internal error"));
+            }
+
+            return await Promise.resolve(
+              stored === null
+                ? null
+                : { text: async () => await Promise.resolve(stored) }
+            );
+          };
+
+        const attempt = (failures: number, stored: string | null) =>
+          Effect.gen(function* attempted() {
+            reads.length = 0;
+
+            const fiber = yield* Effect.forkChild(
+              verifiedArtifact(
+                bucket(failures, stored),
+                "releases/a.mjs",
+                expected
+              ).pipe(Effect.result)
+            );
+
+            yield* TestClock.adjust("1 second");
+
+            return { reads: reads.length, result: yield* Fiber.join(fiber) };
+          });
+
+        expect(yield* attempt(2, text)).toEqual({
+          reads: 3,
+          result: Result.succeed(text),
+        });
+
+        for (const [failures, stored, expectedReads, reasonCode] of [
+          [3, text, 3, "artifact_read_failed"],
+          [0, null, 1, "artifact_missing"],
+          [0, "tampered", 1, "artifact_digest_mismatch"],
+        ] as const) {
+          const outcome = yield* attempt(failures, stored);
+
+          expect(outcome.reads).toBe(expectedReads);
+          expect(
+            Result.isFailure(outcome.result) &&
+              outcome.result.failure.reasonCode
+          ).toBe(reasonCode);
+        }
+      })
+  );
+
+  it.effect(
+    "export a sandboxed Run's own spans through the front desk, under the Run's trace",
+    () =>
+      Effect.gen(function* exported() {
+        const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+        const parentId = "00f067aa0ba902b7";
+        const exports: Request[] = [];
+
+        const frames = sandboxFrames(
+          {
+            definition,
+            stream: () =>
+              Stream.fromEffect(
+                Effect.succeed({ price: "1", sku: "a" }).pipe(
+                  Effect.withSpan("Catalog.fetch")
+                )
+              ),
+          },
+          { date: "2026-12-02" },
+          {
+            credentials: {
+              aiFetch: async () => await Promise.reject(new Error("No AI")),
+              browserOpen: async () =>
+                await Promise.reject(new Error("No browser")),
+              proxyFetch: async () =>
+                await Promise.reject(new Error("No proxy")),
+            },
+            runId: "run-1",
+            settings: {},
+            traces: {
+              desk: {
+                fetch: async (batch) => {
+                  exports.push(batch);
+
+                  return await Promise.resolve(new Response(null));
+                },
+              },
+              parent: { traceparent: `00-${traceId}-${parentId}-01` },
+              protocol: undefined,
+            },
+          }
+        );
+
+        yield* Stream.runDrain(frames);
+
+        const bodies = yield* Effect.promise(
+          async () =>
+            await Promise.all(exports.map(async (batch) => await batch.json()))
+        );
+
+        const spans = bodies.flatMap((body) =>
+          Schema.decodeUnknownSync(OtlpSpans)(body).resourceSpans.flatMap(
+            ({ scopeSpans }) => scopeSpans.flatMap(({ spans: inner }) => inner)
+          )
+        );
+
+        const named = new Map(spans.map((span) => [span.name, span]));
+
+        expect(new Set(spans.map((span) => span.traceId))).toEqual(
+          new Set([traceId])
+        );
+        expect(named.get("Sandbox.run")?.parentSpanId).toBe(parentId);
+        expect(named.get("Catalog.fetch")?.parentSpanId).toBe(
+          named.get("Sandbox.run")?.spanId
+        );
+      })
+  );
+
+  it.effect(
+    "forward a sandbox's spans to the instance's exporter with its credential and protocol, wherever the sandbox addressed them",
+    () =>
+      Effect.gen(function* forwarded() {
+        const sent: Request[] = [];
+
+        for (const [protocol, contentType] of [
+          [undefined, "application/json"],
+          ["http/protobuf", "application/x-protobuf"],
+        ] as const) {
+          sent.length = 0;
+
+          const status = yield* forwardTraces(
+            {
+              headers: { "x-axiom-dataset": "scwrap-traces-test" },
+              protocol,
+              token: Redacted.make("ingest-token"),
+              url: "https://traces.example/v1/traces",
+            },
+            new TextEncoder().encode("{}")
+          ).pipe(
+            Effect.provide(FetchHttpClient.layer),
+            Effect.provideService(
+              FetchHttpClient.Fetch,
+              async (input, init) => {
+                sent.push(new Request(input, init));
+
+                return await Promise.resolve(
+                  new Response(null, { status: 202 })
+                );
+              }
+            )
+          );
+
+          expect(status).toBe(202);
+          expect(
+            sent.map((sentRequest) => ({
+              authorization: sentRequest.headers.get("authorization"),
+              contentType: sentRequest.headers.get("content-type"),
+              dataset: sentRequest.headers.get("x-axiom-dataset"),
+              traceparent: sentRequest.headers.get("traceparent"),
+              url: sentRequest.url,
+            }))
+          ).toEqual([
+            {
+              authorization: "Bearer ingest-token",
+              contentType,
+              dataset: "scwrap-traces-test",
+              traceparent: null,
+              url: "https://traces.example/v1/traces",
+            },
+          ]);
+        }
+      })
   );
 });

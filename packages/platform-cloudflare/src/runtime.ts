@@ -37,12 +37,14 @@ export interface InstalledRelease {
   readonly isolated?: true | undefined;
 }
 
+const noSandboxes = new ReleaseUnavailable({
+  reason: "This instance runs no sandboxes",
+  reasonCode: "no_sandbox",
+});
+
 const noSandbox: ReleaseContract = {
-  checkInput: () =>
-    new ReleaseUnavailable({ reason: "This instance runs no sandboxes" }),
-  schemas: Effect.fail(
-    new ReleaseUnavailable({ reason: "This instance runs no sandboxes" })
-  ),
+  checkInput: () => noSandboxes,
+  schemas: Effect.fail(noSandboxes),
 };
 
 const recordedUnavailability =
@@ -436,6 +438,7 @@ const invoke = Effect.fnUntraced(function* invoke(
     return errorResponse(503, {
       code: "release_unavailable",
       error: "Release unavailable",
+      reason: rejection.failure.reasonCode,
     });
   }
 

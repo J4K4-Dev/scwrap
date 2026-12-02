@@ -8,9 +8,9 @@ import { idempotencyKeeper } from "./idempotency.js";
 import { serveInstanceMcp } from "./instance-mcp.js";
 import { RunnerFailure } from "./runner-protocol.js";
 import { makeRunner } from "./runner-lifecycle.js";
-import { traceExport } from "./tracing.js";
+import { forwardTraces, traceExport } from "./tracing.js";
 import { aiFetch, browserClose, browserOpen, proxyFetch, sandboxSettings } from "./credentials.js";
-import { sandboxContract } from "./release-contract.js";
+import { sandboxContract, verifiedArtifact } from "./release-contract.js";
 import { accessTokens } from "./bearer.js";
 
 const cryptoService = Crypto.make({
@@ -18,13 +18,18 @@ const cryptoService = Crypto.make({
   digest: (algorithm, bytes) => Effect.promise(() => crypto.subtle.digest(algorithm, bytes).then(value => new Uint8Array(value))),
 });
 const run = effect => Effect.runPromise(effect.pipe(Effect.provideService(Crypto.Crypto, cryptoService)));
-const traced = async (env, ctx, effectFor, settle = closing => ctx.waitUntil(closing)) => {
-  if (!env.TRACES_URL) return run(effectFor(undefined));
+const traceTarget = async env => {
+  if (!env.TRACES_URL) return undefined;
   const secret = binding => binding ? binding.get().catch(() => null) : '';
   const [headers, token] = await Promise.all([secret(env.TRACES_HEADERS), secret(env.TRACES_TOKEN)]);
-  if (headers === null || token === null) return run(effectFor(undefined));
+  if (headers === null || token === null) return undefined;
+  return {url:env.TRACES_URL,headers:JSON.parse(headers || '{}'),token:token ? Redacted.make(token) : undefined,protocol:env.TRACES_PROTOCOL};
+};
+const traced = async (env, ctx, effectFor, settle = closing => ctx.waitUntil(closing)) => {
+  const target = await traceTarget(env);
+  if (target === undefined) return run(effectFor(undefined));
   const scope = Scope.makeUnsafe();
-  const tracer = await run(Layer.buildWithScope(traceExport({url:env.TRACES_URL,headers:JSON.parse(headers || '{}'),token:token ? Redacted.make(token) : undefined,protocol:env.TRACES_PROTOCOL},'scwrap-instance'),scope));
+  const tracer = await run(Layer.buildWithScope(traceExport(target,'scwrap-instance'),scope));
   try { return await run(effectFor({link:env.TRACES_LINK || undefined}).pipe(Effect.provideContext(tracer))) }
   finally { await settle(run(Scope.close(scope,Exit.void))) }
 };
@@ -34,15 +39,8 @@ export class DeploymentController extends DurableObject {
   }
 }
 
-const hexOf = async text => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),byte=>byte.toString(16).padStart(2,'0')).join('');
 const sandboxOf = (env, exports, spec, runId) => () => env.LOADER.get(spec.identity.id+'@'+spec.identity.digest+(runId===undefined?'':'@'+runId), async () => {
-  const verified = async (key, digest) => {
-    const object = await env.ARTIFACTS.get(key).catch(cause => { throw Error('Artifact read failed: '+key+': '+(cause instanceof Error ? cause.message : String(cause))) });
-    if (!object) throw Error('Missing artifact '+key);
-    const text = await object.text();
-    if (await hexOf(text) !== digest) throw Error('Artifact digest mismatch: '+key);
-    return text;
-  };
+  const verified = (key, digest) => run(verifiedArtifact(artifact => env.ARTIFACTS.get(artifact), key, digest)).catch(error => { throw new Error(String(error?.reason ?? error?.message ?? error)) });
   const [code, shared] = await Promise.all([verified('releases/'+spec.identity.digest+'.mjs',spec.identity.digest),verified('sdk/'+__SHARED_SDK_DIGEST__+'.mjs',__SHARED_SDK_DIGEST__)]);
   const scraperId = spec.identity.id;
   return {
@@ -50,7 +48,7 @@ const sandboxOf = (env, exports, spec, runId) => () => env.LOADER.get(spec.ident
     compatibilityFlags: ['nodejs_compat'],
     mainModule: 'sandbox.mjs',
     modules: {'sandbox.mjs':{js:__SANDBOX_SOURCE__},'release.mjs':{js:code},'scwrap-sdk.mjs':{js:shared}},
-    env: runId === undefined ? {} : {CONFIG:JSON.stringify(await run(sandboxSettings(env.RELEASE_ENV))),CREDENTIALS:exports.Credentials({props:{runId,scraperId}})},
+    env: runId === undefined ? {} : {CONFIG:JSON.stringify(await run(sandboxSettings(env.RELEASE_ENV))),CREDENTIALS:exports.Credentials({props:{runId,scraperId}}),...(env.TRACES_URL?{TRACES:exports.Traces({props:{runId,scraperId}}),TRACES_PROTOCOL:env.TRACES_PROTOCOL||'http/json'}:{})},
     globalOutbound: exports.Egress({props:{scraperId}}),
   };
 }).getEntrypoint('Release');
@@ -145,6 +143,14 @@ export class Credentials extends WorkerEntrypoint {
     const record = session => Effect.tryPromise(() => sessionCall(this.env,runId,'session-opened',session)).pipe(Effect.map(recorded => recorded === true));
     const opened = await answered(fetching(browserOpen(deskOf(this.env),{runId,scraperId},provider,options,record)));
     return {session:this.ctx.exports.BrowserSession({props:{cdpUrl:opened.cdpUrl,id:opened.id,runId,scraperId}}),sessionId:opened.id};
+  }
+}
+export class Traces extends WorkerEntrypoint {
+  async fetch(request) {
+    const target = await traceTarget(this.env);
+    if (target === undefined) return new Response(null,{status:204});
+    const body = new Uint8Array(await request.arrayBuffer());
+    return new Response(null,{status:await fetching(forwardTraces(target,body))});
   }
 }
 export class BrowserSession extends WorkerEntrypoint {
