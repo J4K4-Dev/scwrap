@@ -150,7 +150,7 @@ Choose deliberately: emit early when rows are final, emit at the end when later 
 
 ## Test in a real browser
 
-Browser tests run a real Chromium, [`nodeBrowser`](providing-a-browser.md#nodebrowser), against HTML the test serves through Playwright's `route`. They cover what a unit test cannot: late rendering, stalls, cycles and the step limit. Keep the pages a test serves in `test/fixtures/`, apart from the test code. See [Adding a browser](../getting-started/adding-a-browser.md#test-it-in-a-real-browser) for a small harness.
+Browser tests run a real Chromium, [`nodeBrowser`](providing-a-browser.md#nodebrowser), against HTML the test serves through Playwright's `route`. They cover what a unit test cannot: late rendering, stalls, cycles and the step limit. Keep the pages a test serves in `test/fixtures/`, apart from the test code. See [Adding a browser](../getting-started/adding-a-browser.md#test-it-in-a-real-browser) for a small harness and [Testing a browser scraper](../getting-started/testing-your-scraper.md#testing-a-browser-scraper) for recorded pages, countries and keeping paid sessions out of tests.
 
 ## Source
 

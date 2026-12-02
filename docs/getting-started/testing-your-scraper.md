@@ -174,6 +174,90 @@ Two things take these tests further:
 - **Properties.** `it.effect.prop` generates inputs from a schema instead of using one fixed example. The [Earthquakes acceptance test](../../packages/earthquakes/test/acceptance.test.ts) generates whole feeds and every fault.
 - **Retries.** `Download` retries 5xx answers and transport errors with a delay. `it.effect` runs on a test clock, so such a test advances the clock with `TestClock.adjust` from `effect/testing`. The Earthquakes test shows how. `FakeSite.unreachable` as a reply is a transport error.
 
+## Testing a browser scraper
+
+`FakeSite` fakes an `HttpClient`. A [browser Implementation](adding-a-browser.md) requires `Browser` instead, and what goes wrong in one, such as late rendering, waits and clicks that load nothing, only shows in a real browser. So its test keeps the browser real and fakes the network: [`nodeBrowser`](../browser/providing-a-browser.md#nodebrowser) from `@scwrap/browser/node` launches a local Chromium with Playwright, and its `prepare` answers every request the page makes with Playwright's `route`. `ScraperTest.run` and the assertions stay the same.
+
+The pages come from `test/fixtures/`. Record them from the real site once. For a page that renders with JavaScript, save it after it rendered: copy the `<html>` element in the browser's developer tools, or save Playwright's `page.content()`. Write small pages by hand in the test for what a recording cannot show, such as a page that never renders or a step limit.
+
+**Example** (`QuotesBrowserLive` keeps the quotes of a recorded page when the next page is refused, in `test/browser.test.ts`)
+
+```ts
+// @effect-diagnostics nodeBuiltinImport:off -- The test reads its fixture pages.
+// @effect-diagnostics asyncFunction:off -- Fixture callbacks bridge Playwright's Promise API.
+import { readFileSync } from "node:fs";
+
+import { expect, it } from "@effect/vitest";
+import { nodeBrowser } from "@scwrap/browser/node";
+import { ScraperTest } from "@scwrap/domain/testing";
+import { Effect, Layer } from "effect";
+
+import { Quotes, QuotesBrowserLive, quotesOrigin } from "../src/index.js";
+
+const fixture = (name: string) =>
+  readFileSync(new URL(`fixtures/${name}`, import.meta.url), "utf-8");
+
+const fixtureBrowser = (pages: Readonly<Record<string, string | number>>) =>
+  nodeBrowser({
+    prepare: async (context) => {
+      await context.route("**/*", async (route) => {
+        const page = pages[route.request().url()] ?? 404;
+
+        await (typeof page === "number"
+          ? route.fulfill({ body: `HTTP ${page}`, status: page })
+          : route.fulfill({ body: page, contentType: "text/html" }));
+      });
+    },
+  });
+
+it.effect(
+  "keeps rendered quotes when a later page is refused",
+  () =>
+    Effect.gen(function* partialRun() {
+      const run = yield* ScraperTest.run(Quotes, { maxPages: 3 }).pipe(
+        Effect.provide(
+          QuotesBrowserLive.pipe(
+            Layer.provide(
+              fixtureBrowser({
+                [`${quotesOrigin}/js/page/1/`]: fixture("page-1.html"),
+                [`${quotesOrigin}/js/page/2/`]: 403,
+              })
+            )
+          )
+        )
+      );
+
+      expect(run.failure?._tag).toBe("Blocked");
+      expect(run.items).toHaveLength(10);
+      expect(run.items[0]?.author).toBe("Albert Einstein");
+    }),
+  60_000
+);
+```
+
+`page-1.html` is `https://quotes.toscrape.com/js/page/1/` saved after it rendered. A number is a status, sent with a body: Chromium reports an error status with an empty body as a failed navigation, and the Run would end with `UpstreamDown` instead of `Blocked`. The test needs `@scwrap/browser`, `playwright` and a Chromium, set up in [Adding a browser](adding-a-browser.md#the-capability).
+
+**A Scraper that opens pages in a country.** `nodeBrowser` covers no location, so an Implementation that calls `Browser.openIn({ location: "FR" })` does not compile with it. Build the test's provider with [`playwrightBrowser`](../browser/providing-a-browser.md#playwrightbrowser) and name the country. The test answers every request itself, so no address is involved:
+
+```ts
+const fixtureBrowserInFrance = (html: string) =>
+  playwrightBrowser<"FR">({
+    connect: async () => await chromium.launch(),
+    prepare: (context) =>
+      Effect.promise(async () => {
+        await context.route("**/*", async (route) => {
+          await route.fulfill({ body: html, contentType: "text/html" });
+        });
+      }),
+  });
+```
+
+**The real site.** A test never calls it. To check an Implementation against it, run it from a script with `nodeBrowser()` and no `prepare`, which opens the live pages in your local Chromium ([Run it in a local Chromium](adding-a-browser.md#run-it-in-a-local-chromium)). Its requests leave from your own address. To see what a site answers an address in another country, run the script with [`browserUse`](../browser/providing-a-browser.md#browseruse) and `BROWSER_USE_API_KEY` set, or deploy the Release and call it.
+
+**No paid browser sessions in tests.** Every `browserUse` open starts a paid Browser Use session. Tests provide `nodeBrowser` or their own `playwrightBrowser` and never import `@scwrap/browser/browser-use`; only the Release chooses `browserUse` or `browserRun`. Outside an instance `browserUse` reads `BROWSER_USE_API_KEY`, so keep the key out of the environment your tests run in: without it, every open fails with `BrowserError` instead of starting a session.
+
+For a unit test that needs no rendering, `Browser.layer` hands back a fake `Page` ([Testing with a fake](../browser/browser.md#testing-with-a-fake)). [Writing browser Implementations](../browser/browser-implementations.md) covers the stalls, cycles and step limits worth a test.
+
 ## Next
 
 The Scraper is proven. [Deploying to a Worker](deploying-to-a-worker.md) puts it on an instance.
