@@ -77,7 +77,7 @@ A provider that does not cover a country the Implementation opens its page in, o
 
 ## The catalog
 
-A repository deploys the Releases listed in one array, the default export of its catalog module.
+A repository deploys the Releases listed in one array, the default export of its catalog module. A [one-file Scraper](one-file.md) needs no catalog: `scwrap deploy <file.ts>` deploys the one Release the file exports.
 
 **Example** (`apps/infra/src/instance-scrapers.ts`, the Scwrap repository's catalog)
 

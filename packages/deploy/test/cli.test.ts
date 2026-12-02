@@ -5,6 +5,7 @@ import {
   Console,
   Effect,
   FileSystem,
+  Path,
   Predicate,
   Redacted,
   Schema,
@@ -17,6 +18,7 @@ import { build } from "esbuild";
 import { command } from "../src/cli.js";
 import { buildSharedModule, createDeployer } from "../src/client.js";
 import { DeploymentCommand, sharedImportsOf } from "../src/protocol.js";
+import hnTop from "./fixtures/hn-top.js";
 
 const run = Command.runWith(command, { renderErrors: false, version: "0.1.0" });
 
@@ -778,4 +780,138 @@ it.effect(
       Effect.provide(NodeServices.layer),
       Effect.provideService(ConfigProvider.ConfigProvider, environment)
     )
+);
+
+it.effect(
+  "checks and deploys one file, refusing undeclared errors and imports beyond effect and the SDKs",
+  () =>
+    Effect.gen(function* oneFile() {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped();
+
+      const fixture = yield* path.fromFileUrl(
+        new URL("fixtures/hn-top.ts", import.meta.url)
+      );
+
+      const root = path.resolve(path.dirname(fixture), "..", "..");
+
+      const { version } = yield* fs
+        .readFileString(path.join(root, "package.json"))
+        .pipe(
+          Effect.flatMap(
+            Schema.decodeEffect(
+              Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
+            )
+          )
+        );
+
+      const toolchain = path.join(
+        directory,
+        "cache",
+        "scwrap",
+        "toolchain",
+        version
+      );
+
+      yield* fs.makeDirectory(path.join(toolchain, "node_modules", "@scwrap"), {
+        recursive: true,
+      });
+      yield* fs.writeFileString(
+        path.join(toolchain, "package.json"),
+        '{"type":"module"}'
+      );
+
+      for (const [name, target] of [
+        ["@scwrap/deploy", root],
+        [
+          "@scwrap/domain",
+          path.join(root, "node_modules", "@scwrap", "domain"),
+        ],
+        ["effect", path.join(root, "node_modules", "effect")],
+        ["typescript", path.join(root, "node_modules", "typescript")],
+        [".bin", path.join(root, "node_modules", ".bin")],
+      ] as const) {
+        yield* fs.symlink(target, path.join(toolchain, "node_modules", name));
+      }
+
+      const source = yield* fs.readFileString(fixture);
+      const undeclared = path.join(directory, "undeclared.ts");
+      const foreign = path.join(directory, "foreign.ts");
+
+      yield* fs.writeFileString(
+        undeclared,
+        source.replace("[Blocked, RateLimited, ", "[")
+      );
+      yield* fs.writeFileString(
+        foreign,
+        `import jpeg from "jpeg-js";\nexport const decoders = [jpeg];\n${source}`
+      );
+
+      const submitted: (typeof DeploymentCommand.Type)[] = [];
+
+      const http = HttpClient.make((request) =>
+        Effect.gen(function* serveDeployment() {
+          if (request.method === "GET") {
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({ generation: initialGeneration, releases: [] })
+            );
+          }
+
+          const upload = yield* uploadIn(request);
+
+          submitted.push(upload);
+
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              deploymentId: upload.deploymentId,
+              generation: alphaGeneration,
+              status: "active",
+            })
+          );
+        })
+      );
+
+      const execute = (args: readonly string[]) =>
+        run(args).pipe(
+          Effect.provideService(HttpClient.HttpClient, http),
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown({
+              SCWRAP_INSTANCE_DEPLOYER_TOKEN: "test-only-token",
+              SCWRAP_INSTANCE_URL: "https://instance.example/base/",
+              XDG_CACHE_HOME: path.join(directory, "cache"),
+              XDG_STATE_HOME: path.join(directory, "state"),
+            })
+          )
+        );
+
+      yield* execute(["check", fixture]);
+
+      expect(
+        (yield* Effect.flip(execute(["check", undeclared]))).message
+      ).toMatch(
+        /does not typecheck[\s\S]*undeclared\.ts\(\d+,\d+\): error[\s\S]*Missing errors Blocked/u
+      );
+      expect((yield* Effect.flip(execute(["check", foreign]))).message).toMatch(
+        /^\S+foreign\.ts imports jpeg-js\. A one-file Scraper imports only effect and the @scwrap SDKs/u
+      );
+      expect(submitted).toHaveLength(0);
+
+      yield* execute(["deploy", fixture]);
+
+      expect(submitted).toHaveLength(1);
+      expect(submitted[0]?.artifact.id).toBe(hnTop.id);
+      expect(submitted[0]?.artifact.revision).toBe(hnTop.revision);
+      expect(sharedImportsOf(submitted[0]?.artifact.code ?? "")).toContain(
+        "Scraper"
+      );
+      expect(yield* fs.readDirectory(toolchain)).toEqual([
+        "node_modules",
+        "package.json",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  60_000
 );

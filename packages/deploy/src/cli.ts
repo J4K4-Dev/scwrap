@@ -15,6 +15,7 @@ import {
 import { Argument, Command, Flag } from "effect/cli";
 
 import { createDeployer } from "./client.js";
+import { checkFile, loadRelease, Release } from "./one-file.js";
 import {
   Artifact,
   DeploymentCommand,
@@ -34,12 +35,6 @@ const Instance = Schema.URLFromString.check(
       url.hash === ""
   )
 );
-
-const Release = Schema.Struct({
-  id: Schema.NonEmptyString,
-  module: Schema.NonEmptyString,
-  revision: Schema.NonEmptyString,
-});
 
 const Plan = Schema.Struct({
   artifacts: Schema.NonEmptyArray(Artifact),
@@ -141,15 +136,21 @@ const loadCatalog = Effect.fn("DeploymentCli.loadCatalog")(
 );
 
 const connection = {
-  instance: Flag.String("instance").pipe(
-    Flag.withFallbackConfig(Config.String("SCWRAP_INSTANCE_URL")),
-    Flag.withSchema(Instance),
-    Flag.withDescription("Instance base URL (or SCWRAP_INSTANCE_URL)")
+  instance: Flag.optional(
+    Flag.String("instance").pipe(
+      Flag.withFallbackConfig(Config.String("SCWRAP_INSTANCE_URL")),
+      Flag.withSchema(Instance),
+      Flag.withDescription("Instance base URL (or SCWRAP_INSTANCE_URL)")
+    )
   ),
-  token: Flag.Redacted("token").pipe(
-    Flag.withFallbackConfig(Config.Redacted("SCWRAP_INSTANCE_DEPLOYER_TOKEN")),
-    Flag.withDescription(
-      "Instance deployer token (prefer SCWRAP_INSTANCE_DEPLOYER_TOKEN to avoid shell history)"
+  token: Flag.optional(
+    Flag.Redacted("token").pipe(
+      Flag.withFallbackConfig(
+        Config.Redacted("SCWRAP_INSTANCE_DEPLOYER_TOKEN")
+      ),
+      Flag.withDescription(
+        "Instance deployer token (prefer SCWRAP_INSTANCE_DEPLOYER_TOKEN to avoid shell history)"
+      )
     )
   ),
 };
@@ -160,7 +161,17 @@ const root = Command.make("scwrap").pipe(
 );
 
 const deployer = Effect.fn("DeploymentCli.deployer")(function* deployer() {
-  const { instance, token } = yield* root;
+  const flags = yield* root;
+
+  if (Option.isNone(flags.instance) || Option.isNone(flags.token)) {
+    return yield* new DeploymentFailure({
+      reason:
+        "Name the instance and its deployer token: set SCWRAP_INSTANCE_URL and SCWRAP_INSTANCE_DEPLOYER_TOKEN, or pass --instance and --token",
+    });
+  }
+
+  const instance = flags.instance.value;
+  const token = flags.token.value;
 
   return {
     client: createDeployer({
@@ -289,10 +300,12 @@ const list = Command.make(
 const deploy = Command.make(
   "deploy",
   {
-    catalog: Flag.String("catalog").pipe(
-      Flag.withFallbackConfig(Config.String("SCWRAP_CATALOG")),
-      Flag.withDescription(
-        "Trusted project module exporting a release array (or SCWRAP_CATALOG)"
+    catalog: Flag.optional(
+      Flag.String("catalog").pipe(
+        Flag.withFallbackConfig(Config.String("SCWRAP_CATALOG")),
+        Flag.withDescription(
+          "Trusted project module exporting a release array (or SCWRAP_CATALOG)"
+        )
       )
     ),
     changed: Flag.Boolean("changed").pipe(
@@ -306,7 +319,7 @@ const deploy = Command.make(
       Flag.withDefault("default")
     ),
     force: forceFlag,
-    ids: Argument.String("scraper-id").pipe(Argument.atLeast(0)),
+    ids: Argument.String("scraper-id-or-file").pipe(Argument.atLeast(0)),
     journal: Flag.optional(
       Flag.String("journal").pipe(
         Flag.withDescription(
@@ -323,10 +336,26 @@ const deploy = Command.make(
     ids: selected,
     journal: chosen,
   }) {
-    const releases = yield* loadCatalog(catalog, exportName);
+    const [only] = selected;
+    const oneFile = selected.length === 1 && only?.endsWith(".ts") === true;
+
+    const releases = oneFile
+      ? [yield* loadRelease(only)]
+      : yield* loadCatalog(
+          yield* Effect.fromOption(catalog).pipe(
+            Effect.mapError(
+              () =>
+                new DeploymentFailure({
+                  reason:
+                    "Name a catalog with --catalog or SCWRAP_CATALOG, or deploy one file: scwrap deploy <file.ts>",
+                })
+            )
+          ),
+          exportName
+        );
 
     const ids =
-      changed && selected.length === 0
+      oneFile || (changed && selected.length === 0)
         ? releases.map((release) => release.id)
         : selected;
 
@@ -393,10 +422,23 @@ const deploy = Command.make(
     yield* Console.error(`Journal: ${directory}`);
 
     return yield* resume(directory);
-  })
+  }, Effect.scoped)
 ).pipe(
   Command.withDescription(
-    "Prepare selected releases, save commands, and deploy sequentially"
+    "Prepare selected releases, or the one Release a .ts file exports, save commands, and deploy sequentially"
+  )
+);
+
+const check = Command.make(
+  "check",
+  { file: Argument.String("file") },
+  Effect.fn(function* check({ file }) {
+    yield* checkFile(file);
+    yield* Console.log(`${file} typechecks`);
+  }, Effect.scoped)
+).pipe(
+  Command.withDescription(
+    "Typecheck a one-file Scraper against the published SDKs, without a project"
   )
 );
 
@@ -582,6 +624,7 @@ const secrets = Command.make("secrets").pipe(
 export const command = root.pipe(
   Command.withSubcommands([
     list,
+    check,
     deploy,
     retry,
     remove,

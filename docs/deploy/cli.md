@@ -1,12 +1,14 @@
 ---
 title: The scwrap CLI
-description: scwrap deployments shows what an instance runs, scwrap deploy builds and uploads Releases through a journal, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, and scwrap secrets set rotates a secret.
+description: scwrap deployments shows what an instance runs, scwrap check typechecks a one-file Scraper, scwrap deploy builds and uploads Releases through a journal, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, and scwrap secrets set rotates a secret.
 ---
 
 `scwrap` is the command-line tool for an instance's Releases. It is the bin of `@scwrap/deploy`. A Scraper repository and the Scwrap repository both run it as `pnpm scwrap`, whose script sets the default catalog ([Installation](../getting-started/installation.md#the-root-package-json)).
 
 ```text
 scwrap deployments
+scwrap check <file.ts>
+scwrap deploy <file.ts>
 scwrap deploy [--changed] [--force] [--catalog <module>] [--export <name>] [--journal <dir>] [scraper-id…]
 scwrap retry --journal <dir>
 scwrap remove [--force] [--deployment-id <id>] <scraper-id>
@@ -20,7 +22,7 @@ scwrap secrets set <name>
 
 ## Connecting to an instance
 
-Every command needs the instance's URL and its deployer token.
+Every command except `check` needs the instance's URL and its deployer token.
 
 | Flag | Environment variable | Meaning |
 | --- | --- | --- |
@@ -79,9 +81,19 @@ pnpm scwrap deployments
 | `pendingDeploymentId` | A deployment that has not finished, or `null`. |
 | `releases` | The installed Release identities. |
 
+## scwrap check
+
+Typechecks a [one-file Scraper](one-file.md) with the Effect diagnostics, after checking that it imports only `effect` and the `@scwrap` SDKs. It needs no project and no instance.
+
+```sh
+pnpm dlx @scwrap/deploy@<version> check hn-top.ts
+```
+
 ## scwrap deploy
 
-Builds the selected Releases, saves them to a journal and submits them one at a time.
+`scwrap deploy <file.ts>` deploys the Release a [one-file Scraper](one-file.md) exports by default: it runs `check`, then builds and submits that Release like a catalog deploy, without reading a catalog. `--changed`, `--force` and `--journal` work the same.
+
+Without a file, it builds the selected Releases, saves them to a journal and submits them one at a time.
 
 ```sh
 pnpm scwrap deploy quotes

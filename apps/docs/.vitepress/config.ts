@@ -101,6 +101,7 @@ export default defineConfig({
         collapsed: false,
         items: section("deploy", [
           "releases",
+          "one-file",
           "cli",
           "how-releases-are-built",
           "deploying-from-code",
