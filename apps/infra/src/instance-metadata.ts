@@ -46,8 +46,6 @@ const traceBindings = (traces: InstanceTraceTarget | null) =>
         ...secretBinding("TRACES_TOKEN", traces.token),
       ];
 
-const runSubrequestLimit = 100_000;
-
 export const instanceMetadata = (options: {
   readonly bucketName: string;
   readonly resultsBucketName: string;
@@ -97,7 +95,6 @@ export const instanceMetadata = (options: {
     compatibility_flags: ["nodejs_compat"],
     containers: [{ class_name: "ProxyRelay" }],
     keep_bindings: ["secret_text"],
-    limits: { subrequests: runSubrequestLimit },
     main_module: "main.mjs",
     observability: { enabled: true },
   }) satisfies Readonly<Record<string, Schema.Json>>;

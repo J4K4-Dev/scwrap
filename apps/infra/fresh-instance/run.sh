@@ -277,8 +277,7 @@ throughput() {
 }
 
 throughput "${SCWRAP_FRESH_ITEMS:-20000}" 0 direct "$url/"
-step "Release Worker limits: $(cloudflare "$api/workers/scripts/$worker/settings" | jq -c '.result.limits')"
-throughput "${SCWRAP_FRESH_FETCHES:-12000}" 1 direct "$url/"
+throughput "${SCWRAP_FRESH_FETCHES:-2000}" 1 direct "$url/"
 if [ -n "${APIFY_PROXY_PASSWORD:-}" ]; then
   throughput "${SCWRAP_FRESH_PROXIED:-50}" 1 apify-proxy https://api.ipify.org/
 fi
