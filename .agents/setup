@@ -20,9 +20,9 @@ fi
 echo "setup: pnpm install"
 time pnpm install --frozen-lockfile
 
-if [[ ! -x /opt/google/chrome/chrome ]]; then
-  echo "setup: installing Google Chrome for the pre-commit test suite"
-  pnpm --filter @scwrap/platform-apify exec playwright install --with-deps chrome
+if [[ ! -x "$(cd packages/browser && node -p "require('playwright').chromium.executablePath()")" ]]; then
+  echo "setup: installing Playwright Chromium for the @scwrap/browser tests"
+  pnpm --filter @scwrap/browser exec playwright install --with-deps chromium
 fi
 
 # BEGIN setting-up-tailscale-orbs

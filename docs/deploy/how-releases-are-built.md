@@ -68,7 +68,7 @@ A name leaves in two versions:
 
 Adding a name only adds it to `exports`. Effect's own exports are part of the contract too, so an Effect upgrade that drops a name follows the same two steps.
 
-The instance enforces the contract as well: it refuses any deploy that would install a Release next to a `scwrap-sdk.mjs` that lacks one of its imports, and names the Release and the names ([Compatibility check](../instance/deployment-service.md#compatibility-check)).
+The instance enforces the contract as well: it refuses any deploy that would install a Release next to a `scwrap-sdk.mjs` that lacks one of its imports, and names the Release and the names ([Compatibility check](../instance/deployment-service.md#compatibility-check)). CI upgrades the platform before it deploys Releases, so a platform that drops a name an installed Release imports stops there: deploy the rebuilt Release first, or deprecate the name for one version.
 
 ## What an artifact contains
 

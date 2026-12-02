@@ -56,7 +56,7 @@ SCWRAP_INSTANCE_TRACES_PROTOCOL=http/protobuf
 
 ### Any other backend or a collector
 
-Any endpoint that speaks OTLP/HTTP works the same way: its URL, its credential header in `SCWRAP_INSTANCE_TRACES_HEADERS`, and `http/protobuf` unless it documents JSON. Backends that take only gRPC need an OpenTelemetry Collector in front of them, reachable over HTTPS.
+Any endpoint that speaks OTLP/HTTP works the same way: its URL, its credential header in `SCWRAP_INSTANCE_TRACES_HEADERS`, and `http/protobuf` unless it documents JSON. The exporter speaks OTLP over HTTP only, so backends that take only gRPC need an OpenTelemetry Collector in front of them, reachable over HTTPS.
 
 ## Where production's spans go
 

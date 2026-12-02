@@ -198,7 +198,7 @@ The schema is `ErrorBody` in [`@scwrap/client/protocol`](../client/client.md#the
 
 ## Exporting results
 
-Run records and items are deleted when the instance's result retention runs out: `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` days after they were written, 30 by default ([Variables](infrastructure.md#variables)). To keep them longer, copy them out before then: page through a Scraper's runs list and save the items of every Run that has ended.
+Run records and items are deleted when the instance's result retention runs out: `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` days after they were written, 30 by default and at most 3650 ([Variables](infrastructure.md#variables)). Changing the setting changes the lifecycle rule for objects already stored too. The instance keeps no archive, so to keep results longer, copy them out before then: page through a Scraper's runs list and save the items of every Run that has ended.
 
 ```sh
 scraper=earthquakes

@@ -120,7 +120,7 @@ The MCP server runs in the instance's Worker and calls the same handlers as the 
 
 Authentication is checked on every request, and cross-origin browser requests are rejected.
 
-A `2025-11-25` session keeps no state on the instance. Its `Mcp-Session-Id` holds the client's `initialize` parameters, and each request replays them into a fresh server before it is answered, so any Worker isolate can answer any request of the session ([Known gaps](known-gaps.md#capabilities)).
+A `2025-11-25` session keeps no state on the instance. Its `Mcp-Session-Id` holds the client's `initialize` parameters, and each request replays them into a fresh server before it is answered, so any Worker isolate can answer any request of the session. With no stored session, `GET /mcp` and `DELETE /mcp` answer 405: the server sends no notifications outside a request's own answer, a session cannot be ended and its ID never expires, and every request still needs a valid run token.
 
 ## Source
 
