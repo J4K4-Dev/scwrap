@@ -1,6 +1,6 @@
 {
   "name": "@scwrap/ai-cloudflare",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Workers AI through AI Gateway for Scwrap AI Capabilities.",
   "license": "MIT",
   "repository": {
