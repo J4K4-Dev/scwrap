@@ -1,6 +1,6 @@
 {
   "name": "@scwrap/deploy",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Declare Scwrap Releases, build them and deploy them to an instance with the scwrap CLI.",
   "license": "MIT",
   "repository": {
