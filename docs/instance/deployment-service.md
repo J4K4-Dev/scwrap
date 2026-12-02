@@ -143,7 +143,7 @@ Every activation records what it replaced: each Release identity that left the i
 | `{ "rollbackPlatform": null }` | The platform the last upgrade replaced, with every installed Release. |
 | `{ "rollbackPlatform": "<digest>" }` | That retained platform. |
 
-The controller checks the target's artifacts against their digests and runs the compatibility check first. A target that is not recorded answers 404, listing the recorded revisions. [`scwrap rollback`](../deploy/cli.md#scwrap-rollback) and [`scwrap platform rollback`](../deploy/cli.md#scwrap-platform-rollback) send these commands.
+The controller checks the target's artifacts against their digests and runs the compatibility check first. A Release rollback never picks a recorded Node release identity, one that carries a `nodeDigest`, because an instance runs only Worker releases. A target that is not recorded, or only as a Node release, answers 404, listing the recorded revisions and the Node releases it skipped. [`scwrap rollback`](../deploy/cli.md#scwrap-rollback) and [`scwrap platform rollback`](../deploy/cli.md#scwrap-platform-rollback) send these commands.
 
 A rollback lasts until the next deploy of the same thing. CI deploys the catalog with `--changed` and upgrades the platform from `main` on every push, so after a rollback, revert or fix the change on `main` too; otherwise the next push installs it again. To roll back a bad platform:
 

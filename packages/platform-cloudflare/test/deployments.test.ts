@@ -1537,6 +1537,71 @@ describe("Release isolation", () => {
 
 describe("rollback and platform compatibility", () => {
   it.effect(
+    "never rolls a Release back to a recorded Node identity, even after later deploys rewrote its history",
+    () =>
+      Effect.gen(function* nodeRollback() {
+        const h = yield* harness();
+        const node = yield* artifact("alpha", "v0");
+        const first = yield* artifact("alpha", "v1");
+        const second = yield* artifact("alpha", "v2");
+
+        h.records.set(
+          "history/releases/alpha",
+          JSON.stringify([
+            {
+              digest: node.digest,
+              id: "alpha",
+              nodeDigest: node.digest,
+              revision: "v0",
+            },
+          ])
+        );
+
+        let { generation } = h.initial.manifest;
+
+        for (const [index, next] of [first, second].entries()) {
+          ({
+            manifest: { generation },
+          } = yield* h.service.deploy(
+            JSON.stringify({
+              artifact: next,
+              deploymentId: `deploy-${index}`,
+              expectedGeneration: generation,
+            })
+          ));
+        }
+
+        const named = yield* Effect.flip(
+          h.service.deploy(
+            JSON.stringify({
+              deploymentId: "to-node",
+              expectedGeneration: generation,
+              revision: "v0",
+              rollback: "alpha",
+            })
+          )
+        );
+
+        expect(named.status).toBe(404);
+        expect(named.message).toBe(
+          "No earlier alpha revision v0 that this instance can run is recorded; recorded revisions: v1; skipped Node releases, which an instance no longer runs: v0"
+        );
+
+        yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "back",
+            expectedGeneration: generation,
+            rollback: "alpha",
+          })
+        );
+
+        expect((yield* h.service.catalog()).releases).toEqual([
+          { digest: first.digest, id: "alpha", revision: "v1" },
+        ]);
+      })
+  );
+
+  it.effect(
     "rolls a Release back to the identity it replaced, then to a named revision, and refuses one never installed",
     () =>
       Effect.gen(function* rollback() {

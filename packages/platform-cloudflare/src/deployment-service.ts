@@ -327,6 +327,14 @@ const historyLimit = 20;
 
 const releaseHistoryKey = (id: string) => `history/releases/${id}`;
 
+const RecordedIdentity = Schema.Struct({
+  ...ReleaseIdentity.fields,
+  nodeDigest: Schema.optionalKey(Schema.String),
+});
+
+const revisionsOf = (entries: readonly (typeof RecordedIdentity.Type)[]) =>
+  [...new Set(entries.map((entry) => entry.revision))].join(", ");
+
 const platformHistoryKey = "history/platform";
 
 const sameIdentity = (
@@ -550,7 +558,7 @@ export const deploymentService = Effect.fn("deploymentService")(
 
           entries[key] = JSON.stringify(
             appendHistory(
-              (yield* read(key, Schema.Array(ReleaseIdentity))) ?? [],
+              (yield* read(key, Schema.Array(RecordedIdentity))) ?? [],
               release,
               sameIdentity
             )
@@ -579,10 +587,16 @@ export const deploymentService = Effect.fn("deploymentService")(
         current: typeof ReleaseIdentity.Type | undefined
       ) {
         const history =
-          (yield* read(releaseHistoryKey(id), Schema.Array(ReleaseIdentity))) ??
-          [];
+          (yield* read(
+            releaseHistoryKey(id),
+            Schema.Array(RecordedIdentity)
+          )) ?? [];
 
-        const target = history
+        const runnable = history.filter(
+          (entry) => entry.nodeDigest === undefined
+        );
+
+        const target = runnable
           .toReversed()
           .find(
             (candidate) =>
@@ -591,12 +605,14 @@ export const deploymentService = Effect.fn("deploymentService")(
           );
 
         if (target === undefined) {
-          const recorded = [
-            ...new Set(history.map((entry) => entry.revision)),
-          ].join(", ");
+          const recorded = revisionsOf(runnable);
+
+          const node = revisionsOf(
+            history.filter((entry) => entry.nodeDigest !== undefined)
+          );
 
           return yield* invalid(
-            `No earlier ${id}${revision === undefined ? "" : ` revision ${revision}`} is recorded${recorded === "" ? "" : `; recorded revisions: ${recorded}`}`,
+            `No earlier ${id}${revision === undefined ? "" : ` revision ${revision}`} that this instance can run is recorded${recorded === "" ? "" : `; recorded revisions: ${recorded}`}${node === "" ? "" : `; skipped Node releases, which an instance no longer runs: ${node}`}`,
             404
           );
         }

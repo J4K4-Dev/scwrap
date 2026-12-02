@@ -196,7 +196,7 @@ The instance records the identity every deploy, removal and rollback replaces, t
 
 | Answer | Meaning |
 | --- | --- |
-| 404 | No replaced identity matches. The error lists the recorded revisions. |
+| 404 | No replaced identity this instance can run matches. The error lists the recorded revisions and any Node releases it skipped. |
 | 409 | Another generation or a pending deploy, as for `deploy`; or the identity imports a name the current platform no longer exports. Nothing changed. |
 
 After `scwrap deployments` and `GET /scrapers` show the old identity, fix or revert the Release in its catalog too. The next `deploy --changed`, which CI runs on every push, otherwise installs the catalog's identity again.
