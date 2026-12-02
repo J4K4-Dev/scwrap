@@ -85,7 +85,7 @@ export class Runner extends DurableObject {
       readSessions: io(() => ctx.storage.get('browserSessions')),
       writeSessions: sessions => io(() => sessions.length === 0 ? ctx.storage.delete('browserSessions') : ctx.storage.put('browserSessions', sessions)).pipe(Effect.asVoid),
       setAlarm: at => io(() => ctx.storage.setAlarm(at)),
-    }, installed, {RESULTS:resultsOf(this.env),generation:runtimeGeneration,RELEASE_ENV:this.env.RELEASE_ENV,sandboxFor:(spec,runId)=>sandboxOf(this.env,this.ctx.exports,spec,runId),credentialsFor:props=>this.ctx.exports.Credentials({props}),stopBrowserSession:id=>browserClose(deskOf(this.env),id).pipe(Effect.provide(FetchHttpClient.layer))});
+    }, installed, {RESULTS:resultsOf(this.env),generation:runtimeGeneration,sandboxFor:(spec,runId)=>sandboxOf(this.env,this.ctx.exports,spec,runId),stopBrowserSession:id=>browserClose(deskOf(this.env),id).pipe(Effect.provide(FetchHttpClient.layer))});
   }
   keeper() {
     const ctx = this.ctx;

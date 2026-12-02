@@ -1,15 +1,8 @@
-import {
-  InstanceCredentials,
-  RequestLimitExceeded,
-  RunTimeout,
-  SchemaDrift,
-} from "@scwrap/domain";
-import type { InstanceCredentialsService } from "@scwrap/domain";
+import { RequestLimitExceeded, RunTimeout, SchemaDrift } from "@scwrap/domain";
 import type { Tracer } from "effect";
 import {
   Cause,
   Clock,
-  ConfigProvider,
   Deferred,
   Duration,
   Effect,
@@ -23,13 +16,11 @@ import {
 } from "effect";
 import { Headers, HttpClient, HttpTraceContext } from "effect/http";
 
-import { frontDeskSettings, ReleaseEnv } from "./credentials.js";
-import type { CredentialsIdentity, CredentialsRefused } from "./credentials.js";
+import type { CredentialsRefused } from "./credentials.js";
 import {
   runLimitMillis,
   runTimeout,
   sandboxItems,
-  withinRunLimit,
 } from "./release-contract.js";
 import type { ReleaseSandbox } from "./release-contract.js";
 import { describeFailure, encodedFailure } from "./runner-protocol.js";
@@ -106,10 +97,6 @@ export interface RunOwnerStorage {
 export interface RunOwnerEnvironment {
   readonly RESULTS: ResultBucket;
   readonly generation?: string | undefined;
-  readonly RELEASE_ENV?: string | undefined;
-  readonly credentialsFor: (
-    identity: CredentialsIdentity
-  ) => InstanceCredentialsService;
   readonly stopBrowserSession: (
     id: string
   ) => Effect.Effect<void, CredentialsRefused>;
@@ -293,20 +280,13 @@ const execute = Effect.fn("Runtime.run")(function* execute(
   const stopRequest = Deferred.await(stopping);
   const services = yield* Effect.context();
 
-  const rpc =
-    spec.release === undefined
-      ? undefined
-      : yield* Effect.fromNullishOr(
-          spec.release.definition.requests.values().next().value
-        ).pipe(Effect.orDie);
-
   const { resultId } = run;
 
-  const sandbox = spec.isolated ? env.sandboxFor?.(spec, resultId) : undefined;
+  const sandbox = env.sandboxFor?.(spec, resultId);
 
   const limit = runLimitMillis(
     sandbox === undefined
-      ? spec.release?.maxRunDuration
+      ? undefined
       : yield* Effect.tryPromise(
           // oxlint-disable-next-line typescript/promise-function-async -- maxRunDuration is the sandbox's RPC method, a Promise boundary.
           () => sandbox().maxRunDuration()
@@ -344,20 +324,13 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     ...Struct.pick(run, ["traceId", "traceUrl"]),
   };
 
-  const validate = Schema.decodeUnknownEffect(
-    rpc === undefined
-      ? Schema.Json
-      : Schema.toEncoded(rpc.successSchema.success),
-    { onExcessProperty: "error" }
-  );
-
   const errorSchema = Schema.Union([
     RunTimeout,
     RequestLimitExceeded,
-    rpc?.successSchema.error ?? Schema.Json,
+    Schema.Json,
   ]);
 
-  const isolatedRun =
+  const stream =
     sandbox === undefined
       ? Stream.die("This instance runs no sandboxes")
       : sandboxItems(
@@ -367,50 +340,6 @@ const execute = Effect.fn("Runtime.run")(function* execute(
           // oxlint-disable-next-line typescript/promise-function-async -- The sandbox awaits this over RPC; it settles when a deploy asks the Run to stop.
           () => Effect.runPromiseWith(services)(Effect.asVoid(stopRequest))
         );
-
-  const sharedRun = Stream.unwrap(
-    Schema.decodeEffect(ReleaseEnv)(env.RELEASE_ENV ?? "{}").pipe(
-      Effect.mapError(
-        () =>
-          new RunOwnerFailure({
-            reason: "RELEASE_ENV is not a JSON object of strings",
-          })
-      ),
-      Effect.map((settings) =>
-        (
-          spec.release?.stream?.(run.input) ??
-          Stream.die("Worker release has no stream")
-        ).pipe(
-          Stream.provideService(
-            ConfigProvider.ConfigProvider,
-            ConfigProvider.fromUnknown({
-              ...Object.fromEntries(
-                Object.entries(settings).filter(
-                  ([name]) => !frontDeskSettings.has(name)
-                )
-              ),
-              SCWRAP_RUN_ID: resultId,
-            })
-          ),
-          Stream.provideService(
-            InstanceCredentials,
-            Option.some(
-              env.credentialsFor({
-                runId: resultId,
-                scraperId: spec.identity.id,
-              })
-            )
-          )
-        )
-      )
-    )
-  );
-
-  const stream = spec.isolated
-    ? isolatedRun
-    : withinRunLimit(sharedRun, limit).pipe(
-        Stream.interruptWhen(Effect.asVoid(stopRequest))
-      );
 
   const storing = yield* Ref.make<StoreState>({
     buffer: [],
@@ -495,18 +424,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
           }));
         }
 
-        const valid = yield* validate(item).pipe(
-          Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
-          Effect.mapError(
-            (error) =>
-              new SchemaDrift({
-                reason: "Output schema rejected item",
-                sample: String(error).slice(0, 500),
-              })
-          )
-        );
-
-        const encoded = JSON.stringify(valid);
+        const encoded = JSON.stringify(item);
         const bytes = new TextEncoder().encode(encoded).byteLength;
 
         if (bytes > outputLimit) {

@@ -86,14 +86,15 @@ describe("remote typed client", () => {
         };
 
         const results = resultsIn(objects);
+        const owned = yield* ownersIn(results, installed, { immediate: true });
 
         const env: RuntimeEnvironment = {
           RESULTS: results,
-          owners: (yield* ownersIn(results, installed, { immediate: true }))
-            .owners,
+          owners: owned.owners,
           runTokens: [
             { name: "default", sha256: yield* digest("test-instance") },
           ],
+          sandbox: owned.sandbox,
         };
 
         const client = yield* createClient({

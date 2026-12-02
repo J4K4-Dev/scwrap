@@ -43,14 +43,14 @@ So a Release stuck in synchronous code, or one whose finalizers never run, does 
 
 ## Each Release in its own sandbox
 
-A Worker release deployed with the 0.3.0 deploy protocol or later runs in its own [Dynamic Worker](https://developers.cloudflare.com/workers/runtime-apis/bindings/worker-loader/), not in the release Worker. The controller marks it `isolation: "dynamic-worker"` and leaves its code out of the release Worker's modules, so the platform never imports it.
+Every Worker release runs in its own [Dynamic Worker](https://developers.cloudflare.com/workers/runtime-apis/bindings/worker-loader/), not in the release Worker. The controller leaves its code out of the release Worker's modules, so the platform never imports it.
 
 - **Its env** holds only `CREDENTIALS`, a front desk stub bound to the Release's own Scraper and Run, `CONFIG`: `RELEASE_ENV` without the Apify Proxy settings, `BROWSER_USE_API_KEY` and `CLOUDFLARE_AI_TOKEN`, and, while the instance exports traces, `TRACES`, a stub of the front desk's `Traces` entrypoint, with `TRACES_PROTOCOL` ([Tracing](tracing.md#spans-from-a-releases-sandbox)). No platform secret or binding enters it, and it cannot pose as another Scraper.
 - **Its outbound requests** go through the release Worker's `Egress` entrypoint, its `globalOutbound`. A raw TCP socket from `cloudflare:sockets` opens and is closed at once, without reaching any host.
 - **Each Run** loads it fresh inside the Run owner's Durable Object, as `<scraper>@<digest>@<runId>`, from `releases/<digest>.mjs` and the platform's `scwrap-sdk.mjs` in the bucket, each checked against its SHA-256 digest. A failed bucket read is tried twice more, 100 and 200 milliseconds later; a missing or altered artifact is not. The controller writes `sdk/<digest>.mjs` for the active platform on every deploy. The `LOADER` binding loads it ([Bindings](infrastructure.md#bindings)).
 - **Input and output checks** run inside the sandbox, against the Release's own Definition. The release Worker asks it whether an input is valid before starting a Run, and MCP asks it for the Definition's JSON Schemas. The sandbox checks every item against the output schema before sending it; the Run owner checks only that each item is JSON of at most 1 MiB.
 
-The controller refuses an artifact a `scwrap` CLI before 0.4.0 built ([Versions an instance accepts](../deploy/how-releases-are-built.md#versions-an-instance-accepts)). Worker releases an instance installed before it ran sandboxes keep running in the shared isolate; `scwrap deploy --changed` deploys such a Worker release again, into its own sandbox. `GET /deployments?include=isolation` and `scwrap deployments` show each Release's `isolation`, `"dynamic-worker"` or `"shared"` ([Known gaps](known-gaps.md#security)).
+The controller refuses an artifact a `scwrap` CLI before 0.4.0 built ([Versions an instance accepts](../deploy/how-releases-are-built.md#versions-an-instance-accepts)).
 
 ## Grants
 

@@ -85,7 +85,7 @@ The values live in the instance's OpenBao document.
 | `Runtime.writeChunk`, `Runtime.writeMetadata` | `scwrap-instance` | The two R2 writes of one chunk of up to 100 items, children of `Runtime.storeItems` with `scwrap.chunk.index`. Only the first 10 chunks get them; the totals cover the rest. |
 | `Runtime.storeResult` | `scwrap-instance` | The final write of the result record. |
 | `Sandbox.run` | `scwrap-instance` | A Release in its own sandbox running one Run, a child of `Runtime.run`, with `scwrap.result.id` ([Spans from a Release's sandbox](#spans-from-a-releases-sandbox)). |
-| `Scraper.run` and below | `scwrap-instance` | The Release's own spans: every `Effect.fn` step, `Download.*`, `Browser`, proxy and captcha spans, with their annotations. Below `Sandbox.run` for a Release in its own sandbox, below `Runtime.run` for one in the shared isolate. |
+| `Scraper.run` and below | `scwrap-instance` | The Release's own spans below `Sandbox.run`: every `Effect.fn` step, `Download.*`, `Browser`, proxy and captcha spans, with their annotations. |
 
 Every span comes from `scwrap-instance`.
 

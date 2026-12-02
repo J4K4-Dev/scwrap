@@ -14,10 +14,16 @@ import {
   runLimitMillis,
   withinRunLimit,
 } from "./release-contract.js";
+import type { ReleaseDefinition } from "./release-contract.js";
 import { encodeFrames, RunnerFailure } from "./runner-protocol.js";
-import type { ReleaseModule } from "./runtime.js";
 import { sandboxTraceExport } from "./tracing.js";
 import type { TracesDesk } from "./tracing.js";
+
+export interface ReleaseModule {
+  readonly definition: ReleaseDefinition;
+  readonly maxRunDuration?: number | undefined;
+  readonly stream?: (input: Schema.Json) => Stream.Stream<unknown, unknown>;
+}
 
 export interface SandboxRun {
   readonly credentials: InstanceCredentialsService;

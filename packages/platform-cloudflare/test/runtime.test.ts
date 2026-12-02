@@ -30,7 +30,11 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 
 import { CredentialsRefused } from "../src/credentials.js";
-import { sandboxContract, verifiedArtifact } from "../src/release-contract.js";
+import {
+  definitionContract,
+  sandboxContract,
+  verifiedArtifact,
+} from "../src/release-contract.js";
 import type { ReleaseSandbox } from "../src/release-contract.js";
 import { requestLimit, sandboxFrames } from "../src/release-sandbox.js";
 import {
@@ -38,12 +42,12 @@ import {
   activeRuns,
   cutByDeployReason,
 } from "../src/run-owner.js";
-import type { RunOwnerEnvironment } from "../src/run-owner.js";
 import { readRunnerItems } from "../src/runner-protocol.js";
 import { ResultStorageFailure, serveRuntimeRequest } from "../src/runtime.js";
 import type { InstalledRelease, RuntimeEnvironment } from "../src/runtime.js";
 import { forwardTraces } from "../src/tracing.js";
 import { ownersIn, resultsIn } from "./results.js";
+import type { CredentialsFor, TestRelease } from "./results.js";
 
 const definition = Scraper.make("catalog", {
   error: Schema.Never,
@@ -84,19 +88,23 @@ const environment = Effect.gen(function* environment() {
     RESULTS: results,
     owners: (yield* ownersIn(results, {})).owners,
     runTokens: [{ name: "default", sha256: yield* digest("test-instance") }],
+    sandbox: () => definitionContract(definition),
   };
 
   const owning = Effect.fnUntraced(function* owning(
     specs: Readonly<Record<string, InstalledRelease>>,
     releaseEnv?: string,
-    credentialsFor?: RunOwnerEnvironment["credentialsFor"]
+    credentialsFor?: CredentialsFor
   ) {
     const owned = yield* ownersIn(results, specs, {
       credentialsFor,
       releaseEnv,
     });
 
-    return { ...owned, env: { ...env, owners: owned.owners } };
+    return {
+      ...owned,
+      env: { ...env, owners: owned.owners, sandbox: owned.sandbox },
+    };
   });
 
   return { env, objects, owning };
@@ -129,7 +137,7 @@ const installed = (stream: Stream.Stream<Schema.Json>) =>
       },
       release: { definition, stream: () => stream },
     },
-  }) satisfies Readonly<Record<string, InstalledRelease>>;
+  }) satisfies Readonly<Record<string, TestRelease>>;
 
 const triggered = Effect.fnUntraced(function* triggered(response: Response) {
   expect(response.status).toBe(202);
@@ -161,7 +169,7 @@ const runToEnd = Effect.fnUntraced(function* runToEnd(
   specs: Readonly<Record<string, InstalledRelease>>,
   input: Request,
   releaseEnv?: string,
-  credentialsFor?: RunOwnerEnvironment["credentialsFor"]
+  credentialsFor?: CredentialsFor
 ) {
   const { owning } = yield* environment;
 
@@ -182,7 +190,7 @@ const runToEnd = Effect.fnUntraced(function* runToEnd(
   };
 });
 
-describe("shared runtime", () => {
+describe("runtime", () => {
   it.effect.prop(
     "retains only the valid serialized prefix",
     {
@@ -999,6 +1007,7 @@ describe("shared runtime", () => {
           runTokens: [
             { name: "default", sha256: yield* digest("test-instance") },
           ],
+          sandbox: () => definitionContract(definition),
         };
 
         const { resultId } = yield* serveRuntimeRequest(
@@ -1177,7 +1186,6 @@ describe("shared runtime", () => {
 const isolatedSpecs = {
   catalog: {
     identity: { digest: "release-v1", id: "catalog", revision: "v1" },
-    isolated: true,
   },
 } satisfies Readonly<Record<string, InstalledRelease>>;
 

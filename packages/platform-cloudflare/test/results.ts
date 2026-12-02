@@ -1,9 +1,67 @@
-import { Effect, Ref } from "effect";
+// @effect-diagnostics asyncFunction:off -- The in-process sandbox implements the sandbox's Promise-based RPC methods, as on an instance.
+import type { InstanceCredentialsService } from "@scwrap/domain";
+import { Effect, Option, Ref, Stream } from "effect";
 
+import { sandboxSettings } from "../src/credentials.js";
+import type { CredentialsIdentity } from "../src/credentials.js";
 import { idempotencyKeeper } from "../src/idempotency.js";
+import {
+  definitionContract,
+  sandboxContract,
+} from "../src/release-contract.js";
+import type { ReleaseSandbox } from "../src/release-contract.js";
+import { sandboxFrames } from "../src/release-sandbox.js";
+import type { ReleaseModule } from "../src/release-sandbox.js";
 import { runOwner } from "../src/run-owner.js";
 import type { RunOwnerEnvironment } from "../src/run-owner.js";
 import type { InstalledRelease, RuntimeEnvironment } from "../src/runtime.js";
+
+export type CredentialsFor = (
+  identity: CredentialsIdentity
+) => InstanceCredentialsService;
+
+export interface TestRelease extends InstalledRelease {
+  readonly release?: ReleaseModule;
+}
+
+const inProcessSandbox = Effect.fnUntraced(function* inProcessSandbox(
+  installed: Readonly<Record<string, TestRelease>>,
+  credentialsFor: CredentialsFor,
+  releaseEnv: string | undefined
+) {
+  const context = yield* Effect.context();
+  const run = Effect.runPromiseWith(context);
+
+  return ({ identity }: InstalledRelease): ReleaseSandbox => {
+    const release = installed[identity.id]?.release;
+
+    if (release === undefined) {
+      throw new Error(`No Release module for ${identity.id}`);
+    }
+
+    const contract = definitionContract(release.definition);
+
+    return {
+      checkInput: async (input) =>
+        Option.getOrNull(await run(contract.checkInput(input))),
+      maxRunDuration: async () =>
+        await Promise.resolve(release.maxRunDuration ?? null),
+      run: async (input, runId, stopRequested) =>
+        Stream.toReadableStreamWith(
+          Stream.encodeText(
+            sandboxFrames(release, input, {
+              credentials: credentialsFor({ runId, scraperId: identity.id }),
+              runId,
+              settings: await run(sandboxSettings(releaseEnv)),
+              stopRequested,
+            })
+          ),
+          context
+        ),
+      schemas: async () => await run(contract.schemas),
+    };
+  };
+});
 
 export const resultsIn = (
   objects: Ref.Ref<Map<string, string>>
@@ -31,9 +89,9 @@ export const resultsIn = (
 
 export const ownersIn = Effect.fnUntraced(function* ownersIn(
   results: RuntimeEnvironment["RESULTS"],
-  installed: Readonly<Record<string, InstalledRelease>>,
+  installed: Readonly<Record<string, TestRelease>>,
   options: {
-    readonly credentialsFor?: RunOwnerEnvironment["credentialsFor"] | undefined;
+    readonly credentialsFor?: CredentialsFor | undefined;
     readonly generation?: () => string;
     readonly immediate?: boolean;
     readonly releaseEnv?: string | undefined;
@@ -54,9 +112,20 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     generation,
     immediate = false,
     releaseEnv,
-    sandboxFor,
     stopBrowserSession = () => Effect.die("Unexpected browser session stop"),
   } = options;
+
+  const sandboxOf = yield* inProcessSandbox(
+    installed,
+    credentialsFor,
+    releaseEnv
+  );
+
+  const sandboxFor =
+    options.sandboxFor ?? ((spec: InstalledRelease) => () => sandboxOf(spec));
+
+  const sandbox = (spec: InstalledRelease) =>
+    sandboxContract(() => sandboxOf(spec));
 
   const storage = yield* Ref.make(new Map<string, unknown>());
   const sessions = yield* Ref.make(new Map<string, unknown>());
@@ -111,9 +180,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
       },
       installed,
       {
-        RELEASE_ENV: releaseEnv,
         RESULTS: results,
-        credentialsFor,
         generation: generation?.(),
         sandboxFor,
         stopBrowserSession,
@@ -192,6 +259,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     drain,
     fire,
     owners,
+    sandbox,
     stop,
     storage,
   };

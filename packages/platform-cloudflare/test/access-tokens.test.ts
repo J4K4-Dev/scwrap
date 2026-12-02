@@ -140,10 +140,11 @@ const namedRuns = Effect.fn("namedRuns")(function* namedRuns(
   named: readonly { readonly name: string; readonly scrapers?: string[] }[]
 ) {
   const RESULTS = resultsIn(objects);
+  const owned = yield* ownersIn(RESULTS, installed, { immediate: true });
 
   const env: RuntimeEnvironment = {
     RESULTS,
-    owners: (yield* ownersIn(RESULTS, installed, { immediate: true })).owners,
+    owners: owned.owners,
     runTokens: accessTokens({
       RUN_TOKENS: JSON.stringify(
         yield* Effect.all(
@@ -156,6 +157,7 @@ const namedRuns = Effect.fn("namedRuns")(function* namedRuns(
       ),
       RUN_TOKEN_SHA256: yield* digest("run-secret"),
     }).run,
+    sandbox: owned.sandbox,
   };
 
   const send = (token: string, path: string, method = "GET") =>

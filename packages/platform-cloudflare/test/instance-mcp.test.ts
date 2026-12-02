@@ -9,8 +9,9 @@ import { TestClock } from "effect/testing";
 
 import { serveInstanceMcp } from "../src/instance-mcp.js";
 import { abandonedReason } from "../src/run-owner.js";
-import type { InstalledRelease, RuntimeEnvironment } from "../src/runtime.js";
+import type { RuntimeEnvironment } from "../src/runtime.js";
 import { ownersIn, resultsIn } from "./results.js";
+import type { TestRelease } from "./results.js";
 
 const definition = Scraper.make("shop", {
   error: Schema.Never,
@@ -97,13 +98,14 @@ const harness = Effect.gen(function* harness() {
           ),
       },
     },
-  } satisfies Readonly<Record<string, InstalledRelease>>;
+  } satisfies Readonly<Record<string, TestRelease>>;
 
   const results = resultsIn(objects);
+  const owned = yield* ownersIn(results, installed, { immediate: true });
 
   const env: RuntimeEnvironment = {
     RESULTS: results,
-    owners: (yield* ownersIn(results, installed, { immediate: true })).owners,
+    owners: owned.owners,
     resultRetentionDays: 7,
     runTokens: [
       { name: "default", sha256: yield* digest("test-token") },
@@ -118,15 +120,19 @@ const harness = Effect.gen(function* harness() {
         sha256: yield* digest("shop-team-token"),
       },
     ],
+    sandbox: owned.sandbox,
   };
 
   const withRelease = Effect.fnUntraced(function* withRelease(
-    release: Readonly<Record<string, InstalledRelease>>,
+    release: Readonly<Record<string, TestRelease>>,
     immediate: boolean
   ) {
     const owning = yield* ownersIn(results, release, { immediate });
 
-    return { ...owning, env: { ...env, owners: owning.owners } };
+    return {
+      ...owning,
+      env: { ...env, owners: owning.owners, sandbox: owning.sandbox },
+    };
   });
 
   const fetch = (request: Request) =>

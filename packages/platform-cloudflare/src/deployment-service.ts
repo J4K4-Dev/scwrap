@@ -9,7 +9,15 @@ import {
   sharedExportsOf,
   sharedModule,
 } from "@scwrap/deploy/protocol";
-import { Clock, Effect, Option, Schedule, Schema, Semaphore } from "effect";
+import {
+  Clock,
+  Effect,
+  Option,
+  Schedule,
+  Schema,
+  Semaphore,
+  Struct,
+} from "effect";
 
 const Module = Schema.Struct({ content: Schema.String, name: Schema.String });
 
@@ -126,16 +134,11 @@ const DeploymentCommand = Schema.Union([
   PlatformRollbackCommand,
 ]);
 
-const RecordedIdentity = Schema.Struct({
-  ...ReleaseIdentity.fields,
-  nodeDigest: Schema.optionalKey(Schema.String),
-});
-
 const Manifest = Schema.Struct({
   generation: Schema.NullOr(Schema.String),
   migrationTag: Schema.optionalKey(Schema.NonEmptyString),
   platformKey: Schema.String,
-  releases: Schema.Array(RecordedIdentity),
+  releases: Schema.Array(ReleaseIdentity),
   versionId: Schema.NullOr(Schema.String),
 });
 
@@ -188,8 +191,7 @@ export const normalizePlatform = Effect.fn("normalizePlatform")(
       names.some(
         (name) =>
           !/^[a-zA-Z0-9_-]+\.mjs$/u.test(name) ||
-          name === "installed-releases.mjs" ||
-          name.startsWith("release-")
+          name === "installed-releases.mjs"
       )
     ) {
       return yield* invalid("Invalid platform modules");
@@ -461,47 +463,31 @@ const assembleDeployment = Effect.fn("assembleDeployment")(
     );
 
     const platform = yield* decode(PlatformRelease, platformText);
-    const modules = [...platform.modules];
-    const imports: string[] = [];
-    const entries: string[] = [];
 
-    for (const [index, release] of manifest.releases.entries()) {
-      const code = yield* verifiedArtifact(
-        artifacts,
-        `releases/${release.digest}.mjs`,
-        release.digest,
-        "Release artifact missing"
-      );
+    const entries = manifest.releases.map((release) =>
+      Effect.as(
+        verifiedArtifact(
+          artifacts,
+          `releases/${release.digest}.mjs`,
+          release.digest,
+          "Release artifact missing"
+        ),
+        `${JSON.stringify(release.id)}:{isolated:true,identity:${JSON.stringify(Struct.pick(release, ["digest", "id", "revision"]))}}`
+      )
+    );
 
-      const { isolation, ...identity } = release;
+    const installed = yield* Effect.all(entries);
 
-      if (isolation === "dynamic-worker") {
-        entries.push(
-          `${JSON.stringify(release.id)}:{isolated:true,identity:${JSON.stringify(identity)}}`
-        );
-        continue;
-      }
-
-      if (
-        !modules.some(({ name }) => name === `release-${release.digest}.mjs`)
-      ) {
-        modules.push({ content: code, name: `release-${release.digest}.mjs` });
-      }
-
-      imports.push(
-        `import * as r${index} from "./release-${release.digest}.mjs";`
-      );
-      entries.push(
-        `${JSON.stringify(release.id)}:{release:r${index},identity:${JSON.stringify(identity)}}`
-      );
-    }
-
-    modules.push({
-      content: `${imports.join("\n")}\nexport const installed={${entries.join(",")}};\nexport const runtimeGeneration=${JSON.stringify(manifest.generation)};`,
-      name: "installed-releases.mjs",
-    });
-
-    return { modules, platform };
+    return {
+      modules: [
+        ...platform.modules,
+        {
+          content: `export const installed={${installed.join(",")}};\nexport const runtimeGeneration=${JSON.stringify(manifest.generation)};`,
+          name: "installed-releases.mjs",
+        },
+      ],
+      platform,
+    };
   }
 );
 
@@ -560,7 +546,7 @@ export const deploymentService = Effect.fn("deploymentService")(
 
           entries[key] = JSON.stringify(
             appendHistory(
-              (yield* read(key, Schema.Array(RecordedIdentity))) ?? [],
+              (yield* read(key, Schema.Array(ReleaseIdentity))) ?? [],
               release,
               sameIdentity
             )
@@ -589,16 +575,13 @@ export const deploymentService = Effect.fn("deploymentService")(
         current: typeof ReleaseIdentity.Type | undefined
       ) {
         const history =
-          (yield* read(
-            releaseHistoryKey(id),
-            Schema.Array(RecordedIdentity)
-          )) ?? [];
+          (yield* read(releaseHistoryKey(id), Schema.Array(ReleaseIdentity))) ??
+          [];
 
         const target = history
           .toReversed()
           .find(
             (candidate) =>
-              candidate.nodeDigest === undefined &&
               !sameIdentity(candidate, current) &&
               (revision === undefined || candidate.revision === revision)
           );
@@ -1088,7 +1071,7 @@ export const deploymentService = Effect.fn("deploymentService")(
                 };
 
                 return options.isolation === true
-                  ? { ...identity, isolation: release.isolation ?? "shared" }
+                  ? { ...identity, isolation: "dynamic-worker" as const }
                   : identity;
               }),
             };

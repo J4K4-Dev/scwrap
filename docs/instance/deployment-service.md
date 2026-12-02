@@ -15,7 +15,7 @@ Every route needs the deployer token. The run token is refused with 401. A [name
 
 | Request | Does |
 | --- | --- |
-| `GET /deployments` | Returns the `generation`, the installed `releases`, the `platformDigest` and a `pendingDeploymentId`. Null fields mean the instance is not initialized. With `?include=isolation`, each Release also names its `isolation`: `"dynamic-worker"` for a Release in its [own sandbox](credentials.md#each-release-in-its-own-sandbox), `"shared"` for one in the release Worker's isolate. With `?include=runs`, `activeRuns` counts the [active Runs](#runs-during-a-deploy) per Scraper, or is `null` when the release Worker does not answer. Both can be asked at once, `?include=isolation,runs`. |
+| `GET /deployments` | Returns the `generation`, the installed `releases`, the `platformDigest` and a `pendingDeploymentId`. Null fields mean the instance is not initialized. With `?include=isolation`, each Release also names its `isolation`, always `"dynamic-worker"`: every Release runs in its [own sandbox](credentials.md#each-release-in-its-own-sandbox). With `?include=runs`, `activeRuns` counts the [active Runs](#runs-during-a-deploy) per Scraper, or is `null` when the release Worker does not answer. Both can be asked at once, `?include=isolation,runs`. |
 | `POST /deployments` | Accepts a deployment command for one Release: `deploymentId`, `expectedGeneration`, an optional `force: true` that [stops active Runs](#forcing-a-deploy) first, and either the `artifact` to install, the scraper ID to `remove`, or the scraper ID to `rollback` with an optional `revision` ([Rolling back](#rolling-back)). An artifact with fields the protocol does not list, such as the `nodeCode` of a Node release, answers 400. Removing a Release the instance does not run answers 404. |
 | `GET /deployments/<deploymentId>` | Reconciles that deployment with Cloudflare and returns its status. Unknown IDs answer 404. |
 | `POST /platform-deployments` | Accepts a new version of the instance's own platform code, `platform`, or `rollbackPlatform`, a retained platform's digest or `null` for the one the last upgrade replaced. Keeps every installed Release. |
@@ -122,7 +122,7 @@ Uploads after the first one keep the Worker's secret bindings and carry no migra
 
 ## Compatibility check
 
-An installed Release imports names from `scwrap-sdk.mjs` ([a versioned contract](../deploy/how-releases-are-built.md#the-shared-module-is-a-versioned-contract)), and Cloudflare refuses a Worker version in which one of those imports is missing. The controller checks this itself before every deploy, upgrade and rollback: it reads the named imports of every Release the new version would contain, and compares them with the names the new version's `scwrap-sdk.mjs` exports. A missing name answers 409, with nothing recorded or uploaded, and names each Release:
+An installed Release imports names from `scwrap-sdk.mjs` ([a versioned contract](../deploy/how-releases-are-built.md#the-shared-module-is-a-versioned-contract)), and a Release's sandbox cannot load when one of those imports is missing. The controller checks this before every deploy, upgrade and rollback: it reads the named imports of every Release the new version would contain, and compares them with the names the new version's `scwrap-sdk.mjs` exports. A missing name answers 409, with nothing recorded or uploaded, and names each Release:
 
 ```text
 Releases incompatible with platform 3f9a1c2e4b5d's scwrap-sdk.mjs, nothing changed: quotes v3 (a1b2c3d4e5f6) imports OldName
@@ -143,7 +143,7 @@ Every activation records what it replaced: each Release identity that left the i
 | `{ "rollbackPlatform": null }` | The platform the last upgrade replaced, with every installed Release. |
 | `{ "rollbackPlatform": "<digest>" }` | That retained platform. |
 
-The controller checks the target's artifacts against their digests and runs the compatibility check first. It never picks the recorded identity of a Node release, which carries a `nodeDigest`. A target that is not recorded answers 404, listing the recorded revisions. [`scwrap rollback`](../deploy/cli.md#scwrap-rollback) and [`scwrap platform rollback`](../deploy/cli.md#scwrap-platform-rollback) send these commands.
+The controller checks the target's artifacts against their digests and runs the compatibility check first. A target that is not recorded answers 404, listing the recorded revisions. [`scwrap rollback`](../deploy/cli.md#scwrap-rollback) and [`scwrap platform rollback`](../deploy/cli.md#scwrap-platform-rollback) send these commands.
 
 A rollback lasts until the next deploy of the same thing. CI deploys the catalog with `--changed` and upgrades the platform from `main` on every push, so after a rollback, revert or fix the change on `main` too; otherwise the next push installs it again. To roll back a bad platform:
 

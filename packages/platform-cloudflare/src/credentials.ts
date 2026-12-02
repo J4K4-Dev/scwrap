@@ -12,11 +12,11 @@ import type { HttpClient } from "effect/http";
 import { openBrowserUse, stopBrowserUse } from "./browser-use.js";
 import { relayHeader } from "./relay-protocol.js";
 
-export const ReleaseEnv = Schema.fromJsonString(
+const ReleaseEnv = Schema.fromJsonString(
   Schema.Record(Schema.String, Schema.String)
 );
 
-export const frontDeskSettings: ReadonlySet<string> = new Set([
+const frontDeskSettings: ReadonlySet<string> = new Set([
   "APIFY_PROXY_HOSTNAME",
   "APIFY_PROXY_PASSWORD",
   "APIFY_PROXY_PORT",

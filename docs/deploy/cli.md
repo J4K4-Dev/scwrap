@@ -67,7 +67,7 @@ pnpm scwrap deployments
   "platformDigest": "…",
   "releases": [
     { "digest": "…", "id": "earthquakes", "isolation": "dynamic-worker", "revision": "v1" },
-    { "digest": "…", "id": "quotes", "isolation": "shared", "revision": "v1" }
+    { "digest": "…", "id": "quotes", "isolation": "dynamic-worker", "revision": "v1" }
   ]
 }
 ```
@@ -90,7 +90,7 @@ pnpm scwrap deploy quotes
 | Argument | Meaning |
 | --- | --- |
 | `scraper-id…` | The Releases to deploy, by Scraper ID. |
-| `--changed` | Skip every selected Release the instance already runs with the same `id`, `revision` and `digest`, unless it is a Worker release still in the shared isolate, which it deploys again into its own sandbox. Without Scraper IDs it considers the whole catalog. It never removes an installed Release, so Releases from other catalogs stay. |
+| `--changed` | Skip every selected Release the instance already runs with the same `id`, `revision` and `digest`. Without Scraper IDs it considers the whole catalog. It never removes an installed Release, so Releases from other catalogs stay. |
 | `--catalog` | A module that exports an array of Releases. It is imported and executed, so use only modules you trust. Defaults to the `SCWRAP_CATALOG` environment variable, which `pnpm scwrap` sets unless it is already set: to `releases/src/catalog.ts` in a Scraper repository, to `apps/infra/src/instance-scrapers.ts` in the Scwrap repository. |
 | `--export` | The name of the exported array. Defaults to the module's default export. |
 | `--journal` | A new directory for this deploy's [journal](#the-journal). It must not exist yet, and its parent must. Without the flag the CLI creates one. |
@@ -116,12 +116,6 @@ A Release that imports a [deprecated name](how-releases-are-built.md#the-shared-
 
 ```text
 Warning: quotes imports OldName (deprecated in @scwrap/deploy 0.2.0) from scwrap-sdk.mjs. A later platform removes them; rebuild against the replacement before upgrading.
-```
-
-A Worker release an instance installed before it ran sandboxes still runs in the shared isolate. `scwrap deployments`, and `scwrap deploy --changed` for installed Releases outside the selection, name every such Release on standard error:
-
-```text
-Warning: quotes still run in the release Worker's shared isolate because they were installed before the instance ran sandboxes; run `scwrap deploy <scraper-id>` to move each into its own sandbox.
 ```
 
 ### What deploy does

@@ -21,7 +21,7 @@ import {
   DeploymentFailure,
   sharedModule,
 } from "./protocol.js";
-import type { DeploymentState, ReleaseIdentity } from "./protocol.js";
+import type { DeploymentState } from "./protocol.js";
 import { deprecatedSharedExports } from "./shared.js";
 
 const Instance = Schema.URLFromString.check(
@@ -273,20 +273,6 @@ const resume = Effect.fn("DeploymentCli.resume")(function* resume(
   return yield* Effect.void;
 });
 
-const sharedWorkerReleases = (
-  releases: readonly (typeof ReleaseIdentity.Type)[]
-) =>
-  releases.flatMap((release) =>
-    release.isolation === "shared" ? [release.id] : []
-  );
-
-const warnShared = (ids: readonly string[]) =>
-  ids.length === 0
-    ? Effect.void
-    : Console.error(
-        `Warning: ${ids.join(", ")} still run in the release Worker's shared isolate because they were installed before the instance ran sandboxes; run \`scwrap deploy <scraper-id>\` to move each into its own sandbox.`
-      );
-
 const list = Command.make(
   "deployments",
   {},
@@ -295,7 +281,6 @@ const list = Command.make(
     const state = yield* client.readDeployments();
 
     yield* Console.log(JSON.stringify(state, null, 2));
-    yield* warnShared(sharedWorkerReleases(state.releases));
   })
 ).pipe(
   Command.withDescription("Show the instance generation and deployed releases")
@@ -382,13 +367,8 @@ const deploy = Command.make(
           (release) =>
             release.id === artifact.id &&
             release.revision === artifact.revision &&
-            release.digest === artifact.digest &&
-            !sharedWorkerReleases([release]).includes(release.id)
+            release.digest === artifact.digest
         )
-    );
-
-    yield* warnShared(
-      sharedWorkerReleases(installed).filter((id) => !ids.includes(id))
     );
 
     if (pending.length === 0) {

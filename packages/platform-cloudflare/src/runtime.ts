@@ -17,15 +17,9 @@ import {
   IdempotencyConflict,
   IdempotencyKey,
 } from "./idempotency.js";
-import { definitionContract, ReleaseUnavailable } from "./release-contract.js";
-import type { ReleaseContract, ReleaseDefinition } from "./release-contract.js";
+import { ReleaseUnavailable } from "./release-contract.js";
+import type { ReleaseContract } from "./release-contract.js";
 import type { RunOwnerFailure, RunStart } from "./run-owner.js";
-
-export interface ReleaseModule {
-  readonly definition: ReleaseDefinition;
-  readonly maxRunDuration?: number | undefined;
-  readonly stream?: (input: Schema.Json) => Stream.Stream<unknown, unknown>;
-}
 
 export interface InstalledRelease {
   readonly identity: {
@@ -33,8 +27,6 @@ export interface InstalledRelease {
     readonly revision: string;
     readonly digest: string;
   };
-  readonly release?: ReleaseModule | undefined;
-  readonly isolated?: true | undefined;
 }
 
 const noSandboxes = new ReleaseUnavailable({
@@ -75,10 +67,7 @@ export const releaseContract = (
   spec: InstalledRelease,
   sandbox: ((spec: InstalledRelease) => ReleaseContract) | undefined
 ): ReleaseContract => {
-  const contract =
-    spec.release === undefined
-      ? (sandbox?.(spec) ?? noSandbox)
-      : definitionContract(spec.release.definition);
+  const contract = sandbox?.(spec) ?? noSandbox;
 
   const recorded = recordedUnavailability(spec);
 

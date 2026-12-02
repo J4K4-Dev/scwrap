@@ -51,7 +51,7 @@ Sharing another module is a change to the instance platform, not to your Scraper
 
 ## The shared module is a versioned contract
 
-An installed Release imports its names from `scwrap-sdk.mjs` when the release Worker loads, so the names it exports are a contract between the platform and every Release installed on it. A platform whose `scwrap-sdk.mjs` lacks a name an installed Release imports cannot load that Release, and Cloudflare refuses the whole Worker version.
+An installed Release imports its names from the platform's `scwrap-sdk.mjs` when its [sandbox](../instance/credentials.md#each-release-in-its-own-sandbox) loads, so the names it exports are a contract between the platform and every Release installed on it. A platform whose `scwrap-sdk.mjs` lacks a name an installed Release imports cannot load that Release, and the instance answers every request to run it with 503 `release_unavailable`.
 
 [`sdk-contract.json`](../../packages/deploy/src/sdk-contract.json) in `@scwrap/deploy` lists every exported name. A test builds `scwrap-sdk.mjs` and fails when its exports differ from that list, so every change to them is an explicit edit of the contract:
 
