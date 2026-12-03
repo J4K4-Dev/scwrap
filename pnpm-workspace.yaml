@@ -22,7 +22,6 @@ minimumReleaseAgeExclude:
   - "@alchemy.run/docker@2.0.0-beta.88"
   - "@alchemy.run/node-utils@2.0.0-beta.88"
   - "@alchemy.run/planetscale@2.0.0-beta.88"
-  - "@alchemy.run/railway@2.0.0-beta.88"
   - "@alchemy.run/redis@2.0.0-beta.88"
   - "@alchemy.run/sql@2.0.0-beta.88"
   - "@distilled.cloud/acme@1.0.0-rc.23"
@@ -33,6 +32,5 @@ minimumReleaseAgeExclude:
   - "@distilled.cloud/core@1.0.0-rc.23"
   - "@distilled.cloud/iceberg@1.0.0-rc.23"
   - "@distilled.cloud/planetscale@1.0.0-rc.23"
-  - "@distilled.cloud/railway@1.0.0-rc.23"
   - "@distilled.cloud/s3@1.0.0-rc.23"
   - alchemy@2.0.0-beta.88

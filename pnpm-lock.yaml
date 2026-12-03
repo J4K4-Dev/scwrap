@@ -286,9 +286,6 @@ importers:
       '@alchemy.run/planetscale':
         specifier: 2.0.0-beta.88
         version: 2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)
-      '@alchemy.run/railway':
-        specifier: 2.0.0-beta.88
-        version: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)
       '@effect/ai-cloudflare':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0)
@@ -672,30 +669,6 @@ packages:
       pg:
         optional: true
 
-  '@alchemy.run/railway@2.0.0-beta.88':
-    resolution: {integrity: sha512-0egRfO8sD5+rQTvz57Y261RbUcBuJgUm3Uw+XIz2sjz3VBugiUwxKwI7QfQoDQgHXHfIeXiVCEHByM07H9Nbwg==}
-    peerDependencies:
-      '@effect/platform-node': ~4.2.0
-      alchemy: 2.0.0-beta.88
-      effect: ~4.2.0
-      mongodb: ^6.10.0
-      mysql2: ^3.24.2
-      pg: ^8.22.0
-    peerDependenciesMeta:
-      '@effect/platform-node':
-        optional: true
-      mongodb:
-        optional: true
-      mysql2:
-        optional: true
-      pg:
-        optional: true
-
-  '@alchemy.run/redis@2.0.0-beta.88':
-    resolution: {integrity: sha512-og4WQVaQ6tzq9OiyixiDXYqAoBtR4nf3k3drmZkMLdgwsdqn176mRCapdOiuvViPDwXwKSCExvhYR3ldyjJyZg==}
-    peerDependencies:
-      effect: ~4.2.0
-
   '@alchemy.run/sigil@0.1.0-alpha.5':
     resolution: {integrity: sha512-cd8fLeGVMfSK+8aptKcfRJ8Wop30FotAMU5EYi2wED5j5r3Paqni1DiJxivenSDRbhw+O4XIn5QAlA0Eyi1roQ==}
     engines: {node: '>=22'}
@@ -1003,11 +976,6 @@ packages:
 
   '@distilled.cloud/planetscale@1.0.0-rc.23':
     resolution: {integrity: sha512-s2f1UDArwNilNy4XaBkZIUPvRWOujDAawPXk3z4kDqTW3XHP4lUfUZy7poIU6rOgwEsaqKh5JRcElGnTf8EjkA==}
-    peerDependencies:
-      effect: ~4.1.7
-
-  '@distilled.cloud/railway@1.0.0-rc.23':
-    resolution: {integrity: sha512-l7USzhUgmyTxtww7kUvJpJn4q1vOBWPa2UtPedmtS14JDtPku+MwEuRknu5zm9xa7oNwhUtRgIbsY8MDggNaQw==}
     peerDependencies:
       effect: ~4.1.7
 
@@ -4030,25 +3998,6 @@ snapshots:
       - '@effect/sql-pg'
       - '@types/pg'
 
-  '@alchemy.run/railway@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)':
-    dependencies:
-      '@alchemy.run/docker': 2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)
-      '@alchemy.run/redis': 2.0.0-beta.88(effect@4.2.0)
-      '@distilled.cloud/aws': 1.0.0-rc.23(effect@4.2.0)
-      '@distilled.cloud/core': 1.0.0-rc.23(effect@4.2.0)
-      '@distilled.cloud/railway': 1.0.0-rc.23(effect@4.2.0)
-      alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
-      effect: 4.2.0
-      rolldown: 1.2.16
-    optionalDependencies:
-      '@effect/platform-node': 4.2.0(effect@4.2.0)(redis@6.3.0)
-    transitivePeerDependencies:
-      - '@effect/platform-bun'
-
-  '@alchemy.run/redis@2.0.0-beta.88(effect@4.2.0)':
-    dependencies:
-      effect: 4.2.0
-
   '@alchemy.run/sigil@0.1.0-alpha.5': {}
 
   '@alchemy.run/sql@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)':
@@ -4385,11 +4334,6 @@ snapshots:
       effect: 4.2.0
 
   '@distilled.cloud/planetscale@1.0.0-rc.23(effect@4.2.0)':
-    dependencies:
-      '@distilled.cloud/core': 1.0.0-rc.23(effect@4.2.0)
-      effect: 4.2.0
-
-  '@distilled.cloud/railway@1.0.0-rc.23(effect@4.2.0)':
     dependencies:
       '@distilled.cloud/core': 1.0.0-rc.23(effect@4.2.0)
       effect: 4.2.0

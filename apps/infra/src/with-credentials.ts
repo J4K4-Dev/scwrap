@@ -261,15 +261,8 @@ NodeRuntime.runMain(
               )),
               ...(yield* read(
                 `${mount}/data/development/database`,
-                Schema.Struct({
-                  CLOUDFLARE_API_TOKEN: Schema.NonEmptyString,
-                  SCWRAP_DATABASE_PASSWORD: Schema.NonEmptyString,
-                })
+                Schema.Struct({ CLOUDFLARE_API_TOKEN: Schema.NonEmptyString })
               )),
-              RAILWAY_API_TOKEN: (yield* read(
-                "personal/data/railway",
-                Schema.Struct({ RAILWAY_API_TOKEN: Schema.NonEmptyString })
-              )).RAILWAY_API_TOKEN,
               ...(yield* read(
                 "personal/data/planetscale",
                 Schema.Struct({
