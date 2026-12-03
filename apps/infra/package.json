@@ -26,10 +26,10 @@
     "instance:destroy": "node src/with-credentials.ts --instance src/instance-destroy.sh"
   },
   "dependencies": {
-    "@alchemy.run/axiom": "2.0.0-beta.87",
-    "@alchemy.run/cloudflare": "2.0.0-beta.87",
-    "@alchemy.run/planetscale": "2.0.0-beta.87",
-    "@alchemy.run/railway": "2.0.0-beta.87",
+    "@alchemy.run/axiom": "2.0.0-beta.88",
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@alchemy.run/planetscale": "2.0.0-beta.88",
+    "@alchemy.run/railway": "2.0.0-beta.88",
     "@effect/ai-cloudflare": "4.2.0",
     "@effect/platform-node": "4.2.0",
     "@scwrap/ai-cloudflare": "workspace:*",
@@ -40,7 +40,7 @@
     "@scwrap/earthquakes": "workspace:*",
     "@scwrap/platform-apify": "workspace:*",
     "@scwrap/platform-cloudflare": "workspace:*",
-    "alchemy": "2.0.0-beta.87",
+    "alchemy": "2.0.0-beta.88",
     "effect": "4.2.0"
   },
   "devDependencies": {
