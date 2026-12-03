@@ -15,6 +15,8 @@
     "infra:database:deploy": "pnpm --filter @scwrap/infra database:deploy",
     "infra:database:plan": "pnpm --filter @scwrap/infra database:plan",
     "infra:database:verify": "pnpm --filter @scwrap/infra database:verify",
+    "infra:docs:deploy": "pnpm --filter @scwrap/infra docs:deploy",
+    "infra:docs:plan": "pnpm --filter @scwrap/infra docs:plan",
     "infra:instance:deploy": "pnpm --filter @scwrap/infra instance:deploy",
     "infra:instance:destroy": "pnpm --filter @scwrap/infra instance:destroy",
     "infra:instance:fresh": "pnpm --filter @scwrap/infra instance:fresh",

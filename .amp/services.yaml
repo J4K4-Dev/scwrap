@@ -5,4 +5,4 @@ services:
     portal:
       url: /
       title: Scwrap docs
-      description: Local preview of the docs site rendered from docs/; the production instance serves it at scwrap.j4k4.dev.
+      description: Local preview of the docs site rendered from docs/; production serves it at scwrap.dev.

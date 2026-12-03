@@ -2,6 +2,7 @@
   "name": "@scwrap/client",
   "version": "0.8.0",
   "description": "Typed client for a Scwrap instance: run Scrapers and read their results.",
+  "homepage": "https://scwrap.dev",
   "license": "MIT",
   "repository": {
     "type": "git",

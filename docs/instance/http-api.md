@@ -240,9 +240,9 @@ A Workers spending limit set on the account ([Spend management](https://develope
 
 Routes, answers and the result record change only by the rules in [Shipping safely](../project/shipping-safely.md#the-http-api-and-result-records): new fields and routes can appear at any time, so ignore fields you do not know, and nothing is changed or removed without a deprecation through one SDK minor version.
 
-## Docs
+## Other paths
 
-Any other `GET` is answered from the docs site stored in the bucket, without a token. The docs are public, like the repository they are built from. The API paths (`/scrapers`, `/results`, `/mcp`, `/deployments`, `/platform-deployments`, `/internal`) each require their bearer token and answer `401` without it.
+An instance serves no pages of its own. Any other `GET` or `HEAD` answers `404` without a token, or, when the instance sets `SCWRAP_INSTANCE_REDIRECT_ORIGIN` ([Variables](infrastructure.md#variables)), `301` to the same path and query on that origin. The production instance redirects to the docs at `https://scwrap.dev`. The API paths (`/scrapers`, `/results`, `/mcp`, `/deployments`, `/platform-deployments`, `/internal`) each require their bearer token and answer `401` without it.
 
 ## Source
 

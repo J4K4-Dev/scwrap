@@ -79,6 +79,7 @@ It asks you to type the stage name, then deletes the stage's Workers with their 
 | `SCWRAP_INSTANCE_SHARED_ACCOUNT` | No | `accept` to run in an account that holds other Workers or secrets ([A dedicated account](#a-dedicated-account)). |
 | `SCWRAP_INSTANCE_RUN_TOKENS`, `SCWRAP_INSTANCE_DEPLOYER_TOKENS` | No | [Named tokens](#named-tokens), each optionally limited to some Scrapers. |
 | `SCWRAP_INSTANCE_GRANTS` | No | The [grants table](credentials.md#grants), not secret. Becomes `GRANTS`. |
+| `SCWRAP_INSTANCE_REDIRECT_ORIGIN` | No | An HTTPS origin that every `GET` or `HEAD` outside the API answers `301` to, with the same path and query ([Other paths](http-api.md#other-paths)); unset, those answer `404`. Becomes `REDIRECT_ORIGIN`. |
 | `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` | No | How many days Run records and items are kept, a whole number from 1 to 3650; 30 when unset. Sets the `RunResults` lifecycle rule and becomes `RESULT_RETENTION_DAYS`. |
 | `SCWRAP_INSTANCE_RELEASE_ENV` | No | The JSON object that becomes `RELEASE_ENV` on a fresh install: the [Apify Proxy](../providers/apify-proxy.md#configuration) and [Workers AI](../providers/workers-ai.md) settings the front desk reads. An AI token inside it needs Workers AI Read and AI Gateway Run. |
 | `SCWRAP_INSTANCE_SCRAPER_SETTINGS` | No | The JSON object from Scraper IDs to their [settings](credentials.md#settings) that becomes `SCRAPER_SETTINGS` on a fresh install; `{}` when unset. |
@@ -96,7 +97,7 @@ pnpm infra:instance:deploy --stage <stage> --detailed
 pnpm infra:instance:destroy --stage <stage>
 ```
 
-Plan and deploy build the docs site and the platform first. Planning is read-only. When you deploy by hand, never pass `--yes`, never approve the creation or upgrade of Alchemy's state store as a side effect, and never adopt existing resources. A stage selects state, not credentials: check that the account, zone, stage and hostname are the ones you mean before you deploy.
+Plan and deploy build the platform first. Planning is read-only. When you deploy by hand, never pass `--yes`, never approve the creation or upgrade of Alchemy's state store as a side effect, and never adopt existing resources. A stage selects state, not credentials: check that the account, zone, stage and hostname are the ones you mean before you deploy.
 
 ### In CI
 
@@ -137,13 +138,12 @@ Before it creates or changes anything, the Stack builds the platform and, when t
 
 The Stack creates resources in this order.
 
-1. **The R2 buckets.** Both private, with no public domain, and retained when the Stack is destroyed. `Results` holds Release artifacts, platform manifests and the docs, with no lifecycle rule; its name predates the split. `RunResults` holds Run records and items, with one lifecycle rule, `delete-expired-results`, that deletes every object `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` days after it was written (30 by default).
+1. **The R2 buckets.** Both private, with no public domain, and retained when the Stack is destroyed. `Results` holds Release artifacts and platform manifests, with no lifecycle rule; its name predates the split. `RunResults` holds Run records and items, with one lifecycle rule, `delete-expired-results`, that deletes every object `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` days after it was written (30 by default).
 2. **The release Worker's bootstrap.** The `ReleaseBootstrap` resource calls `bootstrapInstance`, which uploads the release Worker only when it does not exist yet: the platform with no Releases, the initial migration for the `Runner` class and the bootstrap secrets. On an installed instance it changes nothing. The controller binds the release Worker, and Cloudflare refuses a service binding to a Worker that does not exist (error 10143), so this comes first.
 3. **The controller Worker.** The `Controller` resource uploads `scwrap-instance-<stage>-controller` with the Cloudflare API, `DEPLOY_API_TOKEN` included, and attaches the instance hostname to it as its Custom Domain. It refuses a hostname that another Worker serves, then waits for the controller to answer `GET /deployments`. workers.dev and preview routes are disabled. Both are retained on teardown.
 4. **The release Worker's platform.** The `SharedWorker` resource builds the platform and calls [`installInstance`](deployment-service.md#installing-and-upgrading-the-platform), which uploads it through the controller. It has no route of its own: the controller forwards every request that is not a deployment request to it through a service binding. `installInstance` turns off its workers.dev and preview URLs on every apply.
-5. **The docs.** The VitePress build in `apps/docs/.vitepress/dist` is uploaded to the `Results` bucket under `docs/`. A changed build is uploaded again and stale files are deleted. Every page loads the [Amp feedback widget](https://ampcode.com/docs/feedback-widget) of the `j4k4dev/scwrap` Amp project, allowed on `https://scwrap.j4k4.dev` only; it stays hidden until a page is opened with `?amp`, and only members of the project can send comments.
-6. **The AI Gateway.** `scwrap-captcha-<stage>`, authenticated, with logs and no cache, which Clef captcha calls from Worker releases with the `ai:workers-ai` grant go through with the AI token ([Workers AI](../providers/workers-ai.md)).
-7. **The Container application.** `ProxyRelay`, created with `scheduling_policy: "durable_object"` and attached to the Worker's `ProxyRelay` class, the [proxy relay](credentials.md#the-proxy-relay).
+5. **The AI Gateway.** `scwrap-captcha-<stage>`, authenticated, with logs and no cache, which Clef captcha calls from Worker releases with the `ai:workers-ai` grant go through with the AI token ([Workers AI](../providers/workers-ai.md)).
+6. **The Container application.** `ProxyRelay`, created with `scheduling_policy: "durable_object"` and attached to the Worker's `ProxyRelay` class, the [proxy relay](credentials.md#the-proxy-relay).
 
 `Runner`, the class of Run owners and idempotency keepers, and `ProxyRelay` are Durable Object classes of the release Worker. The deployment controller is a Durable Object class of the controller Worker, which release code cannot reach: it shares no isolate with the release Worker, and the release Worker has no binding to it.
 
@@ -167,8 +167,9 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 | `PROXY_RELAY` | The `ProxyRelay` Durable Object class, attached to its own Container application, the [proxy relay](credentials.md#the-proxy-relay). Only the front desk uses it. |
 | `GRANTS` | The owner's [grants table](credentials.md#grants), plain text, from `SCWRAP_INSTANCE_GRANTS`. |
 | `RESULTS` | The `RunResults` bucket: Run records, items and the run index. |
-| `ARTIFACTS` | The `Results` bucket, read for Release modules, `scwrap-sdk.mjs` and the docs. |
+| `ARTIFACTS` | The `Results` bucket, read for Release modules and `scwrap-sdk.mjs`. |
 | `INSTANCE_URL` | The instance's public HTTPS origin. |
+| `REDIRECT_ORIGIN` | Only while `SCWRAP_INSTANCE_REDIRECT_ORIGIN` is set: the origin that other `GET` requests are redirected to. |
 | `RUN_TOKEN_SHA256` | The SHA-256 digest of the run token ([Tokens](#tokens)). Plain text: the Worker stores no copy of the token. |
 | `RESULT_RETENTION_DAYS` | The result retention in days, plain text, from `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS`. The MCP `list_runs` tool states it. |
 | `RUN_TOKENS` | The named run tokens as a JSON array of name, digest and optional Scraper IDs ([Named tokens](#named-tokens)). |
@@ -251,7 +252,7 @@ An instance runs on the account's Workers Paid plan, $5 a month, and most of a s
 | [Workers](https://developers.cloudflare.com/workers/platform/pricing/#workers) | 10 million requests, 30 million CPU ms | $0.30 per million requests, $0.02 per million CPU ms | Every API request, including each read while a caller polls a Run. |
 | [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) | 1 million requests, 400,000 GB-s | $0.15 per million requests, $12.50 per million GB-s | Each Run owner is billed at 128 MB for as long as its Run runs: 15 GB-s for a 2-minute Run, 75 GB-s for 10 minutes. The included duration covers about 890 hours of Runs. |
 | [Dynamic Workers](https://developers.cloudflare.com/dynamic-workers/pricing/) (`LOADER`) | 1,000 unique Dynamic Workers | $0.002 per Dynamic Worker per day | Cloudflare counts each unique Worker ID and code once per day. The instance loads each Release under a stable ID, its Scraper ID with the digests of its code, the sandbox and the shared SDK, so a Release counts once on each day it runs, however many Runs it has: 20 Releases that run daily are about 600 a month. A deploy that changes a Release's code, or every Release's after an instance update, counts it again that day. Their requests and CPU time count as Workers usage. |
-| [R2](https://developers.cloudflare.com/r2/pricing/) | 10 GB-month, 1 million Class A and 10 million Class B operations | $0.015 per GB-month, $4.50 per million Class A, $0.36 per million Class B | Run records and items, kept for the result retention (30 days by default), plus Release artifacts and the docs. Each stored chunk of items is two Class A writes. |
+| [R2](https://developers.cloudflare.com/r2/pricing/) | 10 GB-month, 1 million Class A and 10 million Class B operations | $0.015 per GB-month, $4.50 per million Class A, $0.36 per million Class B | Run records and items, kept for the result retention (30 days by default), plus Release artifacts. Each stored chunk of items is two Class A writes. |
 | [Containers](https://developers.cloudflare.com/containers/pricing/) (`ProxyRelay`, `basic`) | 25 GiB-hours memory, 375 vCPU-minutes, 200 GB-hours disk | $0.009 per GiB-hour, $0.072 per vCPU-hour, $0.000252 per GB-hour | Only while the relay is awake: from a proxied request until 10 minutes after the last one. Awake, the `basic` instance bills 1 GiB of memory and 4 GB of disk per hour, and CPU only while it works. |
 
 For example, 20 Releases that run every day, 3,000 Runs a month of 2 minutes each, with the relay awake 60 hours:
@@ -278,7 +279,7 @@ A relay kept awake all month by steady proxied traffic adds about $7 for memory 
    | Probe | Checks | Runs when set |
    | --- | --- | --- |
    | `fresh-egress` | One Run fetches an IP echo directly and through `apifyProxy`; the two addresses must differ. | `APIFY_PROXY_PASSWORD` |
-   | `fresh-browser-run` | `browserRun` opens the instance's docs and reads the title. | Always |
+   | `fresh-browser-run` | `browserRun` opens `https://scwrap.dev/` and reads the title. | Always |
    | `fresh-browser-use` | `browserUse` does the same, in one Browser Use session with a 2-minute timeout. | `BROWSER_USE_API_KEY` |
    | `fresh-captcha` | captcha-templates, `firstConfident` and Clef through `AiGateway` read a [fixture captcha](../../apps/infra/fresh-instance/fixtures/captcha.jpg). | `CLOUDFLARE_AI_TOKEN` |
    | `fresh-throughput` | Three Runs: `SCWRAP_FRESH_ITEMS` items without requests (20,000), `SCWRAP_FRESH_FETCHES` items with one direct request each (2,000), and `SCWRAP_FRESH_PROXIED` items with one Apify Proxy request each (50, when `APIFY_PROXY_PASSWORD` is set). Each must store every item. | Always |
@@ -321,8 +322,20 @@ The proxy relay's Container application is declared by a small native-API provid
 - The image, size, network access and entrypoint are chosen by the `ProxyRelay` Durable Object at start, not by the application declaration.
 - Applications with the current policy do not support `max_instances`. The application runs one Container per `ProxyRelay` Durable Object, and the Worker names one relay per platform version.
 
+## The docs site
+
+The docs at `https://scwrap.dev` are the project's own site, not part of any instance: an instance, production included, serves no docs. A separate Alchemy Stack, `ScwrapDocs` in [`apps/infra/alchemy.docs.ts`](../../apps/infra/alchemy.docs.ts), uploads the VitePress build in `apps/docs/.vitepress/dist` as the static assets of the Worker `scwrap-docs`, with no script and no workers.dev URL, and attaches `scwrap.dev` to it as its Custom Domain. It has one stage, `production`, in the maintainer's account; CI's deploy job applies it before the production instance with the same Cloudflare credentials, and by hand:
+
+```sh
+pnpm infra:docs:plan --stage production
+pnpm infra:docs:deploy --stage production
+```
+
+Both build the docs first. Every page loads the [Amp feedback widget](https://ampcode.com/docs/feedback-widget) of the `j4k4dev/scwrap` Amp project, allowed on `https://scwrap.dev`; it stays hidden until a page is opened with `?amp`, and only members of the project can send comments. The production instance sets `SCWRAP_INSTANCE_REDIRECT_ORIGIN=https://scwrap.dev`, so a docs link to `https://scwrap.j4k4.dev/<path>` lands on the same page of the site. A copy of the repository that deploys its own instance needs neither this Stack nor a docs build.
+
 ## Source
 
 - [alchemy.instance.ts](../../apps/infra/alchemy.instance.ts): the Stack
-- [instance-worker.ts](../../apps/infra/src/instance-worker.ts), [instance-controller.ts](../../apps/infra/src/instance-controller.ts), [instance-docs.ts](../../apps/infra/src/instance-docs.ts), [instance-container.ts](../../apps/infra/src/instance-container.ts), [instance-secret.ts](../../apps/infra/src/instance-secret.ts): its resources
+- [alchemy.docs.ts](../../apps/infra/alchemy.docs.ts): the docs site
+- [instance-worker.ts](../../apps/infra/src/instance-worker.ts), [instance-controller.ts](../../apps/infra/src/instance-controller.ts), [instance-container.ts](../../apps/infra/src/instance-container.ts), [instance-secret.ts](../../apps/infra/src/instance-secret.ts): its resources
 - [instance-metadata.ts](../../apps/infra/src/instance-metadata.ts): the Worker's nonsecret metadata

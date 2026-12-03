@@ -11,7 +11,7 @@
 
 `browserRun` and `browserUse` load `@cloudflare/playwright` only when a page opens, so Node, such as the `scwrap` CLI, can import them.
 
-The reference is [The Browser Capability](../../docs/browser/browser.md) and [Providing a Browser](../../docs/browser/providing-a-browser.md).
+The reference is [The Browser Capability](https://scwrap.dev/browser/browser) and [Providing a Browser](https://scwrap.dev/browser/providing-a-browser).
 
 ## Tests
 

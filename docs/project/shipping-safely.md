@@ -3,14 +3,14 @@ title: Shipping safely
 description: Run the gate, push to main, and change a live instance only with the owner's approval.
 ---
 
-This page covers the Scwrap repository itself. Code reaches its `main` after the checks pass. Every push to `main` then deploys the maintainer's production instance and every Release of this repository's catalog that changed; Releases other repositories deployed to the instance stay installed. There are no pull requests. A copy of the repository that deploys its own instance keeps the gate and gives the deploy job its credentials as repository secrets ([Infrastructure](../instance/infrastructure.md#in-ci)).
+This page covers the Scwrap repository itself. Code reaches its `main` after the checks pass. Every push to `main` then deploys the docs site at `https://scwrap.dev`, the maintainer's production instance and every Release of this repository's catalog that changed; Releases other repositories deployed to the instance stay installed. There are no pull requests. A copy of the repository that deploys its own instance keeps the gate and gives the deploy job its credentials as repository secrets ([Infrastructure](../instance/infrastructure.md#in-ci)).
 
 ```mermaid
 flowchart TB
     A["Local gate<br/>check, test, build"]:::core --> B["Push to main"]:::infra
     B --> C["CI: lint, typecheck, build"]:::infra
     C --> D["CI: tests"]:::infra
-    D --> E["Deploy production<br/>Stack, then changed Releases"]:::host
+    D --> E["Deploy production<br/>docs, Stack, then changed Releases"]:::host
     E --> F["Check the deployed catalog"]:::host
     classDef core fill:#dbeafe,stroke:#2563eb,color:#172554
     classDef host fill:#dcfce7,stroke:#16a34a,color:#052e16
@@ -45,7 +45,7 @@ Lefthook runs `pnpm check` and `pnpm test` before every commit, and the changese
 | --- | --- |
 | Lint, typecheck, and build | `pnpm turbo run check build`, `pnpm scwrap --help`, and the `@scwrap/deploy` and `@scwrap/infra` tests. It archives the build outputs. |
 | Test | Two parallel suites alongside the build job, each building its own prerequisites: Captcha (`@scwrap/captcha-templates`) and Other packages. |
-| Deploy production | Waits for every job above. Deploys the `ScwrapInstance/production` Stack, up to four attempts 20, 40 and 60 seconds apart, then runs `pnpm scwrap deploy --changed` for the catalog, then checks the deployed catalog. It keeps the journal as a workflow artifact. |
+| Deploy production | Waits for every job above. Deploys the docs site, the `ScwrapDocs/production` Stack ([The docs site](../instance/infrastructure.md#the-docs-site)), then the `ScwrapInstance/production` Stack, up to four attempts 20, 40 and 60 seconds apart, then runs `pnpm scwrap deploy --changed` for the catalog, then checks the deployed catalog. It keeps the journal as a workflow artifact. |
 
 The first two jobs hold no credentials. The deploy job reads the production document from OpenBao through GitHub OIDC ([Infrastructure](../instance/infrastructure.md#using-openbao)).
 

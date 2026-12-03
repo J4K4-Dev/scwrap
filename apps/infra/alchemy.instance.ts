@@ -20,12 +20,9 @@ import {
   InstanceController,
   instanceControllerProvider,
 } from "./src/instance-controller.js";
-import {
-  InstanceDocs,
-  instanceDocsDigest,
-  instanceDocsProvider,
-} from "./src/instance-docs.js";
+import { instanceDocsProvider } from "./src/instance-docs.js";
 import { instanceGrants } from "./src/instance-grants.js";
+import { instanceRedirectOrigin } from "./src/instance-redirect.js";
 import { instanceRetentionDays } from "./src/instance-retention.js";
 import {
   InstanceSecret,
@@ -188,6 +185,9 @@ export default Alchemy.Stack(
         Effect.orDie
       ),
       instanceUrl: address.origin,
+      redirectOrigin: yield* instanceRedirectOrigin(
+        "SCWRAP_INSTANCE_REDIRECT_ORIGIN"
+      ).pipe(Effect.orDie),
       resultRetentionDays,
       resultsBucketName: runResults.bucketName,
       runTokenDigest: yield* instanceSecretDigest(
@@ -234,16 +234,6 @@ export default Alchemy.Stack(
       accountId,
       className: "ProxyRelay",
       workerName: worker.workerName,
-    });
-
-    const docsDirectory = new URL("../docs/.vitepress/dist", import.meta.url)
-      .pathname;
-
-    yield* InstanceDocs("Docs", {
-      accountId,
-      bucketName: results.bucketName,
-      digest: yield* instanceDocsDigest(docsDirectory).pipe(Effect.orDie),
-      directory: docsDirectory,
     });
 
     const captchaGateway = yield* Cloudflare.AI.Gateway("CaptchaGateway", {

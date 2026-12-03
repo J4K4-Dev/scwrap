@@ -2,6 +2,7 @@
   "name": "@scwrap/captcha-templates",
   "version": "0.8.0",
   "description": "Template-matching TextCaptchaSolver for fixed-font text captchas, with a glyph-model trainer.",
+  "homepage": "https://scwrap.dev",
   "license": "MIT",
   "repository": {
     "type": "git",

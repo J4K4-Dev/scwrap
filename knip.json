@@ -9,6 +9,7 @@
     "apps/infra": {
       "entry": [
         "alchemy.database.ts",
+        "alchemy.docs.ts",
         "alchemy.instance.ts",
         "alchemy.traces-dashboard.ts",
         "src/database.ts",

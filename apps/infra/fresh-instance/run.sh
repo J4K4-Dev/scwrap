@@ -251,11 +251,11 @@ else
 fi
 
 step "Opening a page with browserRun"
-probe fresh-browser-run "$(jq -cn --arg u "$url/" '{url: $u}')" | jq -ce 'select(.status == 200 and .title != "")' >&2
+probe fresh-browser-run "$(jq -cn --arg u "https://scwrap.dev/" '{url: $u}')" | jq -ce 'select(.status == 200 and .title != "")' >&2
 
 if [ -n "${BROWSER_USE_API_KEY:-}" ]; then
   step "Opening a page with browserUse (one Browser Use session)"
-  probe fresh-browser-use "$(jq -cn --arg u "$url/" '{url: $u}')" | jq -ce 'select(.status == 200 and .title != "")' >&2
+  probe fresh-browser-use "$(jq -cn --arg u "https://scwrap.dev/" '{url: $u}')" | jq -ce 'select(.status == 200 and .title != "")' >&2
 else
   step "Skipping browserUse: BROWSER_USE_API_KEY is not set"
 fi

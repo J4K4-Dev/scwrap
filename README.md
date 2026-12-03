@@ -1,5 +1,7 @@
 # Scwrap
 
+Docs: [scwrap.dev](https://scwrap.dev)
+
 Scwrap ("scraper wrapper") is a way to build scrapers with [Effect](https://effect.website) and AI agents, and run them on your own Cloudflare account. Each Scraper is a typed Definition (input, output and error schemas) plus an Implementation, and every item a caller sees has passed the Definition's output schema.
 
 This repository is what you deploy. It holds:

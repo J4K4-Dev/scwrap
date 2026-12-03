@@ -20,6 +20,8 @@ const page = (path: string) => ({
       ?.groups?.title ?? path,
 });
 
+const siteUrl = "https://scwrap.dev";
+
 const section = (directory: string, names: readonly string[]) =>
   names.map((name) => page(`${directory}/${name}`));
 
@@ -42,6 +44,7 @@ export default defineConfig({
     },
   },
   rewrites: { "README.md": "index.md" },
+  sitemap: { hostname: siteUrl },
   srcDir: "../../docs",
   srcExclude: ["**/_*.md"],
   themeConfig: {
@@ -157,6 +160,15 @@ export default defineConfig({
     ],
   },
   title: "Scwrap docs",
+  transformHead: ({ pageData }) => [
+    [
+      "link",
+      {
+        href: `${siteUrl}/${pageData.relativePath.replace(/(?:^|(?<=\/))index\.md$|\.md$/u, "")}`,
+        rel: "canonical",
+      },
+    ],
+  ],
   vite: {
     plugins: [
       mermaidFromDist(),

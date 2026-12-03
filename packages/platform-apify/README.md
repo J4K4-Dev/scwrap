@@ -12,7 +12,7 @@ Both versions of `apifyProxy` cover every country. The Node version and the fron
 
 A Worker release passes `apifyProxy` from the root entry as its `services`; scripts and tests in Node provide the one from `/node`.
 
-The reference is [Apify Proxy](../../docs/providers/apify-proxy.md).
+The reference is [Apify Proxy](https://scwrap.dev/providers/apify-proxy).
 
 ## Tests
 

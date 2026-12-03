@@ -207,7 +207,7 @@ const stage = Effect.fn("OneFile.stage")(function* stage(file: string) {
 
   if (refused.length > 0) {
     return yield* failure(
-      `${file} imports ${refused.join(", ")}. A one-file Scraper imports only effect and the @scwrap SDKs (${sdks.map((sdk) => `@scwrap/${sdk}`).join(", ")}). Put a Scraper with other imports in a project (Installation, in the Scwrap docs).`
+      `${file} imports ${refused.join(", ")}. A one-file Scraper imports only effect and the @scwrap SDKs (${sdks.map((sdk) => `@scwrap/${sdk}`).join(", ")}). Put a Scraper with other imports in a project (https://scwrap.dev/getting-started/installation).`
     );
   }
 

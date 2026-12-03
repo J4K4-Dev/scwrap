@@ -191,6 +191,7 @@ jobs:
             scwrap/data/instances/production SCWRAP_INSTANCE_DEPLOYER_TOKEN ;
             scwrap/data/instances/production SCWRAP_INSTANCE_DEPLOY_TOKEN ;
             scwrap/data/instances/production SCWRAP_INSTANCE_GRANTS ;
+            scwrap/data/instances/production SCWRAP_INSTANCE_REDIRECT_ORIGIN ;
             scwrap/data/instances/production SCWRAP_INSTANCE_SCRAPER_SETTINGS ;
             scwrap/data/instances/production SCWRAP_INSTANCE_TRACES_TOKEN ;
             scwrap/data/instances/production SCWRAP_INSTANCE_TRACES_URL ;
@@ -201,6 +202,11 @@ jobs:
       - name: Revoke the OpenBao token before deploying
         run: |
           curl -sf -o /dev/null -X POST -H "X-Vault-Token: $VAULT_TOKEN" https://secrets.j4k4.dev/v1/auth/token/revoke-self
+
+      - name: Deploy the docs site
+        env:
+          CI: "1"
+        run: pnpm --filter @scwrap/infra exec alchemy deploy --config alchemy.docs.ts --stage production --no-input --yes < /dev/null
 
       - name: Deploy the production instance
         env:

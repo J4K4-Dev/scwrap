@@ -35,7 +35,7 @@ pnpm scwrap rollback <scraper-id> [revision]
 pnpm scwrap platform rollback [platform-digest]
 ```
 
-`check <file.ts>` and `deploy <file.ts>` take a one-file Scraper, whose default export is its one Release and which imports only `effect` and the `@scwrap` SDKs; the CLI typechecks and builds it in a toolchain it installs once per version under `$XDG_CACHE_HOME/scwrap/toolchain` (docs/deploy/one-file.md).
+`check <file.ts>` and `deploy <file.ts>` take a one-file Scraper, whose default export is its one Release and which imports only `effect` and the `@scwrap` SDKs; the CLI typechecks and builds it in a toolchain it installs once per version under `$XDG_CACHE_HOME/scwrap/toolchain` ([One-file Scrapers](https://scwrap.dev/deploy/one-file)).
 
 `rollback` reinstalls the most recent identity of a Release that a deploy replaced, or the most recent with the given revision; `platform rollback` reinstalls the platform the last upgrade replaced, or a retained one by digest, and needs an unlimited deployer token. Both, like `remove`, take `--deployment-id` to resubmit a pending command.
 

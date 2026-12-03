@@ -51,6 +51,7 @@ export const instanceMetadata = (options: {
   readonly resultsBucketName: string;
   readonly resultRetentionDays: number;
   readonly instanceUrl: string;
+  readonly redirectOrigin: string;
   readonly grants: string;
   readonly runTokenDigest: string;
   readonly runTokens: string;
@@ -76,6 +77,15 @@ export const instanceMetadata = (options: {
       },
       { name: "GRANTS", text: options.grants, type: "plain_text" },
       { name: "INSTANCE_URL", text: options.instanceUrl, type: "plain_text" },
+      ...(options.redirectOrigin === ""
+        ? []
+        : [
+            {
+              name: "REDIRECT_ORIGIN",
+              text: options.redirectOrigin,
+              type: "plain_text",
+            },
+          ]),
       {
         name: "RUN_TOKEN_SHA256",
         text: options.runTokenDigest,

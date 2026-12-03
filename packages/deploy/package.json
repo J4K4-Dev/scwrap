@@ -2,6 +2,7 @@
   "name": "@scwrap/deploy",
   "version": "0.8.0",
   "description": "Declare Scwrap Releases, build them and deploy them to an instance with the scwrap CLI.",
+  "homepage": "https://scwrap.dev",
   "license": "MIT",
   "repository": {
     "type": "git",

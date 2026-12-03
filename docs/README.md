@@ -53,7 +53,7 @@ Already running scrapers in TypeScript or Python? [Porting an existing scraper](
 
 | | |
 | --- | --- |
-| Status | In active development, before 1.0. The SDKs are at 0.4 on npm, and a minor version such as 0.5 may break them ([Compatibility](project/shipping-safely.md#compatibility)). The maintainer's production instance runs at `https://scwrap.j4k4.dev` and is deployed from `main` on every push. |
+| Status | In active development, before 1.0. The SDKs are at 0.4 on npm, and a minor version such as 0.5 may break them ([Compatibility](project/shipping-safely.md#compatibility)). The maintainer's production instance runs at `https://scwrap.j4k4.dev` and these docs at `https://scwrap.dev`; both are deployed from `main` on every push. |
 | Licence | MIT ([LICENSE](../LICENSE)). Borrowed code keeps its own notice ([PROVENANCE.md](../PROVENANCE.md)). |
 | Maintainer | Jakob Kruse. Report problems and ask questions in [J4K4-Dev/scwrap](https://github.com/J4K4-Dev/scwrap/issues). |
 

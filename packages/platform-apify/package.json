@@ -2,6 +2,7 @@
   "name": "@scwrap/platform-apify",
   "version": "0.8.0",
   "description": "Apify Proxy for Scwrap's ProxiedHttpClient, in Workers over connect() sockets and in Node.",
+  "homepage": "https://scwrap.dev",
   "license": "MIT",
   "repository": {
     "type": "git",

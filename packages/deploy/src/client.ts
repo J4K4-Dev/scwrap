@@ -49,7 +49,7 @@ const unsupportedImport = (what: string) =>
     .toSorted()
     .join(
       ", "
-    )} instead, or share it: add it to src/shared.ts and src/sdk-contract.json in @scwrap/deploy and upgrade the instance (How Releases are built, in the Scwrap docs).`;
+    )} instead, or share it: add it to src/shared.ts and src/sdk-contract.json in @scwrap/deploy and upgrade the instance (https://scwrap.dev/deploy/how-releases-are-built).`;
 
 const sharedNamespace = (path: string) => {
   const slash = path.lastIndexOf("/");

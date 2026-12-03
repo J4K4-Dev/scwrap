@@ -204,28 +204,6 @@ export class ProxyRelay extends DurableObject {
 }
 
 const apiPaths = ['/scrapers','/results','/mcp'];
-const docsKeys = pathname => {
-  let key;
-  try { key = 'docs'+decodeURIComponent(pathname) } catch { return [] }
-  if (key.split('/').some(segment => segment === '..' || segment === '.')) return [];
-  return key.endsWith('/') ? [key+'index.html'] : [key, key+'.html', key+'/index.html'];
-};
-const serveDocs = async (bucket, pathname, method) => {
-  for (const key of docsKeys(pathname)) {
-    const object = await bucket.get(key);
-    if (object) return docsResponse(object, 200, method);
-  }
-  const missing = await bucket.get('docs/404.html');
-  return missing ? docsResponse(missing, 404, method) : new Response('Not found',{status:404});
-};
-const docsResponse = (object, status, method) => {
-  const headers = new Headers();
-  object.writeHttpMetadata(headers);
-  headers.set('etag', object.httpEtag);
-  headers.set('cache-control', object.key.startsWith('docs/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
-  return new Response(method==='HEAD'?null:object.body,{status,headers});
-};
-
 export default class extends WorkerEntrypoint {
   async activeRuns() {
     return run(activeRuns(resultsOf(this.env), Object.keys(installed)));
@@ -240,7 +218,7 @@ export default class extends WorkerEntrypoint {
     const ctx = this.ctx;
     const url = new URL(request.url);
     if ((request.method==='GET'||request.method==='HEAD') && !apiPaths.some(path=>url.pathname===path||url.pathname.startsWith(path+'/'))) {
-      return serveDocs(env.ARTIFACTS, url.pathname, request.method);
+      return env.REDIRECT_ORIGIN ? Response.redirect(env.REDIRECT_ORIGIN+url.pathname+url.search, 301) : new Response('Not found',{status:404});
     }
     const runtimeEnv = traces => ({RESULTS:resultsOf(env),resultRetentionDays:Number(env.RESULT_RETENTION_DAYS ?? 30),runTokens:accessTokens(env).run,owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),traces});
     if (url.pathname === '/mcp') {

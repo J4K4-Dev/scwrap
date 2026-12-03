@@ -22,6 +22,7 @@ interface BootstrapProps {
   readonly resultsBucketName: string;
   readonly resultRetentionDays: number;
   readonly instanceUrl: string;
+  readonly redirectOrigin: string;
   readonly grants: string;
   readonly sourceDigest: string;
   readonly runTokenDigest: string;
@@ -75,6 +76,7 @@ export const instanceSourceDigest = Effect.fn("InstanceWorker.sourceDigest")(
             bucketName: "",
             grants: "",
             instanceUrl: "",
+            redirectOrigin: "",
             resultRetentionDays: 0,
             resultsBucketName: "",
             runTokenDigest: "",
