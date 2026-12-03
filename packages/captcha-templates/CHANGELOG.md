@@ -1,5 +1,16 @@
 # @scwrap/captcha-templates
 
+## 0.8.0
+
+### Minor Changes
+
+- 39ce9f6: The SDKs and the instance now share `effect` 4.2.0 instead of 4.0.5: move your `effect`, `@effect/*` and `@effect/platform-node-shared` override to 4.2.0, `@effect/tsgo` to 0.74.1 and the `playwright-core` override to 1.65.2. `scwrap-sdk.mjs` now also shares `Digest` and `SecureRandom` from `effect/crypto`, which replaced Effect's `Crypto` module in 4.1; it still exports `Crypto` for Releases built against Effect 4.0, deprecated and removed in a later version. `TextCaptchaSolver.fromDecisionModel` sends the captcha as a `Decision.Image` input field, as `effect/ai` 4.1 requires.
+
+### Patch Changes
+
+- Updated dependencies [39ce9f6]
+  - @scwrap/domain@0.8.0
+
 ## 0.7.0
 
 ### Patch Changes
