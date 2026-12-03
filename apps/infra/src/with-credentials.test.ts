@@ -117,7 +117,7 @@ describe("with-credentials --instance", () => {
               token: request.headers["x-vault-token"],
             });
 
-            return request.url === "/v1/team-kv/data/instances/second-team"
+            return request.url === "/v1/team-kv/data/second-team/instance"
               ? yield* HttpServerResponse.json({
                   data: {
                     data: {
@@ -151,7 +151,7 @@ describe("with-credentials --instance", () => {
         });
         expect(requests).toStrictEqual([
           {
-            path: "/v1/team-kv/data/instances/second-team",
+            path: "/v1/team-kv/data/second-team/instance",
             token: "team-openbao-token",
           },
         ]);

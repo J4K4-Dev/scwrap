@@ -179,25 +179,25 @@ jobs:
           url: https://secrets.j4k4.dev
           method: jwt
           path: github
-          role: scwrap-production
-          jwtGithubAudience: urn:openbao:github:scwrap:production
+          role: scwrap-ci
+          jwtGithubAudience: urn:openbao:github:scwrap:ci
           exportToken: true
           secrets: |
-            scwrap/data/instances/production CLOUDFLARE_ACCOUNT_ID ;
-            scwrap/data/instances/production CLOUDFLARE_API_TOKEN ;
-            scwrap/data/instances/production SCWRAP_INSTANCE_URL ;
-            scwrap/data/instances/production SCWRAP_INSTANCE_ZONE_ID ;
-            scwrap/data/instances/production SCWRAP_INSTANCE_RUN_TOKEN ;
-            scwrap/data/instances/production SCWRAP_INSTANCE_DEPLOYER_TOKEN ;
-            scwrap/data/instances/production SCWRAP_INSTANCE_DEPLOY_TOKEN ;
-            scwrap/data/instances/production SCWRAP_INSTANCE_GRANTS ;
-            scwrap/data/instances/production SCWRAP_INSTANCE_REDIRECT_ORIGIN ;
-            scwrap/data/instances/production SCWRAP_INSTANCE_SCRAPER_SETTINGS ;
-            scwrap/data/instances/production SCWRAP_INSTANCE_TRACES_TOKEN ;
-            scwrap/data/instances/production SCWRAP_INSTANCE_TRACES_URL ;
-            scwrap/data/instances/production SCWRAP_INSTANCE_TRACES_HEADERS ;
-            scwrap/data/instances/production SCWRAP_INSTANCE_TRACES_LINK ;
-            scwrap/data/instances/production BROWSER_USE_API_KEY
+            scwrap/data/production/instance CLOUDFLARE_ACCOUNT_ID ;
+            scwrap/data/production/instance CLOUDFLARE_API_TOKEN ;
+            scwrap/data/production/instance SCWRAP_INSTANCE_URL ;
+            scwrap/data/production/instance SCWRAP_INSTANCE_ZONE_ID ;
+            scwrap/data/production/instance SCWRAP_INSTANCE_RUN_TOKEN ;
+            scwrap/data/production/instance SCWRAP_INSTANCE_DEPLOYER_TOKEN ;
+            scwrap/data/production/instance SCWRAP_INSTANCE_DEPLOY_TOKEN ;
+            scwrap/data/production/instance SCWRAP_INSTANCE_GRANTS ;
+            scwrap/data/production/instance SCWRAP_INSTANCE_REDIRECT_ORIGIN ;
+            scwrap/data/production/instance SCWRAP_INSTANCE_SCRAPER_SETTINGS ;
+            scwrap/data/production/instance SCWRAP_INSTANCE_TRACES_TOKEN ;
+            scwrap/data/production/instance SCWRAP_INSTANCE_TRACES_URL ;
+            scwrap/data/production/instance SCWRAP_INSTANCE_TRACES_HEADERS ;
+            scwrap/data/production/instance SCWRAP_INSTANCE_TRACES_LINK ;
+            scwrap/data/production/instance BROWSER_USE_API_KEY
 
       - name: Revoke the OpenBao token before deploying
         run: |

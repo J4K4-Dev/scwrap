@@ -249,18 +249,18 @@ NodeRuntime.runMain(
 
             if (instance) {
               return yield* read(
-                `${mount}/data/instances/${Option.getOrThrow(stage)}`,
+                `${mount}/data/${Option.getOrThrow(stage)}/instance`,
                 InstanceDocument
               );
             }
 
             return {
               ...(yield* read(
-                `${mount}/data/dev/deployment`,
+                `${mount}/data/development/deployment`,
                 Schema.Struct({ CLOUDFLARE_ACCOUNT_ID: Schema.NonEmptyString })
               )),
               ...(yield* read(
-                `${mount}/data/dev/database`,
+                `${mount}/data/development/database`,
                 Schema.Struct({
                   CLOUDFLARE_API_TOKEN: Schema.NonEmptyString,
                   SCWRAP_DATABASE_PASSWORD: Schema.NonEmptyString,

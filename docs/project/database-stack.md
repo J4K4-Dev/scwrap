@@ -48,7 +48,7 @@ So both commands check the complete plan first. [`assertSafeDatabasePlan`](../..
 
 ## Credentials
 
-`with-credentials.ts --database` logs in to personal OpenBao as `personal-manager` and reads `scwrap/dev/deployment`, `scwrap/dev/database`, `personal/railway` and `personal/planetscale`. It requires every field of `scwrap/dev/deployment`, although this Stack uses only the Cloudflare account and token from it.
+`with-credentials.ts --database` logs in to personal OpenBao as `personal-manager` and reads `scwrap/development/deployment`, `scwrap/development/database`, `personal/railway` and `personal/planetscale`. It requires every field of `scwrap/development/deployment`, although this Stack uses only the Cloudflare account and token from it.
 
 ## Source
 

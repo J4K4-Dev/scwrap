@@ -124,13 +124,13 @@ The maintainer's production instance, stage `production` at `https://scwrap.j4k4
 | Setting | Default | Is |
 | --- | --- | --- |
 | `SCWRAP_OPENBAO_ADDR` | `PERSONAL_OPENBAO_ADDR` | The server's HTTPS address. |
-| `SCWRAP_OPENBAO_MOUNT` | `scwrap` | The KV v2 mount that holds `instances/<stage>`. |
+| `SCWRAP_OPENBAO_MOUNT` | `scwrap` | The KV v2 mount that holds `<stage>/instance`. |
 | `SCWRAP_OPENBAO_LOGIN` | `amp` | `amp` exchanges a short-lived Amp orb identity token for a role through the `amp` auth method and revokes the session when the command ends. `token` uses an existing token. |
 | `SCWRAP_OPENBAO_ROLE` | `personal-manager` | The role of the `amp` login. |
 | `SCWRAP_OPENBAO_AUDIENCE` | `urn:openbao:amp:personal:manager` | The audience of the Amp identity token. |
 | `SCWRAP_OPENBAO_TOKEN` | | The token of the `token` login. |
 
-The document's fields replace any `SCWRAP_INSTANCE_*` and `BROWSER_USE_API_KEY` values already in the environment, except `SCWRAP_INSTANCE_SHARED_ACCOUNT`, which production plans set there, and a missing document stops the command. Production's document is `scwrap/instances/production`. CI's deploy job reads it through the GitHub OIDC role `scwrap-production` and revokes its token before deploying; it reads only the fields it lists, so add a new variable to that list once the document holds it.
+The document's fields replace any `SCWRAP_INSTANCE_*` and `BROWSER_USE_API_KEY` values already in the environment, except `SCWRAP_INSTANCE_SHARED_ACCOUNT`, which production plans set there, and a missing document stops the command. Production's document is `scwrap/production/instance`. CI's deploy job reads it through the GitHub OIDC role `scwrap-ci` and revokes its token before deploying; it reads only the fields it lists, so add a new variable to that list once the document holds it.
 
 ## What the Stack creates
 
