@@ -396,7 +396,9 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     }));
   });
 
-  const flush = Effect.fnUntraced(function* flush() {
+  const flush = Effect.fnUntraced(function* flush(
+    then: "recordChunk" | "storeResult"
+  ) {
     const { buffer, chunkEnds } = yield* Ref.get(storing);
 
     if (buffer.length === 0) {
@@ -412,15 +414,17 @@ const execute = Effect.fn("Runtime.run")(function* execute(
       env.RESULTS.put(`${prefix}/chunks/${chunk}`, `${buffer.join("\n")}\n`)
     );
 
-    yield* write(
-      "metadataWrites",
-      chunk,
-      put(env.RESULTS, `${prefix}/metadata`, {
-        ...initial,
-        chunkEnds: ends,
-        count: ends.at(-1) ?? 0,
-      })
-    );
+    if (then === "recordChunk") {
+      yield* write(
+        "metadataWrites",
+        chunk,
+        put(env.RESULTS, `${prefix}/metadata`, {
+          ...initial,
+          chunkEnds: ends,
+          count: ends.at(-1) ?? 0,
+        })
+      );
+    }
 
     yield* Ref.update(storing, (state) => ({
       ...state,
@@ -463,7 +467,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
         return yield* state.buffer.length >= chunkItems ||
         state.bufferBytes >= chunkBytes ||
         now - state.bufferedAt >= chunkAgeMillis
-          ? flush()
+          ? flush("recordChunk")
           : Effect.void;
       })
     ),
@@ -482,7 +486,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     Effect.exit
   );
 
-  const flushed = yield* Effect.exit(flush());
+  const flushed = yield* Effect.exit(flush("storeResult"));
 
   const outcome = runOutcome(
     (yield* Deferred.isDone(stopping))

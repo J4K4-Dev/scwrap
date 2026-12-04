@@ -1203,6 +1203,60 @@ describe("runtime", () => {
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
+  it.effect("writes a Run's result record once after its last chunk", () =>
+    Effect.gen(function* lastChunk() {
+      const objects = yield* Ref.make(new Map<string, string>());
+      const writes = yield* Ref.make<readonly string[]>([]);
+      const stored = resultsIn(objects);
+
+      const results: RuntimeEnvironment["RESULTS"] = {
+        ...stored,
+        put: (key, value) =>
+          Ref.update(writes, (keys) => [...keys, key]).pipe(
+            Effect.andThen(stored.put(key, value))
+          ),
+      };
+
+      const specs = installed(
+        Stream.make({ price: "1", sku: "a" }, { price: "2", sku: "b" })
+      );
+
+      const { drain, owners } = yield* ownersIn(results, specs);
+
+      const env: RuntimeEnvironment = {
+        RESULTS: results,
+        owners,
+        runTokens: [
+          { name: "default", sha256: yield* digest("test-instance") },
+        ],
+        sandbox: () => definitionContract(definition),
+      };
+
+      const { resultId } = yield* serveRuntimeRequest(
+        specs,
+        "v1",
+        request("/scrapers/catalog/run", JSON.stringify({ date: "ok" })),
+        env
+      ).pipe(Effect.flatMap(triggered));
+
+      yield* drain;
+
+      expect(
+        (yield* Ref.get(writes)).filter((key) =>
+          key.startsWith(`runs/${resultId}/`)
+        )
+      ).toEqual([
+        `runs/${resultId}/metadata`,
+        `runs/${resultId}/chunks/0`,
+        `runs/${resultId}/metadata`,
+      ]);
+      expect(yield* readRecord(env, resultId)).toMatchObject({
+        count: 2,
+        status: "completed",
+      });
+    }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
   it.effect(
     "lists the readable runs past a corrupt record and answers storage failures with JSON",
     () =>
