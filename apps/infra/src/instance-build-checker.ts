@@ -25,27 +25,49 @@ export class BuildChecker extends Cloudflare.DurableObject<BuildChecker>()(
     const toolchains = yield* Cloudflare.R2.ReadBucket(Toolchains);
 
     const exec = Effect.fn("BuildChecker.exec")(function* exec(
+      step: string,
+      limit: `${number} seconds` | `${number} minutes`,
       command: string[],
       stdin?: ReadableStream
     ) {
-      const process = yield* box.exec(
-        command,
-        stdin === undefined ? {} : { stdin: stdinOf(stdin) }
-      );
+      yield* Effect.annotateCurrentSpan({ step });
+      yield* Effect.logInfo(`Build step ${step} started`);
 
-      const output = yield* process.output();
+      const output = yield* box
+        .exec(
+          command,
+          stdin === undefined
+            ? { stderr: "combined" }
+            : { stderr: "combined", stdin: stdinOf(stdin) }
+        )
+        .pipe(
+          Effect.flatMap((process) => process.output()),
+          Effect.scoped,
+          Effect.timeoutOrElse({
+            duration: limit,
+            orElse: () =>
+              Effect.die(`Build step ${step} did not finish within ${limit}`),
+          })
+        );
+
+      yield* Effect.logInfo(
+        `Build step ${step} exited with ${output.exitCode}`
+      );
 
       return {
         exitCode: output.exitCode,
-        stderr: decoder.decode(output.stderr),
-        stdout: decoder.decode(output.stdout),
+        output: decoder.decode(output.stdout),
       };
-    }, Effect.scoped);
+    });
 
     const unpack = Effect.fn("BuildChecker.unpack")(function* unpack(
       toolchain: string
     ) {
-      const ready = yield* exec(["test", "-f", `/tc/${toolchain}/.ready`]);
+      const ready = yield* exec("probe", "30 seconds", [
+        "test",
+        "-f",
+        `/tc/${toolchain}/.ready`,
+      ]);
 
       if (ready.exitCode === 0) {
         return yield* Effect.void;
@@ -58,6 +80,8 @@ export class BuildChecker extends Cloudflare.DurableObject<BuildChecker>()(
       }
 
       const unpacked = yield* exec(
+        "unpack",
+        "3 minutes",
         [
           "sh",
           "-ec",
@@ -68,7 +92,7 @@ export class BuildChecker extends Cloudflare.DurableObject<BuildChecker>()(
 
       if (unpacked.exitCode !== 0) {
         return yield* Effect.die(
-          `Unpacking toolchain ${toolchain} failed: ${unpacked.stderr}`
+          `Unpacking toolchain ${toolchain} failed: ${unpacked.output}`
         );
       }
 
@@ -79,26 +103,38 @@ export class BuildChecker extends Cloudflare.DurableObject<BuildChecker>()(
     return Effect.succeed({
       check: (toolchain: string, files: Readonly<Record<string, string>>) =>
         Effect.gen(function* check() {
-          yield* box.start({
-            enableInternet: false,
-            entrypoint: ["sleep", "infinity"],
-            image: "cloudflare/debian-trixie",
-            instance: "basic",
-          });
-          yield* box.setInactivityTimeout(10 * 60 * 1000);
+          yield* box
+            .start({
+              enableInternet: false,
+              entrypoint: ["sleep", "infinity"],
+              image: "cloudflare/debian-trixie",
+              instance: "basic",
+            })
+            .pipe(
+              Effect.andThen(box.setInactivityTimeout(10 * 60 * 1000)),
+              Effect.timeoutOrElse({
+                duration: "1 minute",
+                orElse: () =>
+                  Effect.die(
+                    "The build container did not start within 1 minute"
+                  ),
+              })
+            );
           yield* unpack(toolchain);
 
           const checked = yield* exec(
+            "check",
+            "3 minutes",
             ["node", `/tc/${toolchain}/build-check.mjs`],
             new Blob([JSON.stringify(files)]).stream()
           );
 
           if (checked.exitCode !== 0) {
-            return yield* Effect.die(`Build check crashed: ${checked.stderr}`);
+            return yield* Effect.die(`Build check crashed: ${checked.output}`);
           }
 
           return yield* Schema.decodeEffect(Schema.fromJsonString(CheckResult))(
-            checked.stdout.trim()
+            checked.output.trim().split("\n").at(-1) ?? ""
           );
         }).pipe(Effect.orDie),
     });
