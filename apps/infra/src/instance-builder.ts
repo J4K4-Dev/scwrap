@@ -102,7 +102,6 @@ export default class InstanceBuilder extends Cloudflare.Worker<InstanceBuilder>(
     const stage = yield* Config.String("ALCHEMY_STAGE");
 
     return {
-      env: { ALCHEMY_STAGE: stage },
       main: import.meta.url,
       name: `scwrap-instance-${stage}-builder`,
       workersDev: false,
