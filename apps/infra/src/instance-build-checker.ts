@@ -46,7 +46,16 @@ export class BuildChecker extends Cloudflare.DurableObject<BuildChecker>()(
           Effect.timeoutOrElse({
             duration: limit,
             orElse: () =>
-              Effect.die(`Build step ${step} did not finish within ${limit}`),
+              box
+                .destroy()
+                .pipe(
+                  Effect.ignore,
+                  Effect.andThen(
+                    Effect.die(
+                      `Build step ${step} did not finish within ${limit}`
+                    )
+                  )
+                ),
           })
         );
 
@@ -66,7 +75,7 @@ export class BuildChecker extends Cloudflare.DurableObject<BuildChecker>()(
       const ready = yield* exec("probe", "30 seconds", [
         "test",
         "-f",
-        `/tc/${toolchain}/.ready`,
+        `/toolchains/${toolchain}/.ready`,
       ]);
 
       if (ready.exitCode === 0) {
@@ -85,7 +94,7 @@ export class BuildChecker extends Cloudflare.DurableObject<BuildChecker>()(
         [
           "sh",
           "-ec",
-          `mkdir -p /tc; exec 9>/tc/.lock; flock 9; if [ -f /tc/${toolchain}/.ready ]; then cat >/dev/null; exit 0; fi; rm -rf /tc/${toolchain}; mkdir /tc/${toolchain}; tar -xz -C /tc/${toolchain}; touch /tc/${toolchain}/.ready`,
+          `mkdir -p /toolchains; unpacking=$(mktemp -d /toolchains/.unpacking-XXXXXX); tar -xz -C "$unpacking"; touch "$unpacking/.ready"; mv -T "$unpacking" /toolchains/${toolchain} 2>/dev/null || rm -rf "$unpacking"`,
         ],
         archive.readable
       );
@@ -125,7 +134,7 @@ export class BuildChecker extends Cloudflare.DurableObject<BuildChecker>()(
           const checked = yield* exec(
             "check",
             "3 minutes",
-            ["node", `/tc/${toolchain}/build-check.mjs`],
+            ["node", `/toolchains/${toolchain}/build-check.mjs`],
             new Blob([JSON.stringify(files)]).stream()
           );
 
