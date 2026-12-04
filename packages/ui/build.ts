@@ -30,8 +30,8 @@ const program = Effect.gen(function* program() {
   };
 
   yield* fs.writeFileString(
-    here("src/assets.ts"),
-    `export const assets: Readonly<Record<string, string>> = ${JSON.stringify(assets)};\n`
+    here("src/assets.js"),
+    `export const assets = ${JSON.stringify(assets)};\n`
   );
 
   if (!process.argv.includes("--assets")) {
