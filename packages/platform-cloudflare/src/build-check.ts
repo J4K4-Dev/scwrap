@@ -1,5 +1,13 @@
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem, Path, Schema, Stream } from "effect";
+import {
+  Console,
+  Effect,
+  FileSystem,
+  Path,
+  Schema,
+  Stdio,
+  Stream,
+} from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { build } from "esbuild";
 
@@ -188,9 +196,13 @@ const main = Effect.gen(function* main() {
     .readFileString(path.join(root, "tsconfig.base.json"))
     .pipe(Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Tsconfig))));
 
-  const files = yield* fs
-    .readFileString("/dev/stdin")
-    .pipe(Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Files))));
+  const stdio = yield* Stdio.Stdio;
+
+  const files = yield* stdio.stdin.pipe(
+    Stream.decodeText,
+    Stream.mkString,
+    Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Files)))
+  );
 
   const result = yield* checkSource({ files, root, tsconfig });
 
