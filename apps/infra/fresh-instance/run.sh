@@ -275,8 +275,8 @@ throughput() {
   [ "$lines" = "$items" ] || { echo "Stored $lines items of $items" >&2; return 1; }
 }
 
-throughput "${SCWRAP_FRESH_ITEMS:-20000}" 0 direct "$url/"
-throughput "${SCWRAP_FRESH_FETCHES:-2000}" 1 direct "$url/"
+throughput "${SCWRAP_FRESH_ITEMS:-20000}" 0 direct https://scwrap.dev/
+throughput "${SCWRAP_FRESH_FETCHES:-2000}" 1 direct https://scwrap.dev/
 if [ -n "${APIFY_PROXY_PASSWORD:-}" ]; then
   throughput "${SCWRAP_FRESH_PROXIED:-50}" 1 apify-proxy https://api.ipify.org/
 fi
