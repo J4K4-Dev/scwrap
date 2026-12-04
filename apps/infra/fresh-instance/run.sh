@@ -194,8 +194,10 @@ expect_status 200 "A scoped deployer token reading the catalog" "$other_deployer
 step "Revoking the other run token"
 SCWRAP_INSTANCE_RUN_TOKENS=$(named_run_tokens without-other)
 (cd "$repo" && pnpm infra:instance:deploy --stage "$stage" --no-input --yes </dev/null)
-for _ in $(seq 1 30); do
-  [ "$(as_token "$other_token" "$url/scrapers")" = 401 ] && break
+refused=0
+for _ in $(seq 1 45); do
+  if [ "$(as_token "$other_token" "$url/scrapers")" = 401 ]; then refused=$((refused + 1)); else refused=0; fi
+  [ "$refused" -ge 5 ] && break
   sleep 2
 done
 expect_status 401 "The revoked token" "$other_token" "$url/scrapers"
