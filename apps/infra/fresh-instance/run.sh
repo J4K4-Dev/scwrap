@@ -131,13 +131,12 @@ run_once() {
 }
 
 deploy_release() {
-  local field=$1 output
-  shift
+  local output
   if ! output=$(cd "$repo" && env "$@" pnpm -s scwrap deploy earthquakes </dev/null); then
     printf '%s\n' "$output" >&2
     return 1
   fi
-  jq -r --arg f "$field" 'select(.id == "earthquakes") | .[$f]' <<<"$output" | tail -n1
+  (cd "$repo" && pnpm -s scwrap deployments </dev/null) | jq -r '.releases[] | select(.id == "earthquakes") | .digest'
 }
 
 install() { (cd "$repo" && pnpm infra:instance:deploy --stage "$stage" --no-input --yes </dev/null); }
@@ -157,7 +156,7 @@ step "Building the example Scraper, the Capability probes and the scwrap CLI"
 (cd "$repo" && pnpm --filter "@scwrap/infra^..." build >/dev/null)
 
 step "Deploying the Worker release"
-digest=$(deploy_release digest SCWRAP_CATALOG=apps/infra/src/instance-scrapers.ts)
+digest=$(deploy_release SCWRAP_CATALOG=apps/infra/src/instance-scrapers.ts)
 run_once worker "$digest" digest
 
 as_token() {
