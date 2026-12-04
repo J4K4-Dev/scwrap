@@ -12,6 +12,7 @@ import { serveBuildRequest } from "../src/build-route.js";
 import { serveDeployMcp } from "../src/deploy-mcp.js";
 import { serveDeploymentRequest } from "../src/deployment-http.js";
 import type { DeploymentService } from "../src/deployment-service.js";
+import { McpFailure } from "../src/instance-mcp.js";
 import { expectDocumented, ListedTools } from "./documented.js";
 import { promising } from "./results.js";
 
@@ -183,7 +184,32 @@ const instance = Effect.fn("instance")(function* instance(options: {
   const tool = (token: string, name: string, args: Schema.Json) =>
     mcp(token, "tools/call", { arguments: args, name });
 
-  return { built, deployed, mcp, send, tool };
+  const failure = (token: string, name: string, args: Schema.Json) =>
+    tool(token, name, args).pipe(
+      Effect.flatMap(({ text }) =>
+        Schema.decodeUnknownEffect(
+          Schema.fromJsonString(
+            Schema.Struct({
+              result: Schema.Struct({
+                content: Schema.Tuple([
+                  Schema.Struct({ text: Schema.fromJsonString(McpFailure) }),
+                ]),
+                isError: Schema.Literal(true),
+              }),
+            })
+          )
+        )(
+          text
+            .split("\n")
+            .find((line) => line.startsWith("data: "))
+            ?.slice(6) ?? text
+        )
+      ),
+      Effect.orDie,
+      Effect.map(({ result }) => result.content[0].text)
+    );
+
+  return { built, deployed, failure, mcp, send, tool };
 });
 
 describe("serveBuildRequest", () => {
@@ -346,7 +372,7 @@ describe("serveBuildRequest", () => {
     "reads deployment state through the deployer MCP from the controller's routes",
     () =>
       Effect.gen(function* readDeployments() {
-        const { tool } = yield* instance({ deploy: true });
+        const { failure, tool } = yield* instance({ deploy: true });
 
         const listed = yield* tool("other-secret", "list_deployments", {});
         expect(listed.status).toBe(200);
@@ -365,10 +391,16 @@ describe("serveBuildRequest", () => {
           })).text
         ).toContain('"status":"active"');
         expect(
-          (yield* tool("ci-secret", "get_deployment", {
+          yield* failure("ci-secret", "get_deployment", {
             deploymentId: "unknown",
-          })).text
-        ).toContain('\\"status\\":404');
+          })
+        ).toEqual(
+          new McpFailure({
+            code: "not_found",
+            reason: "Not found",
+            status: 404,
+          })
+        );
 
         expect((yield* tool("run-secret", "list_deployments", {})).status).toBe(
           401
@@ -402,13 +434,13 @@ describe("serveBuildRequest", () => {
     "removes a Release through the deployer MCP once per deploymentId and keeps a named token to its own Scrapers",
     () =>
       Effect.gen(function* removeScraper() {
-        const { deployed, tool } = yield* instance({ deploy: false });
+        const { deployed, failure, tool } = yield* instance({ deploy: false });
 
         expect(
-          (yield* tool("other-secret", "remove_scraper", {
+          yield* failure("other-secret", "remove_scraper", {
             scraperId: "hn-top",
-          })).text
-        ).toContain('\\"status\\":403');
+          })
+        ).toMatchObject({ code: "out_of_scope", status: 403 });
 
         for (const attempt of [1, 2]) {
           expect(

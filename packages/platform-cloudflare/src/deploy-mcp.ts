@@ -1,3 +1,4 @@
+import { ErrorBody } from "@scwrap/client/protocol";
 import {
   BuildRequest,
   BuildStatus,
@@ -11,15 +12,10 @@ import { authorizedToken } from "./bearer.js";
 import { serveBuildRequest } from "./build-route.js";
 import type { BuildRoute } from "./build-route.js";
 import { notInitialized, unauthorized } from "./error-body.js";
-import { serveMcp } from "./instance-mcp.js";
+import { McpFailure, serveMcp } from "./instance-mcp.js";
 import { scraperGuide } from "./scraper-guide.js";
 
-class BuildFailure extends Schema.TaggedError<BuildFailure>()("BuildFailure", {
-  reason: Schema.String,
-  status: Schema.Int,
-}) {}
-
-const answers = { failure: BuildFailure, failureMode: "return" } as const;
+const answers = { failure: McpFailure, failureMode: "return" } as const;
 
 const source = {
   entry: BuildRequest.fields.entry,
@@ -61,7 +57,7 @@ const commandNote =
 const tools = Toolkit.make(
   Tool.make("get_authoring_guide", {
     description:
-      "Read how to write a Scraper this instance builds: Scraper.make, Scraper.layer, Download, Deployment.worker, the imports a file may use, how long builds take, and a complete one-file example. Read it before writing a Scraper's source.",
+      "Read how to write a Scraper this instance builds: Scraper.make, Scraper.layer, Download, Deployment.worker with its revision and maxRunDuration, the proxy, browser and AI Capabilities with the grant each needs, the imports a file may use, how long builds take, and a complete one-file example. Read it before writing a Scraper's source.",
     success: Schema.String,
   }).annotate(Tool.Readonly, true),
   Tool.make("check_scraper", {
@@ -163,7 +159,8 @@ export const serveDeployMcp = Effect.fn("Instance.deployMcp")(
           ? serveBuildRequest(route, forwarded)
           : Effect.tryPromise({
               catch: () =>
-                new BuildFailure({
+                new McpFailure({
+                  code: "unavailable",
                   reason: "The deployment controller did not answer",
                   status: 503,
                 }),
@@ -174,7 +171,8 @@ export const serveDeployMcp = Effect.fn("Instance.deployMcp")(
         Effect.flatMap((response) =>
           Effect.tryPromise({
             catch: () =>
-              new BuildFailure({
+              new McpFailure({
+                code: "instance_failure",
                 reason: "The instance answered unreadable JSON",
                 status: 502,
               }),
@@ -186,17 +184,30 @@ export const serveDeployMcp = Effect.fn("Instance.deployMcp")(
                 ? Schema.decodeUnknownEffect(success)(json).pipe(
                     Effect.mapError(
                       () =>
-                        new BuildFailure({
+                        new McpFailure({
+                          code: "instance_failure",
                           reason: "The instance answered an unexpected body",
                           status: 502,
                         })
                     )
                   )
                 : Effect.fail(
-                    new BuildFailure({
-                      reason: JSON.stringify(json).slice(0, 4000),
-                      status: response.status,
-                    })
+                    Schema.decodeUnknownOption(ErrorBody)(json).pipe(
+                      Option.match({
+                        onNone: () =>
+                          new McpFailure({
+                            code: "instance_failure",
+                            reason: JSON.stringify(json).slice(0, 4000),
+                            status: response.status,
+                          }),
+                        onSome: ({ code, error }) =>
+                          new McpFailure({
+                            code,
+                            reason: error,
+                            status: response.status,
+                          }),
+                      })
+                    )
                   )
             )
           )

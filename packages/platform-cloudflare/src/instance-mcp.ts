@@ -38,7 +38,7 @@ import {
 } from "./runtime.js";
 import type { InstalledRelease, RuntimeEnvironment } from "./runtime.js";
 
-class McpFailure extends Schema.TaggedError<McpFailure>()("McpFailure", {
+export class McpFailure extends Schema.TaggedError<McpFailure>()("McpFailure", {
   code: Schema.String,
   inputSchema: Schema.optionalKey(Schema.Json),
   location: Schema.optionalKey(Schema.String),

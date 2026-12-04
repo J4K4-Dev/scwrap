@@ -171,6 +171,8 @@ A Run starts as soon as `POST /scrapers/<id>/run` accepts it, each in its own Ru
 
 A Run that reaches its limit is interrupted inside its sandbox: its Stream's scope closes, so a browser it opened is closed and a Browser Use session is stopped, before the sandbox reports the timeout. If the sandbox has not ended the Run 30 seconds after the limit, the Run owner ends it with the same failure, stops waiting for it, and stops the Browser Use sessions the Run still holds ([Browser Use sessions end with their Run](credentials.md#browser-use-sessions-end-with-their-run)). The Run ends `failed` with `failure` `{ "_tag": "RunTimeout", "reason": "Run exceeded its maximum duration of <limit>" }` and `error` starting with the same reason. Every item checked before the limit is stored, the last unstored chunk included, and `count` says how many. The instance writes `RunTimeout` whether or not the Definition declares it; declare [`RunTimeout`](../domain/errors.md#shared-errors) so that `client.scraper(Definition).stream` fails with it instead of a `ClientFailure`.
 
+The limit bounds the Release's own work in its sandbox, so a Run's `endedAt` minus `startedAt` is longer: it adds the hand-off to the Run owner and the sandbox start before it, and storing the last chunk and the result record after it, a few seconds in all.
+
 ### GET /results/&lt;resultId&gt;/items
 
 The items, one JSON document per line (`application/x-ndjson`), in the order they were produced.

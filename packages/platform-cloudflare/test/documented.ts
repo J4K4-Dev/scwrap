@@ -12,7 +12,7 @@ export const ListedTools = Schema.Struct({
   ),
 });
 
-const rowsIn = (text: string, heading: string, header: string) => {
+export const rowsIn = (text: string, heading: string, header: string) => {
   const [section = ""] = text
     .slice(text.indexOf(`\n${heading}\n`) + heading.length + 2)
     .split("\n## ");

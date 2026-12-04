@@ -5,6 +5,7 @@ import { Effect, FileSystem, Path } from "effect";
 import tsconfig from "../../deploy/src/build-tsconfig.json" with { type: "json" };
 import { checkSource } from "../src/build-check.js";
 import { scraperExample, scraperGuide } from "../src/scraper-guide.js";
+import { rowsIn } from "./documented.js";
 
 const check = Effect.fn("check")(function* check(
   edit: (source: string) => Record<string, string>,
@@ -40,6 +41,22 @@ describe("checkSource", () => {
       ).toBe(scraperExample);
       expect(scraperGuide).toContain(scraperExample);
       expect(scraperGuide).toContain("@scwrap/platform-apify");
+
+      const options = rowsIn(
+        yield* fs.readFileString(
+          yield* path.fromFileUrl(
+            // oxlint-disable-next-line scwrap-boundaries/test-data-in-fixtures -- The docs are the contract the authoring guide follows, not test data.
+            new URL("../../../docs/deploy/releases.md", import.meta.url)
+          )
+        ),
+        "## Deployment.worker",
+        "Option"
+      ).map(([option]) => option);
+
+      expect(options).toContain("maxRunDuration");
+      expect(
+        options.filter((option) => !scraperGuide.includes(option ?? ""))
+      ).toEqual([]);
     }).pipe(Effect.provide(NodeServices.layer))
   );
 

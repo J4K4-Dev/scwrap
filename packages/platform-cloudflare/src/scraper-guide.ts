@@ -1,4 +1,11 @@
-import { buildSdks, curatedBuildPackages } from "@scwrap/deploy/protocol";
+import {
+  buildSdks,
+  curatedBuildPackages,
+  defaultRunDurationMillis,
+  maxRunDurationMillis,
+} from "@scwrap/deploy/protocol";
+
+import type { Grants } from "./credentials.js";
 
 export const scraperExample = `import { Deployment } from "@scwrap/deploy";
 import {
@@ -52,13 +59,35 @@ const curated = Object.entries(curatedBuildPackages)
   .map(([name, version]) => `${name} ${version}`)
   .join(", ");
 
+const capabilities = {
+  "ai:workers-ai":
+    'An AI model, such as a DecisionModel for TextCaptchaSolver.fromDecisionModel: services gets CloudflareDecisionModel.layer({ model: "clef" }) from @scwrap/ai-cloudflare, provided with AiGateway.layerConfig({ gatewayId: Config.NonEmptyString("SCWRAP_CAPTCHA_GATEWAY_ID") }) and FetchHttpClient.layer. The Release reads CLOUDFLARE_ACCOUNT_ID and the gateway ID from its Scraper\'s settings on the instance.',
+  "browser:browser-run":
+    "A browser in Cloudflare's network that cannot choose a country: the Implementation calls Browser.open({ timeout: \"15 seconds\" }) and navigate(page, url, source) from @scwrap/domain inside the Run's scope, and services gets browserRun from @scwrap/browser/browser-run.",
+  "browser:browser-use":
+    'A Browser Use cloud browser in any country: Browser.openIn({ location: "FR", timeout: "15 seconds" }) or Browser.open, and services gets browserUse from @scwrap/browser/browser-use.',
+  "proxy:apify":
+    'Requests from a country through Apify Proxy: the Implementation asks for an HttpClient and is provided ProxiedHttpClient.layerHttpClient({ country: "US" }) from @scwrap/domain, or calls ProxiedHttpClient.route({ country: "US" }) itself, and services gets apifyProxy from @scwrap/platform-apify.',
+} satisfies Record<(typeof Grants.Type)[string][number], string>;
+
 export const scraperGuide = `# Writing a Scraper for this instance
 
 A Scraper is a Definition plus an Implementation, deployed as a Release. One .ts file can hold all three:
 
 - Scraper.make(id, { input, output, error }) from @scwrap/domain is the Definition: the input schema, the schema of one output item, and the error union. The union lists the Shared errors the Scraper can fail with, such as Blocked, RateLimited, SchemaDrift and UpstreamDown, plus its own Schema.TaggedErrors. An Implementation that can fail with an undeclared error does not compile.
 - Scraper.layer(definition, (input) => ...) is the Implementation: it answers the items as an Effect of an array or as a Stream. Download.json(url, schema) and the other Download helpers from @scwrap/domain fetch and decode over the HttpClient.
-- export default Deployment.worker({ scraper, implementation, services, module: import.meta.url }) from @scwrap/deploy is the Release. services provides every Capability the Implementation needs, such as FetchHttpClient.layer from effect/http; the instance provides none, so a missing one fails the typecheck.
+- export default Deployment.worker({ scraper, implementation, services, module: import.meta.url }) from @scwrap/deploy is the Release. services provides every Capability the Implementation needs, such as FetchHttpClient.layer from effect/http; the instance provides none, so a missing one fails the typecheck. Merge several with Layer.mergeAll.
+- Deployment.worker also takes revision, a label for people that defaults to "v1" (the digest of the built code tells builds apart), and maxRunDuration, a Duration.Input such as "3 minutes": how long the Release may work before its Run ends failed with RunTimeout. It defaults to ${defaultRunDurationMillis / 60_000} minutes and may be at most ${maxRunDurationMillis / 60_000}. A Run's endedAt minus startedAt is a few seconds longer, for handing it over and storing its result.
+
+## Capabilities that need a grant
+
+Plain HTTP needs only FetchHttpClient.layer. The Capabilities below go through the instance, which refuses a call unless the instance owner's grants table gives the Scraper that grant; the refusal reaches the Release as a transport failure. get_scraper on the run MCP lists a Scraper's grants, and a build warns about a Capability the Scraper holds no grant for.
+
+${Object.entries(capabilities)
+  .map(([grant, use]) => `- ${grant}: ${use}`)
+  .join("\n")}
+
+## Building
 
 A file may import effect and its subpaths, ${buildSdks.map((sdk) => `@scwrap/${sdk}`).join(", ")} and their subpaths, the curated packages (${curated}), and its own .ts files by relative path. Any other import fails the build.
 

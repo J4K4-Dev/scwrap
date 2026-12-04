@@ -125,7 +125,7 @@ The run token can run every installed Scraper and read every result, but it cann
 
 | Tool | Does | Read-only |
 | --- | --- | --- |
-| `get_authoring_guide` | Returns how to write a Scraper this instance builds: `Scraper.make`, `Scraper.layer`, `Download`, `Deployment.worker`, the imports a file may use, how long builds take, and the [`hn-top.ts`](../deploy/one-file.md) example. | Yes |
+| `get_authoring_guide` | Returns how to write a Scraper this instance builds: `Scraper.make`, `Scraper.layer`, `Download`, `Deployment.worker` with its `revision` and `maxRunDuration`, the proxy, browser and AI Capabilities with the [grant](credentials.md#grants) each needs, the imports a file may use, how long builds take, and the [`hn-top.ts`](../deploy/one-file.md) example. | Yes |
 | `check_scraper` | Typechecks and bundles a Scraper on the instance, without deploying it. | Yes |
 | `deploy_build` | Deploys a passed build by its `buildId`, through [`POST /builds/<buildId>/deploy`](deployment-service.md#routes), without building it again. | No, idempotent |
 | `deploy_scraper` | Builds a Scraper like `check_scraper` and deploys the Release it built. | No, idempotent |
@@ -149,7 +149,7 @@ Each tool calls the instance's deployer route in process and answers its body, s
 
 A build waits up to 20 seconds. A warm build takes about 10 seconds and a cold one up to a minute, so a cold build answers `running`. While its `status` is `running`, or a `deployment` is `pending`, call `get_build` with its `buildId`: a running deploying build deploys on the first `get_build` that sees it pass. A `failed` build carries the TypeScript diagnostics in `diagnostics`. Calling `deploy_scraper` again with the same files returns the same build and deploys it once. To deploy exactly what was checked, call `deploy_build` with the `buildId` of the passed `check_scraper` build.
 
-A [named deployer token](infrastructure.md#named-tokens) limited to some Scrapers checks any source but deploys only its own Scrapers; another Scraper's deploy fails with status 403. A tool that fails answers `isError: true` with `{ "_tag": "BuildFailure", "reason", "status" }`, where `status` is the HTTP status of the route it called and `reason` its [error body](deployment-service.md#errors).
+A [named deployer token](infrastructure.md#named-tokens) limited to some Scrapers checks any source but deploys only its own Scrapers; another Scraper's deploy fails with status 403. A tool that fails answers `isError: true` with the same `{ "_tag": "McpFailure", "code", "reason", "status" }` as [`/mcp`](#errors): `status` and `code` are those of the route it called ([Errors](deployment-service.md#errors)), such as `not_found` (404) for removing a Scraper that is not installed, and `reason` is that route's `error`. When the instance itself fails, `code` is `unavailable` (503) or `instance_failure` (502).
 
 ## Keeping MCP in step with the HTTP API
 
