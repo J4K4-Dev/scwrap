@@ -4,6 +4,7 @@ import { Effect, FileSystem, Path } from "effect";
 
 import tsconfig from "../../deploy/src/build-tsconfig.json" with { type: "json" };
 import { checkSource } from "../src/build-check.js";
+import { scraperExample, scraperGuide } from "../src/scraper-guide.js";
 
 const check = Effect.fn("check")(function* check(
   edit: (source: string) => Record<string, string>,
@@ -25,6 +26,23 @@ const check = Effect.fn("check")(function* check(
 });
 
 describe("checkSource", () => {
+  it.effect("serves the checked example as the authoring guide's", () =>
+    Effect.gen(function* guideExample() {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+
+      expect(
+        yield* fs.readFileString(
+          yield* path.fromFileUrl(
+            new URL("fixtures/build/hn-top.ts", import.meta.url)
+          )
+        )
+      ).toBe(scraperExample);
+      expect(scraperGuide).toContain(scraperExample);
+      expect(scraperGuide).toContain("@scwrap/platform-apify");
+    }).pipe(Effect.provide(NodeServices.layer))
+  );
+
   it.effect("passes a Scraper that typechecks", () =>
     Effect.gen(function* passes() {
       expect(yield* check((source) => ({ "hn-top.ts": source }))).toEqual({

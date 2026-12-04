@@ -23,7 +23,8 @@ Every route needs the deployer token. The run token is refused with 401. A [name
 | `POST /platform-deployments/check` | Takes a platform's `scwrap-sdk.mjs` as the body and answers `{ "incompatible": [...] }`: each installed Release that imports a name it lacks, with `id`, `revision`, `digest` and the `missing` names. Changes nothing ([Compatibility check](#compatibility-check)). |
 | `POST /builds` | Typechecks and bundles a Scraper's source on the instance, and with `deploy: true` deploys it ([Builds](#builds)). Any deployer token may send it, a named one included. |
 | `GET /builds/<buildId>` | Returns that build's status, and deploys a passed deploying build that is not deployed yet. Unknown IDs answer 404. |
-| `/deploy-mcp` | The [deployer MCP server](mcp.md#the-deployer-server), whose tools call `/builds`. |
+| `POST /builds/<buildId>/deploy` | Deploys the Release a passed build bundled, whether or not it was sent with `deploy: true`, without building it again. The optional body `{ "force": true }` [stops active Runs](#forcing-a-deploy) first. Answers the build status like `GET /builds/<buildId>`: a running build answers `running` and deploys nothing, so send it again once it passed. Repeating it never deploys the build twice. |
+| `/deploy-mcp` | The [deployer MCP server](mcp.md#the-deployer-server), whose tools call `/builds` and `/deployments`. |
 | `PUT /secrets/<name>` | Sets `BROWSER_USE_API_KEY`, `RELEASE_ENV` or `SCRAPER_SETTINGS` to the request body and records the resulting Worker version ([Rotating secrets](infrastructure.md#rotating-secrets)). Other names answer 404. |
 | `DELETE /secrets/<name>` | Deletes a retired secret, `BROWSER_ENDPOINT`, `BROWSER_HEADERS`, `INSTANCE_TOKEN`, `RUNNER_ENV` or `RUNNER_TOKEN`, from the release Worker and records the resulting Worker version, under the same lock and guard as `PUT`. Other names answer 404. |
 

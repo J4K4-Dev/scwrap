@@ -172,17 +172,17 @@ const deployArtifact = Effect.fn("Build.deploy")(function* deployArtifact(
 const settle = Effect.fn("Build.settle")(function* settle(
   route: BuildRoute,
   request: Request,
-  response: Response
+  response: Response,
+  deployNow?: { readonly force: boolean }
 ) {
   if (response.status !== 200) {
     return response;
   }
 
-  const { code, deploy, force, ...status } = yield* json(
-    response,
-    Built,
-    "The builder"
-  );
+  const { code, ...built } = yield* json(response, Built, "The builder");
+
+  const { deploy, force, ...status } =
+    deployNow === undefined ? built : { ...built, deploy: true, ...deployNow };
 
   if (status.status !== "passed" || code === undefined) {
     return Response.json(status);
@@ -232,6 +232,10 @@ const settle = Effect.fn("Build.settle")(function* settle(
   });
 });
 
+const DeployBuild = Schema.fromJsonString(
+  Schema.Struct({ force: Schema.optionalKey(Schema.Boolean) })
+);
+
 export const serveBuildRequest = Effect.fn("serveBuildRequest")(
   function* serveBuildRequest(
     route: BuildRoute,
@@ -247,6 +251,47 @@ export const serveBuildRequest = Effect.fn("serveBuildRequest")(
 
     headers.delete("authorization");
     headers.set("x-scwrap-toolchain", route.toolchain);
+
+    const deployed = /^\/builds\/(?<buildId>[\w-]{1,128})\/deploy$/u.exec(
+      new URL(request.url).pathname
+    )?.groups?.buildId;
+
+    if (request.method === "POST" && deployed !== undefined) {
+      const body = yield* Effect.tryPromise({
+        catch: () =>
+          new DeploymentError({
+            message: "Unreadable deploy body",
+            status: 400,
+          }),
+        try: request.text.bind(request),
+      });
+
+      const { force } = yield* Schema.decodeUnknownEffect(DeployBuild)(
+        body === "" ? "{}" : body
+      ).pipe(
+        Effect.mapError(
+          () =>
+            new DeploymentError({
+              message: 'The body is { "force"?: boolean }',
+              status: 400,
+            })
+        )
+      );
+
+      const response = yield* call(
+        // oxlint-disable-next-line typescript/promise-function-async -- the builder is a service binding, a Promise boundary.
+        () =>
+          route.builder(
+            new Request(new URL(`/builds/${deployed}`, request.url).href, {
+              headers,
+              method: "GET",
+            })
+          ),
+        "The builder"
+      );
+
+      return yield* settle(route, request, response, { force: force === true });
+    }
 
     if (request.method !== "POST") {
       const response = yield* call(

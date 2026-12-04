@@ -1,6 +1,6 @@
 ---
 title: MCP server
-description: Every instance serves an MCP server at /mcp, so an agent can list Scrapers, read their schemas, run them and read the items, and a second one at /deploy-mcp, so an agent with the deployer token can check and deploy Scrapers.
+description: Every instance serves an MCP server at /mcp, so an agent can list Scrapers, read their schemas, run them and read the items, and a second one at /deploy-mcp, so an agent with the deployer token can check, deploy, remove and roll back Scrapers and read deployment state.
 ---
 
 An instance serves a [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`. It gives an AI agent the same abilities as the HTTP API, as tools.
@@ -110,7 +110,7 @@ A request that never reaches a tool, such as one without a valid run token, answ
 ## What MCP cannot do
 
 - Deploy on `/mcp`. Deploying needs the deployer token, which `/mcp` does not accept: use the [deployer server](#the-deployer-server) or the [`scwrap` CLI](../deploy/cli.md).
-- Cancel a Run, remove or roll back a Release, or read deployment state.
+- Cancel a Run.
 
 The run token can run every installed Scraper and read every result, but it cannot deploy: the deployment routes and `/deploy-mcp` refuse it ([tokens](infrastructure.md#tokens)). A [named run token](infrastructure.md#named-tokens) limited to some Scrapers sees only those: `list_scrapers` lists only them, and every tool answers any other Scraper, or a result of one, as unknown.
 
@@ -125,21 +125,35 @@ The run token can run every installed Scraper and read every result, but it cann
 
 | Tool | Does | Read-only |
 | --- | --- | --- |
+| `get_authoring_guide` | Returns how to write a Scraper this instance builds: `Scraper.make`, `Scraper.layer`, `Download`, `Deployment.worker`, the imports a file may use, how long builds take, and the [`hn-top.ts`](../deploy/one-file.md) example. | Yes |
 | `check_scraper` | Typechecks and bundles a Scraper on the instance, without deploying it. | Yes |
+| `deploy_build` | Deploys a passed build by its `buildId`, through [`POST /builds/<buildId>/deploy`](deployment-service.md#routes), without building it again. | No, idempotent |
 | `deploy_scraper` | Builds a Scraper like `check_scraper` and deploys the Release it built. | No, idempotent |
 | `get_build` | Reads a build by `buildId`. | Yes |
+| `remove_scraper` | Removes an installed Release, as `scwrap remove` does. | No |
+| `rollback_scraper` | Reinstalls a replaced Release, the latest or the latest with a `revision` ([Rolling back](deployment-service.md#rolling-back)). | No |
+| `list_deployments` | Returns what [`GET /deployments?include=deployed,runs`](deployment-service.md#routes) does: the generation, the installed Releases with when and by whom each was deployed, the pending deployment and the active Runs. | Yes |
+| `get_deployment` | Returns what [`GET /deployments/<deploymentId>`](deployment-service.md#routes) does: one deployment's status. | Yes |
+| `deployment_history` | Returns what [`GET /deployments/history`](deployment-service.md#routes) does: the retained platforms and Releases a rollback chooses from. | Yes |
 
-Each tool calls the instance's [`/builds`](deployment-service.md#builds) route and answers its build status, so the checks, the deploy and the guarantees are the same as for the CLI:
+Each tool calls the instance's deployer route in process and answers its body, so the answers, the checks and the guarantees are the same as for the CLI. `remove_scraper` and `rollback_scraper` read the generation and send the command to `POST /deployments`. The build tools call [`/builds`](deployment-service.md#builds) and answer its build status:
 
 | Parameter | Meaning |
 | --- | --- |
 | `files` | The source, by relative `.ts` path: the Release file, whose default export is `Deployment.worker({ ... })`, and every local file it imports by relative path. Up to 100 files and 1 MiB. |
 | `entry` | The Release file. Optional for one file; needed for several. |
-| `force` | `deploy_scraper` only. `true` stops the instance's active Runs before the deploy ([Forcing a deploy](deployment-service.md#forcing-a-deploy)). |
+| `force` | `deploy_scraper`, `deploy_build`, `remove_scraper` and `rollback_scraper`. `true` stops the instance's active Runs first ([Forcing a deploy](deployment-service.md#forcing-a-deploy)). |
+| `scraperId` | `remove_scraper` and `rollback_scraper`. The Scraper to remove or roll back. |
+| `revision` | `rollback_scraper` only. Optional. The revision to reinstall. |
+| `deploymentId` | `remove_scraper` and `rollback_scraper`. Optional. A repeated call with the same ID returns that deployment instead of sending the command again. Without it the tool derives one from the Scraper and the current generation, so a repeat after the command took effect is a new command. |
 
-A build waits up to 20 seconds. While its `status` is `running`, or a `deployment` is `pending`, call `get_build` with its `buildId`: a running deploying build deploys on the first `get_build` that sees it pass. A `failed` build carries the TypeScript diagnostics in `diagnostics`. Calling `deploy_scraper` again with the same files returns the same build and deploys it once.
+A build waits up to 20 seconds. A warm build takes about 10 seconds and a cold one up to a minute, so a cold build answers `running`. While its `status` is `running`, or a `deployment` is `pending`, call `get_build` with its `buildId`: a running deploying build deploys on the first `get_build` that sees it pass. A `failed` build carries the TypeScript diagnostics in `diagnostics`. Calling `deploy_scraper` again with the same files returns the same build and deploys it once. To deploy exactly what was checked, call `deploy_build` with the `buildId` of the passed `check_scraper` build.
 
-A [named deployer token](infrastructure.md#named-tokens) limited to some Scrapers checks any source but deploys only its own Scrapers; another Scraper's deploy fails with status 403. A tool that fails answers `isError: true` with `{ "_tag": "BuildFailure", "reason", "status" }`, where `status` is the HTTP status of `/builds` and `reason` its error body.
+A [named deployer token](infrastructure.md#named-tokens) limited to some Scrapers checks any source but deploys only its own Scrapers; another Scraper's deploy fails with status 403. A tool that fails answers `isError: true` with `{ "_tag": "BuildFailure", "reason", "status" }`, where `status` is the HTTP status of the route it called and `reason` its [error body](deployment-service.md#errors).
+
+## Keeping MCP in step with the HTTP API
+
+The tests of both servers read the routes tables of the [HTTP API](http-api.md#routes) and the [deployment service](deployment-service.md#routes) and the tool tables on this page. A documented route that names no tool, or is not explicitly HTTP-only, fails them, and so does a served tool that this page does not list or lists with another read-only flag. The tool descriptions and schemas an MCP client sees come from the instance itself, so a client that discovers tools from `tools/list` needs no change when they change.
 
 ## How it is built
 

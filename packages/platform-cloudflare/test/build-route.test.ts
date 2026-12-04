@@ -1,5 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
-import { DeploymentCommand, digest } from "@scwrap/deploy/protocol";
+import {
+  DeploymentCommand,
+  digest,
+  RemovalCommand,
+  RollbackCommand,
+} from "@scwrap/deploy/protocol";
 import { Effect, Schema } from "effect";
 
 import { accessTokens } from "../src/bearer.js";
@@ -7,6 +12,7 @@ import { serveBuildRequest } from "../src/build-route.js";
 import { serveDeployMcp } from "../src/deploy-mcp.js";
 import { serveDeploymentRequest } from "../src/deployment-http.js";
 import type { DeploymentService } from "../src/deployment-service.js";
+import { expectDocumented, ListedTools } from "./documented.js";
 import { promising } from "./results.js";
 
 const generation = "a".repeat(64);
@@ -32,7 +38,13 @@ const instance = Effect.fn("instance")(function* instance(options: {
     readonly revision: string | null;
   };
 }) {
-  const deployed: (typeof DeploymentCommand.Type)[] = [];
+  const Command = Schema.Union([
+    DeploymentCommand,
+    RemovalCommand,
+    RollbackCommand,
+  ]);
+
+  const deployed: (typeof Command.Type)[] = [];
   const built: string[] = [];
 
   const service: DeploymentService = {
@@ -46,7 +58,7 @@ const instance = Effect.fn("instance")(function* instance(options: {
       }),
     check: () => Effect.die("Unexpected check"),
     deploy: (body) =>
-      Schema.decodeEffect(Schema.fromJsonString(DeploymentCommand))(body).pipe(
+      Schema.decodeEffect(Schema.fromJsonString(Command))(body).pipe(
         Effect.orDie,
         Effect.map((command) => {
           deployed.push(command);
@@ -54,7 +66,10 @@ const instance = Effect.fn("instance")(function* instance(options: {
           return activeIntent(command.deploymentId);
         })
       ),
-    history: Effect.die("Unexpected history"),
+    history: Effect.succeed({
+      platforms: ["c".repeat(64)],
+      releases: {},
+    }),
     rotate: () => Effect.die("Unexpected rotation"),
     status: (id) =>
       Effect.succeed(
@@ -121,15 +136,20 @@ const instance = Effect.fn("instance")(function* instance(options: {
       )
     );
 
-  const tool = (token: string, name: string, args: Schema.Json) =>
+  const mcp = (
+    token: string,
+    method: string,
+    params: { readonly arguments?: Schema.Json; readonly name?: string }
+  ) =>
     serveDeployMcp(
       route,
       new Request("https://instance.test/deploy-mcp", {
         body: JSON.stringify({
           id: 1,
           jsonrpc: "2.0",
-          method: "tools/call",
+          method,
           params: {
+            ...params,
             _meta: {
               "io.modelcontextprotocol/clientCapabilities": {},
               "io.modelcontextprotocol/clientInfo": {
@@ -138,16 +158,14 @@ const instance = Effect.fn("instance")(function* instance(options: {
               },
               "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             },
-            arguments: args,
-            name,
           },
         }),
         headers: {
           accept: "application/json, text/event-stream",
           authorization: `Bearer ${token}`,
           "content-type": "application/json",
-          "mcp-method": "tools/call",
-          "mcp-name": name,
+          "mcp-method": method,
+          "mcp-name": params.name ?? "",
           "mcp-protocol-version": "2026-07-28",
         },
         method: "POST",
@@ -160,7 +178,10 @@ const instance = Effect.fn("instance")(function* instance(options: {
       )
     );
 
-  return { built, deployed, send, tool };
+  const tool = (token: string, name: string, args: Schema.Json) =>
+    mcp(token, "tools/call", { arguments: args, name });
+
+  return { built, deployed, mcp, send, tool };
 });
 
 describe("serveBuildRequest", () => {
@@ -205,16 +226,18 @@ describe("serveBuildRequest", () => {
         });
         expect(again).toEqual(first);
         expect(
-          deployed.map(({ artifact, deploymentId, expectedGeneration }) => ({
-            artifact: {
-              code: artifact.code,
-              digest: artifact.digest,
-              id: artifact.id,
-              revision: artifact.revision,
-            },
-            deploymentId,
-            expectedGeneration,
-          }))
+          deployed
+            .filter(Schema.is(DeploymentCommand))
+            .map(({ artifact, deploymentId, expectedGeneration }) => ({
+              artifact: {
+                code: artifact.code,
+                digest: artifact.digest,
+                id: artifact.id,
+                revision: artifact.revision,
+              },
+              deploymentId,
+              expectedGeneration,
+            }))
         ).toEqual([
           {
             artifact: {
@@ -284,6 +307,146 @@ describe("serveBuildRequest", () => {
         expect(
           deployed.map(({ deploymentId, force }) => ({ deploymentId, force }))
         ).toEqual([{ deploymentId: "build-b1", force: true }]);
+      })
+  );
+
+  it.effect(
+    "reads deployment state through the deployer MCP from the controller's routes",
+    () =>
+      Effect.gen(function* readDeployments() {
+        const { tool } = yield* instance({ deploy: true });
+
+        const listed = yield* tool("other-secret", "list_deployments", {});
+        expect(listed.status).toBe(200);
+        expect(listed.text).toContain(`"generation":"${generation}"`);
+
+        expect(
+          (yield* tool("ci-secret", "deployment_history", {})).text
+        ).toContain(`"platforms":["${"c".repeat(64)}"]`);
+
+        yield* tool("ci-secret", "deploy_scraper", {
+          files: { "hn-top.ts": "export default {};" },
+        });
+        expect(
+          (yield* tool("ci-secret", "get_deployment", {
+            deploymentId: "build-b1",
+          })).text
+        ).toContain('"status":"active"');
+        expect(
+          (yield* tool("ci-secret", "get_deployment", {
+            deploymentId: "unknown",
+          })).text
+        ).toContain('\\"status\\":404');
+
+        expect((yield* tool("run-secret", "list_deployments", {})).status).toBe(
+          401
+        );
+      })
+  );
+
+  it.effect(
+    "deploys a checked build by its buildId once, without building it again",
+    () =>
+      Effect.gen(function* deployBuild() {
+        const { built, deployed, tool } = yield* instance({ deploy: false });
+
+        for (const attempt of [1, 2]) {
+          const { status, text } = yield* tool("ci-secret", "deploy_build", {
+            buildId: "b1",
+          });
+
+          expect([attempt, status]).toEqual([attempt, 200]);
+          expect(text).toContain('\\"deploymentId\\":\\"build-b1\\"');
+        }
+
+        expect(built).toEqual(["", ""]);
+        expect(deployed.map(({ deploymentId }) => deploymentId)).toEqual([
+          "build-b1",
+        ]);
+      })
+  );
+
+  it.effect(
+    "removes a Release through the deployer MCP once per deploymentId and keeps a named token to its own Scrapers",
+    () =>
+      Effect.gen(function* removeScraper() {
+        const { deployed, tool } = yield* instance({ deploy: false });
+
+        expect(
+          (yield* tool("other-secret", "remove_scraper", {
+            scraperId: "hn-top",
+          })).text
+        ).toContain('\\"status\\":403');
+
+        for (const attempt of [1, 2]) {
+          expect(
+            (yield* tool("ci-secret", "remove_scraper", {
+              deploymentId: "remove-once",
+              scraperId: "hn-top",
+            })).text,
+            String(attempt)
+          ).toContain('\\"status\\":\\"active\\"');
+        }
+
+        yield* tool("ci-secret", "rollback_scraper", {
+          revision: "v1",
+          scraperId: "hn-top",
+        });
+
+        expect(deployed).toEqual([
+          {
+            deploymentId: "remove-once",
+            expectedGeneration: generation,
+            remove: "hn-top",
+          },
+          {
+            deploymentId: `rollback-hn-top-${generation.slice(0, 16)}`,
+            expectedGeneration: generation,
+            revision: "v1",
+            rollback: "hn-top",
+          },
+        ]);
+      })
+  );
+
+  it.effect(
+    "serves a deployer MCP tool for every documented route that has one and documents each tool",
+    () =>
+      Effect.gen(function* documentedTools() {
+        const { mcp } = yield* instance({ deploy: false });
+
+        const toolsOfRoute = {
+          "/deploy-mcp": ["get_authoring_guide"],
+          "DELETE /secrets/<name>": [],
+          "GET /builds/<buildId>": ["get_build"],
+          "GET /deployments": ["list_deployments"],
+          "GET /deployments/<deploymentId>": ["get_deployment"],
+          "GET /deployments/history": ["deployment_history"],
+          "POST /builds": ["check_scraper", "deploy_scraper"],
+          "POST /builds/<buildId>/deploy": ["deploy_build"],
+          "POST /deployments": ["remove_scraper", "rollback_scraper"],
+          "POST /platform-deployments": [],
+          "POST /platform-deployments/check": [],
+          "PUT /secrets/<name>": [],
+        } satisfies Readonly<Record<string, readonly string[]>>;
+
+        const { text } = yield* mcp("ci-secret", "tools/list", {});
+
+        const { tools } = yield* Schema.decodeUnknownEffect(
+          Schema.fromJsonString(Schema.Struct({ result: ListedTools }))
+        )(
+          text
+            .split("\n")
+            .find((line) => line.startsWith("data: "))
+            ?.slice(6) ?? text
+        ).pipe(Effect.map(({ result }) => result));
+
+        yield* expectDocumented(
+          "deployment-service.md",
+          "## The deployer server",
+          toolsOfRoute,
+          tools
+        );
       })
   );
 });

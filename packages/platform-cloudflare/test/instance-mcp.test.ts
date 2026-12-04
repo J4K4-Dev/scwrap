@@ -10,6 +10,7 @@ import { TestClock } from "effect/testing";
 import { serveInstanceMcp } from "../src/instance-mcp.js";
 import { abandonedReason } from "../src/run-owner.js";
 import type { RuntimeEnvironment } from "../src/runtime.js";
+import { expectDocumented, ListedTools } from "./documented.js";
 import { ownersIn, resultsIn } from "./results.js";
 import type { TestRelease } from "./results.js";
 
@@ -204,19 +205,7 @@ it.effect("discovers dynamic schemas and reads a connected run by ID", () =>
 
     const listed = yield* fetch(message("tools/list", {})).pipe(
       Effect.flatMap(reply),
-      Effect.flatMap(
-        Schema.decodeUnknownEffect(
-          Schema.Struct({
-            tools: Schema.Array(
-              Schema.Struct({
-                annotations: Schema.Struct({ readOnlyHint: Schema.Boolean }),
-                description: Schema.String,
-                name: Schema.String,
-              })
-            ),
-          })
-        )
-      )
+      Effect.flatMap(Schema.decodeUnknownEffect(ListedTools))
     );
 
     expect(listed.tools.map((tool) => tool.name).toSorted()).toEqual([
@@ -712,5 +701,29 @@ it.effect(
           "not-a-session"
         )).status
       ).toBe(404);
+    }).pipe(Effect.provide(NodeCrypto.layer))
+);
+
+it.effect(
+  "serves an MCP tool for every documented run route and documents each tool",
+  () =>
+    Effect.gen(function* documentedTools() {
+      const { fetch } = yield* harness;
+
+      const toolsOfRoute = {
+        "GET /results/<resultId>": ["get_run"],
+        "GET /results/<resultId>/items": ["get_run_items"],
+        "GET /scrapers": ["list_scrapers"],
+        "GET /scrapers/<id>": ["get_scraper"],
+        "GET /scrapers/<id>/runs": ["list_runs"],
+        "POST /scrapers/<id>/run": ["run_scraper"],
+      } satisfies Readonly<Record<string, readonly string[]>>;
+
+      const { tools } = yield* fetch(message("tools/list", {})).pipe(
+        Effect.flatMap(reply),
+        Effect.flatMap(Schema.decodeUnknownEffect(ListedTools))
+      );
+
+      yield* expectDocumented("http-api.md", "## Tools", toolsOfRoute, tools);
     }).pipe(Effect.provide(NodeCrypto.layer))
 );

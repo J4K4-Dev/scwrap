@@ -24,6 +24,7 @@ An instance can also hold [named run tokens](infrastructure.md#named-tokens), ea
 | [`GET /scrapers`](#get-scrapers) | The generation and the installed Release identities. |
 | [`GET /scrapers/<id>`](#get-scrapers-lt-id-gt) | One Scraper's Release, schemas, grants and maximum Run duration. |
 | [`POST /scrapers/<id>/run`](#post-scrapers-lt-id-gt-run) | Runs a Scraper and returns its result record. |
+| [`GET /scrapers/<id>/runs`](#get-scrapers-lt-id-gt-runs) | One Scraper's stored Runs, newest first, a page at a time. |
 | [`GET /results/<resultId>`](#get-results-lt-resultid-gt) | A result record. |
 | [`GET /results/<resultId>/items`](#get-results-lt-resultid-gt-items) | A result's items as NDJSON. |
 
