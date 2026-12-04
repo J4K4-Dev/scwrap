@@ -11,7 +11,7 @@ flowchart TB
     B --> C["CI: lint, typecheck, build"]:::infra
     C --> D["CI: tests"]:::infra
     D --> E["Deploy production<br/>docs, Stack, then changed Releases"]:::host
-    E --> F["Check the deployed catalog"]:::host
+    E --> F["Check the deployed catalog<br/>and run kitchen-sink"]:::host
     classDef core fill:#dbeafe,stroke:#2563eb,color:#172554
     classDef host fill:#dcfce7,stroke:#16a34a,color:#052e16
     classDef infra fill:#ffedd5,stroke:#ea580c,color:#431407
@@ -45,7 +45,7 @@ Lefthook runs `pnpm check` and `pnpm test` before every commit, and the changese
 | --- | --- |
 | Lint, typecheck, and build | `pnpm turbo run check build`, `pnpm scwrap --help`, and the `@scwrap/deploy` and `@scwrap/infra` tests. It archives the build outputs. |
 | Test | Two parallel suites alongside the build job, each building its own prerequisites: Captcha (`@scwrap/captcha-templates`) and Other packages. |
-| Deploy production | Waits for every job above. Deploys the docs site, the `ScwrapDocs/production` Stack ([The docs site](../instance/infrastructure.md#the-docs-site)), then the `ScwrapInstance/production` Stack, up to four attempts 20, 40 and 60 seconds apart, then runs `pnpm scwrap deploy --changed` for the catalog, then checks the deployed catalog. It keeps the journal as a workflow artifact. |
+| Deploy production | Waits for every job above. Deploys the docs site, the `ScwrapDocs/production` Stack ([The docs site](../instance/infrastructure.md#the-docs-site)), then the `ScwrapInstance/production` Stack, up to four attempts 20, 40 and 60 seconds apart, then runs `pnpm scwrap deploy --changed` for the catalog, then checks the deployed catalog, then runs the [`kitchen-sink`](../catalog/scrapers.md#kitchen-sink) Scraper with its default checks and fails when one of them fails, printing every check. It keeps the journal as a workflow artifact. |
 
 The first two jobs hold no credentials. The deploy job reads the production document from OpenBao through GitHub OIDC ([Infrastructure](../instance/infrastructure.md#using-openbao)).
 

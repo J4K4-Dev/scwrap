@@ -16,7 +16,10 @@ interface CloudflarePlaywright {
 }
 
 // @effect-diagnostics-next-line asyncFunction:off -- a dynamic import is a Promise; @cloudflare/playwright loads only when a Run opens a browser, so Node can import its providers.
-export const cloudflarePlaywright = async () =>
-  // SAFETY: @cloudflare/playwright's index.d.ts imports './types/types' without an extension, which NodeNext cannot resolve, so its Browser types are lost; its connect and launch return Playwright's Browser.
+export const cloudflarePlaywright = async () => {
+  const loaded: object = await import("@cloudflare/playwright");
+
+  // SAFETY: @cloudflare/playwright's index.d.ts imports './types/types' without an extension, which NodeNext cannot resolve, so its Browser types are lost there and differ under Bundler resolution; its connect and launch return Playwright's Browser.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the package's own declarations do not resolve under NodeNext.
-  (await import("@cloudflare/playwright")) as CloudflarePlaywright;
+  return loaded as CloudflarePlaywright;
+};

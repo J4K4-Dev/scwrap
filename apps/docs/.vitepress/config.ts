@@ -55,7 +55,7 @@ export default defineConfig({
       },
       { link: "/domain/overview", text: "Packages" },
       { link: "/instance/overview", text: "Instance" },
-      { link: "/catalog/scrapers", text: "Example Scraper" },
+      { link: "/catalog/scrapers", text: "Example Scrapers" },
     ],
     outline: [2, 3],
     search: { provider: "local" },
@@ -143,7 +143,7 @@ export default defineConfig({
       {
         collapsed: false,
         items: section("catalog", ["scrapers"]),
-        text: "Example Scraper",
+        text: "Example Scrapers",
       },
       {
         collapsed: false,

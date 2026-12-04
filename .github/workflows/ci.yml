@@ -249,3 +249,25 @@ jobs:
           pnpm -s scwrap deployments > "$RUNNER_TEMP/deployments.json"
           jq -e '.pendingDeploymentId == null and (.releases | length) > 0' "$RUNNER_TEMP/deployments.json" > /dev/null
           jq -r '.releases[] | "\(.id) \(.revision) \(.digest[:12])"' "$RUNNER_TEMP/deployments.json"
+
+      - name: Check every Capability with the kitchen-sink Scraper
+        run: |
+          url=${SCWRAP_INSTANCE_URL%/}
+          instance() { curl -fsS -K <(printf 'header = "Authorization: Bearer %s"\n' "$SCWRAP_INSTANCE_RUN_TOKEN") "$@"; }
+          record=
+          for attempt in $(seq 1 12); do
+            record=$(instance -X POST -H 'content-type: application/json' -d '{}' "$url/scrapers/kitchen-sink/run") && break
+            sleep 5
+          done
+          [ -n "$record" ] || { echo "The instance did not accept a kitchen-sink Run"; exit 1; }
+          id=$(jq -r .resultId <<<"$record")
+          for attempt in $(seq 1 60); do
+            record=$(instance "$url/results/$id")
+            [ "$(jq -r .status <<<"$record")" = running ] || break
+            sleep 5
+          done
+          jq -c '{status, count, error, traceUrl}' <<<"$record"
+          instance "$url/results/$id/items" > "$RUNNER_TEMP/kitchen-sink.ndjson"
+          jq -r '"\(.status)\t\(.check)\t\(.durationMs) ms\t\(.detail)"' "$RUNNER_TEMP/kitchen-sink.ndjson"
+          [ "$(jq -r .status <<<"$record")" = completed ] || exit 1
+          ! jq -e 'select(.status == "failed")' "$RUNNER_TEMP/kitchen-sink.ndjson" > /dev/null

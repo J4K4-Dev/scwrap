@@ -35,6 +35,7 @@
     "@scwrap/deploy": "workspace:*",
     "@scwrap/domain": "workspace:*",
     "@scwrap/earthquakes": "workspace:*",
+    "@scwrap/kitchen-sink": "workspace:*",
     "@scwrap/platform-apify": "workspace:*",
     "@scwrap/platform-cloudflare": "workspace:*",
     "alchemy": "2.0.0-beta.88",

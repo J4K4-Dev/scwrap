@@ -7,7 +7,7 @@ Two repositories work together:
 
 | Repository | Holds | You use it to |
 | --- | --- | --- |
-| The Scwrap repository | The instance's Stack, the SDKs, the `scwrap` CLI and one example Scraper | Install and upgrade your instance ([Setting up a new instance](../instance/infrastructure.md#setting-up-a-new-instance)) and release the SDKs to npm. |
+| The Scwrap repository | The instance's Stack, the SDKs, the `scwrap` CLI and two example Scrapers | Install and upgrade your instance ([Setting up a new instance](../instance/infrastructure.md#setting-up-a-new-instance)) and release the SDKs to npm. |
 | Your Scraper repository | Your Scraper packages and their Releases | Write, test and deploy your Scrapers to the instance. |
 
 This guide sets up the second one. The rest of Getting Started builds the `quotes` Scraper inside it.

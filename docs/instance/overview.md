@@ -68,7 +68,7 @@ Knowing the limits saves time.
 | URL | `https://scwrap.j4k4.dev` |
 | MCP | `https://scwrap.j4k4.dev/mcp` |
 | Deployed by | CI, on every push to `main`, after the tests pass |
-| Releases | The [example Scraper](../catalog/scrapers.md) from [`instance-scrapers.ts`](../../apps/infra/src/instance-scrapers.ts), plus the Releases other repositories deploy to it |
+| Releases | The [example Scrapers](../catalog/scrapers.md) from [`instance-scrapers.ts`](../../apps/infra/src/instance-scrapers.ts), plus the Releases other repositories deploy to it |
 
 ## In this section
 
