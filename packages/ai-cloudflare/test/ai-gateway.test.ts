@@ -1,5 +1,4 @@
 // @effect-diagnostics asyncFunction:off -- The fake front desk is a Promise-based RPC stub, as on an instance.
-import { CloudflareDecisionModel } from "@effect/ai-cloudflare";
 import { describe, expect, it } from "@effect/vitest";
 import {
   InstanceCredentials,
@@ -20,7 +19,7 @@ import {
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { AiGateway } from "../src/index.js";
+import { AiGateway, CloudflareDecisionModel } from "../src/index.js";
 
 const accountId = "4f1c0d6e2b9a";
 

@@ -1,5 +1,4 @@
-import { CloudflareDecisionModel } from "@effect/ai-cloudflare";
-import { AiGateway } from "@scwrap/ai-cloudflare";
+import { AiGateway, CloudflareDecisionModel } from "@scwrap/ai-cloudflare";
 import { glyphModelSolver, upscaleCaptcha } from "@scwrap/captcha-templates";
 import { Deployment } from "@scwrap/deploy";
 import { firstConfident, TextCaptchaSolver } from "@scwrap/domain";

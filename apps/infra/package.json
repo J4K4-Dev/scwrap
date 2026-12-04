@@ -28,7 +28,6 @@
     "@alchemy.run/axiom": "2.0.0-beta.88",
     "@alchemy.run/cloudflare": "2.0.0-beta.88",
     "@alchemy.run/planetscale": "2.0.0-beta.88",
-    "@effect/ai-cloudflare": "4.2.0",
     "@effect/platform-node": "4.2.0",
     "@scwrap/ai-cloudflare": "workspace:*",
     "@scwrap/browser": "workspace:*",

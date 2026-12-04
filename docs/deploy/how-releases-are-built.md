@@ -19,7 +19,7 @@ So the instance has exactly one copy, in a module called `scwrap-sdk.mjs`, and e
 | A module of those, such as `effect/Effect`, `effect/http/HttpClient`, `effect/ai/DecisionModel` or `effect/persistence/KeyValueStore` | An import from `scwrap-sdk.mjs` |
 | `@scwrap/domain` | An import from `scwrap-sdk.mjs` |
 | `cloudflare:*` and `node:*` | Left as imports, which the release Worker provides at runtime (it runs with `nodejs_compat`) |
-| Your Scraper package and its other dependencies, such as `@scwrap/browser`, `@scwrap/platform-apify`, `@scwrap/captcha-templates` with `jpeg-js`, or `@effect/ai-cloudflare` | Bundled into the Release |
+| Your Scraper package and its other dependencies, such as `@scwrap/browser`, `@scwrap/platform-apify`, `@scwrap/captcha-templates` with `jpeg-js`, or `@scwrap/ai-cloudflare` with `@effect/ai-cloudflare` | Bundled into the Release |
 
 This is why the `quotes` Worker release from the guide is about 2 KB: it contains the schemas and the handler, and nothing of Effect.
 
@@ -31,7 +31,7 @@ The bundler resolves packages with the `workerd`, `worker` and `browser` export 
 
 A Release runs with `SecureRandom` and `Digest` already provided. `scwrap-sdk.mjs` also still exports `Crypto`, the module Effect 4.1 replaced with `effect/crypto`, for Releases built against Effect 4.0. It is [deprecated](#the-shared-module-is-a-versioned-contract), and a later version removes it.
 
-Every Capability provider in the SDKs builds as a Worker release on that set: `browserRun`, `browserUse`, `apifyProxy`, `AiGateway` with `@effect/ai-cloudflare`'s `CloudflareDecisionModel`, and `@scwrap/captcha-templates` with `TextCaptchaSolver.fromDecisionModel` and `firstConfident`. [`probes.test.ts`](../../apps/infra/fresh-instance/probes.test.ts) builds one Release for each, and the [fresh-instance check](../instance/infrastructure.md#testing-a-fresh-install) runs them on a new instance.
+Every Capability provider in the SDKs builds as a Worker release on that set: `browserRun`, `browserUse`, `apifyProxy`, `AiGateway` with `CloudflareDecisionModel`, both from `@scwrap/ai-cloudflare`, and `@scwrap/captcha-templates` with `TextCaptchaSolver.fromDecisionModel` and `firstConfident`. [`probes.test.ts`](../../apps/infra/fresh-instance/probes.test.ts) builds one Release for each, and the [fresh-instance check](../instance/infrastructure.md#testing-a-fresh-install) runs them on a new instance.
 
 Other Effect subpaths, such as `effect/cli`, `effect/sql`, `effect/cluster`, `effect/workflow` or `effect/process`, are not shared. Most need a process, a socket or a database driver that a Worker release does not have.
 

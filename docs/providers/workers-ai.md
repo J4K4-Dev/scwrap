@@ -9,6 +9,9 @@ description: "@scwrap/ai-cloudflare connects AI Capabilities to Cloudflare Worke
 | --- | --- | --- |
 | `AiGateway.layer({ accountId, apiToken, gatewayId })` | `@effect/ai-cloudflare`'s `CloudflareClient`, routed through the named AI Gateway | `HttpClient` |
 | `AiGateway.layerConfig({ gatewayId })` | The same, with the account ID and token read from configuration | `HttpClient` |
+| `CloudflareDecisionModel` | `@effect/ai-cloudflare`'s module, re-exported: `CloudflareDecisionModel.layer({ model })` provides `effect/ai`'s `DecisionModel` | `CloudflareClient` |
+
+`CloudflareDecisionModel` is re-exported so a Release can use a Workers AI decision model while importing only `effect` and the Scwrap SDKs, which is all a [one-file Scraper](../deploy/one-file.md#what-the-file-may-import) and an instance build accept.
 
 ## AiGateway
 
@@ -17,8 +20,7 @@ Every request goes through a Cloudflare AI Gateway, which gives you logging, cac
 **Example** (Clef as a `DecisionModel`)
 
 ```ts
-import { CloudflareDecisionModel } from "@effect/ai-cloudflare";
-import { AiGateway } from "@scwrap/ai-cloudflare";
+import { AiGateway, CloudflareDecisionModel } from "@scwrap/ai-cloudflare";
 import { Config, Layer } from "effect";
 
 const Clef = CloudflareDecisionModel.layer({ model: "clef" }).pipe(
