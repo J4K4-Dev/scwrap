@@ -2,7 +2,7 @@ import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, FileSystem, Path } from "effect";
 
-import tsconfig from "../../deploy/src/one-file-tsconfig.json" with { type: "json" };
+import tsconfig from "../../deploy/src/build-tsconfig.json" with { type: "json" };
 import { checkSource } from "../src/build-check.js";
 
 const check = Effect.fn("check")(function* check(

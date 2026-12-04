@@ -1,6 +1,6 @@
 ---
 title: MCP server
-description: Every instance serves an MCP server at /mcp, so an agent can list Scrapers, read their schemas, run them and read the items.
+description: Every instance serves an MCP server at /mcp, so an agent can list Scrapers, read their schemas, run them and read the items, and a second one at /deploy-mcp, so an agent with the deployer token can check and deploy Scrapers.
 ---
 
 An instance serves a [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`. It gives an AI agent the same abilities as the HTTP API, as tools.
@@ -109,10 +109,37 @@ A request that never reaches a tool, such as one without a valid run token, answ
 
 ## What MCP cannot do
 
-- Deploy or read deployment state. Deploying stays with the [`scwrap` CLI](../deploy/cli.md) and the deployer token, which MCP does not accept.
-- Cancel a Run.
+- Deploy on `/mcp`. Deploying needs the deployer token, which `/mcp` does not accept: use the [deployer server](#the-deployer-server) or the [`scwrap` CLI](../deploy/cli.md).
+- Cancel a Run, remove or roll back a Release, or read deployment state.
 
-The run token can run every installed Scraper and read every result, but it cannot deploy: the deployment routes refuse it ([tokens](infrastructure.md#tokens)). A [named run token](infrastructure.md#named-tokens) limited to some Scrapers sees only those: `list_scrapers` lists only them, and every tool answers any other Scraper, or a result of one, as unknown.
+The run token can run every installed Scraper and read every result, but it cannot deploy: the deployment routes and `/deploy-mcp` refuse it ([tokens](infrastructure.md#tokens)). A [named run token](infrastructure.md#named-tokens) limited to some Scrapers sees only those: `list_scrapers` lists only them, and every tool answers any other Scraper, or a result of one, as unknown.
+
+## The deployer server
+
+`/deploy-mcp` is a second MCP server for an agent that writes Scrapers. It takes the deployer token instead of the run token, and the same transports as `/mcp`:
+
+| Setting | Value |
+| --- | --- |
+| URL | `https://<instance>/deploy-mcp`, for production `https://scwrap.j4k4.dev/deploy-mcp` |
+| Header | `Authorization: Bearer <deployer token>` |
+
+| Tool | Does | Read-only |
+| --- | --- | --- |
+| `check_scraper` | Typechecks and bundles a Scraper on the instance, without deploying it. | Yes |
+| `deploy_scraper` | Builds a Scraper like `check_scraper` and deploys the Release it built. | No, idempotent |
+| `get_build` | Reads a build by `buildId`. | Yes |
+
+Each tool calls the instance's [`/builds`](deployment-service.md#builds) route and answers its build status, so the checks, the deploy and the guarantees are the same as for the CLI:
+
+| Parameter | Meaning |
+| --- | --- |
+| `files` | The source, by relative `.ts` path: the Release file, whose default export is `Deployment.worker({ ... })`, and every local file it imports by relative path. Up to 100 files and 1 MiB. |
+| `entry` | The Release file. Optional for one file; needed for several. |
+| `force` | `deploy_scraper` only. `true` stops the instance's active Runs before the deploy ([Forcing a deploy](deployment-service.md#forcing-a-deploy)). |
+
+A build waits up to 20 seconds. While its `status` is `running`, or a `deployment` is `pending`, call `get_build` with its `buildId`: a running deploying build deploys on the first `get_build` that sees it pass. A `failed` build carries the TypeScript diagnostics in `diagnostics`. Calling `deploy_scraper` again with the same files returns the same build and deploys it once.
+
+A [named deployer token](infrastructure.md#named-tokens) limited to some Scrapers checks any source but deploys only its own Scrapers; another Scraper's deploy fails with status 403. A tool that fails answers `isError: true` with `{ "_tag": "BuildFailure", "reason", "status" }`, where `status` is the HTTP status of `/builds` and `reason` its error body.
 
 ## How it is built
 
@@ -124,5 +151,6 @@ A `2025-11-25` session keeps no state on the instance. Its `Mcp-Session-Id` hold
 
 ## Source
 
-- [instance-mcp.ts](../../packages/platform-cloudflare/src/instance-mcp.ts)
+- [instance-mcp.ts](../../packages/platform-cloudflare/src/instance-mcp.ts): `/mcp` and the transport both servers share
+- [deploy-mcp.ts](../../packages/platform-cloudflare/src/deploy-mcp.ts): `/deploy-mcp`
 - [instance-mcp.test.ts](../../packages/platform-cloudflare/test/instance-mcp.test.ts)

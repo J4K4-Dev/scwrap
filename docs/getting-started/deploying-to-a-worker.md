@@ -83,7 +83,7 @@ A Scraper that is not in this array is not deployed. `pnpm scwrap` reads `releas
 > [!WARNING]
 > Deploying changes a live instance. Know which instance `SCWRAP_INSTANCE_URL` names before you run it.
 
-The `scwrap` CLI builds the selected Releases and uploads them. It reads the instance from two environment variables:
+The `scwrap` CLI sends the selected Releases' source to the instance, which typechecks, builds and deploys them. It reads the instance from two environment variables:
 
 | Variable | Value |
 | --- | --- |
@@ -105,10 +105,10 @@ Journal: /home/you/.local/state/scwrap/journals/2026-11-22T16-21-07-512Z-3f9a1c2
 ```
 
 ```json
-{"digest":"…","id":"quotes","revision":"v1","deploymentId":"…","generation":"…","status":"active"}
+{"buildId":"…","status":"passed","scraper":{"id":"quotes","revision":"v1"},"deployment":{"deploymentId":"build-…","generation":"…","status":"active"}}
 ```
 
-`active` means the instance now runs this Release. You need the `digest` in the next guide.
+`active` means the instance now runs this Release. A build that fails prints the TypeScript diagnostics instead, and nothing changes.
 
 ### If the status is pending
 
@@ -120,7 +120,7 @@ Run `retry` with the journal the deploy printed until the Release is `active`:
 pnpm scwrap retry --journal "$HOME/.local/state/scwrap/journals/2026-11-22T16-21-07-512Z-3f9a1c2e"
 ```
 
-The journal is a directory the CLI creates outside the repository. It holds the built code and the exact commands it sent, so a retry repeats the same deployment instead of starting a new one. Never run `deploy` again for a deploy whose outcome you do not know: that starts a new journal and a second deployment.
+The journal is a directory the CLI creates outside the repository. It holds the exact build requests it sent, so a retry repeats the same build and deployment even after you changed the source.
 
 ### Check what is installed
 
@@ -138,7 +138,7 @@ Your repository's CI can deploy the same way after its tests pass, with the inst
 pnpm scwrap deploy --changed --journal "$journal"
 ```
 
-`--changed` deploys only the Releases whose build differs from what the instance runs, and never removes one. Releases that other repositories deployed to the same instance stay installed.
+`--changed` sends the whole catalog; the instance deploys only the Releases whose build differs from what it runs, and never removes one. Releases that other repositories deployed to the same instance stay installed.
 
 ## What the instance now does
 

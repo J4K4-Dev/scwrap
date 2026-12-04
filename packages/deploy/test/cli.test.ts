@@ -4,6 +4,7 @@ import {
   ConfigProvider,
   Console,
   Effect,
+  Fiber,
   FileSystem,
   Layer,
   Path,
@@ -14,12 +15,12 @@ import {
 import { Command } from "effect/cli";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import type { HttpClientRequest } from "effect/http";
+import { TestClock } from "effect/testing";
 import { build } from "esbuild";
 
 import { command } from "../src/cli.js";
 import { buildSharedModule, createDeployer } from "../src/client.js";
-import { DeploymentCommand, sharedImportsOf } from "../src/protocol.js";
-import hnTop from "./fixtures/hn-top.js";
+import { BuildRequest, sharedImportsOf } from "../src/protocol.js";
 
 const run = Command.runWith(command, { renderErrors: false, version: "0.1.0" });
 
@@ -29,9 +30,9 @@ const alphaGeneration = "b".repeat(64);
 
 const betaGeneration = "c".repeat(64);
 
-const uploadIn = (request: HttpClientRequest.HttpClientRequest) =>
+const buildIn = (request: HttpClientRequest.HttpClientRequest) =>
   Predicate.isTagged(request.body, "Uint8Array")
-    ? Schema.decodeEffect(Schema.fromJsonString(DeploymentCommand))(
+    ? Schema.decodeEffect(Schema.fromJsonString(BuildRequest))(
         new TextDecoder().decode(request.body.body)
       ).pipe(Effect.orDie)
     : Effect.die("Expected JSON body");
@@ -41,106 +42,143 @@ const environment = ConfigProvider.fromUnknown({
   SCWRAP_INSTANCE_URL: "https://instance.example/base/",
 });
 
+const answer = (
+  request: HttpClientRequest.HttpClientRequest,
+  body: Schema.Json,
+  status = 200
+) =>
+  Effect.succeed(
+    HttpClientResponse.fromWeb(request, Response.json(body, { status }))
+  );
+
+const withPassingTime = Effect.fn("withPassingTime")(function* withPassingTime<
+  A,
+  E,
+  R,
+>(effect: Effect.Effect<A, E, R>) {
+  const fiber = yield* Effect.forkChild(effect);
+
+  yield* TestClock.withLive(Effect.sleep("1 millis")).pipe(
+    Effect.andThen(TestClock.adjust("2 seconds")),
+    Effect.repeat({ times: 30 })
+  );
+
+  return yield* Fiber.join(fiber);
+});
+
 it.effect(
-  "keeps accepted commands across ambiguous failures, pending activation, and later releases",
+  "builds a catalog's Releases on the instance with the local files and workspace packages they import, and retries a journal with the same requests",
   () =>
-    Effect.gen(function* retryPreparedBatch() {
+    Effect.gen(function* catalogBuilds() {
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped();
-      const catalog = `${directory}/catalog.mjs`;
       const journal = `${directory}/journal`;
-      const alpha = `${directory}/alpha.mjs`;
-      const beta = `${directory}/beta.mjs`;
+      const scraper = `${directory}/packages/tff`;
 
+      yield* fs.makeDirectory(`${scraper}/src`, { recursive: true });
+      yield* fs.makeDirectory(`${directory}/releases/src/lib`, {
+        recursive: true,
+      });
+      yield* fs.makeDirectory(`${directory}/releases/node_modules/@j4k4`, {
+        recursive: true,
+      });
       yield* fs.writeFileString(
-        alpha,
-        "export default { definition: {}, stream: undefined, revision: 'alpha-v2' };"
+        `${scraper}/package.json`,
+        '{"name":"@j4k4/tff","type":"module","exports":{".":{"types":"./src/index.ts","import":"./dist/index.js"}}}'
       );
       yield* fs.writeFileString(
-        beta,
-        "export default { definition: {}, stream: undefined, revision: 'beta-v7' };"
+        `${scraper}/src/index.ts`,
+        'export { Tff } from "./definition.js";\n'
       );
+      yield* fs.writeFileString(
+        `${scraper}/src/definition.ts`,
+        'import { Schema } from "effect";\nexport const Tff = Schema.String;\n'
+      );
+      yield* fs.symlink(
+        scraper,
+        `${directory}/releases/node_modules/@j4k4/tff`
+      );
+      yield* fs.writeFileString(
+        `${directory}/releases/src/lib/revision.ts`,
+        'export const revision = "v2";\n'
+      );
+      yield* fs.writeFileString(
+        `${directory}/releases/src/tff.ts`,
+        'import { Deployment } from "@scwrap/deploy";\nimport { Tff } from "@j4k4/tff";\nimport { revision } from "./lib/revision.ts";\nexport default Deployment.worker({ revision, scraper: Tff });\n'
+      );
+      yield* fs.writeFileString(
+        `${directory}/releases/src/beta.ts`,
+        "export default {};\n"
+      );
+
+      const catalog = `${directory}/releases/src/catalog.mjs`;
+
       yield* fs.writeFileString(
         catalog,
         `export const projectReleases = [
-      { id: 'alpha', revision: 'alpha-v2', module: ${JSON.stringify(`file://${alpha}`)} },
-      { id: 'beta', revision: 'beta-v7', module: ${JSON.stringify(`file://${beta}`)} }
+      { id: 'tff', revision: 'v2', module: ${JSON.stringify(`file://${directory}/releases/src/tff.ts`)} },
+      { id: 'beta', revision: 'v7', module: ${JSON.stringify(`file://${directory}/releases/src/beta.ts`)} }
     ];`
       );
 
-      const submitted: (typeof DeploymentCommand.Type)[] = [];
-      let reads = 0;
-      let alphaAttempts = 0;
-      let conflict = false;
+      const posted: (typeof BuildRequest.Type)[] = [];
+      const polled: string[] = [];
+      let unavailable = true;
 
       const http = HttpClient.make((request) =>
-        Effect.gen(function* serveDeployment() {
+        Effect.gen(function* serveBuilds() {
           expect(request.headers.authorization).toBe("Bearer test-only-token");
 
+          if (request.url.endsWith("/deployments?include=isolation,runs")) {
+            return yield* answer(request, {
+              generation: initialGeneration,
+              releases: [],
+            });
+          }
+
           if (request.method === "GET") {
-            expect(request.url).toBe(
-              "https://instance.example/base/deployments?include=isolation,runs"
-            );
-            reads += 1;
+            polled.push(request.url);
 
-            return HttpClientResponse.fromWeb(
+            return yield* answer(request, {
+              buildId: "beta-build",
+              deployment: { generation: betaGeneration, status: "active" },
+              diagnostics: "",
+              scraper: { id: "beta", revision: "v7" },
+              status: "passed",
+            });
+          }
+
+          expect(request.url).toBe("https://instance.example/base/builds");
+
+          const upload = yield* buildIn(request);
+
+          posted.push(upload);
+
+          if (upload.entry === "beta.ts") {
+            return yield* answer(
               request,
-              Response.json({ generation: initialGeneration, releases: [] })
+              { buildId: "beta-build", diagnostics: "", status: "running" },
+              202
             );
           }
 
-          expect(request.url).toBe("https://instance.example/base/deployments");
+          if (unavailable) {
+            unavailable = false;
 
-          const upload = yield* uploadIn(request);
-
-          submitted.push(upload);
-          const index = upload.artifact.id === "alpha" ? 1 : 2;
-
-          const saved = yield* fs
-            .readFileString(`${journal}/${index}.json`)
-            .pipe(Effect.orDie);
-
-          expect(JSON.parse(saved)).toEqual(upload);
-
-          if (conflict) {
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json(
-                { error: "Stale expectedGeneration" },
-                { status: 409 }
-              )
-            );
+            return yield* answer(request, {}, 503);
           }
 
-          if (upload.artifact.id === "alpha") {
-            alphaAttempts += 1;
-
-            if (alphaAttempts === 1) {
-              return HttpClientResponse.fromWeb(
-                request,
-                Response.json({}, { status: 503 })
-              );
-            }
-
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json({
-                deploymentId: upload.deploymentId,
-                generation:
-                  alphaAttempts === 2 ? initialGeneration : alphaGeneration,
-                status: alphaAttempts === 2 ? "pending" : "active",
-              })
-            );
-          }
-
-          return HttpClientResponse.fromWeb(
-            request,
-            Response.json({
-              deploymentId: upload.deploymentId,
-              generation: betaGeneration,
+          return yield* answer(request, {
+            buildId: "tff-build",
+            deployment: {
+              deploymentId: "build-tff-build",
+              generation: alphaGeneration,
               status: "active",
-            })
-          );
+            },
+            diagnostics: "",
+            scraper: { id: "tff", revision: "v2" },
+            status: "passed",
+          });
         })
       );
 
@@ -157,44 +195,45 @@ it.effect(
             "projectReleases",
             "--journal",
             journal,
-            "alpha",
+            "tff",
             "beta",
           ])
         )
       ).toBe(true);
-      expect(submitted).toHaveLength(1);
-      expect(submitted[0]?.expectedGeneration).toBe(initialGeneration);
 
-      yield* fs.remove(catalog);
-      yield* fs.remove(alpha);
-      yield* fs.remove(beta);
-      expect(
-        yield* Effect.isFailure(execute(["retry", "--journal", journal]))
-      ).toBe(true);
-      expect(submitted).toHaveLength(2);
-      expect(yield* fs.exists(`${journal}/2.json`)).toBe(false);
-
-      yield* execute(["retry", "--journal", journal]);
-      expect(submitted).toHaveLength(4);
-      expect(submitted.slice(0, 3)).toEqual([
-        submitted[0],
-        submitted[0],
-        submitted[0],
-      ]);
-      expect(submitted[3]).toMatchObject({
-        artifact: {
-          id: "beta",
+      expect(posted).toHaveLength(1);
+      expect(posted[0]).toEqual({
+        deploy: true,
+        entry: "releases/src/tff.ts",
+        files: {
+          "packages/tff/src/definition.ts":
+            'import { Schema } from "effect";\nexport const Tff = Schema.String;\n',
+          "packages/tff/src/index.ts":
+            'export { Tff } from "./definition.js";\n',
+          "releases/src/lib/revision.ts": 'export const revision = "v2";\n',
+          "releases/src/tff.ts":
+            'import { Deployment } from "@scwrap/deploy";\nimport { Tff } from "../../packages/tff/src/index.ts";\nimport { revision } from "./lib/revision.ts";\nexport default Deployment.worker({ revision, scraper: Tff });\n',
         },
-        expectedGeneration: alphaGeneration,
       });
-      expect(submitted[3]?.deploymentId).not.toBe(submitted[0]?.deploymentId);
 
-      yield* execute(["retry", "--journal", journal]);
-      expect(submitted.slice(4)).toEqual([submitted[0], submitted[3]]);
-      expect(reads).toBe(1);
-      const files = yield* fs.readDirectory(journal);
+      yield* fs.remove(`${directory}/releases`, { recursive: true });
+      yield* fs.remove(`${directory}/packages`, { recursive: true });
 
-      for (const file of files) {
+      yield* withPassingTime(execute(["retry", "--journal", journal]));
+
+      expect(posted.slice(1)).toEqual([
+        posted[0],
+        {
+          deploy: true,
+          entry: "beta.ts",
+          files: { "beta.ts": "export default {};\n" },
+        },
+      ]);
+      expect(polled).toEqual([
+        "https://instance.example/base/builds/beta-build",
+      ]);
+
+      for (const file of yield* fs.readDirectory(journal)) {
         expect(yield* fs.readFileString(`${journal}/${file}`)).not.toContain(
           "test-only-token"
         );
@@ -211,17 +250,7 @@ it.effect(
           ])
         )
       ).toBe(true);
-      expect(submitted).toHaveLength(6);
-
-      conflict = true;
-      expect(
-        (yield* Effect.flip(execute(["retry", "--journal", journal]))).message
-      ).toBe(
-        'Deployment returned HTTP 409: {"error":"Stale expectedGeneration"}'
-      );
-      expect(submitted).toHaveLength(7);
-      expect(submitted[6]).toEqual(submitted[0]);
-      expect(reads).toBe(1);
+      expect(posted).toHaveLength(3);
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
@@ -230,119 +259,113 @@ it.effect(
 );
 
 it.effect(
-  "deploys only the catalog releases whose identity the instance does not run",
+  "checks and deploys one file on the instance, printing a failed build's diagnostics and refusing a local import that is not TypeScript",
   () =>
-    Effect.gen(function* deployChanged() {
+    Effect.gen(function* oneFile() {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const directory = yield* fs.makeTempDirectoryScoped();
-      const catalog = `${directory}/catalog.mjs`;
-      const alphaModule = `${directory}/alpha.mjs`;
-      const betaModule = `${directory}/beta.mjs`;
-      const journals = `${directory}/state/scwrap/journals`;
 
-      yield* fs.writeFileString(
-        alphaModule,
-        "export default { definition: {}, stream: undefined, revision: 'v1' };"
-      );
-      yield* fs.writeFileString(
-        betaModule,
-        "export default { definition: {}, stream: undefined, revision: 'v1' };"
-      );
-      yield* fs.writeFileString(
-        catalog,
-        `export default [
-      { id: 'alpha', revision: 'v1', module: ${JSON.stringify(`file://${alphaModule}`)} },
-      { id: 'beta', revision: 'v1', module: ${JSON.stringify(`file://${betaModule}`)} }
-    ];`
+      const fixture = yield* path.fromFileUrl(
+        new URL("fixtures/hn-top.ts", import.meta.url)
       );
 
-      let installed: readonly Schema.Json[] = [];
-      const submitted: (typeof DeploymentCommand.Type)[] = [];
+      const source = yield* fs.readFileString(fixture);
+      const undeclared = path.join(directory, "undeclared.ts");
+      const javascript = path.join(directory, "javascript.ts");
+
+      yield* fs.writeFileString(undeclared, source);
+      yield* fs.writeFileString(
+        path.join(directory, "helper.js"),
+        "export const x = 1;"
+      );
+      yield* fs.writeFileString(
+        javascript,
+        `import { x } from "./helper.js";\nexport const decoders = [x];\n${source}`
+      );
+
+      const posted: (typeof BuildRequest.Type)[] = [];
 
       const http = HttpClient.make((request) =>
-        Effect.gen(function* serveDeployment() {
+        Effect.gen(function* serveBuilds() {
           if (request.method === "GET") {
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json({
-                generation: initialGeneration,
-                releases: installed,
-              })
-            );
+            return yield* answer(request, {
+              generation: initialGeneration,
+              releases: [],
+            });
           }
 
-          const upload = yield* uploadIn(request);
+          const upload = yield* buildIn(request);
 
-          submitted.push(upload);
+          posted.push(upload);
 
-          return HttpClientResponse.fromWeb(
+          if (upload.entry === "undeclared.ts") {
+            return yield* answer(request, {
+              buildId: "b2",
+              diagnostics:
+                "undeclared.ts(42,3): error TS377034: Missing errors Blocked",
+              status: "failed",
+            });
+          }
+
+          const passed = {
+            buildId: "b1",
+            diagnostics: "",
+            scraper: { id: "hn-top", revision: "v1" },
+            status: "passed",
+          };
+
+          const deployment = {
+            deploymentId: "build-b1",
+            generation: alphaGeneration,
+            status: "active",
+          };
+
+          return yield* answer(
             request,
-            Response.json({
-              deploymentId: upload.deploymentId,
-              generation: initialGeneration,
-              status: "active",
-            })
+            upload.deploy === true ? { ...passed, deployment } : passed
           );
         })
       );
 
-      const deploy = (...ids: readonly string[]) =>
-        run(["deploy", "--changed", ...ids]).pipe(
+      const execute = (args: readonly string[]) =>
+        run(args).pipe(
           Effect.provideService(HttpClient.HttpClient, http),
           Effect.provideService(
             ConfigProvider.ConfigProvider,
             ConfigProvider.fromUnknown({
-              SCWRAP_CATALOG: catalog,
               SCWRAP_INSTANCE_DEPLOYER_TOKEN: "test-only-token",
               SCWRAP_INSTANCE_URL: "https://instance.example/base/",
-              XDG_STATE_HOME: `${directory}/state`,
+              XDG_STATE_HOME: path.join(directory, "state"),
             })
           )
         );
 
-      yield* deploy();
-      expect(submitted.map(({ artifact }) => artifact.id)).toEqual([
-        "alpha",
-        "beta",
+      yield* execute(["check", fixture]);
+
+      expect(posted).toEqual([
+        { entry: "hn-top.ts", files: { "hn-top.ts": source } },
       ]);
-
-      const [firstJournal] = yield* fs.readDirectory(journals);
-
+      expect((yield* Effect.flip(execute(["check", undeclared]))).message).toBe(
+        `${undeclared} failed to build:\nundeclared.ts(42,3): error TS377034: Missing errors Blocked`
+      );
       expect(
-        (yield* fs.readDirectory(`${journals}/${firstJournal}`)).toSorted()
-      ).toEqual(["1.json", "2.json", "plan.json"]);
+        (yield* Effect.flip(execute(["check", javascript]))).message
+      ).toMatch(
+        /imports \.\/helper\.js, which is \S+helper\.js\. A build on the instance takes only \.ts files/u
+      );
+      expect(posted).toHaveLength(2);
 
-      const [alpha, beta] = submitted.map(({ artifact }) => artifact);
+      yield* execute(["deploy", fixture]);
 
-      const alphaIdentity = {
-        digest: alpha?.digest ?? "",
-        id: "alpha",
-        revision: "v1",
-      };
-
-      const betaIdentity = {
-        digest: beta?.digest ?? "",
-        id: "beta",
-        revision: "v1",
-      };
-
-      installed = [alphaIdentity, { ...betaIdentity, digest: "d".repeat(64) }];
-
-      yield* deploy();
-      expect(submitted.slice(2).map(({ artifact }) => artifact.id)).toEqual([
-        "beta",
-      ]);
-      expect(yield* fs.readDirectory(journals)).toHaveLength(2);
-
-      installed = [alphaIdentity, betaIdentity];
-
-      yield* deploy("beta");
-      expect(submitted).toHaveLength(3);
-      expect(yield* fs.readDirectory(journals)).toHaveLength(2);
+      expect(posted[2]).toEqual({
+        deploy: true,
+        entry: "hn-top.ts",
+        files: { "hn-top.ts": source },
+      });
     }).pipe(
       Effect.scoped,
-      Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
-      Effect.provideService(ConfigProvider.ConfigProvider, environment)
+      Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))
     )
 );
 
@@ -781,141 +804,4 @@ it.effect(
       Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
       Effect.provideService(ConfigProvider.ConfigProvider, environment)
     )
-);
-
-it.effect(
-  "checks and deploys one file, refusing undeclared errors and imports beyond effect and the SDKs",
-  () =>
-    Effect.gen(function* oneFile() {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped();
-
-      const fixture = yield* path.fromFileUrl(
-        new URL("fixtures/hn-top.ts", import.meta.url)
-      );
-
-      const root = path.resolve(path.dirname(fixture), "..", "..");
-
-      const { version } = yield* fs
-        .readFileString(path.join(root, "package.json"))
-        .pipe(
-          Effect.flatMap(
-            Schema.decodeEffect(
-              Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
-            )
-          )
-        );
-
-      const toolchain = path.join(
-        directory,
-        "cache",
-        "scwrap",
-        "toolchain",
-        version
-      );
-
-      yield* fs.makeDirectory(path.join(toolchain, "node_modules", "@scwrap"), {
-        recursive: true,
-      });
-      yield* fs.writeFileString(
-        path.join(toolchain, "package.json"),
-        '{"type":"module"}'
-      );
-
-      for (const [name, target] of [
-        ["@scwrap/deploy", root],
-        [
-          "@scwrap/domain",
-          path.join(root, "node_modules", "@scwrap", "domain"),
-        ],
-        ["effect", path.join(root, "node_modules", "effect")],
-        ["typescript", path.join(root, "node_modules", "typescript")],
-        [".bin", path.join(root, "node_modules", ".bin")],
-      ] as const) {
-        yield* fs.symlink(target, path.join(toolchain, "node_modules", name));
-      }
-
-      const source = yield* fs.readFileString(fixture);
-      const undeclared = path.join(directory, "undeclared.ts");
-      const foreign = path.join(directory, "foreign.ts");
-
-      yield* fs.writeFileString(
-        undeclared,
-        source.replace("[Blocked, RateLimited, ", "[")
-      );
-      yield* fs.writeFileString(
-        foreign,
-        `import jpeg from "jpeg-js";\nexport const decoders = [jpeg];\n${source}`
-      );
-
-      const submitted: (typeof DeploymentCommand.Type)[] = [];
-
-      const http = HttpClient.make((request) =>
-        Effect.gen(function* serveDeployment() {
-          if (request.method === "GET") {
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json({ generation: initialGeneration, releases: [] })
-            );
-          }
-
-          const upload = yield* uploadIn(request);
-
-          submitted.push(upload);
-
-          return HttpClientResponse.fromWeb(
-            request,
-            Response.json({
-              deploymentId: upload.deploymentId,
-              generation: alphaGeneration,
-              status: "active",
-            })
-          );
-        })
-      );
-
-      const execute = (args: readonly string[]) =>
-        run(args).pipe(
-          Effect.provideService(HttpClient.HttpClient, http),
-          Effect.provideService(
-            ConfigProvider.ConfigProvider,
-            ConfigProvider.fromUnknown({
-              SCWRAP_INSTANCE_DEPLOYER_TOKEN: "test-only-token",
-              SCWRAP_INSTANCE_URL: "https://instance.example/base/",
-              XDG_CACHE_HOME: path.join(directory, "cache"),
-              XDG_STATE_HOME: path.join(directory, "state"),
-            })
-          )
-        );
-
-      yield* execute(["check", fixture]);
-
-      expect(
-        (yield* Effect.flip(execute(["check", undeclared]))).message
-      ).toMatch(
-        /does not typecheck[\s\S]*undeclared\.ts\(\d+,\d+\): error[\s\S]*Missing errors Blocked/u
-      );
-      expect((yield* Effect.flip(execute(["check", foreign]))).message).toMatch(
-        /^\S+foreign\.ts imports jpeg-js\. A one-file Scraper imports only effect and the @scwrap SDKs/u
-      );
-      expect(submitted).toHaveLength(0);
-
-      yield* execute(["deploy", fixture]);
-
-      expect(submitted).toHaveLength(1);
-      expect(submitted[0]?.artifact.id).toBe(hnTop.id);
-      expect(submitted[0]?.artifact.revision).toBe(hnTop.revision);
-      expect(sharedImportsOf(submitted[0]?.artifact.code ?? "")).toContain(
-        "Scraper"
-      );
-      expect(yield* fs.readDirectory(toolchain)).toEqual([
-        "node_modules",
-        "package.json",
-      ]);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))
-    ),
-  60_000
 );

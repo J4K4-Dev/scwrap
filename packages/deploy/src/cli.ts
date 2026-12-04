@@ -10,20 +10,18 @@ import {
   Schema,
   Stdio,
   Stream,
+  Struct,
 } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 
-import { createDeployer } from "./client.js";
-import { checkFile, loadRelease, Release } from "./one-file.js";
-import {
-  Artifact,
+import { collectSource, createDeployer } from "./client.js";
+import { BuildRequest, DeploymentFailure } from "./protocol.js";
+import type {
+  BuildStatus,
   DeploymentCommand,
-  DeploymentFailure,
-  sharedModule,
+  DeploymentState,
 } from "./protocol.js";
-import type { DeploymentState } from "./protocol.js";
-import { deprecatedSharedExports } from "./shared.js";
 
 const Instance = Schema.URLFromString.check(
   Schema.makeFilter(
@@ -36,8 +34,14 @@ const Instance = Schema.URLFromString.check(
   )
 );
 
+const Release = Schema.Struct({
+  id: Schema.NonEmptyString,
+  module: Schema.NonEmptyString,
+  revision: Schema.NonEmptyString,
+});
+
 const Plan = Schema.Struct({
-  artifacts: Schema.NonEmptyArray(Artifact),
+  builds: Schema.NonEmptyArray(BuildRequest),
   force: Schema.optionalKey(Schema.Literal(true)),
   instance: Schema.String,
 });
@@ -94,7 +98,7 @@ const readJson = Effect.fn("DeploymentCli.readJson")(function* readJson<
 
 const writeJson = Effect.fn("DeploymentCli.writeJson")(function* writeJson(
   file: string,
-  value: typeof Plan.Type | typeof DeploymentCommand.Type
+  value: typeof Plan.Type
 ) {
   const fs = yield* FileSystem.FileSystem;
   const handle = yield* fs.open(file, { flag: "wx", mode: 0o600 });
@@ -209,13 +213,27 @@ const newJournal = Effect.fn("DeploymentCli.newJournal")(
   }
 );
 
+const reportBuild = Effect.fn("DeploymentCli.reportBuild")(
+  function* reportBuild(status: typeof BuildStatus.Type, what: string) {
+    if (status.status === "failed") {
+      return yield* new DeploymentFailure({
+        reason: `${what} failed to build:\n${status.diagnostics}`,
+      });
+    }
+
+    if (status.diagnostics !== "") {
+      yield* Console.error(status.diagnostics);
+    }
+
+    return yield* Effect.void;
+  }
+);
+
 const resume = Effect.fn("DeploymentCli.resume")(function* resume(
   directory: string
 ) {
   const { client, instance } = yield* deployer();
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const secureRandom = yield* SecureRandom.SecureRandom;
   const plan = yield* readJson(path.join(directory, "plan.json"), Plan);
 
   if (plan.instance !== instance) {
@@ -224,61 +242,22 @@ const resume = Effect.fn("DeploymentCli.resume")(function* resume(
     });
   }
 
-  let generation: typeof DeploymentCommand.Type.expectedGeneration = null;
+  yield* announceActiveRuns(
+    (yield* client.readDeployments()).activeRuns,
+    plan.force === true
+  );
 
-  for (const [index, artifact] of plan.artifacts.entries()) {
-    const file = path.join(directory, `${index + 1}.json`);
-    let command: typeof DeploymentCommand.Type;
+  for (const request of plan.builds) {
+    const status = yield* client.build(request);
 
-    if (yield* fs.exists(file)) {
-      command = yield* readJson(file, DeploymentCommand);
+    yield* reportBuild(status, request.entry ?? "The Release");
+    yield* Console.log(JSON.stringify(Struct.omit(status, ["diagnostics"])));
 
-      if (JSON.stringify(command.artifact) !== JSON.stringify(artifact)) {
-        return yield* new DeploymentFailure({
-          reason: "Journal command does not match its prepared artifact",
-        });
-      }
-    } else {
-      if (index === 0) {
-        const state = yield* client.readDeployments();
-
-        ({ generation } = state);
-        yield* announceActiveRuns(state.activeRuns, plan.force === true);
-      }
-
-      command = {
-        artifact,
-        deploymentId: yield* secureRandom.uuidV4(),
-        expectedGeneration: generation,
-        ...(plan.force === true ? { force: true as const } : undefined),
-      };
-
-      yield* writeJson(file, command);
-    }
-
-    const status = yield* client.submit(command);
-    yield* Console.log(
-      JSON.stringify({
-        digest: artifact.digest,
-        id: artifact.id,
-        revision: artifact.revision,
-        ...status,
-      })
-    );
-
-    if (status.status === "pending") {
+    if (status.deployment?.status !== "active") {
       return yield* new DeploymentFailure({
         reason: `Deployment pending; run \`scwrap retry --journal ${directory}\` to reconcile before continuing`,
       });
     }
-
-    if (status.generation === null) {
-      return yield* new DeploymentFailure({
-        reason: "Active deployment returned no generation",
-      });
-    }
-
-    ({ generation } = status);
   }
 
   return yield* Effect.void;
@@ -310,7 +289,7 @@ const deploy = Command.make(
     ),
     changed: Flag.Boolean("changed").pipe(
       Flag.withDescription(
-        "Skip releases the instance already runs with the same identity; without scraper IDs, consider the whole catalog"
+        "Without scraper IDs, deploy the whole catalog; the instance skips every Release it already runs as built"
       ),
       Flag.withDefault(false)
     ),
@@ -334,13 +313,13 @@ const deploy = Command.make(
     exportName,
     force,
     ids: selected,
-    journal: chosen,
+    journal,
   }) {
     const [only] = selected;
     const oneFile = selected.length === 1 && only?.endsWith(".ts") === true;
 
     const releases = oneFile
-      ? [yield* loadRelease(only)]
+      ? []
       : yield* loadCatalog(
           yield* Effect.fromOption(catalog).pipe(
             Effect.mapError(
@@ -354,58 +333,41 @@ const deploy = Command.make(
           exportName
         );
 
-    const ids =
-      oneFile || (changed && selected.length === 0)
-        ? releases.map((release) => release.id)
-        : selected;
+    const modules =
+      changed && selected.length === 0
+        ? releases.map((release) => release.module)
+        : selected.map((id) =>
+            oneFile ? id : releases.find((release) => release.id === id)?.module
+          );
 
     if (
-      ids.length === 0 ||
-      new Set(ids).size !== ids.length ||
-      ids.some((id) => !releases.some((release) => release.id === id))
+      modules.length === 0 ||
+      new Set(selected).size !== selected.length ||
+      modules.includes(undefined)
     ) {
       return yield* new DeploymentFailure({
         reason: "Select distinct scraper IDs present in the catalog",
       });
     }
 
-    const { client, instance } = yield* deployer();
+    const { instance } = yield* deployer();
 
-    const artifacts = yield* Effect.forEach((id: string) => {
-      const release = releases.find((candidate) => candidate.id === id);
-
-      return Effect.fromNullishOr(release).pipe(
-        Effect.orDie,
-        Effect.flatMap(client.prepare),
-        Effect.tap(({ deprecated }) =>
-          deprecated.length === 0
-            ? Effect.void
-            : Console.error(
-                `Warning: ${id} imports ${deprecated.map((name) => `${name} (deprecated in @scwrap/deploy ${deprecatedSharedExports[name] ?? ""})`).join(", ")} from ${sharedModule}. A later platform removes them; rebuild against the replacement before upgrading.`
-              )
-        ),
-        Effect.map((prepared) => prepared.artifact)
-      );
-    })(ids);
-
-    const installed = changed ? (yield* client.readDeployments()).releases : [];
-
-    const pending = artifacts.filter(
-      (artifact) =>
-        !installed.some(
-          (release) =>
-            release.id === artifact.id &&
-            release.revision === artifact.revision &&
-            release.digest === artifact.digest
+    const builds = yield* Effect.forEach(
+      modules.filter((module) => module !== undefined),
+      (module) =>
+        collectSource(module).pipe(
+          Effect.map((source) =>
+            BuildRequest.make({
+              ...source,
+              deploy: true,
+              ...(force ? { force: true } : undefined),
+            })
+          )
         )
     );
 
-    if (pending.length === 0) {
-      return yield* Console.log("Every selected release is already deployed");
-    }
-
     const plan = yield* Schema.decodeUnknownEffect(Plan)({
-      artifacts: pending,
+      builds,
       instance,
       ...(force ? { force: true } : undefined),
     });
@@ -413,8 +375,8 @@ const deploy = Command.make(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
 
-    const directory = Option.isSome(chosen)
-      ? chosen.value
+    const directory = Option.isSome(journal)
+      ? journal.value
       : yield* newJournal();
 
     yield* fs.makeDirectory(directory, { mode: 0o700 });
@@ -425,7 +387,7 @@ const deploy = Command.make(
   }, Effect.scoped)
 ).pipe(
   Command.withDescription(
-    "Prepare selected releases, or the one Release a .ts file exports, save commands, and deploy sequentially"
+    "Build selected releases, or the one Release a .ts file exports, on the instance from their source and deploy them one at a time through a journal"
   )
 );
 
@@ -433,12 +395,18 @@ const check = Command.make(
   "check",
   { file: Argument.String("file") },
   Effect.fn(function* check({ file }) {
-    yield* checkFile(file);
-    yield* Console.log(`${file} typechecks`);
-  }, Effect.scoped)
+    const { client } = yield* deployer();
+    const source = yield* collectSource(file);
+    const status = yield* client.build(BuildRequest.make(source));
+
+    yield* reportBuild(status, file);
+    yield* Console.log(
+      `${file} typechecks and builds as ${status.scraper?.id ?? "?"} ${status.scraper?.revision ?? "?"}`
+    );
+  })
 ).pipe(
   Command.withDescription(
-    "Typecheck a one-file Scraper against the published SDKs, without a project"
+    "Typecheck and build a Release file and the local files it imports on the instance, without deploying it"
   )
 );
 

@@ -152,7 +152,7 @@ const inputs = Effect.fn("InstanceToolchain.inputs")(function* inputs(
   );
 
   const tsconfig = yield* fs.readFileString(
-    path.join(root, "packages/deploy/src/one-file-tsconfig.json")
+    path.join(root, "packages/deploy/src/build-tsconfig.json")
   );
 
   return {

@@ -1,5 +1,6 @@
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { bundleRelease } from "@scwrap/deploy/client";
+import { allowedBuildImport, buildSdks } from "@scwrap/deploy/protocol";
 import {
   Console,
   Effect,
@@ -11,21 +12,6 @@ import {
 } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { build } from "esbuild";
-
-const sdks = [
-  "ai-cloudflare",
-  "browser",
-  "captcha-templates",
-  "client",
-  "deploy",
-  "domain",
-  "platform-apify",
-];
-
-const allowedImport = new RegExp(
-  `^(?:effect|@scwrap/(?:${sdks.join("|")}))(?:/.+)?$`,
-  "u"
-);
 
 class SourceRejected extends Schema.TaggedError<SourceRejected>()(
   "SourceRejected",
@@ -101,12 +87,12 @@ const checkImports = Effect.fn("BuildCheck.imports")(function* checkImports(
   }
 
   const refused = [...bare].filter(
-    (specifier) => !allowedImport.test(specifier)
+    (specifier) => !allowedBuildImport.test(specifier)
   );
 
   if (refused.length > 0) {
     return yield* new SourceRejected({
-      diagnostics: `Imports ${refused.join(", ")}. A Scraper built on the instance imports only effect, the @scwrap SDKs (${sdks.map((sdk) => `@scwrap/${sdk}`).join(", ")}) and its own files.`,
+      diagnostics: `Imports ${refused.join(", ")}. A Scraper built on the instance imports only effect, the @scwrap SDKs (${buildSdks.map((sdk) => `@scwrap/${sdk}`).join(", ")}) and its own files.`,
     });
   }
 

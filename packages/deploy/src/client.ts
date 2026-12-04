@@ -1,16 +1,21 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Build entrypoints are local file URLs; this client never enters execution bundles.
+import { readFile } from "node:fs/promises";
+import nodePath from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Effect, Predicate, Redacted, Schema } from "effect";
+import { Effect, Option, Predicate, Redacted, Schedule, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type { HttpClientResponse } from "effect/http";
 import effectPackage from "effect/package.json" with { type: "json" };
 import { build } from "esbuild";
-import type { BuildOptions, Plugin } from "esbuild";
+import type { BuildOptions, Plugin, PluginBuild } from "esbuild";
 
 import type { ReleaseSource } from "./index.js";
 import {
+  allowedBuildImport,
   Artifact,
+  BuildRequest,
+  BuildStatus,
   DeploymentCommand,
   DeploymentFailure,
   DeploymentState,
@@ -210,6 +215,173 @@ export const bundleRelease = Effect.fn("Deployment.bundleRelease")(
   }
 );
 
+const importSpecifier =
+  /(?<prefix>\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(?<quote>["'])(?<specifier>[^"'\n]+)\k<quote>/gu;
+
+const relativeImport = (importer: string, target: string) => {
+  const path = nodePath.relative(nodePath.dirname(importer), target);
+
+  return path.startsWith(".") ? path : `./${path}`;
+};
+
+const localSource = Effect.fnUntraced(function* localSource(
+  builder: PluginBuild,
+  file: string
+) {
+  const text = yield* Effect.promise(
+    // oxlint-disable-next-line typescript/promise-function-async -- reading a source file is a Promise I/O boundary.
+    () => readFile(file, "utf-8")
+  );
+
+  const imports: string[] = [];
+  let rewritten = "";
+  let copied = 0;
+
+  for (const match of text.matchAll(importSpecifier)) {
+    const specifier = match.groups?.specifier ?? "";
+
+    const resolved = allowedBuildImport.test(specifier)
+      ? undefined
+      : yield* Effect.promise(
+          builder.resolve.bind(builder, specifier, {
+            kind: "import-statement",
+            resolveDir: nodePath.dirname(file),
+          })
+        );
+
+    if (
+      resolved !== undefined &&
+      resolved.errors.length === 0 &&
+      !resolved.external &&
+      !resolved.path.includes("/node_modules/")
+    ) {
+      if (!resolved.path.endsWith(".ts")) {
+        return yield* new DeploymentFailure({
+          reason: `${file} imports ${specifier}, which is ${resolved.path}. A build on the instance takes only .ts files.`,
+        });
+      }
+
+      imports.push(resolved.path);
+
+      if (!specifier.startsWith(".")) {
+        const start = match.index + match[0].lastIndexOf(specifier);
+
+        rewritten += `${text.slice(copied, start)}${relativeImport(file, resolved.path)}`;
+        copied = start + specifier.length;
+      }
+    }
+  }
+
+  return { imports, text: `${rewritten}${text.slice(copied)}` };
+});
+
+const commonDirectory = (files: readonly string[]) => {
+  const [first = [], ...rest] = files.map((file) =>
+    nodePath.dirname(file).split("/")
+  );
+
+  let common = first;
+
+  for (const parts of rest) {
+    const differs = common.findIndex((part, index) => parts[index] !== part);
+
+    if (differs !== -1) {
+      common = common.slice(0, differs);
+    }
+  }
+
+  return common.join("/");
+};
+
+export const collectSource = Effect.fn("Deployment.collectSource")(
+  function* collectSource(module: string) {
+    const entry = module.startsWith("file:")
+      ? fileURLToPath(module)
+      : nodePath.resolve(module);
+
+    if (!entry.endsWith(".ts")) {
+      return yield* new DeploymentFailure({
+        reason: `${module} is not a .ts file. The instance builds a Release from its TypeScript source.`,
+      });
+    }
+
+    const services = yield* Effect.context();
+    const sources = new Map<string, string>();
+    const refused: DeploymentFailure[] = [];
+
+    yield* Effect.tryPromise({
+      catch: (cause) =>
+        new DeploymentFailure({
+          reason: `Cannot collect the source of ${module}: ${String(cause)}`,
+        }),
+      try: build.bind(undefined, {
+        conditions: ["types", "import"],
+        logLevel: "silent",
+        mainFields: ["types", "module", "main"],
+        platform: "neutral",
+        plugins: [
+          {
+            name: "scwrap-source",
+            setup: (builder) => {
+              builder.onStart(
+                // oxlint-disable-next-line typescript/promise-function-async -- esbuild's onStart is Promise-based; resolving needs its build.
+                () =>
+                  Effect.runPromiseWith(services)(
+                    Effect.gen(function* walk() {
+                      const queue = [entry];
+
+                      for (const file of queue) {
+                        if (!sources.has(file)) {
+                          const { imports, text } = yield* localSource(
+                            builder,
+                            file
+                          );
+
+                          sources.set(file, text);
+                          queue.push(...imports);
+                        }
+                      }
+
+                      return {};
+                    }).pipe(
+                      Effect.catchTag("DeploymentFailure", (failure) =>
+                        Effect.sync(() => {
+                          refused.push(failure);
+
+                          return {};
+                        })
+                      )
+                    )
+                  )
+              );
+            },
+          },
+        ],
+        stdin: { contents: "", loader: "js" },
+        write: false,
+      }),
+    });
+
+    const [failure] = refused;
+
+    if (failure !== undefined) {
+      return yield* failure;
+    }
+
+    const root = commonDirectory([...sources.keys()]);
+
+    return {
+      entry: nodePath.relative(root, entry),
+      files: Object.fromEntries(
+        [...sources].map(([file, text]) => [
+          nodePath.relative(root, file),
+          text,
+        ])
+      ),
+    };
+  }
+);
+
 const prepare = Effect.fn("Deployment.prepare")(function* prepare(
   release: ReleaseSource
 ) {
@@ -261,6 +433,25 @@ const rejected = (
       )
     )
   );
+
+class BuildConflict extends Schema.TaggedError<BuildConflict>()(
+  "BuildConflict",
+  { reason: Schema.String }
+) {}
+
+const buildWait = "10 minutes";
+
+const untilConflictClears = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.retry({
+      schedule: Schedule.spaced("5 seconds"),
+      times: 24,
+      while: (failure) => Predicate.isTagged(failure, "BuildConflict"),
+    })
+  );
+
+const settled = (status: typeof BuildStatus.Type) =>
+  status.status !== "running" && status.deployment?.status !== "pending";
 
 export const createDeployer = (options: {
   readonly instance: string;
@@ -395,5 +586,78 @@ export const createDeployer = (options: {
     }
   );
 
-  return { deploy, prepare, readDeployments, rotateSecret, submit };
+  const buildOnce = Effect.fn("Deployment.buildOnce")(function* buildOnce(
+    route: string,
+    body?: string
+  ) {
+    const response = yield* send(
+      (url) =>
+        body === undefined
+          ? HttpClientRequest.get(url)
+          : HttpClientRequest.post(url).pipe(
+              HttpClientRequest.bodyText(body, "application/json")
+            ),
+      route
+    );
+
+    if (response.status === 409) {
+      return yield* rejected("Build", response).pipe(
+        Effect.flatMap(({ reason }) => new BuildConflict({ reason }))
+      );
+    }
+
+    if (response.status < 200 || response.status >= 300) {
+      return yield* rejected("Build", response);
+    }
+
+    return yield* response.json.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(BuildStatus))
+    );
+  });
+
+  const submitBuild = Effect.fn("Deployment.build")(
+    function* submitBuild(request: typeof BuildRequest.Type) {
+      const body = JSON.stringify(
+        yield* Schema.decodeEffect(BuildRequest, { onExcessProperty: "error" })(
+          request
+        )
+      );
+
+      const first = yield* buildOnce("/builds", body).pipe(untilConflictClears);
+
+      if (settled(first)) {
+        return first;
+      }
+
+      const last = yield* buildOnce(`/builds/${first.buildId}`).pipe(
+        untilConflictClears,
+        Effect.delay("2 seconds"),
+        Effect.repeat({
+          schedule: Schedule.spaced("2 seconds"),
+          until: settled,
+        }),
+        Effect.timeoutOption(buildWait)
+      );
+
+      if (Option.isNone(last)) {
+        return yield* new DeploymentFailure({
+          reason: `Build ${first.buildId} did not finish within ${buildWait}. Run the same command again: the instance continues the same build.`,
+        });
+      }
+
+      return last.value;
+    },
+    Effect.catchTag("BuildConflict", ({ reason }) =>
+      Effect.fail(new DeploymentFailure({ reason }))
+    )
+  );
+
+  return {
+    build: submitBuild,
+    deploy,
+    prepare,
+    readDeployments,
+    rotateSecret,
+    submit,
+  };
 };

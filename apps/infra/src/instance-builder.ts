@@ -25,9 +25,11 @@ import { BuildChecker, CheckResult } from "./instance-build-checker.js";
 const Sha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
 
 const CheckPayload = Schema.Struct({
+  attempt: Schema.optionalKey(Schema.Int),
   deploy: Schema.Boolean,
   entry: Schema.NullOr(Schema.String),
   files: Schema.Record(Schema.String, Schema.String),
+  force: Schema.optionalKey(Schema.Boolean),
   source: Sha256,
   toolchain: Sha256,
 });
@@ -35,10 +37,14 @@ const CheckPayload = Schema.Struct({
 const CheckOutcome = Schema.Struct({
   ...CheckResult.fields,
   deploy: Schema.optionalKey(Schema.Boolean),
+  force: Schema.optionalKey(Schema.Boolean),
 });
 
 const Check = Workflow.make("Check", {
-  idempotencyKey: ({ source, toolchain }) => `${toolchain}-${source}`,
+  idempotencyKey: ({ attempt, source, toolchain }) =>
+    attempt === undefined
+      ? `${toolchain}-${source}`
+      : `${toolchain}-${source}-${attempt}`,
   payload: CheckPayload,
   success: CheckOutcome,
 });
@@ -52,6 +58,7 @@ const CheckLive = Workflows.layer(
       deploy,
       entry,
       files,
+      force,
       toolchain,
     }: typeof CheckPayload.Type) {
       const result = yield* Activity.make({
@@ -60,7 +67,7 @@ const CheckLive = Workflows.layer(
         success: CheckResult,
       });
 
-      return CheckOutcome.make({ ...result, deploy });
+      return CheckOutcome.make({ ...result, deploy, force: force === true });
     });
   })
 );
@@ -90,6 +97,7 @@ const answer = (
           code: result.code,
           deploy: result.deploy === true,
           diagnostics: result.diagnostics,
+          force: result.force === true,
           status: result.ok ? "passed" : "failed",
         }),
       Died: ({ defect }) =>
@@ -113,6 +121,12 @@ const answer = (
       Running: () => running(buildId),
     })
   );
+
+const lastAttempt = 3;
+
+const died = (status: { readonly _tag: string }) =>
+  Predicate.isTagged(status, "Died") ||
+  Predicate.isTagged(status, "Interrupted");
 
 const settled = (status: { readonly _tag: string }) =>
   !Predicate.isTagged(status, "Running") &&
@@ -176,26 +190,49 @@ export default class InstanceBuilder extends Cloudflare.Worker<InstanceBuilder>(
 
         const { files } = decoded.value;
         const deploy = decoded.value.deploy === true;
+        const force = decoded.value.force === true;
         const names = Object.keys(files).toSorted();
 
         const entry =
           decoded.value.entry ?? (names.length === 1 ? names[0] : null) ?? null;
 
+        const sources = names.map((name) => [name, files[name]]);
+
         const source = yield* digest(
-          JSON.stringify([
-            deploy,
-            entry,
-            names.map((name) => [name, files[name]]),
-          ])
+          JSON.stringify(
+            force ? [deploy, entry, sources, force] : [deploy, entry, sources]
+          )
         ).pipe(Effect.orDie);
 
-        const run = yield* checks.start({
+        const payload = {
           deploy,
           entry,
           files,
+          force,
           source,
           toolchain: toolchain.value,
-        });
+        };
+
+        const startAttempt = (
+          attempt: number
+        ): Effect.Effect<Effect.Success<ReturnType<typeof checks.start>>> =>
+          checks
+            .start(attempt === 0 ? payload : { ...payload, attempt })
+            .pipe(
+              Effect.flatMap((started) =>
+                attempt < lastAttempt
+                  ? started.status.pipe(
+                      Effect.flatMap((status) =>
+                        died(status)
+                          ? startAttempt(attempt + 1)
+                          : Effect.succeed(started)
+                      )
+                    )
+                  : Effect.succeed(started)
+              )
+            );
+
+        const run = yield* startAttempt(0);
 
         const status = yield* run.status.pipe(
           Effect.repeat({

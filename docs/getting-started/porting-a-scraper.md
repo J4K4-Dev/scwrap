@@ -417,7 +417,7 @@ pnpm --filter '{./releases}^...' build
 pnpm scwrap deploy hn-top-stories
 ```
 
-The CLI builds the Release before it uploads anything, so a bundling error changes nothing on the instance. [Deploying to a Worker](deploying-to-a-worker.md#deploy-it) covers the output, a `pending` status and deploying from CI.
+The instance builds the Release from its source before it deploys anything, so a type or bundling error changes nothing there. [Deploying to a Worker](deploying-to-a-worker.md#deploy-it) covers the output, a `pending` status and deploying from CI.
 
 ## Proxies, browsers and captchas
 

@@ -3,7 +3,7 @@ title: How Releases are built
 description: A Release is bundled into one small module that shares a single copy of Effect with the instance, and is identified by the digest of its bytes.
 ---
 
-When you run `scwrap deploy`, each Release is bundled with esbuild into an **artifact**: the code the instance installs, plus its digest. This page explains what goes into an artifact and why.
+When you run `scwrap deploy`, the instance bundles each Release with esbuild into an **artifact** ([Builds](../instance/deployment-service.md#builds)): the code the instance installs, plus its digest. This page explains what goes into an artifact and why.
 
 You rarely need this to write a Scraper. You need it when a build fails with a message about Effect, or when you wonder why a Release is only a few kilobytes.
 
@@ -65,7 +65,7 @@ An installed Release imports its names from the platform's `scwrap-sdk.mjs` when
 
 A name leaves in two versions:
 
-1. **Deprecate it.** Add it to `deprecated` with the package's current version and keep exporting it. Publish that version. `scwrap deploy` warns about every Release that imports it.
+1. **Deprecate it.** Add it to `deprecated` with the package's current version and keep exporting it. Publish that version. A build warns about every Release that imports it, and `scwrap deploy` prints the warning.
 2. **Remove it** in a later version: drop it from `exports` and `deprecated` and add it to `removed`. The test refuses a removal whose deprecating version is not older than its removing version.
 
 Adding a name only adds it to `exports`. Effect's own exports are part of the contract too, so an Effect upgrade that drops a name follows the same two steps.

@@ -31,6 +31,9 @@ const deployer = createDeployer({
 | `readDeployments()` | Reads the instance's generation and installed Releases. | `HttpClient` |
 | `submit(command)` | Sends one deployment, removal or rollback command and returns its status. | `HttpClient` |
 | `deploy(release, command)` | `prepare`, then `submit` once. | `HttpClient` |
+| `build(request)` | Sends a `BuildRequest` to the instance's [`POST /builds`](../instance/deployment-service.md#builds) and reads `GET /builds/<buildId>` every 2 seconds, for up to 10 minutes, until the build ended and any deployment is `active`; returns the last `BuildStatus`. What `scwrap check` and `scwrap deploy` use. | `HttpClient` |
+
+`collectSource(module)`, also from `@scwrap/deploy/client`, reads a Release module and the local `.ts` files it imports into `{ entry, files }` for a `BuildRequest` ([What the CLI sends](cli.md#what-the-cli-sends)).
 
 `bundleRelease(module)`, also exported from `@scwrap/deploy/client`, is the bundling step of `prepare` on its own: it bundles the module whose default export is a Release against `scwrap-sdk.mjs` and returns `{ code, inputs }`. The instance's [builds](../instance/deployment-service.md#builds) bundle with it.
 
@@ -89,6 +92,8 @@ The CLI's journal exists to keep these two promises across process restarts. If 
 | `RollbackCommand` | `rollback`, the Scraper ID, an optional `revision`, plus `deploymentId`, `expectedGeneration` and an optional `force` ([scwrap rollback](cli.md#scwrap-rollback)). |
 | `PlatformRollbackCommand` | `rollbackPlatform`, a platform digest or `null` for the previous platform, plus `deploymentId`, `expectedGeneration` and an optional `force`. Sent to `/platform-deployments`. |
 | `Incompatibility` | A Release a platform would break: `id`, `revision`, `digest` and the `missing` names. |
+| `BuildRequest` | What `POST /builds` takes: `files`, an optional `entry`, `deploy` and `force`. |
+| `BuildStatus` | What a build answers: `buildId`, `status`, `diagnostics`, and optional `scraper` and `deployment`. |
 | `DeploymentStatus` | `deploymentId`, `status` (`pending` or `active`), `generation`, optional `versionId`. |
 | `DeploymentState` | What `GET /deployments?include=isolation,runs` answers: `activeRuns`, one `{ scraper, count }` per Scraper with running Runs, `generation`, `releases` with each one's `isolation`, `platformDigest`, `pendingDeploymentId`. |
 | `ReleaseIdentity` | `id`, `revision`, `digest`, and an optional `isolation`. |

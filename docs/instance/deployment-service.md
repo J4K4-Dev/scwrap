@@ -7,7 +7,7 @@ An instance updates itself. When you deploy a Release, the instance's **deployme
 
 The controller runs in its own Worker, `scwrap-instance-<stage>-controller`, which owns the instance hostname. It answers the routes below itself, hands [builds](#builds) to the build Worker and forwards every other request to the release Worker. Release code shares no isolate with it and has no binding to it, so it cannot reach the controller's Cloudflare token.
 
-This page describes that service: its routes, its guarantees and how it recovers. To deploy, you only need the [`scwrap` CLI](../deploy/cli.md).
+This page describes that service: its routes, its guarantees and how it recovers. To deploy, you only need the [`scwrap` CLI](../deploy/cli.md) or the [deployer MCP server](mcp.md#the-deployer-server).
 
 ## Routes
 
@@ -20,8 +20,9 @@ Every route needs the deployer token. The run token is refused with 401. A [name
 | `GET /deployments/<deploymentId>` | Reconciles that deployment with Cloudflare and returns its status. Unknown IDs answer 404. |
 | `POST /platform-deployments` | Accepts a new version of the instance's own platform code, `platform`, or `rollbackPlatform`, a retained platform's digest or `null` for the one the last upgrade replaced. Keeps every installed Release. |
 | `POST /platform-deployments/check` | Takes a platform's `scwrap-sdk.mjs` as the body and answers `{ "incompatible": [...] }`: each installed Release that imports a name it lacks, with `id`, `revision`, `digest` and the `missing` names. Changes nothing ([Compatibility check](#compatibility-check)). |
-| `POST /builds` | Typechecks a Scraper's source on the instance and deploys nothing ([Builds](#builds)). Any deployer token may send it, a named one included. |
-| `GET /builds/<buildId>` | Returns that build's status. Unknown IDs answer 404. |
+| `POST /builds` | Typechecks and bundles a Scraper's source on the instance, and with `deploy: true` deploys it ([Builds](#builds)). Any deployer token may send it, a named one included. |
+| `GET /builds/<buildId>` | Returns that build's status, and deploys a passed deploying build that is not deployed yet. Unknown IDs answer 404. |
+| `/deploy-mcp` | The [deployer MCP server](mcp.md#the-deployer-server), whose tools call `/builds`. |
 | `PUT /secrets/<name>` | Sets `BROWSER_USE_API_KEY`, `RELEASE_ENV` or `SCRAPER_SETTINGS` to the request body and records the resulting Worker version ([Rotating secrets](infrastructure.md#rotating-secrets)). Other names answer 404. |
 | `DELETE /secrets/<name>` | Deletes a retired secret, `BROWSER_ENDPOINT`, `BROWSER_HEADERS`, `INSTANCE_TOKEN`, `RUNNER_ENV` or `RUNNER_TOKEN`, from the release Worker and records the resulting Worker version, under the same lock and guard as `PUT`. Other names answer 404. |
 
@@ -56,27 +57,28 @@ Any other status has `deployment_failed`. The `scwrap` CLI prints the status and
 | `files` | The source, by path. |
 | `entry` | The file whose default export is the Release, `export default Deployment.worker({ ... })`. Optional for one file, which is its own entry. A deploying build of several files names it. |
 | `deploy` | Optional. `true` deploys the built Release once the build passes. |
+| `force` | Optional. `true` makes that deployment [stop active Runs](#forcing-a-deploy) first. |
 
 The answer is a build status, `{ "buildId", "status", "diagnostics" }`, and for a build with an entry also `scraper`, the Release's `{ "id", "revision" }`, and for a deploying build `deployment`, the deployment's `{ "deploymentId", "generation", "status" }`:
 
 | `status` | Means |
 | --- | --- |
 | `running` | The build has not ended within 20 seconds of the request, HTTP 202. Read it again with `GET /builds/<buildId>`. |
-| `passed` | Every file typechecks and the entry built. `diagnostics` is empty. |
+| `passed` | Every file typechecks and the entry built. `diagnostics` is empty, or warns about a deprecated import. |
 | `failed` | The source imports something it may not, does not typecheck, does not bundle, or its entry exports no Release. `diagnostics` holds the reason or the compiler's output, with each diagnostic on the file's own lines. |
 
-A build that cannot end answers 503 `unavailable` with the reason, such as the build Container's output when the check crashed. A body that is not a file map answers 400, a larger one 413.
+A build that cannot end answers 503 `unavailable` with the reason, such as the build Container's output when the check crashed. Sending the same request again starts that build once more under a new `buildId`, up to three times, so `scwrap retry` recovers from a build the Container could not finish. A body that is not a file map answers 400, a larger one 413.
 
 **What a build checks.**
 
 1. Its files import only `effect`, its subpaths, the seven SDKs and their subpaths, and each other. Any other package, and any relative import that leaves the submitted files, fails the build without typechecking.
-2. The files typecheck with the Effect diagnostics of a [one-file Scraper](../deploy/one-file.md#check-it), so an undeclared error or a missing Capability fails it.
-3. The entry bundles against the instance's `scwrap-sdk.mjs` exactly as the [CLI builds a Release](../deploy/how-releases-are-built.md).
-4. The release Worker loads the bundle in a Dynamic Worker with no network and reads the Release's `id`, `revision` and `maxRunDuration` from it.
+2. The files typecheck with the Effect diagnostics of [`tsconfig.base.json`](../../tsconfig.base.json), so an undeclared error or a missing Capability fails it.
+3. The entry bundles against the instance's `scwrap-sdk.mjs` ([How releases are built](../deploy/how-releases-are-built.md)).
+4. The release Worker loads the bundle in a Dynamic Worker with no network and reads the Release's `id`, `revision` and `maxRunDuration` from it. A passed build whose bundle imports a [deprecated name](../deploy/how-releases-are-built.md#the-shared-module-is-a-versioned-contract) from `scwrap-sdk.mjs` says so in `diagnostics`.
 
 **How a build deploys.** A passed build with `deploy: true` becomes a deployment with the ID `build-<buildId>`: the controller submits the built artifact to its own [`POST /deployments`](#routes) at the generation it finds, under the same lock, journal and guarantees as any other deploy. It does this when it answers the build, so a build that answered `running` deploys on the `GET /builds/<buildId>` that first sees it pass. Reading the build again answers that deployment's status and never deploys it twice; a build whose Release the instance already runs answers `active` without a new deployment. The caller's deployer token must be allowed to deploy the Release's Scraper ID, otherwise the answer is 403 and nothing is deployed. A deployment the controller refuses with 409, such as while another deploy is pending, records nothing, and the next read of the build submits it again at the then current generation.
 
-**Where it runs.** The controller authenticates the request and forwards it, with the digest of the instance's toolchain, to `scwrap-instance-<stage>-builder`, a Worker that holds no secrets and that nothing else can reach. Each build is a run of the `Check` workflow, Effect's `effect/workflow` on Durable Objects: a build that a restart cuts short runs again, and the same request on the same toolchain is the same build, so sending it twice returns the first build. The workflow's one step runs in the `BuildBox` Container, `basic` and without internet access. On its first build after a start or an upgrade the Container unpacks the toolchain from the `Toolchains` bucket, which takes up to a minute; a warm Container answers in about 10 seconds. It sleeps 10 minutes after its last build.
+**Where it runs.** The controller authenticates the request and forwards it, with the digest of the instance's toolchain, to `scwrap-instance-<stage>-builder`, a Worker that holds no secrets and that nothing else can reach. Each build is a run of the `Check` workflow, Effect's `effect/workflow` on Durable Objects: a build that a restart cuts short runs again, and the same request on the same toolchain is the same build, so sending it twice returns the first build unless that build died. The workflow's one step runs in the `BuildBox` Container, `basic` and without internet access. On its first build after a start or an upgrade the Container unpacks the toolchain from the `Toolchains` bucket, which takes up to a minute; a warm Container answers in about 10 seconds. It sleeps 10 minutes after its last build.
 
 The toolchain is built from the instance's own SDKs whenever the Stack applies a change to them ([What the Stack creates](infrastructure.md#what-the-stack-creates)), so a build always checks against the SDK version the instance runs.
 
@@ -244,6 +246,7 @@ Nothing else uploads the release Worker. Alchemy uploads the controller Worker i
 - [deployment-cloud.ts](../../packages/platform-cloudflare/src/deployment-cloud.ts): Cloudflare's versions and deployments APIs
 - [deployment-http.ts](../../packages/platform-cloudflare/src/deployment-http.ts): the routes
 - [build-check.ts](../../packages/platform-cloudflare/src/build-check.ts): the check a build runs in the Container
+- [build-route.ts](../../packages/platform-cloudflare/src/build-route.ts): the controller's `/builds` route and its handoff to `/deployments`
 - [instance-builder.ts](../../apps/infra/src/instance-builder.ts) and [instance-build-checker.ts](../../apps/infra/src/instance-build-checker.ts): the build Worker, its workflow and its Container
 - [instance-toolchain.ts](../../apps/infra/src/instance-toolchain.ts): the toolchain
 - [deployments.ts](../../packages/platform-cloudflare/src/deployments.ts): `installInstance`

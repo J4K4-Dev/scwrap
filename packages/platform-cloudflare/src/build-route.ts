@@ -7,7 +7,10 @@ import {
   effectVersion,
   maxRunDurationMillis,
   sdkVersion,
+  sharedImportsOf,
+  sharedModule,
 } from "@scwrap/deploy/protocol";
+import { deprecatedSharedExports } from "@scwrap/deploy/shared";
 import { Effect, Option, Result, Schema, Struct } from "effect";
 
 import { authorizedToken } from "./bearer.js";
@@ -27,6 +30,7 @@ const Built = Schema.Struct({
   ...BuildStatus.fields,
   code: Schema.optionalKey(Schema.String),
   deploy: Schema.optionalKey(Schema.Boolean),
+  force: Schema.optionalKey(Schema.Boolean),
 });
 
 interface SandboxIdentity {
@@ -57,6 +61,16 @@ const json = <S extends Schema.Top & { readonly DecodingServices: never }>(
     Effect.flatMap(Schema.decodeUnknownEffect(schema)),
     Effect.mapError(() => unavailable(`${what} answered an unexpected body`))
   );
+
+const deprecationWarning = (artifact: typeof Artifact.Type) => {
+  const deprecated = [...sharedImportsOf(artifact.code)].filter((name) =>
+    Object.hasOwn(deprecatedSharedExports, name)
+  );
+
+  return deprecated.length === 0
+    ? ""
+    : `Warning: ${artifact.id} imports ${deprecated.map((name) => `${name} (deprecated in @scwrap/deploy ${deprecatedSharedExports[name] ?? ""})`).join(", ")} from ${sharedModule}. A later platform removes them; rebuild against the replacement before upgrading.`;
+};
 
 const failed = (status: typeof BuildStatus.Type, diagnostics: string) =>
   Response.json(BuildStatus.make({ ...status, diagnostics, status: "failed" }));
@@ -103,7 +117,8 @@ const deployArtifact = Effect.fn("Build.deploy")(function* deployArtifact(
   route: BuildRoute,
   request: Request,
   buildId: string,
-  artifact: typeof Artifact.Type
+  artifact: typeof Artifact.Type,
+  force: boolean
 ) {
   const authorization = request.headers.get("authorization") ?? "";
   const deploymentId = `build-${buildId}`;
@@ -148,6 +163,7 @@ const deployArtifact = Effect.fn("Build.deploy")(function* deployArtifact(
       artifact,
       deploymentId,
       expectedGeneration: state.generation,
+      force: force ? true : undefined,
     }),
     method: "POST",
   });
@@ -162,7 +178,7 @@ const settle = Effect.fn("Build.settle")(function* settle(
     return response;
   }
 
-  const { code, deploy, ...status } = yield* json(
+  const { code, deploy, force, ...status } = yield* json(
     response,
     Built,
     "The builder"
@@ -180,21 +196,23 @@ const settle = Effect.fn("Build.settle")(function* settle(
 
   const artifact = release.success;
   const scraper = { id: artifact.id, revision: artifact.revision };
+  const warned = { ...status, diagnostics: deprecationWarning(artifact) };
 
   if (deploy !== true) {
-    return Response.json({ ...status, scraper });
+    return Response.json({ ...warned, scraper });
   }
 
   const deployed = yield* deployArtifact(
     route,
     request,
     status.buildId,
-    artifact
+    artifact,
+    force === true
   );
 
   if (!(deployed instanceof Response)) {
     return Response.json({
-      ...status,
+      ...warned,
       deployment: { generation: deployed.generation, status: "active" },
       scraper,
     });
@@ -205,7 +223,7 @@ const settle = Effect.fn("Build.settle")(function* settle(
   }
 
   return Response.json({
-    ...status,
+    ...warned,
     deployment: Struct.pick(
       yield* json(deployed, DeploymentStatus, "The deployment controller"),
       ["deploymentId", "generation", "status"]

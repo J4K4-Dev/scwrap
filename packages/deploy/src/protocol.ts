@@ -122,6 +122,21 @@ export const missingSharedImports = (
 
 export const maxBuildSourceBytes = 1024 * 1024;
 
+export const buildSdks = [
+  "ai-cloudflare",
+  "browser",
+  "captcha-templates",
+  "client",
+  "deploy",
+  "domain",
+  "platform-apify",
+] as const;
+
+export const allowedBuildImport = new RegExp(
+  `^(?:effect|@scwrap/(?:${buildSdks.join("|")}))(?:/.+)?$`,
+  "u"
+);
+
 const SourcePath = Schema.String.check(
   Schema.isPattern(/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.ts$/u),
   Schema.isMaxLength(200)
@@ -139,6 +154,7 @@ export const BuildRequest = Schema.Struct({
         : "A build takes 1 to 100 .ts files";
     })
   ),
+  force: Schema.optionalKey(Schema.Literal(true)),
 }).check(
   Schema.makeFilter(({ deploy, entry, files }) => {
     if (entry !== undefined) {
