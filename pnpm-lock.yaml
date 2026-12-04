@@ -254,7 +254,7 @@ importers:
         version: 1.20.0
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
 
   apps/docs:
     dependencies:
@@ -316,6 +316,9 @@ importers:
       '@scwrap/platform-cloudflare':
         specifier: workspace:*
         version: link:../../packages/platform-cloudflare
+      '@scwrap/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       alchemy:
         specifier: 2.0.0-beta.88
         version: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
@@ -325,7 +328,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1)))
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)))
       '@types/node':
         specifier: 24.13.6
         version: 24.13.6
@@ -334,7 +337,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/ai-cloudflare:
     dependencies:
@@ -347,7 +350,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1)))
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)))
       '@types/node':
         specifier: 24.13.6
         version: 24.13.6
@@ -359,7 +362,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/browser:
     dependencies:
@@ -375,7 +378,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1)))
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)))
       '@types/node':
         specifier: 24.13.6
         version: 24.13.6
@@ -390,7 +393,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/captcha-templates:
     dependencies:
@@ -403,7 +406,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1)))
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)))
       '@types/node':
         specifier: 24.13.6
         version: 24.13.6
@@ -415,7 +418,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/client:
     dependencies:
@@ -425,7 +428,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1)))
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)))
       '@types/node':
         specifier: 24.13.6
         version: 24.13.6
@@ -437,7 +440,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/deploy:
     dependencies:
@@ -456,7 +459,7 @@ importers:
         version: 4.2.0(effect@4.2.0)(redis@6.3.0)
       '@effect/vitest':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1)))
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)))
       '@types/node':
         specifier: 24.13.6
         version: 24.13.6
@@ -468,13 +471,13 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/domain:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1)))
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)))
       '@types/node':
         specifier: 24.13.6
         version: 24.13.6
@@ -486,7 +489,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/earthquakes:
     dependencies:
@@ -499,7 +502,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1)))
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)))
       '@types/node':
         specifier: 24.13.6
         version: 24.13.6
@@ -508,7 +511,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/kitchen-sink:
     dependencies:
@@ -524,7 +527,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1)))
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)))
       '@types/node':
         specifier: 24.13.6
         version: 24.13.6
@@ -533,7 +536,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/oxlint-rules:
     dependencies:
@@ -562,7 +565,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1)))
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)))
       '@types/node':
         specifier: 24.13.6
         version: 24.13.6
@@ -574,7 +577,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/platform-cloudflare:
     dependencies:
@@ -602,7 +605,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1)))
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)))
       '@types/node':
         specifier: 24.13.6
         version: 24.13.6
@@ -614,7 +617,38 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/ui:
+    dependencies:
+      '@effect/ui':
+        specifier: https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82
+        version: https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82(effect@4.2.0)
+      '@scwrap/client':
+        specifier: workspace:*
+        version: link:../client
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)(redis@6.3.0)
+      '@effect/vitest':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)))
+      '@types/node':
+        specifier: 24.13.6
+        version: 24.13.6
+      esbuild:
+        specifier: 0.21.5
+        version: 0.21.5
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
 
 packages:
 
@@ -1096,6 +1130,12 @@ packages:
   '@effect/tsgo@0.74.1':
     resolution: {integrity: sha512-SGfx5zK3mMRDxe5Meli8saW07eQPJTwPhUgFsZ+8uNqWLuHoCHK7Xc2Mv0VWc2X0Z/0YDgwdvwx6bgAsxqxPtw==}
     hasBin: true
+
+  '@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82':
+    resolution: {tarball: https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82}
+    version: 0.0.0
+    peerDependencies:
+      effect: ^4.1.4
 
   '@effect/vitest@4.2.0':
     resolution: {integrity: sha512-Aifs7PrGY+6tSYrUjHsnWsdA/DY3RmPiwom0kIbF4U7pf3KwVPe5OllrBhUTQabdFiS4+trc76rPbPEwQBWIfA==}
@@ -4525,10 +4565,14 @@ snapshots:
       '@effect/tsgo-win32-arm64': 0.74.1
       '@effect/tsgo-win32-x64': 0.74.1
 
-  '@effect/vitest@4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1)))':
+  '@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82(effect@4.2.0)':
     dependencies:
       effect: 4.2.0
-      vitest: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+
+  '@effect/vitest@4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)))':
+    dependencies:
+      effect: 4.2.0
+      vitest: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
 
   '@emnapi/core@1.11.2':
     dependencies:
@@ -5488,7 +5532,7 @@ snapshots:
       vite: 5.4.21(@types/node@24.13.6)(lightningcss@1.33.0)
       vue: 3.5.44(typescript@7.0.2)
 
-  '@vitest/mocker@5.1.2(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))':
+  '@vitest/mocker@5.1.2(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
@@ -6908,10 +6952,10 @@ snapshots:
       - typescript
       - universal-cookie
 
-  vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1)):
+  vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.2(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+      '@vitest/mocker': 5.1.2(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0

@@ -1,8 +1,8 @@
 import {
-  ReleaseIdentity,
   ResultRecord,
   RunList,
   ScraperCatalog,
+  ScraperDetails,
 } from "@scwrap/client/protocol";
 import {
   Deferred,
@@ -31,6 +31,7 @@ import {
   readResultItems,
   readResultRecord,
   scraperCatalog,
+  scraperDetails,
   startRun,
   releaseContract,
   visibleRelease,
@@ -95,14 +96,9 @@ const toolsFor = (retentionDays: number) =>
     Tool.make("get_scraper", {
       ...answers,
       description:
-        "Read an installed scraper's release identity and Definition-derived input, output and error JSON Schemas.",
+        "Read an installed scraper's release identity, when it was deployed (epoch milliseconds, null when unrecorded), its Definition-derived input, output and error JSON Schemas, the maximum Run duration in milliseconds the instance applies, and the capabilities it is granted.",
       parameters: Schema.Struct({ scraperId }),
-      success: Schema.Struct({
-        ...ReleaseIdentity.fields,
-        errorSchema: Schema.Json,
-        inputSchema: Schema.Json,
-        outputSchema: Schema.Json,
-      }),
+      success: ScraperDetails,
     }).annotate(Tool.Readonly, true),
     Tool.make("run_scraper", {
       ...answers,
@@ -466,12 +462,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
             });
           }
 
-          return {
-            ...spec.identity,
-            ...(yield* releaseContract(spec, env.sandbox).schemas.pipe(
-              unavailable
-            )),
-          };
+          return yield* scraperDetails(spec, env).pipe(unavailable);
         }).pipe(answer),
       list_runs: ({ cursor, limit: runs, scraperId: id }) =>
         (mayUse(token, id)

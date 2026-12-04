@@ -7,6 +7,7 @@ import { HttpTraceContext } from "effect/http";
 
 import { authorizedToken, mayUse } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
+import { Grants } from "./credentials.js";
 import {
   errorResponse,
   notFound,
@@ -28,6 +29,7 @@ export interface InstalledRelease {
     readonly revision: string;
     readonly digest: string;
   };
+  readonly deployedAt?: number | null | undefined;
 }
 
 const noSandboxes = new ReleaseUnavailable({
@@ -37,6 +39,7 @@ const noSandboxes = new ReleaseUnavailable({
 
 const noSandbox: ReleaseContract = {
   checkInput: () => noSandboxes,
+  maxRunDuration: Effect.fail(noSandboxes),
   schemas: Effect.fail(noSandboxes),
 };
 
@@ -74,6 +77,7 @@ export const releaseContract = (
 
   return {
     checkInput: (input) => recorded(contract.checkInput(input)),
+    maxRunDuration: recorded(contract.maxRunDuration),
     schemas: recorded(contract.schemas),
   };
 };
@@ -120,6 +124,7 @@ interface RunOwners {
 
 export interface RuntimeEnvironment {
   readonly RESULTS: ResultBucket;
+  readonly GRANTS?: string | undefined;
   readonly runTokens: readonly AccessToken[];
   readonly owners: RunOwners;
   readonly resultRetentionDays?: number | undefined;
@@ -491,8 +496,11 @@ export const scraperCatalog = (
 ) => ({
   generation,
   scrapers: Object.values(installed)
-    .map(({ identity }) => identity)
-    .filter(({ id }) => mayUse(token, id)),
+    .filter(({ identity }) => mayUse(token, identity.id))
+    .map(({ deployedAt, identity }) => ({
+      ...identity,
+      deployedAt: deployedAt ?? null,
+    })),
 });
 
 export const visibleRelease = (
@@ -501,6 +509,56 @@ export const visibleRelease = (
   token: AccessToken
 ) =>
   Object.hasOwn(installed, id) && mayUse(token, id) ? installed[id] : undefined;
+
+const readGrants = Schema.decodeUnknownOption(Schema.fromJsonString(Grants));
+
+export const scraperDetails = Effect.fnUntraced(function* scraperDetails(
+  spec: InstalledRelease,
+  env: Pick<RuntimeEnvironment, "GRANTS" | "sandbox">
+) {
+  const contract = releaseContract(spec, env.sandbox);
+
+  const grants = readGrants(env.GRANTS ?? "{}").pipe(
+    Option.getOrElse((): typeof Grants.Type => ({}))
+  );
+
+  const { id } = spec.identity;
+
+  return {
+    ...spec.identity,
+    deployedAt: spec.deployedAt ?? null,
+    ...(yield* contract.schemas),
+    grants: Object.hasOwn(grants, id) ? (grants[id] ?? []) : [],
+    maxRunDuration: yield* contract.maxRunDuration,
+  };
+});
+
+const describeScraper = (
+  installed: Readonly<Record<string, InstalledRelease>>,
+  id: string,
+  token: AccessToken,
+  env: RuntimeEnvironment
+) => {
+  const spec = visibleRelease(installed, id, token);
+
+  if (spec === undefined) {
+    return Effect.succeed(
+      errorResponse(404, { code: "unknown_scraper", error: "Unknown scraper" })
+    );
+  }
+
+  return scraperDetails(spec, env).pipe(
+    Effect.match({
+      onFailure: ({ reasonCode }) =>
+        errorResponse(503, {
+          code: "release_unavailable",
+          error: "Release unavailable",
+          reason: reasonCode,
+        }),
+      onSuccess: (details) => Response.json(details),
+    })
+  );
+};
 
 const trigger = Effect.fnUntraced(function* trigger(
   installed: Readonly<Record<string, InstalledRelease>>,
@@ -594,6 +652,34 @@ const readResult = Effect.fnUntraced(function* readResult(
   });
 });
 
+const readScrapers = Effect.fnUntraced(function* readScrapers(
+  installed: Readonly<Record<string, InstalledRelease>>,
+  generation: string | null,
+  url: URL,
+  token: AccessToken,
+  env: RuntimeEnvironment
+) {
+  if (url.pathname === "/scrapers") {
+    return Response.json(scraperCatalog(installed, generation, token));
+  }
+
+  const listed = /^\/scrapers\/(?<id>[^/]+)\/runs$/u.exec(url.pathname)?.groups
+    ?.id;
+
+  if (listed !== undefined) {
+    return mayUse(token, listed)
+      ? yield* listRuns(env, listed, url.searchParams)
+      : notFound();
+  }
+
+  const described = /^\/scrapers\/(?<id>[^/]+)$/u.exec(url.pathname)?.groups
+    ?.id;
+
+  return described === undefined
+    ? notFound()
+    : yield* describeScraper(installed, described, token, env);
+});
+
 const route = Effect.fnUntraced(function* route(
   installed: Readonly<Record<string, InstalledRelease>>,
   generation: string | null,
@@ -620,17 +706,8 @@ const route = Effect.fnUntraced(function* route(
   const token = authorized.value;
   const url = new URL(request.url);
 
-  if (request.method === "GET" && url.pathname === "/scrapers") {
-    return Response.json(scraperCatalog(installed, generation, token));
-  }
-
-  const listed = /^\/scrapers\/(?<id>[^/]+)\/runs$/u.exec(url.pathname)?.groups
-    ?.id;
-
-  if (request.method === "GET" && listed !== undefined) {
-    return mayUse(token, listed)
-      ? yield* listRuns(env, listed, url.searchParams)
-      : notFound();
+  if (request.method === "GET" && /^\/scrapers(?:\/|$)/u.test(url.pathname)) {
+    return yield* readScrapers(installed, generation, url, token, env);
   }
 
   const run = /^\/scrapers\/(?<id>[^/]+)\/run$/u.exec(url.pathname)?.groups?.id;
@@ -649,6 +726,36 @@ const route = Effect.fnUntraced(function* route(
 
   return yield* readResult(env, token, result.id, result.items !== undefined);
 });
+
+const BrowserOrigins = Schema.fromJsonString(Schema.Array(Schema.String));
+
+const browserPaths = /^\/(?:scrapers|results)(?:\/|$)/u;
+
+export const browserAccess = (
+  origins: string | undefined,
+  request: Request
+): Readonly<Record<string, string>> | undefined => {
+  const origin = request.headers.get("origin");
+
+  const allowed =
+    origin !== null &&
+    browserPaths.test(new URL(request.url).pathname) &&
+    Schema.decodeOption(BrowserOrigins)(origins ?? "[]").pipe(
+      Option.exists((list) => list.includes(origin))
+    );
+
+  return allowed
+    ? {
+        "access-control-allow-headers":
+          "authorization, content-type, idempotency-key",
+        "access-control-allow-methods": "GET, POST",
+        "access-control-allow-origin": origin,
+        "access-control-expose-headers": "idempotent-replayed, location",
+        "access-control-max-age": "600",
+        vary: "Origin",
+      }
+    : undefined;
+};
 
 export const serveRuntimeRequest = Effect.fn("Runtime.fetch")(
   function* serveRuntimeRequest(

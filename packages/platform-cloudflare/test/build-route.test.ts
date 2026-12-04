@@ -54,6 +54,7 @@ const instance = Effect.fn("instance")(function* instance(options: {
           return activeIntent(command.deploymentId);
         })
       ),
+    history: Effect.die("Unexpected history"),
     rotate: () => Effect.die("Unexpected rotation"),
     status: (id) =>
       Effect.succeed(

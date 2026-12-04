@@ -130,6 +130,7 @@ const catalogResponse = Effect.fn("catalogResponse")(function* catalogResponse<
   );
 
   const catalog = yield* service.catalog({
+    deployed: include.has("deployed"),
     isolation: include.has("isolation"),
   });
 
@@ -223,6 +224,29 @@ const readBody = Effect.fn("readBody")(function* readBody(request: Request) {
   return new TextDecoder().decode(bytes);
 });
 
+const readDeployments = Effect.fn("readDeployments")(function* readDeployments<
+  R,
+>(service: DeploymentService<R>, request: Request, path: string) {
+  if (path === "/deployments") {
+    return yield* catalogResponse(service, request);
+  }
+
+  if (path === "/deployments/history") {
+    return Response.json(yield* service.history);
+  }
+
+  const id = /^\/deployments\/(?<id>[a-zA-Z0-9_-]{1,100})$/u.exec(path)?.groups
+    ?.id;
+
+  if (id === undefined) {
+    return notFound();
+  }
+
+  const intent = yield* service.status(id);
+
+  return intent === undefined ? notFound() : Response.json(statusOf(intent));
+});
+
 const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
   function* serveDeploymentRoutes<R>(
     service: DeploymentService<R>,
@@ -231,19 +255,8 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
   ): Effect.fn.Return<Response, DeploymentError, R> {
     const path = new URL(request.url).pathname;
 
-    if (path === "/deployments" && request.method === "GET") {
-      return yield* catalogResponse(service, request);
-    }
-
-    const id = /^\/deployments\/(?<id>[a-zA-Z0-9_-]{1,100})$/u.exec(path)
-      ?.groups?.id;
-
-    if (id !== undefined && request.method === "GET") {
-      const intent = yield* service.status(id);
-
-      return intent === undefined
-        ? notFound()
-        : Response.json(statusOf(intent));
+    if (request.method === "GET") {
+      return yield* readDeployments(service, request, path);
     }
 
     if (
@@ -297,7 +310,7 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
       return outOfScope();
     }
 
-    const intent = yield* service.deploy(body);
+    const intent = yield* service.deploy(body, token.name);
 
     return Response.json(statusOf(intent), {
       headers: deprecationOf(request, command),

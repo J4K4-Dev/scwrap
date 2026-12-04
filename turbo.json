@@ -38,6 +38,10 @@
         "//#env:check"
       ],
       "outputs": []
+    },
+    "@scwrap/ui#typecheck": {
+      "dependsOn": ["^build"],
+      "outputs": []
     }
   }
 }

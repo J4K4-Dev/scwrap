@@ -62,6 +62,9 @@ export interface DeploymentStateStore<R = never> extends DeploymentStore<R> {
   readonly commit: (
     entries: Readonly<Record<string, string>>
   ) => Effect.Effect<void, DeploymentError, R>;
+  readonly list: (
+    prefix: string
+  ) => Effect.Effect<Readonly<Record<string, string>>, DeploymentError, R>;
 }
 
 export interface DeploymentArtifacts<R = never> {
@@ -138,11 +141,38 @@ const DeploymentCommand = Schema.Union([
   PlatformRollbackCommand,
 ]);
 
+const InstalledIdentity = Schema.Struct({
+  ...ReleaseIdentity.fields,
+  deployedAt: Schema.optionalKey(Schema.Finite),
+  deployedBy: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  deploymentId: Schema.optionalKey(Schema.String),
+});
+
+interface DeploymentStamp {
+  readonly deployedAt: number;
+  readonly deployedBy: string | null;
+  readonly deploymentId: string;
+}
+
+const stamped = (
+  identity: typeof ReleaseIdentity.Type,
+  stamp: DeploymentStamp
+): typeof InstalledIdentity.Type => ({
+  ...Struct.pick(identity, ["digest", "id", "isolation", "revision"]),
+  ...stamp,
+});
+
+const deployedFields = (release: typeof InstalledIdentity.Type) => ({
+  deployedAt: release.deployedAt ?? null,
+  deployedBy: release.deployedBy ?? null,
+  deploymentId: release.deploymentId ?? null,
+});
+
 const Manifest = Schema.Struct({
   generation: Schema.NullOr(Schema.String),
   migrationTag: Schema.optionalKey(Schema.NonEmptyString),
   platformKey: Schema.String,
-  releases: Schema.Array(ReleaseIdentity),
+  releases: Schema.Array(InstalledIdentity),
   versionId: Schema.NullOr(Schema.String),
 });
 
@@ -328,7 +358,7 @@ const historyLimit = 20;
 const releaseHistoryKey = (id: string) => `history/releases/${id}`;
 
 const RecordedIdentity = Schema.Struct({
-  ...ReleaseIdentity.fields,
+  ...InstalledIdentity.fields,
   nodeDigest: Schema.optionalKey(Schema.String),
 });
 
@@ -484,7 +514,7 @@ const assembleDeployment = Effect.fn("assembleDeployment")(
           release.digest,
           "Release artifact missing"
         ),
-        `${JSON.stringify(release.id)}:{isolated:true,identity:${JSON.stringify(Struct.pick(release, ["digest", "id", "revision"]))}}`
+        `${JSON.stringify(release.id)}:{isolated:true,identity:${JSON.stringify(Struct.pick(release, ["digest", "id", "revision"]))},deployedAt:${JSON.stringify(release.deployedAt ?? null)}}`
       )
     );
 
@@ -691,12 +721,13 @@ export const deploymentService = Effect.fn("deploymentService")(
     const plannedReleases = Effect.fn("Deployment.plannedReleases")(
       function* plannedReleases(
         command: typeof DeploymentCommand.Type,
-        installed: readonly (typeof ReleaseIdentity.Type)[]
+        installed: readonly (typeof InstalledIdentity.Type)[],
+        stamp: DeploymentStamp
       ) {
         const replacing = (identity: typeof ReleaseIdentity.Type) =>
           [
             ...installed.filter((release) => release.id !== identity.id),
-            identity,
+            stamped(identity, stamp),
           ].toSorted((a, b) => a.id.localeCompare(b.id));
 
         if ("artifact" in command) {
@@ -868,7 +899,8 @@ export const deploymentService = Effect.fn("deploymentService")(
     });
 
     const deploy = Effect.fn("Deployment.deploy")(function* deploy(
-      body: string
+      body: string,
+      deployedBy: string | null
     ) {
       const command = yield* decode(DeploymentCommand, body);
 
@@ -918,7 +950,11 @@ export const deploymentService = Effect.fn("deploymentService")(
         );
       }
 
-      const releases = yield* plannedReleases(command, active?.releases ?? []);
+      const releases = yield* plannedReleases(command, active?.releases ?? [], {
+        deployedAt: yield* Clock.currentTimeMillis,
+        deployedBy,
+        deploymentId: command.deploymentId,
+      });
 
       const target = yield* platformOf(artifacts, platformKey);
 
@@ -1069,7 +1105,12 @@ export const deploymentService = Effect.fn("deploymentService")(
               ),
               Effect.orElseSucceed(() => null)
             ),
-      catalog: (options: { readonly isolation?: boolean } = {}) =>
+      catalog: (
+        options: {
+          readonly deployed?: boolean;
+          readonly isolation?: boolean;
+        } = {}
+      ) =>
         lock.withPermit(
           Effect.gen(function* catalog() {
             const active = yield* read("active", Manifest);
@@ -1090,9 +1131,14 @@ export const deploymentService = Effect.fn("deploymentService")(
                   revision: release.revision,
                 };
 
-                return options.isolation === true
-                  ? { ...identity, isolation: "dynamic-worker" as const }
-                  : identity;
+                const listed =
+                  options.isolation === true
+                    ? { ...identity, isolation: "dynamic-worker" as const }
+                    : identity;
+
+                return options.deployed === true
+                  ? { ...listed, ...deployedFields(release) }
+                  : listed;
               }),
             };
           })
@@ -1109,7 +1155,37 @@ export const deploymentService = Effect.fn("deploymentService")(
             );
           })
         ),
-      deploy: (body: string) => lock.withPermit(deploy(body)),
+      deploy: (body: string, deployedBy: string | null = null) =>
+        lock.withPermit(deploy(body, deployedBy)),
+      history: lock.withPermit(
+        Effect.gen(function* history() {
+          const stored = yield* state.list("history/releases/");
+          const releases: Record<string, unknown[]> = {};
+
+          for (const [key, text] of Object.entries(stored)) {
+            const entries = yield* decode(Schema.Array(RecordedIdentity), text);
+
+            releases[key.slice("history/releases/".length)] = entries
+              .filter((entry) => entry.nodeDigest === undefined)
+              .toReversed()
+              .map((entry) => ({
+                digest: entry.digest,
+                id: entry.id,
+                revision: entry.revision,
+                ...deployedFields(entry),
+              }));
+          }
+
+          const platforms =
+            (yield* read(platformHistoryKey, Schema.Array(Schema.String))) ??
+            [];
+
+          return {
+            platforms: platforms.toReversed().map(platformDigestOf),
+            releases,
+          };
+        })
+      ),
       rotate: (name: string, value: string | null) =>
         lock.withPermit(rotate(name, value)),
       status: (id: string) =>

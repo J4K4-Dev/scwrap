@@ -52,6 +52,7 @@ export const instanceMetadata = (options: {
   readonly resultRetentionDays: number;
   readonly instanceUrl: string;
   readonly redirectOrigin: string;
+  readonly browserOrigins: string;
   readonly grants: string;
   readonly runTokenDigest: string;
   readonly runTokens: string;
@@ -76,6 +77,15 @@ export const instanceMetadata = (options: {
         type: "durable_object_namespace",
       },
       { name: "GRANTS", text: options.grants, type: "plain_text" },
+      ...(options.browserOrigins === ""
+        ? []
+        : [
+            {
+              name: "BROWSER_ORIGINS",
+              text: options.browserOrigins,
+              type: "plain_text",
+            },
+          ]),
       { name: "INSTANCE_URL", text: options.instanceUrl, type: "plain_text" },
       ...(options.redirectOrigin === ""
         ? []

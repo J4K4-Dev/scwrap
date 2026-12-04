@@ -1,6 +1,6 @@
 ---
 title: HTTP API
-description: Four routes run Scrapers and read results. Every request carries the run token, and a Run answers with its result record.
+description: Five routes list and run Scrapers and read results. Every request carries the run token, and a Run answers with its result record.
 ---
 
 Any HTTPS client can use an instance. The [typed client](../client/client.md) and the [MCP server](mcp.md) are built on the routes on this page.
@@ -13,15 +13,16 @@ Every request carries the run token:
 Authorization: Bearer <run token>
 ```
 
-A missing or wrong token answers 401 with the [error body](#errors), and so does the deployer token. The run token can run every installed Scraper and read every result, but it cannot deploy. Keep it on servers. [Tokens](infrastructure.md#tokens) lists which token each route takes.
+A missing or wrong token answers 401 with the [error body](#errors), and so does the deployer token. The run token can run every installed Scraper and read every result, but it cannot deploy. Keep it on servers or in your own browser tab, as the [dashboard](dashboard.md) does. [Tokens](infrastructure.md#tokens) lists which token each route takes.
 
-An instance can also hold [named run tokens](infrastructure.md#named-tokens), each optionally limited to some Scrapers. Such a token sees only those Scrapers: `GET /scrapers` lists only them, and every other Scraper's run, runs list, results and items answer 404, as if it were not installed.
+An instance can also hold [named run tokens](infrastructure.md#named-tokens), each optionally limited to some Scrapers. Such a token sees only those Scrapers: `GET /scrapers` lists only them, and every other Scraper's description, run, runs list, results and items answer 404, as if it were not installed.
 
 ## Routes
 
 | Request | Answer |
 | --- | --- |
 | [`GET /scrapers`](#get-scrapers) | The generation and the installed Release identities. |
+| [`GET /scrapers/<id>`](#get-scrapers-lt-id-gt) | One Scraper's Release, schemas, grants and maximum Run duration. |
 | [`POST /scrapers/<id>/run`](#post-scrapers-lt-id-gt-run) | Runs a Scraper and returns its result record. |
 | [`GET /results/<resultId>`](#get-results-lt-resultid-gt) | A result record. |
 | [`GET /results/<resultId>/items`](#get-results-lt-resultid-gt-items) | A result's items as NDJSON. |
@@ -34,13 +35,31 @@ The deployment routes, `/deployments` and `/platform-deployments`, are described
 {
   "generation": "…",
   "scrapers": [
-    { "digest": "…", "id": "earthquakes", "revision": "v1" },
-    { "digest": "…", "id": "quotes", "revision": "v1" }
+    { "deployedAt": 1764852000000, "digest": "…", "id": "earthquakes", "revision": "v1" },
+    { "deployedAt": null, "digest": "…", "id": "quotes", "revision": "v1" }
   ]
 }
 ```
 
-`generation` identifies everything installed and changes with every deploy. Every result record carries the `revision` and `digest` of the Release that produced it.
+`generation` identifies everything installed and changes with every deploy. Every result record carries the `revision` and `digest` of the Release that produced it. `deployedAt` is when that Release was installed, in milliseconds since the epoch, or `null` for a Release installed before the instance recorded it.
+
+### GET /scrapers/&lt;id&gt;
+
+```json
+{
+  "deployedAt": 1764852000000,
+  "digest": "…",
+  "errorSchema": { "…": "…" },
+  "grants": ["proxy:apify"],
+  "id": "earthquakes",
+  "inputSchema": { "…": "…" },
+  "maxRunDuration": 600000,
+  "outputSchema": { "…": "…" },
+  "revision": "v1"
+}
+```
+
+The installed Release of one Scraper: its identity and `deployedAt` as in `GET /scrapers`, the input, output and error JSON Schemas of its Definition, the Capabilities the [grants table](credentials.md#grants) gives it, and its [maximum Run duration](#run-duration) in milliseconds. A Scraper that is not installed, or that the token may not use, answers 404. A Release that cannot describe itself answers 503 with `release_unavailable`.
 
 ### POST /scrapers/&lt;id&gt;/run
 
@@ -236,13 +255,17 @@ What stops a request is a Cloudflare platform limit ([Workers limits](https://de
 
 A Workers spending limit set on the account ([Spend management](https://developers.cloudflare.com/workers/platform/spend-management/)) rejects new invocations once it is reached; callers then see Cloudflare's error instead of the instance's answers.
 
+## Browsers
+
+A page on another origin can call `/scrapers` and `/results` only when the instance lists that origin in `SCWRAP_INSTANCE_BROWSER_ORIGINS` ([Variables](infrastructure.md#variables)), a JSON array of HTTPS origins such as `["https://ops.example.com"]`. For a listed origin those routes answer the `OPTIONS` preflight with 204 and add the CORS headers to every answer: the `Authorization`, `Content-Type` and `Idempotency-Key` request headers are allowed, and `Idempotent-Replayed` and `Location` are exposed. Any other origin gets no CORS headers, so its browser refuses the answers. The run token is still required; the list only lets browsers on those origins read the answers. `/mcp` and the deployment routes never answer browsers on other origins. The [dashboard](dashboard.md) on the instance's own origin needs no entry.
+
 ## Compatibility
 
 Routes, answers and the result record change only by the rules in [Shipping safely](../project/shipping-safely.md#the-http-api-and-result-records): new fields and routes can appear at any time, so ignore fields you do not know, and nothing is changed or removed without a deprecation through one SDK minor version.
 
 ## Other paths
 
-An instance serves no pages of its own. Any other `GET` or `HEAD` answers `404` without a token, or, when the instance sets `SCWRAP_INSTANCE_REDIRECT_ORIGIN` ([Variables](infrastructure.md#variables)), `301` to the same path and query on that origin. The production instance redirects to the docs at `https://scwrap.dev`. The API paths (`/scrapers`, `/results`, `/mcp`, `/deployments`, `/platform-deployments`, `/internal`) each require their bearer token and answer `401` without it.
+An instance serves no pages of its own, except the [dashboard](dashboard.md) at `/dashboard/` when it is turned on. Any other `GET` or `HEAD` answers `404` without a token, or, when the instance sets `SCWRAP_INSTANCE_REDIRECT_ORIGIN` ([Variables](infrastructure.md#variables)), `301` to the same path and query on that origin. The production instance redirects to the docs at `https://scwrap.dev`. The API paths (`/scrapers`, `/results`, `/mcp`, `/deployments`, `/platform-deployments`, `/internal`) each require their bearer token and answer `401` without it.
 
 ## Source
 

@@ -192,6 +192,7 @@ jobs:
             scwrap/data/production/instance SCWRAP_INSTANCE_DEPLOY_TOKEN ;
             scwrap/data/production/instance SCWRAP_INSTANCE_GRANTS ;
             scwrap/data/production/instance SCWRAP_INSTANCE_REDIRECT_ORIGIN ;
+            scwrap/data/production/instance SCWRAP_INSTANCE_DASHBOARD ;
             scwrap/data/production/instance SCWRAP_INSTANCE_SCRAPER_SETTINGS ;
             scwrap/data/production/instance SCWRAP_INSTANCE_TRACES_TOKEN ;
             scwrap/data/production/instance SCWRAP_INSTANCE_TRACES_URL ;

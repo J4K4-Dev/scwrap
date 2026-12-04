@@ -126,7 +126,7 @@ class ClientFailure {
 
 ## The protocol
 
-`@scwrap/client/protocol` exports the schemas the client decodes with: `ResultRecord`, `ReleaseIdentity`, `ScraperCatalog`, `RunList` and `ErrorBody`. It depends only on `effect`. The instance's Worker and MCP server use the same schemas, so all three agree on what a result is.
+`@scwrap/client/protocol` exports the schemas the client decodes with: `ResultRecord`, `ReleaseIdentity`, `ScraperCatalog`, `ScraperDetails`, `RunList` and `ErrorBody`. It depends only on `effect`. The instance's Worker and MCP server use the same schemas, so all three agree on what a result is.
 
 ## Source
 

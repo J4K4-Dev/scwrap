@@ -61,6 +61,12 @@ const harness = Effect.fn("harness")(function* harness() {
         }
       }),
     get: (key) => Effect.sync(() => records.get(key)),
+    list: (prefix) =>
+      Effect.sync(() =>
+        Object.fromEntries(
+          [...records].filter(([key]) => key.startsWith(prefix))
+        )
+      ),
     put: (key, value) =>
       Effect.sync(() => {
         records.set(key, value);
@@ -394,6 +400,99 @@ describe("deploy service", () => {
           "platformDigest",
           expect.stringMatching(/^[a-f0-9]{64}$/u)
         );
+      })
+  );
+
+  it.effect(
+    "records who deployed each Release and when, and lists the Releases a deploy replaced newest first",
+    () =>
+      Effect.gen(function* introspection() {
+        const h = yield* harness();
+
+        const tokens = [
+          { name: "ci", sha256: yield* digest("ci-secret") },
+          { name: "laptop", sha256: yield* digest("laptop-secret") },
+        ];
+
+        const read = (path: string, secret: string) =>
+          serveDeploymentRequest(
+            h.service,
+            new Request(`https://instance.example${path}`, {
+              headers: { authorization: `Bearer ${secret}` },
+            }),
+            tokens
+          ).pipe(
+            Effect.flatMap((response) =>
+              Effect.tryPromise(response.json.bind(response))
+            )
+          );
+
+        const post = (
+          secret: string,
+          command: Readonly<Record<string, Schema.Json>>
+        ) =>
+          serveDeploymentRequest(
+            h.service,
+            new Request("https://instance.example/deployments", {
+              body: JSON.stringify(command),
+              headers: { authorization: `Bearer ${secret}` },
+              method: "POST",
+            }),
+            tokens
+          );
+
+        const v1 = yield* artifact("source", "v1");
+        const v2 = yield* artifact("source", "v2");
+        const v3 = yield* artifact("source", "v3");
+
+        for (const [release, secret, id] of [
+          [v1, "ci-secret", "one"],
+          [v2, "laptop-secret", "two"],
+          [v3, "ci-secret", "three"],
+        ] as const) {
+          yield* post(secret, {
+            artifact: release,
+            deploymentId: id,
+            expectedGeneration: (yield* h.service.catalog()).generation,
+          });
+        }
+
+        expect(
+          yield* read("/deployments?include=deployed", "laptop-secret")
+        ).toMatchObject({
+          releases: [
+            {
+              deployedAt: 0,
+              deployedBy: "ci",
+              deploymentId: "three",
+              digest: v3.digest,
+              revision: "v3",
+            },
+          ],
+        });
+        expect(yield* read("/deployments/history", "ci-secret")).toEqual({
+          platforms: [],
+          releases: {
+            source: [
+              {
+                deployedAt: 0,
+                deployedBy: "laptop",
+                deploymentId: "two",
+                digest: v2.digest,
+                id: "source",
+                revision: "v2",
+              },
+              {
+                deployedAt: 0,
+                deployedBy: "ci",
+                deploymentId: "one",
+                digest: v1.digest,
+                id: "source",
+                revision: "v1",
+              },
+            ],
+          },
+        });
       })
   );
 
@@ -1185,12 +1284,18 @@ describe("deploy service", () => {
 
         expect(d.manifest.releases).toEqual([
           {
+            deployedAt: 0,
+            deployedBy: null,
+            deploymentId: "c",
             digest: next.digest,
             id: "earthquakes",
             isolation: "dynamic-worker",
             revision: "v2",
           },
           {
+            deployedAt: 0,
+            deployedBy: null,
+            deploymentId: "b",
             digest: browser.digest,
             id: "rendered",
             isolation: "dynamic-worker",
@@ -1548,7 +1653,7 @@ describe("Release isolation", () => {
 
         expect(uploaded).not.toContain(`release-${isolated.digest}.mjs`);
         expect(installed).toContain(
-          `"isolated":{isolated:true,identity:{"digest":"${isolated.digest}","id":"isolated","revision":"v2"}}`
+          `"isolated":{isolated:true,identity:{"digest":"${isolated.digest}","id":"isolated","revision":"v2"},deployedAt:0}`
         );
         expect(h.artifacts.get(`releases/${isolated.digest}.mjs`)).toBe(
           isolated.code

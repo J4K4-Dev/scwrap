@@ -23,6 +23,7 @@ interface BootstrapProps {
   readonly resultRetentionDays: number;
   readonly instanceUrl: string;
   readonly redirectOrigin: string;
+  readonly browserOrigins: string;
   readonly grants: string;
   readonly sourceDigest: string;
   readonly runTokenDigest: string;
@@ -73,6 +74,7 @@ export const instanceSourceDigest = Effect.fn("InstanceWorker.sourceDigest")(
       new TextEncoder().encode(
         JSON.stringify({
           instance: instanceMetadata({
+            browserOrigins: "",
             bucketName: "",
             grants: "",
             instanceUrl: "",

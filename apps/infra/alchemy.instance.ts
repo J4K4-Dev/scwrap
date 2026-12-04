@@ -22,6 +22,10 @@ import {
   InstanceController,
   instanceControllerProvider,
 } from "./src/instance-controller.js";
+import {
+  instanceBrowserOrigins,
+  instanceDashboard,
+} from "./src/instance-dashboard.js";
 import { instanceDocsProvider } from "./src/instance-docs.js";
 import { instanceGrants } from "./src/instance-grants.js";
 import { instanceRedirectOrigin } from "./src/instance-redirect.js";
@@ -194,6 +198,9 @@ export default Alchemy.Stack(
 
     const releaseTarget = {
       accountId,
+      browserOrigins: yield* instanceBrowserOrigins(
+        "SCWRAP_INSTANCE_BROWSER_ORIGINS"
+      ).pipe(Effect.orDie),
       bucketName: results.bucketName,
       grants: yield* instanceGrants("SCWRAP_INSTANCE_GRANTS").pipe(
         Effect.orDie
@@ -230,10 +237,16 @@ export default Alchemy.Stack(
 
     const builder = yield* InstanceBuilder;
 
+    const dashboard = yield* instanceDashboard(
+      "SCWRAP_INSTANCE_DASHBOARD",
+      `${workerName}-dashboard`
+    ).pipe(Effect.orDie);
+
     const controller = yield* InstanceController("Controller", {
       accountId,
       bucketName: results.bucketName,
       builderWorkerName: builder.workerName,
+      dashboardWorkerName: dashboard,
       deployTokenDigest: yield* instanceSecretDigest(
         "SCWRAP_INSTANCE_DEPLOY_TOKEN"
       ).pipe(Effect.orDie),

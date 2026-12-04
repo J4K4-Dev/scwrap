@@ -44,7 +44,11 @@ import {
   cutByDeployReason,
 } from "../src/run-owner.js";
 import { readRunnerItems } from "../src/runner-protocol.js";
-import { ResultStorageFailure, serveRuntimeRequest } from "../src/runtime.js";
+import {
+  browserAccess,
+  ResultStorageFailure,
+  serveRuntimeRequest,
+} from "../src/runtime.js";
 import type { InstalledRelease, RuntimeEnvironment } from "../src/runtime.js";
 import { forwardTraces } from "../src/tracing.js";
 import { ownersIn, resultsIn } from "./results.js";
@@ -190,6 +194,9 @@ const runToEnd = Effect.fnUntraced(function* runToEnd(
     record: yield* Schema.decodeUnknownEffect(summary)(answered),
   };
 });
+
+const from = (path: string, origin: string) =>
+  new Request(`https://instance.test${path}`, { headers: { origin } });
 
 describe("runtime", () => {
   it.effect.prop(
@@ -1031,6 +1038,94 @@ describe("runtime", () => {
         )).status
       ).toBe(400);
     }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "describes one Scraper with its schemas, run limit, grants and deploy time, and hides it from a token scoped elsewhere",
+    () =>
+      Effect.gen(function* describeScraper() {
+        const { env } = yield* environment;
+
+        const specs = {
+          catalog: {
+            deployedAt: 1_765_000_000_000,
+            identity: { digest: "release-v1", id: "catalog", revision: "v1" },
+          },
+        };
+
+        const scoped: RuntimeEnvironment = {
+          ...env,
+          GRANTS: JSON.stringify({
+            catalog: ["proxy:apify"],
+            other: ["ai:workers-ai"],
+          }),
+          runTokens: [
+            ...env.runTokens,
+            {
+              name: "elsewhere",
+              scrapers: ["other"],
+              sha256: yield* digest("elsewhere"),
+            },
+          ],
+        };
+
+        const read = (path: string, secret = "test-instance") =>
+          serveRuntimeRequest(
+            specs,
+            "v1",
+            request(path, undefined, { authorization: `Bearer ${secret}` }),
+            scoped
+          );
+
+        const described = yield* read("/scrapers/catalog");
+        const body = yield* Effect.tryPromise(described.json.bind(described));
+
+        expect(described.status).toBe(200);
+        expect(body).toMatchObject({
+          deployedAt: 1_765_000_000_000,
+          digest: "release-v1",
+          grants: ["proxy:apify"],
+          id: "catalog",
+          maxRunDuration: 10 * 60_000,
+          revision: "v1",
+        });
+        expect(JSON.stringify(body)).toContain('"inputSchema"');
+        expect(JSON.stringify(body)).toContain('"date"');
+        expect((yield* read("/scrapers/catalog", "elsewhere")).status).toBe(
+          404
+        );
+        expect((yield* read("/scrapers/missing")).status).toBe(404);
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "answers browsers only from a listed origin and only on the run API",
+    () =>
+      Effect.sync(() => {
+        const origins = JSON.stringify(["https://tools.example"]);
+
+        expect(
+          browserAccess(
+            origins,
+            from("/scrapers/a/run", "https://tools.example")
+          )
+        ).toMatchObject({
+          "access-control-allow-origin": "https://tools.example",
+          vary: "Origin",
+        });
+        expect(
+          browserAccess(
+            origins,
+            from("/results/x", "https://tools.example.evil")
+          )
+        ).toBeUndefined();
+        expect(
+          browserAccess(origins, from("/mcp", "https://tools.example"))
+        ).toBeUndefined();
+        expect(
+          browserAccess(undefined, from("/scrapers", "https://tools.example"))
+        ).toBeUndefined();
+      })
   );
 
   it.effect(

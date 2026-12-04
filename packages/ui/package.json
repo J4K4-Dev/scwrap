@@ -1,0 +1,32 @@
+{
+  "name": "@scwrap/ui",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/route.ts",
+      "default": "./src/route.ts"
+    },
+    "./worker": "./dist/worker.mjs"
+  },
+  "scripts": {
+    "typecheck": "node build.ts --assets && tsc --noEmit -p tsconfig.json",
+    "build": "node build.ts",
+    "test": "node build.ts --assets && vitest run"
+  },
+  "dependencies": {
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
+    "@scwrap/client": "workspace:*",
+    "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "4.2.0",
+    "@effect/vitest": "4.2.0",
+    "@types/node": "24.13.6",
+    "esbuild": "0.21.5",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

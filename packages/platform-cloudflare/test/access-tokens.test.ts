@@ -24,6 +24,7 @@ const service: DeploymentService = {
   catalog: () => Effect.succeed(catalog),
   check: () => Effect.die("Unexpected check"),
   deploy: () => Effect.die("Unexpected deploy"),
+  history: Effect.die("Unexpected history"),
   rotate: () => Effect.die("Unexpected rotation"),
   status: () => Effect.die("Unexpected status"),
 };

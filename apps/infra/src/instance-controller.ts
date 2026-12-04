@@ -17,6 +17,7 @@ interface ControllerProps {
   readonly workerName: string;
   readonly releaseWorkerName: string;
   readonly builderWorkerName: string;
+  readonly dashboardWorkerName: string | null;
   readonly toolchainDigest: string;
   readonly bucketName: string;
   readonly instanceUrl: string;
@@ -72,6 +73,16 @@ const controllerMetadata = (props: ControllerProps) => ({
       service: props.builderWorkerName,
       type: "service",
     },
+    ...(props.dashboardWorkerName === null
+      ? []
+      : [
+          {
+            environment: "production",
+            name: "DASHBOARD",
+            service: props.dashboardWorkerName,
+            type: "service",
+          },
+        ]),
     { name: "TOOLCHAIN", text: props.toolchainDigest, type: "plain_text" },
     { name: "DEPLOY_ACCOUNT_ID", text: props.accountId, type: "plain_text" },
     {

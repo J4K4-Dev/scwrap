@@ -80,6 +80,8 @@ It asks you to type the stage name, then deletes the stage's Workers with their 
 | `SCWRAP_INSTANCE_RUN_TOKENS`, `SCWRAP_INSTANCE_DEPLOYER_TOKENS` | No | [Named tokens](#named-tokens), each optionally limited to some Scrapers. |
 | `SCWRAP_INSTANCE_GRANTS` | No | The [grants table](credentials.md#grants), not secret. Becomes `GRANTS`. |
 | `SCWRAP_INSTANCE_REDIRECT_ORIGIN` | No | An HTTPS origin that every `GET` or `HEAD` outside the API answers `301` to, with the same path and query ([Other paths](http-api.md#other-paths)); unset, those answer `404`. Becomes `REDIRECT_ORIGIN`. |
+| `SCWRAP_INSTANCE_DASHBOARD` | No | `on` to serve the [dashboard](dashboard.md) at `/dashboard/` from its own Worker, `scwrap-instance-<stage>-dashboard`; `off` or unset serves none. |
+| `SCWRAP_INSTANCE_BROWSER_ORIGINS` | No | A JSON array of HTTPS origins whose browser pages may read `/scrapers` and `/results` ([Browsers](http-api.md#browsers)); unset, none may. Becomes `BROWSER_ORIGINS`. |
 | `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` | No | How many days Run records and items are kept, a whole number from 1 to 3650; 30 when unset. Sets the `RunResults` lifecycle rule and becomes `RESULT_RETENTION_DAYS`. |
 | `SCWRAP_INSTANCE_RELEASE_ENV` | No | The JSON object that becomes `RELEASE_ENV` on a fresh install: the [Apify Proxy](../providers/apify-proxy.md#configuration) and [Workers AI](../providers/workers-ai.md) settings the front desk reads. An AI token inside it needs Workers AI Read and AI Gateway Run. |
 | `SCWRAP_INSTANCE_SCRAPER_SETTINGS` | No | The JSON object from Scraper IDs to their [settings](credentials.md#settings) that becomes `SCRAPER_SETTINGS` on a fresh install; `{}` when unset. |
@@ -141,10 +143,11 @@ The Stack creates resources in this order.
 1. **The R2 buckets.** Both private, with no public domain, and retained when the Stack is destroyed. `Results` holds Release artifacts and platform manifests, with no lifecycle rule; its name predates the split. `RunResults` holds Run records and items, with one lifecycle rule, `delete-expired-results`, that deletes every object `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` days after it was written (30 by default).
 2. **The release Worker's bootstrap.** The `ReleaseBootstrap` resource calls `bootstrapInstance`, which uploads the release Worker only when it does not exist yet: the platform with no Releases, the initial migration for the `Runner` class and the bootstrap secrets. On an installed instance it changes nothing. The controller binds the release Worker, and Cloudflare refuses a service binding to a Worker that does not exist (error 10143), so this comes first.
 3. **The build Worker and its toolchain.** `Toolchains`, a private R2 bucket. `Toolchain` packs the seven SDKs from the repository and installs them with effect, TypeScript, `@effect/tsgo`, `@effect/platform-node`, esbuild and the curated packages Scrapers may import (`cheerio`) at their pinned versions into one archive, `toolchains/<digest>.tgz` ([Builds](deployment-service.md#builds)). It builds and uploads only when no archive with that digest exists, and deletes the previous one after an upgrade; building needs Linux x64, as CI has, because the Effect patch rewrites the native TypeScript binary. `Builder` is `scwrap-instance-<stage>-builder`, an Alchemy Worker with no secrets, no route and no workers.dev URL, its `BuildChecker` Durable Object class and their `BuildBox` Container application. It takes its name from `ALCHEMY_STAGE`, which `pnpm infra:instance:*` and CI set to the stage; the Stack stops when the two differ. The controller binds it, so it comes before the controller.
-4. **The controller Worker.** The `Controller` resource uploads `scwrap-instance-<stage>-controller` with the Cloudflare API, `DEPLOY_API_TOKEN` included, and attaches the instance hostname to it as its Custom Domain. It refuses a hostname that another Worker serves, then waits for the controller to answer `GET /deployments`. workers.dev and preview routes are disabled. Both are retained on teardown.
-5. **The release Worker's platform.** The `SharedWorker` resource builds the platform and calls [`installInstance`](deployment-service.md#installing-and-upgrading-the-platform), which uploads it through the controller. It has no route of its own: the controller forwards every request that is not a deployment request to it through a service binding. `installInstance` turns off its workers.dev and preview URLs on every apply.
-6. **The AI Gateway.** `scwrap-captcha-<stage>`, authenticated, with logs and no cache, which Clef captcha calls from Worker releases with the `ai:workers-ai` grant go through with the AI token ([Workers AI](../providers/workers-ai.md)).
-7. **The Container application.** `ProxyRelay`, created with `scheduling_policy: "durable_object"` and attached to the Worker's `ProxyRelay` class, the [proxy relay](credentials.md#the-proxy-relay).
+4. **The dashboard Worker.** Only while `SCWRAP_INSTANCE_DASHBOARD` is `on`: `scwrap-instance-<stage>-dashboard`, an Alchemy Worker with no bindings, no route and no workers.dev URL that serves the [dashboard](dashboard.md). It comes before the controller, which binds it.
+5. **The controller Worker.** The `Controller` resource uploads `scwrap-instance-<stage>-controller` with the Cloudflare API, `DEPLOY_API_TOKEN` included, and attaches the instance hostname to it as its Custom Domain. It refuses a hostname that another Worker serves, then waits for the controller to answer `GET /deployments`. workers.dev and preview routes are disabled. Both are retained on teardown.
+6. **The release Worker's platform.** The `SharedWorker` resource builds the platform and calls [`installInstance`](deployment-service.md#installing-and-upgrading-the-platform), which uploads it through the controller. It has no route of its own: the controller forwards every request that is not a deployment request to it through a service binding. `installInstance` turns off its workers.dev and preview URLs on every apply.
+7. **The AI Gateway.** `scwrap-captcha-<stage>`, authenticated, with logs and no cache, which Clef captcha calls from Worker releases with the `ai:workers-ai` grant go through with the AI token ([Workers AI](../providers/workers-ai.md)).
+8. **The Container application.** `ProxyRelay`, created with `scheduling_policy: "durable_object"` and attached to the Worker's `ProxyRelay` class, the [proxy relay](credentials.md#the-proxy-relay).
 
 `Runner`, the class of Run owners and idempotency keepers, and `ProxyRelay` are Durable Object classes of the release Worker. The deployment controller is a Durable Object class of the controller Worker, which release code cannot reach: it shares no isolate with the release Worker, and the release Worker has no binding to it.
 
@@ -170,6 +173,7 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 | `RESULTS` | The `RunResults` bucket: Run records, items and the run index. |
 | `ARTIFACTS` | The `Results` bucket, read for Release modules and `scwrap-sdk.mjs`. |
 | `INSTANCE_URL` | The instance's public HTTPS origin. |
+| `BROWSER_ORIGINS` | Only while `SCWRAP_INSTANCE_BROWSER_ORIGINS` is set: the origins allowed to read the API from a browser, as JSON. |
 | `REDIRECT_ORIGIN` | Only while `SCWRAP_INSTANCE_REDIRECT_ORIGIN` is set: the origin that other `GET` requests are redirected to. |
 | `RUN_TOKEN_SHA256` | The SHA-256 digest of the run token ([Tokens](#tokens)). Plain text: the Worker stores no copy of the token. |
 | `RESULT_RETENTION_DAYS` | The result retention in days, plain text, from `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS`. The MCP `list_runs` tool states it. |
@@ -191,6 +195,7 @@ The controller Worker is configured through these bindings.
 | `DEPLOYMENTS` | The `DeploymentController` Durable Object class. Always addressed as `instance`. |
 | `DeploymentArtifacts` | The `Results` bucket, the release Worker's `ARTIFACTS`. |
 | `RELEASE` | A service binding to the release Worker, for every request that is not a deployment request. |
+| `DASHBOARD` | Only while `SCWRAP_INSTANCE_DASHBOARD` is `on`: a service binding to the dashboard Worker, which the controller forwards `/dashboard/*` to. |
 | `DEPLOY_ACCOUNT_ID`, `DEPLOY_WORKER_NAME` | The instance's account and the release Worker's name. |
 | `DEPLOYER_TOKEN_SHA256` | The SHA-256 digest of the deployer token. |
 | `DEPLOYER_TOKENS` | The named deployer tokens, the same shape as `RUN_TOKENS`. |
@@ -206,10 +211,10 @@ Callers and deployers hold different bearer tokens. Each route group checks only
 
 | Token | Variable | Accepted on | Held by |
 | --- | --- | --- | --- |
-| Run token | `SCWRAP_INSTANCE_RUN_TOKEN` | `/scrapers`, `/results`, `/mcp` | `@scwrap/client` callers, MCP clients, raw HTTP |
+| Run token | `SCWRAP_INSTANCE_RUN_TOKEN` | `/scrapers`, `/results`, `/mcp` | `@scwrap/client` callers, MCP clients, raw HTTP, the [dashboard](dashboard.md) |
 | Deployer token | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | `/deployments`, `/platform-deployments` | CI, the `scwrap` CLI and the Stack's installer |
 
-Each token on the other group's routes answers 401, and so does any other bearer. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digest it binds, so a leaked digest does not authenticate.
+Each token on the other group's routes answers 401, and so does any other bearer. The dashboard page at `/dashboard/` takes no token: it is static and holds no data. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digest it binds, so a leaked digest does not authenticate.
 
 To rotate the run or deployer token, store a new random value under its variable and apply the Stack. The platform upgrade binds the new digest and the old value stops working.
 

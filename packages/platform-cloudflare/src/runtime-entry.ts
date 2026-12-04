@@ -2,7 +2,7 @@ export const runtimeEntry = `
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { installed, runtimeGeneration } from "installed-releases.mjs";
 import { Effect, Exit, FetchHttpClient, Layer, Redacted, Scope, SecureRandom } from "scwrap-sdk.mjs";
-import { serveRuntimeRequest, ResultStorageFailure } from "./runtime.js";
+import { browserAccess, serveRuntimeRequest, ResultStorageFailure } from "./runtime.js";
 import { activeRuns, runOwner, RunOwnerFailure } from "./run-owner.js";
 import { idempotencyKeeper } from "./idempotency.js";
 import { serveInstanceMcp } from "./instance-mcp.js";
@@ -227,11 +227,15 @@ export default class extends WorkerEntrypoint {
     if ((request.method==='GET'||request.method==='HEAD') && !apiPaths.some(path=>url.pathname===path||url.pathname.startsWith(path+'/'))) {
       return env.REDIRECT_ORIGIN ? Response.redirect(env.REDIRECT_ORIGIN+url.pathname+url.search, 301) : new Response('Not found',{status:404});
     }
-    const runtimeEnv = traces => ({RESULTS:resultsOf(env),resultRetentionDays:Number(env.RESULT_RETENTION_DAYS ?? 30),runTokens:accessTokens(env).run,owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),traces});
+    const cors = browserAccess(env.BROWSER_ORIGINS, request);
+    if (cors !== undefined && request.method === 'OPTIONS') return new Response(null,{status:204,headers:cors});
+    const runtimeEnv = traces => ({RESULTS:resultsOf(env),GRANTS:env.GRANTS,resultRetentionDays:Number(env.RESULT_RETENTION_DAYS ?? 30),runTokens:accessTokens(env).run,owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),traces});
     if (url.pathname === '/mcp') {
       return traced(env, ctx, traces => serveInstanceMcp(installed,runtimeGeneration,request,runtimeEnv(traces)));
     }
-    return traced(env, ctx, traces => serveRuntimeRequest(installed,runtimeGeneration,request,runtimeEnv(traces)));
+    const response = await traced(env, ctx, traces => serveRuntimeRequest(installed,runtimeGeneration,request,runtimeEnv(traces)));
+    for (const [name, value] of Object.entries(cors ?? {})) response.headers.set(name, value);
+    return response;
   }
 }
 `;

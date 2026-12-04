@@ -22,7 +22,7 @@ A client on `2026-07-28` sends every request on its own, with no session. A clie
 | Tool | Does | Read-only |
 | --- | --- | --- |
 | `list_scrapers` | Lists the installed Release identities and the generation. | Yes |
-| `get_scraper` | Returns one Release's identity and the input, output and error JSON Schemas of its Definition. | Yes |
+| `get_scraper` | Returns what [`GET /scrapers/<id>`](http-api.md#get-scrapers-lt-id-gt) does: one Release's identity, when it was deployed, the input, output and error JSON Schemas of its Definition, its grants and its maximum Run duration. | Yes |
 | `run_scraper` | Runs a Scraper and returns its result record with the first page of items. | No |
 | `get_run` | Returns a result record by `resultId`. | Yes |
 | `list_runs` | Lists one Scraper's result records, newest first, up to 50 per page. | Yes |

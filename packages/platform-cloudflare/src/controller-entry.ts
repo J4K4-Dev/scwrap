@@ -21,6 +21,7 @@ export class DeploymentController extends DurableObject {
         get: key => io(() => ctx.storage.get(key)),
         put: (key,value) => io(() => ctx.storage.put(key,value)),
         commit: entries => io(() => ctx.storage.put(entries)),
+        list: prefix => io(async () => Object.fromEntries(await ctx.storage.list({prefix}))),
       }, {
         get: key => io(async () => {const object=await env.DeploymentArtifacts.get(key);return object===null?undefined:object.text()}),
         put: (key,value) => io(() => env.DeploymentArtifacts.put(key,value)).pipe(Effect.asVoid),
@@ -38,6 +39,7 @@ export class DeploymentController extends DurableObject {
 }
 
 const controllerPaths = ['/deployments','/platform-deployments','/secrets'];
+const dashboardPath = '/dashboard';
 
 const deploymentsOf = env => env.DEPLOYMENTS.get(env.DEPLOYMENTS.idFromName('instance'));
 
@@ -57,6 +59,8 @@ export default {
     const { pathname } = new URL(request.url);
     if (pathname === '/builds' || pathname.startsWith('/builds/')) return build(request, env, serveBuildRequest);
     if (pathname === '/deploy-mcp') return build(request, env, serveDeployMcp);
+    if (env.DASHBOARD && pathname === dashboardPath) return Response.redirect(new URL(dashboardPath+'/', request.url).href, 308);
+    if (env.DASHBOARD && pathname.startsWith(dashboardPath+'/')) return env.DASHBOARD.fetch(request);
     if (controllerPaths.some(path => pathname === path || pathname.startsWith(path+'/'))) {
       const external = new Request(request);
       external.headers.set(callerHeader, 'external');

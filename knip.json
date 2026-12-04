@@ -26,6 +26,9 @@
         "src/anti-slop/index.ts",
         "src/anti-slop/effect/index.ts"
       ]
+    },
+    "packages/ui": {
+      "entry": ["src/worker.ts", "src/client/main.ts"]
     }
   },
   "ignoreDependencies": ["@effect/language-service"]

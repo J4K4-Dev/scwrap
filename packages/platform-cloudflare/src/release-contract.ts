@@ -58,6 +58,7 @@ export interface ReleaseContract {
     input: Schema.Json
   ) => Effect.Effect<Option.Option<string>, ReleaseUnavailable>;
   readonly schemas: Effect.Effect<ReleaseSchemas, ReleaseUnavailable>;
+  readonly maxRunDuration: Effect.Effect<number, ReleaseUnavailable>;
 }
 
 export const runLimitMillis = (declared: number | null | undefined) =>
@@ -107,7 +108,8 @@ const jsonSchemaOf = (schema: RuntimeSchema) =>
   );
 
 export const definitionContract = (
-  definition: ReleaseDefinition
+  definition: ReleaseDefinition,
+  declaredRunDuration?: number | null
 ): ReleaseContract => ({
   checkInput: (input) =>
     firstRequest(definition).pipe(
@@ -122,6 +124,7 @@ export const definitionContract = (
         )
       )
     ),
+  maxRunDuration: Effect.succeed(runLimitMillis(declaredRunDuration)),
   schemas: Effect.gen(function* schemas() {
     const rpc = yield* firstRequest(definition);
 
@@ -223,6 +226,11 @@ export const sandboxContract = (
       // oxlint-disable-next-line typescript/promise-function-async -- checkInput is the sandbox's RPC method, a Promise boundary.
       try: () => sandbox().checkInput(input),
     }).pipe(Effect.map(Option.fromNullishOr)),
+  maxRunDuration: Effect.tryPromise({
+    catch: sandboxUnavailable,
+    // oxlint-disable-next-line typescript/promise-function-async -- maxRunDuration is the sandbox's RPC method, a Promise boundary.
+    try: () => sandbox().maxRunDuration(),
+  }).pipe(Effect.map(runLimitMillis)),
   schemas: Effect.tryPromise({
     catch: sandboxUnavailable,
     // oxlint-disable-next-line typescript/promise-function-async -- schemas is the sandbox's RPC method, a Promise boundary.

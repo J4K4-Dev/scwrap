@@ -118,7 +118,9 @@ describe("remote typed client", () => {
         );
 
         const program = Effect.gen(function* exerciseClient() {
-          expect((yield* client.catalog()).scrapers).toEqual([identity]);
+          expect((yield* client.catalog()).scrapers).toEqual([
+            { ...identity, deployedAt: null },
+          ]);
           const result = yield* scraper.run({ limit: String(limit) });
           expect(result.status).toBe(fail ? "failed" : "completed");
           expect(result.count).toBe(2);

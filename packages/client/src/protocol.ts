@@ -8,7 +8,22 @@ export const ReleaseIdentity = Schema.Struct({
 
 export const ScraperCatalog = Schema.Struct({
   generation: Schema.NullOr(Schema.String),
-  scrapers: Schema.Array(ReleaseIdentity),
+  scrapers: Schema.Array(
+    Schema.Struct({
+      ...ReleaseIdentity.fields,
+      deployedAt: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
+    })
+  ),
+});
+
+export const ScraperDetails = Schema.Struct({
+  ...ReleaseIdentity.fields,
+  deployedAt: Schema.NullOr(Schema.Finite),
+  errorSchema: Schema.Json,
+  grants: Schema.Array(Schema.String),
+  inputSchema: Schema.Json,
+  maxRunDuration: Schema.Int,
+  outputSchema: Schema.Json,
 });
 
 export const ResultRecord = Schema.Struct({

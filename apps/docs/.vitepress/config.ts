@@ -123,6 +123,7 @@ export default defineConfig({
           "http-api",
           "scheduling",
           "mcp",
+          "dashboard",
           "tracing",
           "deployment-service",
           "credentials",
