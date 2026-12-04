@@ -1,5 +1,15 @@
 # @scwrap/client
 
+## 0.10.0
+
+### Minor Changes
+
+- 133e6e0: `@scwrap/client/protocol` exports `ScraperDetails`, the answer of the new `GET /scrapers/<id>` route and the MCP `get_scraper` tool: a Release's identity, `deployedAt`, its input, output and error JSON Schemas, its grants and its maximum Run duration. `ScraperCatalog` entries carry an optional `deployedAt`.
+
+### Patch Changes
+
+- @scwrap/domain@0.10.0
+
 ## 0.9.0
 
 ### Patch Changes

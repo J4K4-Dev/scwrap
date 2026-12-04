@@ -1,5 +1,12 @@
 # @scwrap/browser
 
+## 0.10.0
+
+### Patch Changes
+
+- 3c75c77: `browserRun` and `browserUse` typecheck when a project resolves `@scwrap/browser` from source with `moduleResolution: "Bundler"`, where `@cloudflare/playwright`'s own declarations resolve and no longer match its narrowed type.
+- @scwrap/domain@0.10.0
+
 ## 0.9.0
 
 ### Patch Changes
