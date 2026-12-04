@@ -301,7 +301,11 @@ NodeRuntime.runMain(
     }
 
     const env = instance
-      ? { ...merged, ...(yield* cloudflareIds(merged)) }
+      ? {
+          ...merged,
+          ...(yield* cloudflareIds(merged)),
+          ALCHEMY_STAGE: Option.getOrThrow(stage),
+        }
       : merged;
 
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

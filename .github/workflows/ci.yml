@@ -210,6 +210,7 @@ jobs:
 
       - name: Deploy the production instance
         env:
+          ALCHEMY_STAGE: production
           CI: "1"
           SCWRAP_INSTANCE_SHARED_ACCOUNT: accept
         run: |

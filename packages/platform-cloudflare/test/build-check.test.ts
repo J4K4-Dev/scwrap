@@ -1,0 +1,99 @@
+import { NodeServices } from "@effect/platform-node";
+import { describe, expect, it } from "@effect/vitest";
+import { Effect, FileSystem, Path } from "effect";
+
+import tsconfig from "../../deploy/src/one-file-tsconfig.json" with { type: "json" };
+import { checkSource } from "../src/build-check.js";
+
+const check = Effect.fn("check")(function* check(
+  edit: (source: string) => Record<string, string>
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
+  const fixture = yield* path.fromFileUrl(
+    new URL("fixtures/build/hn-top.ts", import.meta.url)
+  );
+
+  return yield* checkSource({
+    files: edit(yield* fs.readFileString(fixture)),
+    root: path.resolve(path.dirname(fixture), "..", "..", ".."),
+    tsconfig,
+  });
+});
+
+describe("checkSource", () => {
+  it.effect("passes a Scraper that typechecks", () =>
+    Effect.gen(function* passes() {
+      expect(yield* check((source) => ({ "hn-top.ts": source }))).toEqual({
+        diagnostics: "",
+        ok: true,
+      });
+    }).pipe(Effect.provide(NodeServices.layer))
+  );
+
+  it.effect(
+    "reports the Effect diagnostics of a Release missing a Capability",
+    () =>
+      Effect.gen(function* reports() {
+        const result = yield* check((source) => ({
+          "hn-top.ts": source
+            .replace(
+              "services: FetchHttpClient.layer,",
+              "services: Layer.empty,"
+            )
+            .replace(
+              'import { Effect, Schema } from "effect";',
+              'import { Effect, Layer, Schema } from "effect";'
+            ),
+        }));
+
+        expect(result.ok).toBe(false);
+        expect(result.diagnostics).toContain(
+          "hn-top.ts(42,3): error TS377034: Missing 'HttpClient' in the expected Layer context."
+        );
+      }).pipe(Effect.provide(NodeServices.layer))
+  );
+
+  it.effect("checks a Scraper split across its own files", () =>
+    Effect.gen(function* split() {
+      const result = yield* check((source) => {
+        const [head = "", rest = ""] = source.split('\nconst api = "');
+        const [imports = ""] = head.split("\n\nconst Story");
+
+        return {
+          "src/definition.ts": head
+            .replace("const HnTop", "export const HnTop")
+            .replace("const Story", "export const Story"),
+          "src/release.ts": `${imports}\nimport { HnTop, Story } from "./definition.ts";\n\nconst api = "${rest}`,
+        };
+      });
+
+      expect(result).toEqual({ diagnostics: "", ok: true });
+    }).pipe(Effect.provide(NodeServices.layer))
+  );
+
+  it.effect("refuses packages outside effect and the SDKs", () =>
+    Effect.gen(function* refuses() {
+      const result = yield* check((source) => ({
+        "hn-top.ts": `import jpeg from "jpeg-js";\n${source}`,
+      }));
+
+      expect(result.ok).toBe(false);
+      expect(result.diagnostics).toMatch(/^Imports jpeg-js\. /u);
+    }).pipe(Effect.provide(NodeServices.layer))
+  );
+
+  it.effect("refuses relative imports outside the submitted files", () =>
+    Effect.gen(function* escapes() {
+      expect(
+        yield* check((source) => ({
+          "hn-top.ts": `import "../../package.json";\n${source}`,
+        }))
+      ).toEqual({
+        diagnostics: "Imports outside the submitted files: ../../package.json",
+        ok: false,
+      });
+    }).pipe(Effect.provide(NodeServices.layer))
+  );
+});

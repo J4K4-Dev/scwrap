@@ -10,6 +10,11 @@
       "import": "./dist/platform-build.js",
       "default": "./dist/platform-build.js"
     },
+    "./build-check": {
+      "types": "./src/build-check.ts",
+      "import": "./dist/build-check.js",
+      "default": "./dist/build-check.js"
+    },
     "./deployments": {
       "types": "./src/deployments.ts",
       "import": "./dist/deployments.js",

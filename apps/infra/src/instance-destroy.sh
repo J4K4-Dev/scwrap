@@ -22,7 +22,7 @@ api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
 worker="scwrap-instance-$stage"
 hostname=${SCWRAP_INSTANCE_URL#https://}
 hostname=${hostname%%/*}
-physical="^scwrapinstance-(results|runresults|proxyrelay)-$stage-[a-z0-9]{16}\$"
+physical="^scwrapinstance-(results|runresults|proxyrelay|toolchains|buildbox|builder-containers)-$stage-[a-z0-9]{16}\$"
 
 if [ -z "$yes" ]; then
   if [ ! -t 0 ]; then
@@ -46,11 +46,11 @@ containers() {
 }
 workers() {
   cloudflare "$api/workers/scripts" |
-    jq -r --arg w "$worker" '.result[]? | select(.id == $w or .id == "\($w)-controller") | .id'
+    jq -r --arg w "$worker" '.result[]? | select(.id == $w or .id == "\($w)-controller" or .id == "\($w)-builder") | .id'
 }
 durable_objects() {
   cloudflare "$api/workers/durable_objects/namespaces?per_page=1000" |
-    jq -r --arg w "$worker" '.result[]? | select(.script == $w or .script == "\($w)-controller") | .name'
+    jq -r --arg w "$worker" '.result[]? | select(.script == $w or .script == "\($w)-controller" or .script == "\($w)-builder") | .name'
 }
 domains() {
   cloudflare "$api/workers/domains?hostname=$hostname" |

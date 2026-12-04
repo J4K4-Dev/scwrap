@@ -1,0 +1,106 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { ContainerExecOptions } from "@alchemy.run/cloudflare";
+import { Effect, Schema } from "effect";
+
+import { BuildBox, Toolchains } from "./instance-build-box.js";
+
+export const CheckResult = Schema.Struct({
+  diagnostics: Schema.String,
+  ok: Schema.Boolean,
+});
+
+type Stdin = Exclude<NonNullable<ContainerExecOptions["stdin"]>, "pipe">;
+
+const decoder = new TextDecoder();
+
+const stdinOf = (stream: ReadableStream) =>
+  // SAFETY: the stream is a byte stream from the Workers runtime, which is what a Container process reads on stdin.
+  // oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- the DOM and Workers stream types describe the same runtime object and differ only in their declarations.
+  stream as unknown as Stdin;
+
+export class BuildChecker extends Cloudflare.DurableObject<BuildChecker>()(
+  "BuildChecker",
+  Effect.gen(function* buildChecker() {
+    const box = yield* BuildBox;
+    const toolchains = yield* Cloudflare.R2.ReadBucket(Toolchains);
+
+    const exec = Effect.fn("BuildChecker.exec")(function* exec(
+      command: string[],
+      stdin?: ReadableStream
+    ) {
+      const process = yield* box.exec(
+        command,
+        stdin === undefined ? {} : { stdin: stdinOf(stdin) }
+      );
+
+      const output = yield* process.output();
+
+      return {
+        exitCode: output.exitCode,
+        stderr: decoder.decode(output.stderr),
+        stdout: decoder.decode(output.stdout),
+      };
+    }, Effect.scoped);
+
+    const unpack = Effect.fn("BuildChecker.unpack")(function* unpack(
+      toolchain: string
+    ) {
+      const ready = yield* exec(["test", "-f", `/tc/${toolchain}/.ready`]);
+
+      if (ready.exitCode === 0) {
+        return yield* Effect.void;
+      }
+
+      const archive = yield* toolchains.get(`toolchains/${toolchain}.tgz`);
+
+      if (archive?.readable === undefined) {
+        return yield* Effect.die(`Toolchain ${toolchain} is missing`);
+      }
+
+      const unpacked = yield* exec(
+        [
+          "sh",
+          "-ec",
+          `mkdir -p /tc; exec 9>/tc/.lock; flock 9; if [ -f /tc/${toolchain}/.ready ]; then cat >/dev/null; exit 0; fi; rm -rf /tc/${toolchain}; mkdir /tc/${toolchain}; tar -xz -C /tc/${toolchain}; touch /tc/${toolchain}/.ready`,
+        ],
+        archive.readable
+      );
+
+      if (unpacked.exitCode !== 0) {
+        return yield* Effect.die(
+          `Unpacking toolchain ${toolchain} failed: ${unpacked.stderr}`
+        );
+      }
+
+      return yield* Effect.void;
+    });
+
+    // @effect-diagnostics-next-line returnEffectInGen:off -- Alchemy's Durable Object init returns the Effect that builds the object's methods.
+    return Effect.succeed({
+      check: (toolchain: string, files: Readonly<Record<string, string>>) =>
+        Effect.gen(function* check() {
+          yield* box.start({
+            enableInternet: false,
+            entrypoint: ["sleep", "infinity"],
+            image: "cloudflare/debian-trixie",
+            instance: "basic",
+          });
+          yield* box.setInactivityTimeout(10 * 60 * 1000);
+          yield* unpack(toolchain);
+
+          const checked = yield* exec(
+            ["node", `/tc/${toolchain}/build-check.mjs`],
+            new Blob([JSON.stringify(files)]).stream()
+          );
+
+          if (checked.exitCode !== 0) {
+            return yield* Effect.die(`Build check crashed: ${checked.stderr}`);
+          }
+
+          return yield* Schema.decodeEffect(Schema.fromJsonString(CheckResult))(
+            checked.stdout.trim()
+          );
+        }).pipe(Effect.orDie),
+    });
+  }).pipe(Effect.provide(Cloudflare.R2.ReadBucketBinding))
+) {}

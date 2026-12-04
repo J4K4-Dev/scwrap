@@ -1,11 +1,12 @@
 export const controllerEntry = `
 import { DurableObject } from "cloudflare:workers";
-import { Effect, Redacted } from "effect";
+import { Effect, Option, Redacted } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { deploymentService, DeploymentError } from "./deployment-service.js";
 import { deploymentCloud } from "./deployment-cloud.js";
 import { serveDeploymentRequest } from "./deployment-http.js";
-import { accessTokens } from "./bearer.js";
+import { accessTokens, authorizedToken } from "./bearer.js";
+import { unauthorized } from "./error-body.js";
 
 const run = effect => Effect.runPromise(effect);
 const io = operation => Effect.tryPromise({try: operation, catch: () => new DeploymentError({message:"Deployment storage unavailable",status:503})});
@@ -37,9 +38,19 @@ export class DeploymentController extends DurableObject {
 
 const controllerPaths = ['/deployments','/platform-deployments','/secrets'];
 
+const build = async (request, env) => {
+  if (Option.isNone(await run(authorizedToken(request, accessTokens(env).deployer)))) return unauthorized();
+  if (!env.BUILDER || !env.TOOLCHAIN) return Response.json({code:'unavailable',error:'The instance has no builder'},{status:503});
+  const forwarded = new Request(request);
+  forwarded.headers.delete('authorization');
+  forwarded.headers.set('x-scwrap-toolchain', env.TOOLCHAIN);
+  return env.BUILDER.fetch(forwarded);
+};
+
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
+    if (pathname === '/builds' || pathname.startsWith('/builds/')) return build(request, env);
     if (controllerPaths.some(path => pathname === path || pathname.startsWith(path+'/'))) {
       return env.DEPLOYMENTS.get(env.DEPLOYMENTS.idFromName('instance')).fetch(request);
     }

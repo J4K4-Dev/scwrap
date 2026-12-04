@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p fresh-instance/tsconfig.json",
     "test": "node --test src/database-plan.test.ts && vitest run",
     "alchemy:instance": "node src/with-credentials.ts --instance sh -c 'CLOUDFLARE_ACCOUNT_ID=\"${CLOUDFLARE_ACCOUNT_ID:?CLOUDFLARE_ACCOUNT_ID is required}\" CLOUDFLARE_API_TOKEN=\"${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN is required}\" exec alchemy \"$@\" --config alchemy.instance.ts' alchemy",
-    "instance:bundle": "pnpm --filter \"@scwrap/platform-cloudflare...\" build",
+    "instance:bundle": "pnpm --filter \"@scwrap/platform-cloudflare...\" --filter @scwrap/browser --filter @scwrap/captcha-templates --filter @scwrap/ai-cloudflare build",
     "instance:plan": "pnpm run instance:bundle && pnpm run alchemy:instance plan",
     "instance:deploy": "pnpm run instance:bundle && pnpm run alchemy:instance deploy",
     "alchemy:database": "node src/with-credentials.ts --database sh -c 'CLOUDFLARE_ACCOUNT_ID=\"${CLOUDFLARE_ACCOUNT_ID:?CLOUDFLARE_ACCOUNT_ID is required}\" CLOUDFLARE_API_TOKEN=\"${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN is required}\" exec node src/database.ts \"$@\"' database",

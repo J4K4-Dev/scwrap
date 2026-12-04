@@ -120,6 +120,32 @@ export const missingSharedImports = (
   exports: ReadonlySet<string>
 ) => [...sharedImportsOf(code)].filter((name) => !exports.has(name)).toSorted();
 
+export const maxBuildSourceBytes = 1024 * 1024;
+
+export const BuildRequest = Schema.Struct({
+  files: Schema.Record(
+    Schema.String.check(
+      Schema.isPattern(/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.ts$/u),
+      Schema.isMaxLength(200)
+    ),
+    Schema.String
+  ).check(
+    Schema.makeFilter((files) => {
+      const count = Object.keys(files).length;
+
+      return count > 0 && count <= 100
+        ? undefined
+        : "A build takes 1 to 100 .ts files";
+    })
+  ),
+});
+
+export const BuildStatus = Schema.Struct({
+  buildId: Schema.String,
+  diagnostics: Schema.String,
+  status: Schema.Literals(["running", "passed", "failed"]),
+});
+
 export const DeploymentStatus = Schema.Struct({
   deploymentId: Id,
   generation: Schema.NullOr(Digest),

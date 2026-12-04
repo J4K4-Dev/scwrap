@@ -5,7 +5,7 @@ description: The instance installs Releases itself. One Durable Object in a Work
 
 An instance updates itself. When you deploy a Release, the instance's **deployment controller** stores the artifact, assembles a new version of the release Worker with every installed Release, uploads it to Cloudflare and activates it.
 
-The controller runs in its own Worker, `scwrap-instance-<stage>-controller`, which owns the instance hostname. It answers the routes below itself and forwards every other request to the release Worker. Release code shares no isolate with it and has no binding to it, so it cannot reach the controller's Cloudflare token.
+The controller runs in its own Worker, `scwrap-instance-<stage>-controller`, which owns the instance hostname. It answers the routes below itself, hands [builds](#builds) to the build Worker and forwards every other request to the release Worker. Release code shares no isolate with it and has no binding to it, so it cannot reach the controller's Cloudflare token.
 
 This page describes that service: its routes, its guarantees and how it recovers. To deploy, you only need the [`scwrap` CLI](../deploy/cli.md).
 
@@ -20,6 +20,8 @@ Every route needs the deployer token. The run token is refused with 401. A [name
 | `GET /deployments/<deploymentId>` | Reconciles that deployment with Cloudflare and returns its status. Unknown IDs answer 404. |
 | `POST /platform-deployments` | Accepts a new version of the instance's own platform code, `platform`, or `rollbackPlatform`, a retained platform's digest or `null` for the one the last upgrade replaced. Keeps every installed Release. |
 | `POST /platform-deployments/check` | Takes a platform's `scwrap-sdk.mjs` as the body and answers `{ "incompatible": [...] }`: each installed Release that imports a name it lacks, with `id`, `revision`, `digest` and the `missing` names. Changes nothing ([Compatibility check](#compatibility-check)). |
+| `POST /builds` | Typechecks a Scraper's source on the instance and deploys nothing ([Builds](#builds)). Any deployer token may send it, a named one included. |
+| `GET /builds/<buildId>` | Returns that build's status. Unknown IDs answer 404. |
 | `PUT /secrets/<name>` | Sets `BROWSER_USE_API_KEY`, `RELEASE_ENV` or `SCRAPER_SETTINGS` to the request body and records the resulting Worker version ([Rotating secrets](infrastructure.md#rotating-secrets)). Other names answer 404. |
 | `DELETE /secrets/<name>` | Deletes a retired secret, `BROWSER_ENDPOINT`, `BROWSER_HEADERS`, `INSTANCE_TOKEN`, `RUNNER_ENV` or `RUNNER_TOKEN`, from the release Worker and records the resulting Worker version, under the same lock and guard as `PUT`. Other names answer 404. |
 
@@ -40,6 +42,33 @@ Every error answer has the same JSON body as the [HTTP API](http-api.md#errors),
 | 503 | `unavailable`, or `controller_not_initialized` when the controller has no deployer token or Cloudflare token |
 
 Any other status has `deployment_failed`. The `scwrap` CLI prints the status and the body in its failure.
+
+## Builds
+
+`POST /builds` checks a Scraper's source with the instance's own SDKs, so the caller needs no toolchain. The body names each file by its path, up to 100 `.ts` files and 1 MiB in all:
+
+```json
+{ "files": { "hn-top.ts": "import { Deployment } from \"@scwrap/deploy\"; …" } }
+```
+
+The answer is a build status, `{ "buildId", "status", "diagnostics" }`:
+
+| `status` | Means |
+| --- | --- |
+| `running` | The build has not ended within 20 seconds of the request, HTTP 202. Read it again with `GET /builds/<buildId>`. |
+| `passed` | Every file typechecks. `diagnostics` is empty. |
+| `failed` | The source imports something it may not, or does not typecheck. `diagnostics` holds the reason or the compiler's output, with each diagnostic on the file's own lines. |
+
+A build that cannot end answers 503 `unavailable`. A body that is not a file map answers 400, a larger one 413.
+
+**What a build checks.**
+
+1. Its files import only `effect`, its subpaths, the seven SDKs and their subpaths, and each other. Any other package, and any relative import that leaves the submitted files, fails the build without typechecking.
+2. The files typecheck with the Effect diagnostics of a [one-file Scraper](../deploy/one-file.md#check-it), so an undeclared error or a missing Capability fails it.
+
+**Where it runs.** The controller authenticates the request and forwards it, with the digest of the instance's toolchain, to `scwrap-instance-<stage>-builder`, a Worker that holds no secrets and that nothing else can reach. Each build is a run of the `Check` workflow, Effect's `effect/workflow` on Durable Objects: a build that a restart cuts short runs again, and the same files on the same toolchain are the same build, so sending them twice returns the first build. The workflow's one step runs in the `BuildBox` Container, `basic` and without internet access. On its first build after a start or an upgrade the Container unpacks the toolchain from the `Toolchains` bucket, which takes about 6 seconds; a cold Container answers in about 11 seconds, a warm one in about 3. It sleeps 10 minutes after its last build.
+
+The toolchain is built from the instance's own SDKs whenever the Stack applies a change to them ([What the Stack creates](infrastructure.md#what-the-stack-creates)), so a build always checks against the SDK version the instance runs.
 
 ## Guarantees
 
@@ -204,5 +233,8 @@ Nothing else uploads the release Worker. Alchemy uploads the controller Worker i
 - [deployment-service.ts](../../packages/platform-cloudflare/src/deployment-service.ts): state, generations and reconciliation
 - [deployment-cloud.ts](../../packages/platform-cloudflare/src/deployment-cloud.ts): Cloudflare's versions and deployments APIs
 - [deployment-http.ts](../../packages/platform-cloudflare/src/deployment-http.ts): the routes
+- [build-check.ts](../../packages/platform-cloudflare/src/build-check.ts): the check a build runs in the Container
+- [instance-builder.ts](../../apps/infra/src/instance-builder.ts) and [instance-build-checker.ts](../../apps/infra/src/instance-build-checker.ts): the build Worker, its workflow and its Container
+- [instance-toolchain.ts](../../apps/infra/src/instance-toolchain.ts): the toolchain
 - [deployments.ts](../../packages/platform-cloudflare/src/deployments.ts): `installInstance`
 - [deployments.test.ts](../../packages/platform-cloudflare/test/deployments.test.ts)
