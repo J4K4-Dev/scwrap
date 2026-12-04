@@ -63,6 +63,14 @@ SCWRAP_INSTANCE_GRANTS='{"cbf-bid-publications": ["proxy:apify"], "fff-schedule"
 
 Applying the Stack binds it as the release Worker's `GRANTS` ([Bindings](infrastructure.md#bindings)). The Stack refuses an unknown capability and a table that is not such an object. A Scraper missing from the table holds no grants. To revoke a grant, remove it and apply the Stack.
 
+A call without its grant is refused with `Scraper <id> holds no grant for <capability>`, as a transport failure of that request: an `HttpClientError` for `apifyProxy` and Workers AI, a `BrowserError` for a browser. The Scraper maps it like any other transport failure, usually to `UpstreamDown`, so the Run's `failure` cannot tell a missing grant from a site that is down. A [build](deployment-service.md#builds) catches it earlier: when the Release's bundle calls the front desk for a capability its Scraper holds no grant for, the build still passes and deploys, and its `diagnostics` warn, which `scwrap deploy` prints:
+
+```text
+Warning: quotes uses proxy:apify, which the instance's grants table does not give it. The front desk refuses those calls with "Scraper quotes holds no grant for …", which the Release sees as a transport failure, until the instance owner adds the grant to SCWRAP_INSTANCE_GRANTS and applies the Stack.
+```
+
+The build finds the calls in the bundle's code, so a Release that bundles a provider it never opens is warned about too.
+
 | Capability | Lets a Release |
 | --- | --- |
 | `proxy:apify` | Send HTTP requests through Apify Proxy with `apifyProxy`. |

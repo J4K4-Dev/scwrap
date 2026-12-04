@@ -80,7 +80,8 @@ The values live in the instance's OpenBao document.
 | `Runtime.fetch` | `scwrap-instance` | The Worker's handling of one request. Carries `scwrap.token.name`, the run token that authenticated it ([Named tokens](infrastructure.md#named-tokens)); MCP's `Instance.mcp` span does too. |
 | `Runtime.release` | `scwrap-instance` | Asking a Release for its input check or its schemas, a child of `Runtime.fetch` or `Instance.mcp`, with `scwrap.scraper`, `scwrap.release.revision` and `scwrap.release.digest`. When the Release is unavailable, the span fails and carries `scwrap.release.unavailable`, the reason, such as `Release sandbox failed: Missing artifact sdk/<digest>.mjs`, `Artifact digest mismatch: <key>` or `Artifact read failed: <key>: <R2 error>`; the same reason is logged as a warning, which the Worker's logs show and the span holds as an event. The caller's 503 `release_unavailable` body carries only its code, such as `artifact_missing` ([Errors](http-api.md#errors), [Finding why a Release was unavailable](#finding-why-a-release-was-unavailable)). |
 | `Runtime.trigger` | `scwrap-instance` | Starting a Run: checking the input and handing the Run to its owner. |
-| `Runtime.run` | `scwrap-instance` | One Run, executed by its owner after the trigger has answered, a child of `Runtime.trigger`. Carries `scwrap.result.id`, `scwrap.scraper`, `scwrap.release.revision`, `scwrap.release.digest` and `scwrap.token.name`, and when the Run ends `scwrap.run.status` (`completed` or `failed`), `scwrap.run.items`, the items stored, and for a failed Run `scwrap.run.error_tag`, the tag of its error, such as `RunTimeout`, `SchemaDrift` or the Scraper's own. |
+| `Runtime.start` | `scwrap-instance` | The root of the Run's own trace: handing the Run to its owner, with `scwrap.result.id` and `scwrap.scraper`. It links the `Runtime.trigger` span that started it, in the request's trace, instead of being its child ([Each Run has its own trace](#each-run-has-its-own-trace)). |
+| `Runtime.run` | `scwrap-instance` | One Run, executed by its owner after the trigger has answered, a child of `Runtime.start`. Carries `scwrap.result.id`, `scwrap.scraper`, `scwrap.release.revision`, `scwrap.release.digest` and `scwrap.token.name`, and when the Run ends `scwrap.run.status` (`completed` or `failed`), `scwrap.run.items`, the items stored, and for a failed Run `scwrap.run.error_tag`, the tag of its error, such as `RunTimeout`, `SchemaDrift` or the Scraper's own. |
 | `Runtime.storeItems` | `scwrap-instance` | Storing a Run's items, from the first item to the end of the stream, a child of `Runtime.run`. Carries `scwrap.store.items`, `scwrap.store.chunks`, and `scwrap.store.item_write_ms` and `scwrap.store.metadata_write_ms`, the totals over every chunk. |
 | `Runtime.writeChunk`, `Runtime.writeMetadata` | `scwrap-instance` | The two R2 writes of one chunk of up to 100 items, children of `Runtime.storeItems` with `scwrap.chunk.index`. Only the first 10 chunks get them; the totals cover the rest. |
 | `Runtime.storeResult` | `scwrap-instance` | The final write of the result record. |
@@ -90,6 +91,10 @@ The values live in the instance's OpenBao document.
 Every span comes from `scwrap-instance`.
 
 The trace ID does not leave the instance. Requests a Scraper sends to the sites it scrapes carry no `traceparent` or `b3` header.
+
+### Each Run has its own trace
+
+An MCP request's tool call, and with it `Runtime.trigger`, joins the trace of the caller's `traceparent` header when it sends one; an HTTP request's `Runtime.fetch` starts a trace of its own. The Run itself starts a new trace at `Runtime.start`, which carries a span link to `Runtime.trigger`. So Runs started in parallel by one client program, under one caller trace, each get their own `traceId` and `traceUrl`, and the backend still leads from a Run's trace to the request that started it.
 
 ## Spans from a Release's sandbox
 
@@ -121,7 +126,7 @@ Open the trace ID in Axiom's trace view to see the whole Run, or list its spans:
 | project _time, ['service.name'], name, span_id, parent_span_id, duration
 ```
 
-The record's `startedAt` and `endedAt` bound the time range to search. A Run's trace reads `Runtime.fetch` → `Runtime.trigger` → `Runtime.run`, with the Run's storage spans and, for a Release in its own sandbox, `Sandbox.run` with the Scraper's steps below `Runtime.run`.
+The record's `startedAt` and `endedAt` bound the time range to search. A Run's trace reads `Runtime.start` → `Runtime.run`, with the Run's storage spans and, for a Release in its own sandbox, `Sandbox.run` with the Scraper's steps below `Runtime.run`.
 
 ## Finding why a Release was unavailable
 

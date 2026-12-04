@@ -32,8 +32,10 @@ const activeIntent = (deploymentId: string) => ({
 });
 
 const instance = Effect.fn("instance")(function* instance(options: {
+  readonly code?: string;
   readonly deploy: boolean;
   readonly identity?: {
+    readonly grants?: readonly string[];
     readonly id: string | null;
     readonly revision: string | null;
   };
@@ -100,7 +102,7 @@ const instance = Effect.fn("instance")(function* instance(options: {
 
         return Response.json({
           buildId: "b1",
-          code,
+          code: options.code ?? code,
           deploy: options.deploy,
           diagnostics: "",
           force: body.includes('"force":true'),
@@ -249,6 +251,36 @@ describe("serveBuildRequest", () => {
             deploymentId: "build-b1",
             expectedGeneration: generation,
           },
+        ]);
+      })
+  );
+
+  it.effect(
+    "deploys a Release that calls the front desk for a Capability its Scraper holds no grant for, and warns about only that Capability",
+    () =>
+      Effect.gen(function* ungranted() {
+        const proxiedBrowserRun =
+          'const s=(c,r)=>c.proxyFetch(r,{});const b=c=>c.browserOpen("browser-run",{});';
+
+        const { deployed, send } = yield* instance({
+          code: proxiedBrowserRun,
+          deploy: true,
+          identity: {
+            grants: ["browser:browser-run"],
+            id: "hn-top",
+            revision: "v2",
+          },
+        });
+
+        expect(yield* send("ci-secret")).toMatchObject({
+          body: {
+            diagnostics: `Warning: hn-top uses proxy:apify, which the instance's grants table does not give it. The front desk refuses those calls with "Scraper hn-top holds no grant for …", which the Release sees as a transport failure, until the instance owner adds the grant to SCWRAP_INSTANCE_GRANTS and applies the Stack.`,
+            status: "passed",
+          },
+          status: 200,
+        });
+        expect(deployed.map(({ deploymentId }) => deploymentId)).toEqual([
+          "build-b1",
         ]);
       })
   );

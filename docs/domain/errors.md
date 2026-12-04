@@ -33,7 +33,7 @@ new SchemaDrift({ reason: issue.message, sample: body.slice(0, 500) });
 ### Who raises them
 
 - Your Implementation raises `Blocked`, `RateLimited`, `UpstreamDown`, `QuotaExhausted` and `SchemaDrift`. The [HTTP helpers](http.md) do most of that mapping for you.
-- `Scraper.run` raises `InvalidInput` when the input fails the schema, and `SchemaDrift` when an item fails the output schema. You do not need to declare those two for that purpose.
+- `Scraper.run` raises `InvalidInput` when the input fails the schema, and `SchemaDrift` when an item fails the output schema. You do not need to declare those two for that purpose: on an instance the result record's `failure` carries them either way.
 - An instance raises `RunTimeout` when a Run reaches its maximum duration, and `RequestLimitExceeded` when a Run fails after Cloudflare refused one of its requests for the subrequest limit, in place of the `UpstreamDown` the Scraper saw. Declare them so callers decode them with the rest of your errors; the result record carries them either way.
 
 Declare `InvalidInput` in your Definition only when the Implementation itself can reject an input the schema allows, for example a date the source has no data for.

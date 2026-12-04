@@ -328,6 +328,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
   const errorSchema = Schema.Union([
     RunTimeout,
     RequestLimitExceeded,
+    SchemaDrift,
     Schema.Json,
   ]);
 

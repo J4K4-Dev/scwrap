@@ -1,6 +1,7 @@
 // @effect-diagnostics asyncFunction:off -- requestLimit wraps the sandbox's fetch and front-desk RPC calls, which are Promise boundaries the runtime calls.
 import {
   InstanceCredentials,
+  InvalidInput,
   RequestLimitExceeded,
   RunTimeout,
   SchemaDrift,
@@ -165,6 +166,8 @@ export const sandboxFrames = (
         const errors = Schema.Union([
           RunTimeout,
           RequestLimitExceeded,
+          SchemaDrift,
+          InvalidInput,
           rpc.successSchema.error,
         ]);
 

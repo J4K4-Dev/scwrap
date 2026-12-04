@@ -5,7 +5,14 @@ import type {
   ProxyRoute,
 } from "@scwrap/domain";
 import { apifyProxyEndpoint } from "@scwrap/platform-apify";
-import { Clock, ConfigProvider, Effect, Redacted, Schema } from "effect";
+import {
+  Clock,
+  ConfigProvider,
+  Effect,
+  Option,
+  Redacted,
+  Schema,
+} from "effect";
 import type { Cause } from "effect";
 import type { HttpClient } from "effect/http";
 
@@ -62,6 +69,13 @@ const Capability = Schema.Literals([
 ]);
 
 export const Grants = Schema.Record(Schema.String, Schema.Array(Capability));
+
+export const scraperGrants = (table: string | undefined, scraperId: string) =>
+  Schema.decodeUnknownOption(Schema.fromJsonString(Grants))(table ?? "{}").pipe(
+    Option.filter((grants) => Object.hasOwn(grants, scraperId)),
+    Option.flatMapNullishOr((grants) => grants[scraperId]),
+    Option.getOrElse((): readonly (typeof Capability.Type)[] => [])
+  );
 
 export class CredentialsRefused extends Schema.TaggedError<CredentialsRefused>()(
   "CredentialsRefused",

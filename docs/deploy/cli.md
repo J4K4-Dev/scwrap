@@ -134,6 +134,8 @@ A Release that imports a [deprecated name](how-releases-are-built.md#the-shared-
 Warning: quotes imports OldName (deprecated in @scwrap/deploy 0.2.0) from scwrap-sdk.mjs. A later platform removes them; rebuild against the replacement before upgrading.
 ```
 
+A Release whose bundle uses a capability its Scraper holds no grant for, such as `apifyProxy` without `proxy:apify`, also deploys with a warning on standard error ([Grants](../instance/credentials.md#grants)).
+
 ### What deploy does
 
 1. **Collects every source first.** Every selected Release's files are read before the first request. A local import the CLI cannot send stops the deploy before anything changed.

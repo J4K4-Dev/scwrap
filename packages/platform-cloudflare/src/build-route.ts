@@ -34,6 +34,7 @@ const Built = Schema.Struct({
 });
 
 interface SandboxIdentity {
+  readonly grants?: readonly string[] | undefined;
   readonly id: string | null;
   readonly maxRunDuration: number | null;
   readonly revision: string | null;
@@ -72,6 +73,31 @@ const deprecationWarning = (artifact: typeof Artifact.Type) => {
     : `Warning: ${artifact.id} imports ${deprecated.map((name) => `${name} (deprecated in @scwrap/deploy ${deprecatedSharedExports[name] ?? ""})`).join(", ")} from ${sharedModule}. A later platform removes them; rebuild against the replacement before upgrading.`;
 };
 
+const frontDeskCalls = {
+  "ai:workers-ai": [".aiFetch("],
+  "browser:browser-run": [".browserOpen(", '"browser-run"'],
+  "browser:browser-use": [".browserOpen(", '"browser-use"'],
+  "proxy:apify": [".proxyFetch("],
+} satisfies Readonly<Record<string, readonly string[]>>;
+
+const ungrantedWarning = (
+  artifact: typeof Artifact.Type,
+  grants: readonly string[] | undefined
+) => {
+  const ungranted = Object.entries(frontDeskCalls)
+    .filter(
+      ([capability, calls]) =>
+        grants !== undefined &&
+        !grants.includes(capability) &&
+        calls.every((marker) => artifact.code.includes(marker))
+    )
+    .map(([capability]) => capability);
+
+  return ungranted.length === 0
+    ? ""
+    : `Warning: ${artifact.id} uses ${ungranted.join(", ")}, which the instance's grants table does not give it. The front desk refuses those calls with "Scraper ${artifact.id} holds no grant for …", which the Release sees as a transport failure, until the instance owner adds ${ungranted.length === 1 ? "the grant" : "the grants"} to SCWRAP_INSTANCE_GRANTS and applies the Stack.`;
+};
+
 const failed = (status: typeof BuildStatus.Type, diagnostics: string) =>
   Response.json(BuildStatus.make({ ...status, diagnostics, status: "failed" }));
 
@@ -101,7 +127,7 @@ const releaseOf = Effect.fn("Build.release")(function* releaseOf(
     );
   }
 
-  return yield* Schema.decodeUnknownEffect(Artifact, {
+  const artifact = yield* Schema.decodeUnknownEffect(Artifact, {
     onExcessProperty: "error",
   })({
     code,
@@ -111,6 +137,16 @@ const releaseOf = Effect.fn("Build.release")(function* releaseOf(
     revision: loaded.revision,
     sdkVersion,
   }).pipe(Effect.mapError((issue) => `Invalid Release: ${issue.message}`));
+
+  return {
+    artifact,
+    warnings: [
+      deprecationWarning(artifact),
+      ungrantedWarning(artifact, loaded.grants),
+    ]
+      .filter((warning) => warning !== "")
+      .join("\n"),
+  };
 });
 
 const deployArtifact = Effect.fn("Build.deploy")(function* deployArtifact(
@@ -194,9 +230,9 @@ const settle = Effect.fn("Build.settle")(function* settle(
     return failed(status, release.failure);
   }
 
-  const artifact = release.success;
+  const { artifact, warnings } = release.success;
   const scraper = { id: artifact.id, revision: artifact.revision };
-  const warned = { ...status, diagnostics: deprecationWarning(artifact) };
+  const warned = { ...status, diagnostics: warnings };
 
   if (deploy !== true) {
     return Response.json({ ...warned, scraper });

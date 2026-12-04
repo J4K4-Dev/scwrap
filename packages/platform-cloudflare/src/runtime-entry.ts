@@ -9,7 +9,7 @@ import { serveInstanceMcp } from "./instance-mcp.js";
 import { RunnerFailure } from "./runner-protocol.js";
 import { makeRunner } from "./runner-lifecycle.js";
 import { forwardTraces, traceExport } from "./tracing.js";
-import { aiFetch, browserClose, browserOpen, proxyFetch } from "./credentials.js";
+import { aiFetch, browserClose, browserOpen, proxyFetch, scraperGrants } from "./credentials.js";
 import { sandboxContract, verifiedArtifact } from "./release-contract.js";
 import { digest as artifactDigest } from "@scwrap/deploy/protocol";
 import { accessTokens } from "./bearer.js";
@@ -210,7 +210,8 @@ const apiPaths = ['/scrapers','/results','/mcp'];
 export default class extends WorkerEntrypoint {
   async identify(code) {
     const digest = await run(artifactDigest(code));
-    return loadSandbox(this.env, 'identify@'+digest, async () => code, null).identity();
+    const identity = await loadSandbox(this.env, 'identify@'+digest, async () => code, null).identity();
+    return {...identity, grants: identity.id === null ? [] : scraperGrants(this.env.GRANTS, identity.id)};
   }
   async activeRuns() {
     return run(activeRuns(resultsOf(this.env), Object.keys(installed)));

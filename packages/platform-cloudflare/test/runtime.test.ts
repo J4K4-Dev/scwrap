@@ -7,6 +7,7 @@ import {
   ProxiedHttpClient,
   RequestLimitExceeded,
   RunTimeout,
+  SchemaDrift,
   Scraper,
 } from "@scwrap/domain";
 import { apifyProxy } from "@scwrap/platform-apify";
@@ -240,7 +241,7 @@ describe("runtime", () => {
   );
 
   it.effect(
-    "names a Run's trace in its record from start to end only while the instance exports traces",
+    "names a Run's own trace in its record from start to end only while the instance exports traces, linking the trace of the request that started it",
     () =>
       Effect.gen(function* traceLink() {
         const { owning } = yield* environment;
@@ -268,11 +269,23 @@ describe("runtime", () => {
             )
           );
 
-        const linked = yield* start({
-          link: "https://traces.test/t/{traceId}?view={traceId}",
+        const spans: Tracer.NativeSpan[] = [];
+
+        const recording = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            spans.push(span);
+
+            return span;
+          },
         });
 
-        const bare = yield* start({ link: undefined });
+        const [caller, linked, bare] = yield* Effect.all([
+          Effect.currentSpan,
+          start({ link: "https://traces.test/t/{traceId}?view={traceId}" }),
+          start({ link: undefined }),
+        ]).pipe(Effect.withSpan("Caller"), Effect.withTracer(recording));
+
         const untraced = yield* start();
 
         yield* drain;
@@ -283,7 +296,24 @@ describe("runtime", () => {
 
         expect(linked.traceId).toMatch(/^[0-9a-f]{32}$/u);
         expect(bare.traceId).toMatch(/^[0-9a-f]{32}$/u);
-        expect(bare.traceId).not.toBe(linked.traceId);
+        expect(
+          new Set([caller.traceId, linked.traceId, bare.traceId]).size
+        ).toBe(3);
+        expect(
+          spans.flatMap((span) =>
+            span.name === "Runtime.start"
+              ? [
+                  {
+                    links: span.links.map((link) => link.span.traceId),
+                    traceId: span.traceId,
+                  },
+                ]
+              : []
+          )
+        ).toEqual([
+          { links: [caller.traceId], traceId: linked.traceId },
+          { links: [caller.traceId], traceId: bare.traceId },
+        ]);
         expect(linkedRecord).toMatchObject({
           status: "completed",
           traceId: linked.traceId,
@@ -636,6 +666,7 @@ describe("runtime", () => {
           "digest",
           "endedAt",
           "error",
+          ...(stored === size ? [] : ["failure"]),
           "implementationDigest",
           "input",
           "resultId",
@@ -1429,14 +1460,22 @@ describe("isolated Releases", () => {
 
         yield* owned.drain;
 
-        const answered = yield* readRecord(running, started.resultId);
+        const answered = yield* readRecord(running, started.resultId).pipe(
+          Effect.flatMap(
+            Schema.decodeUnknownEffect(
+              Schema.Struct({
+                count: Schema.Int,
+                failure: SchemaDrift,
+                status: Schema.String,
+              })
+            )
+          )
+        );
 
         expect(runs).toEqual([started.resultId]);
         expect(received).toEqual([{ SITE_KEY: "own" }]);
         expect(answered).toMatchObject({ count: 1, status: "failed" });
-        expect(JSON.stringify(answered)).toContain(
-          "Output schema rejected item"
-        );
+        expect(answered.failure.reason).toBe("Output schema rejected item");
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 

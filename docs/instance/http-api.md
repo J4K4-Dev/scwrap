@@ -148,7 +148,7 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
 | `status` | `running`, `completed` or `failed`. |
 | `count` | The number of items checked and stored so far. While running, it trails the Run by up to 100 items or 5 seconds, because items are stored in chunks. |
 | `error` | `null`, or the failure as a string of at most 2,000 characters. |
-| `failure` | Only on a Run that failed with an error from the Definition's error union, or that ran out of time: that error encoded with the error schema, such as `{ "_tag": "InvalidInput", "reason": "…" }`, or `{ "_tag": "RunTimeout", "reason": "Run exceeded its maximum duration of 10m" }`, or `RequestLimitExceeded` for a Run whose requests reached Cloudflare's subrequest limit ([Known gaps](known-gaps.md#runs-and-results)). |
+| `failure` | Only on a Run that failed with an error from the Definition's error union, or with one the platform raises whether or not the Definition declares it: that error encoded with its schema, such as `{ "_tag": "InvalidInput", "reason": "…" }`. The platform raises `SchemaDrift` for an item that fails the output schema, as `{ "_tag": "SchemaDrift", "reason": "…", "sample": "…" }`; `InvalidInput` for an input the schema rejects; `RunTimeout` for a Run that ran out of time, as `{ "_tag": "RunTimeout", "reason": "Run exceeded its maximum duration of 10m" }`; and `RequestLimitExceeded` for a Run whose requests reached Cloudflare's subrequest limit ([Known gaps](known-gaps.md#runs-and-results)). |
 | `digest` | The digest of the Release's Worker module. |
 | `implementationDigest` | The digest of the code that ran, the same as `digest`. |
 | `startedAt`, `endedAt` | Milliseconds since the epoch. `endedAt` is `null` while running. |

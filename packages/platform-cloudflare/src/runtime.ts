@@ -7,7 +7,7 @@ import { HttpTraceContext } from "effect/http";
 
 import { authorizedToken, mayUse } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
-import { Grants } from "./credentials.js";
+import { scraperGrants } from "./credentials.js";
 import {
   errorResponse,
   notFound,
@@ -276,7 +276,7 @@ const sortedKeys = (value: Schema.Json): Schema.Json => {
   return value;
 };
 
-const begin = Effect.fnUntraced(function* begin(
+const handOver = Effect.fnUntraced(function* handOver(
   spec: InstalledRelease,
   input: Schema.Json,
   token: AccessToken,
@@ -318,6 +318,27 @@ const begin = Effect.fnUntraced(function* begin(
   );
 
   return record;
+});
+
+const begin = Effect.fnUntraced(function* begin(
+  spec: InstalledRelease,
+  input: Schema.Json,
+  token: AccessToken,
+  env: Pick<RuntimeEnvironment, "owners" | "traces">,
+  resultId: string
+) {
+  const caller = yield* Effect.currentSpan.pipe(Effect.option);
+
+  return yield* handOver(spec, input, token, env, resultId).pipe(
+    Effect.withSpan("Runtime.start", {
+      attributes: {
+        "scwrap.result.id": resultId,
+        "scwrap.scraper": spec.identity.id,
+      },
+      links: Option.toArray(caller).map((span) => ({ attributes: {}, span })),
+      root: true,
+    })
+  );
 });
 
 export const startRun = Effect.fn("Runtime.trigger")(function* startRun(
@@ -510,25 +531,17 @@ export const visibleRelease = (
 ) =>
   Object.hasOwn(installed, id) && mayUse(token, id) ? installed[id] : undefined;
 
-const readGrants = Schema.decodeUnknownOption(Schema.fromJsonString(Grants));
-
 export const scraperDetails = Effect.fnUntraced(function* scraperDetails(
   spec: InstalledRelease,
   env: Pick<RuntimeEnvironment, "GRANTS" | "sandbox">
 ) {
   const contract = releaseContract(spec, env.sandbox);
 
-  const grants = readGrants(env.GRANTS ?? "{}").pipe(
-    Option.getOrElse((): typeof Grants.Type => ({}))
-  );
-
-  const { id } = spec.identity;
-
   return {
     ...spec.identity,
     deployedAt: spec.deployedAt ?? null,
     ...(yield* contract.schemas),
-    grants: Object.hasOwn(grants, id) ? (grants[id] ?? []) : [],
+    grants: scraperGrants(env.GRANTS, spec.identity.id),
     maxRunDuration: yield* contract.maxRunDuration,
   };
 });
