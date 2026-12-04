@@ -29,7 +29,7 @@ The bundler resolves packages with the `workerd`, `worker` and `browser` export 
 
 `scwrap-sdk.mjs` shares all of `@scwrap/domain`, `effect`, `effect/ai`, `effect/encoding`, `effect/http`, `effect/http-api`, `effect/observability`, `effect/persistence`, `Digest` and `SecureRandom` from `effect/crypto`, and every module of `effect/rpc` except `Utils`, whose name `effect` already exports. A deep import of one of those modules, such as `effect/Effect` or `effect/persistence/RateLimiter`, links against the same shared copy.
 
-A Release runs with `SecureRandom` and `Digest` already provided. `scwrap-sdk.mjs` also still exports `Crypto`, the module Effect 4.1 replaced with `effect/crypto`, for Releases built against Effect 4.0. It is [deprecated](#the-shared-module-is-a-versioned-contract), and a later version removes it.
+A Release runs with `SecureRandom` and `Digest` already provided.
 
 Every Capability provider in the SDKs builds as a Worker release on that set: `browserRun`, `browserUse`, `apifyProxy`, `AiGateway` with `CloudflareDecisionModel`, both from `@scwrap/ai-cloudflare`, and `@scwrap/captcha-templates` with `TextCaptchaSolver.fromDecisionModel` and `firstConfident`. [`probes.test.ts`](../../apps/infra/fresh-instance/probes.test.ts) builds one Release for each, and the [fresh-instance check](../instance/infrastructure.md#testing-a-fresh-install) runs them on a new instance.
 

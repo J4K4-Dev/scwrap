@@ -1,7 +1,5 @@
 {
-  "deprecated": {
-    "Crypto": "0.7.0"
-  },
+  "deprecated": {},
   "exports": [
     "AgUi",
     "AgUiSchema",
@@ -39,7 +37,6 @@
     "Cookies",
     "CountryCode",
     "Cron",
-    "Crypto",
     "Csv",
     "Data",
     "DateTime",
@@ -312,5 +309,10 @@
     "pipe",
     "retryHttpClient"
   ],
-  "removed": {}
+  "removed": {
+    "Crypto": {
+      "deprecated": "0.7.0",
+      "removed": "0.8.0"
+    }
+  }
 }
