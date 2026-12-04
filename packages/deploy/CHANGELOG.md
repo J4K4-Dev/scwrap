@@ -1,5 +1,21 @@
 # @scwrap/deploy
 
+## 0.9.0
+
+### Minor Changes
+
+- 98816fc: `scwrap check` and `scwrap deploy` build on the instance: the CLI sends each Release's source, its module plus the relative `.ts` files and workspace packages with `.ts` source it imports, to `POST /builds` and polls the build until it is deployed. The CLI no longer installs a local toolchain, and a journal now holds build requests instead of artifacts, so a journal written by an earlier CLI cannot be retried with this one. `@scwrap/deploy/client` exports `collectSource`, and `createDeployer` has `build`; `@scwrap/deploy/protocol` exports `buildSdks` and `allowedBuildImport`, and `BuildRequest` takes `force`. An instance also serves `/deploy-mcp`, an MCP server for the deployer token with `check_scraper`, `deploy_scraper` and `get_build`.
+- 848ce4f: Instance builds allow the curated package `cheerio` 1.2.0 next to `effect` and the SDKs. `curatedBuildPackages` in `@scwrap/deploy/protocol` lists the curated packages and their pinned versions; every other npm package is still refused.
+- c09bacb: An instance's `POST /builds` deploys what it built: `BuildRequest` takes `entry` and `deploy`, and `BuildStatus` answers the built Release's `scraper` id and revision and its `deployment`. `@scwrap/deploy/client` exports `bundleRelease`, the bundling step of `prepare`, which the instance's build uses too.
+- 701163d: `@scwrap/deploy/protocol` exports `BuildRequest`, `BuildStatus` and `maxBuildSourceBytes`, the schemas of an instance's `POST /builds`, which typechecks a Scraper's source on the instance.
+- 0477121: `scwrap-sdk.mjs` no longer exports `Crypto`, deprecated since 0.7.0 for Releases built against Effect 4.0; `sdk-contract.json` lists it under `removed`. Rebuild such a Release against Effect 4.2, which provides `SecureRandom` and `Digest` from `effect/crypto`.
+
+### Patch Changes
+
+- 282c31e: Point the docs links at https://scwrap.dev: every package's npm `homepage`, the package READMEs, and the `scwrap` CLI messages that name a docs page.
+- Updated dependencies [282c31e]
+  - @scwrap/domain@0.9.0
+
 ## 0.8.0
 
 ### Minor Changes

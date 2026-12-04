@@ -1,5 +1,13 @@
 # @scwrap/browser
 
+## 0.9.0
+
+### Patch Changes
+
+- 282c31e: Point the docs links at https://scwrap.dev: every package's npm `homepage`, the package READMEs, and the `scwrap` CLI messages that name a docs page.
+- Updated dependencies [282c31e]
+  - @scwrap/domain@0.9.0
+
 ## 0.8.0
 
 ### Minor Changes

@@ -1,5 +1,17 @@
 # @scwrap/ai-cloudflare
 
+## 0.9.0
+
+### Minor Changes
+
+- ccca9b6: `@scwrap/ai-cloudflare` re-exports `@effect/ai-cloudflare`'s `CloudflareDecisionModel`, so a Release gets a Workers AI `DecisionModel` such as Clef with `CloudflareDecisionModel.layer({ model: "clef" })` while importing only `effect` and the Scwrap SDKs, as instance builds require.
+
+### Patch Changes
+
+- 282c31e: Point the docs links at https://scwrap.dev: every package's npm `homepage`, the package READMEs, and the `scwrap` CLI messages that name a docs page.
+- Updated dependencies [282c31e]
+  - @scwrap/domain@0.9.0
+
 ## 0.8.0
 
 ### Minor Changes
