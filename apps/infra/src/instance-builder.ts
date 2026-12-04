@@ -25,15 +25,22 @@ import { BuildChecker, CheckResult } from "./instance-build-checker.js";
 const Sha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
 
 const CheckPayload = Schema.Struct({
-  files: BuildRequest.fields.files,
+  deploy: Schema.Boolean,
+  entry: Schema.NullOr(Schema.String),
+  files: Schema.Record(Schema.String, Schema.String),
   source: Sha256,
   toolchain: Sha256,
+});
+
+const CheckOutcome = Schema.Struct({
+  ...CheckResult.fields,
+  deploy: Schema.optionalKey(Schema.Boolean),
 });
 
 const Check = Workflow.make("Check", {
   idempotencyKey: ({ source, toolchain }) => `${toolchain}-${source}`,
   payload: CheckPayload,
-  success: CheckResult,
+  success: CheckOutcome,
 });
 
 const CheckLive = Workflows.layer(
@@ -42,14 +49,18 @@ const CheckLive = Workflows.layer(
     const checkers = yield* BuildChecker;
 
     return Effect.fn("Check")(function* check({
+      deploy,
+      entry,
       files,
       toolchain,
     }: typeof CheckPayload.Type) {
-      return yield* Activity.make({
-        execute: checkers.getByName("checker").check(toolchain, files),
+      const result = yield* Activity.make({
+        execute: checkers.getByName("checker").check(toolchain, files, entry),
         name: "typecheck",
         success: CheckResult,
       });
+
+      return CheckOutcome.make({ ...result, deploy });
     });
   })
 );
@@ -63,22 +74,37 @@ const running = (buildId: string) =>
     { status: 202 }
   );
 
+const decodeMessage = Schema.decodeUnknownOption(
+  Schema.Struct({ message: Schema.String })
+);
+
 const answer = (
   buildId: string,
-  status: Workflows.Status<typeof CheckResult.Type, never>
+  status: Workflows.Status<typeof CheckOutcome.Type, never>
 ) =>
   Match.value(status).pipe(
     Match.tagsExhaustive({
       Completed: ({ result }) =>
-        HttpServerResponse.jsonUnsafe(
-          BuildStatus.make({
-            buildId,
-            diagnostics: result.diagnostics,
-            status: result.ok ? "passed" : "failed",
-          })
+        HttpServerResponse.jsonUnsafe({
+          buildId,
+          code: result.code,
+          deploy: result.deploy === true,
+          diagnostics: result.diagnostics,
+          status: result.ok ? "passed" : "failed",
+        }),
+      Died: ({ defect }) =>
+        failure(
+          503,
+          "unavailable",
+          `Build ${buildId} ended without a result: ${decodeMessage(defect)
+            .pipe(
+              Option.match({
+                onNone: () => String(defect),
+                onSome: ({ message }) => message,
+              })
+            )
+            .slice(0, 4000)}`
         ),
-      Died: () =>
-        failure(503, "unavailable", `Build ${buildId} ended without a result`),
       Failed: () =>
         failure(503, "unavailable", `Build ${buildId} ended without a result`),
       Interrupted: () =>
@@ -149,16 +175,23 @@ export default class InstanceBuilder extends Cloudflare.Worker<InstanceBuilder>(
         }
 
         const { files } = decoded.value;
+        const deploy = decoded.value.deploy === true;
+        const names = Object.keys(files).toSorted();
+
+        const entry =
+          decoded.value.entry ?? (names.length === 1 ? names[0] : null) ?? null;
 
         const source = yield* digest(
-          JSON.stringify(
-            Object.keys(files)
-              .toSorted()
-              .map((name) => [name, files[name]])
-          )
+          JSON.stringify([
+            deploy,
+            entry,
+            names.map((name) => [name, files[name]]),
+          ])
         ).pipe(Effect.orDie);
 
         const run = yield* checks.start({
+          deploy,
+          entry,
           files,
           source,
           toolchain: toolchain.value,

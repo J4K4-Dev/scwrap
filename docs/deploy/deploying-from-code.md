@@ -32,6 +32,8 @@ const deployer = createDeployer({
 | `submit(command)` | Sends one deployment, removal or rollback command and returns its status. | `HttpClient` |
 | `deploy(release, command)` | `prepare`, then `submit` once. | `HttpClient` |
 
+`bundleRelease(module)`, also exported from `@scwrap/deploy/client`, is the bundling step of `prepare` on its own: it bundles the module whose default export is a Release against `scwrap-sdk.mjs` and returns `{ code, inputs }`. The instance's [builds](../instance/deployment-service.md#builds) bundle with it.
+
 **Example** (Building a Release without deploying it)
 
 ```ts

@@ -1,0 +1,266 @@
+import {
+  Artifact,
+  BuildStatus,
+  DeploymentState,
+  DeploymentStatus,
+  digest,
+  effectVersion,
+  maxRunDurationMillis,
+  sdkVersion,
+} from "@scwrap/deploy/protocol";
+import { Effect, Option, Result, Schema, Struct } from "effect";
+
+import { authorizedToken } from "./bearer.js";
+import type { AccessToken } from "./bearer.js";
+import { DeploymentError } from "./deployment-service.js";
+import { statusErrorResponse, unauthorized } from "./error-body.js";
+
+export interface BuildRoute {
+  readonly builder: (request: Request) => Promise<Response>;
+  readonly controller: (request: Request) => Promise<Response>;
+  readonly identify: (code: string) => Promise<SandboxIdentity>;
+  readonly toolchain: string;
+  readonly deployers: readonly AccessToken[];
+}
+
+const Built = Schema.Struct({
+  ...BuildStatus.fields,
+  code: Schema.optionalKey(Schema.String),
+  deploy: Schema.optionalKey(Schema.Boolean),
+});
+
+interface SandboxIdentity {
+  readonly id: string | null;
+  readonly maxRunDuration: number | null;
+  readonly revision: string | null;
+}
+
+const unavailable = (message: string) =>
+  new DeploymentError({ message, status: 503 });
+
+const call = (operation: () => Promise<Response>, what: string) =>
+  Effect.tryPromise({
+    catch: () => unavailable(`${what} did not answer`),
+    try: operation,
+  });
+
+const json = <S extends Schema.Top & { readonly DecodingServices: never }>(
+  response: Response,
+  schema: S,
+  what: string
+) =>
+  Effect.tryPromise({
+    catch: () => unavailable(`${what} answered unreadable JSON`),
+    // oxlint-disable-next-line typescript/promise-function-async -- json reads the response body, a Promise boundary.
+    try: () => response.json(),
+  }).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(schema)),
+    Effect.mapError(() => unavailable(`${what} answered an unexpected body`))
+  );
+
+const failed = (status: typeof BuildStatus.Type, diagnostics: string) =>
+  Response.json(BuildStatus.make({ ...status, diagnostics, status: "failed" }));
+
+const releaseOf = Effect.fn("Build.release")(function* releaseOf(
+  route: BuildRoute,
+  code: string
+) {
+  const loaded = yield* Effect.tryPromise({
+    catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+    try: route.identify.bind(undefined, code),
+  }).pipe(Effect.mapError((reason) => `Loading the bundle failed: ${reason}`));
+
+  if (loaded.id === null || loaded.revision === null) {
+    return yield* Effect.fail(
+      "The entry must export one Release as its default export: export default Deployment.worker({ ... })"
+    );
+  }
+
+  if (
+    loaded.maxRunDuration !== null &&
+    !(
+      loaded.maxRunDuration > 0 && loaded.maxRunDuration <= maxRunDurationMillis
+    )
+  ) {
+    return yield* Effect.fail(
+      `${loaded.id}: maxRunDuration must be more than 0 and at most ${maxRunDurationMillis / 60_000} minutes`
+    );
+  }
+
+  return yield* Schema.decodeUnknownEffect(Artifact, {
+    onExcessProperty: "error",
+  })({
+    code,
+    digest: yield* digest(code).pipe(Effect.orDie),
+    effectVersion,
+    id: loaded.id,
+    revision: loaded.revision,
+    sdkVersion,
+  }).pipe(Effect.mapError((issue) => `Invalid Release: ${issue.message}`));
+});
+
+const deployArtifact = Effect.fn("Build.deploy")(function* deployArtifact(
+  route: BuildRoute,
+  request: Request,
+  buildId: string,
+  artifact: typeof Artifact.Type
+) {
+  const authorization = request.headers.get("authorization") ?? "";
+  const deploymentId = `build-${buildId}`;
+
+  const send = (path: string, init: RequestInit = {}) =>
+    call(
+      // oxlint-disable-next-line typescript/promise-function-async -- the controller is a Durable Object stub, a Promise boundary.
+      () =>
+        route.controller(
+          new Request(new URL(path, request.url).href, {
+            ...init,
+            headers: { authorization, "content-type": "application/json" },
+          })
+        ),
+      "The deployment controller"
+    );
+
+  const existing = yield* send(`/deployments/${deploymentId}`);
+
+  if (existing.status !== 404) {
+    return existing;
+  }
+
+  const state = yield* send("/deployments").pipe(
+    Effect.flatMap((response) =>
+      json(response, DeploymentState, "The deployment controller")
+    )
+  );
+
+  if (
+    (state.pendingDeploymentId ?? null) === null &&
+    state.releases.some(
+      (release) =>
+        release.id === artifact.id && release.digest === artifact.digest
+    )
+  ) {
+    return { generation: state.generation };
+  }
+
+  return yield* send("/deployments", {
+    body: JSON.stringify({
+      artifact,
+      deploymentId,
+      expectedGeneration: state.generation,
+    }),
+    method: "POST",
+  });
+});
+
+const settle = Effect.fn("Build.settle")(function* settle(
+  route: BuildRoute,
+  request: Request,
+  response: Response
+) {
+  if (response.status !== 200) {
+    return response;
+  }
+
+  const { code, deploy, ...status } = yield* json(
+    response,
+    Built,
+    "The builder"
+  );
+
+  if (status.status !== "passed" || code === undefined) {
+    return Response.json(status);
+  }
+
+  const release = yield* releaseOf(route, code).pipe(Effect.result);
+
+  if (Result.isFailure(release)) {
+    return failed(status, release.failure);
+  }
+
+  const artifact = release.success;
+  const scraper = { id: artifact.id, revision: artifact.revision };
+
+  if (deploy !== true) {
+    return Response.json({ ...status, scraper });
+  }
+
+  const deployed = yield* deployArtifact(
+    route,
+    request,
+    status.buildId,
+    artifact
+  );
+
+  if (!(deployed instanceof Response)) {
+    return Response.json({
+      ...status,
+      deployment: { generation: deployed.generation, status: "active" },
+      scraper,
+    });
+  }
+
+  if (deployed.status !== 200) {
+    return deployed;
+  }
+
+  return Response.json({
+    ...status,
+    deployment: Struct.pick(
+      yield* json(deployed, DeploymentStatus, "The deployment controller"),
+      ["deploymentId", "generation", "status"]
+    ),
+    scraper,
+  });
+});
+
+export const serveBuildRequest = Effect.fn("serveBuildRequest")(
+  function* serveBuildRequest(
+    route: BuildRoute,
+    request: Request
+  ): Effect.fn.Return<Response, DeploymentError> {
+    const token = yield* authorizedToken(request, route.deployers);
+
+    if (Option.isNone(token)) {
+      return unauthorized();
+    }
+
+    const headers = new Headers(request.headers);
+
+    headers.delete("authorization");
+    headers.set("x-scwrap-toolchain", route.toolchain);
+
+    if (request.method !== "POST") {
+      const response = yield* call(
+        // oxlint-disable-next-line typescript/promise-function-async -- the builder is a service binding, a Promise boundary.
+        () =>
+          route.builder(
+            new Request(request.url, { headers, method: request.method })
+          ),
+        "The builder"
+      );
+
+      return yield* settle(route, request, response);
+    }
+
+    const body = yield* Effect.tryPromise({
+      catch: () =>
+        new DeploymentError({ message: "Unreadable build body", status: 400 }),
+      try: request.text.bind(request),
+    });
+
+    const response = yield* call(
+      // oxlint-disable-next-line typescript/promise-function-async -- the builder is a service binding, a Promise boundary.
+      () =>
+        route.builder(
+          new Request(request.url, { body, headers, method: "POST" })
+        ),
+      "The builder"
+    );
+
+    return yield* settle(route, request, response);
+  },
+  Effect.catchTag("DeploymentError", ({ message, status }) =>
+    Effect.succeed(statusErrorResponse(status, message))
+  )
+);

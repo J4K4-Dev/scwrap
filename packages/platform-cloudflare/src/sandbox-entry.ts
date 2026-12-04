@@ -23,6 +23,9 @@ export class Release extends WorkerEntrypoint {
   maxRunDuration() {
     return release.maxRunDuration ?? null;
   }
+  identity() {
+    return {id:release.definition?.requests?.keys?.().next().value ?? null,revision:release.revision ?? null,maxRunDuration:release.maxRunDuration ?? null};
+  }
   run(input, {runId, settings, credentials, stopRequested, trace, traces, tracesProtocol}) {
     const stop = stopRequested?.dup?.() ?? stopRequested;
     const limit = requestLimit();

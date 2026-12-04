@@ -122,14 +122,15 @@ export const missingSharedImports = (
 
 export const maxBuildSourceBytes = 1024 * 1024;
 
+const SourcePath = Schema.String.check(
+  Schema.isPattern(/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.ts$/u),
+  Schema.isMaxLength(200)
+);
+
 export const BuildRequest = Schema.Struct({
-  files: Schema.Record(
-    Schema.String.check(
-      Schema.isPattern(/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.ts$/u),
-      Schema.isMaxLength(200)
-    ),
-    Schema.String
-  ).check(
+  deploy: Schema.optionalKey(Schema.Boolean),
+  entry: Schema.optionalKey(SourcePath),
+  files: Schema.Record(SourcePath, Schema.String).check(
     Schema.makeFilter((files) => {
       const count = Object.keys(files).length;
 
@@ -138,19 +139,41 @@ export const BuildRequest = Schema.Struct({
         : "A build takes 1 to 100 .ts files";
     })
   ),
-});
+}).check(
+  Schema.makeFilter(({ deploy, entry, files }) => {
+    if (entry !== undefined) {
+      return Object.hasOwn(files, entry)
+        ? undefined
+        : "entry names one of the files";
+    }
 
-export const BuildStatus = Schema.Struct({
-  buildId: Schema.String,
-  diagnostics: Schema.String,
-  status: Schema.Literals(["running", "passed", "failed"]),
-});
+    return deploy === true && Object.keys(files).length > 1
+      ? "A deploying build of several files names its entry"
+      : undefined;
+  })
+);
 
 export const DeploymentStatus = Schema.Struct({
   deploymentId: Id,
   generation: Schema.NullOr(Digest),
   status: Schema.Literals(["pending", "active"]),
   versionId: Schema.optionalKey(Schema.NonEmptyString),
+});
+
+export const BuildStatus = Schema.Struct({
+  buildId: Schema.String,
+  deployment: Schema.optionalKey(
+    Schema.Struct({
+      deploymentId: Schema.optionalKey(Id),
+      generation: Schema.NullOr(Digest),
+      status: Schema.Literals(["pending", "active"]),
+    })
+  ),
+  diagnostics: Schema.String,
+  scraper: Schema.optionalKey(
+    Schema.Struct({ id: Id, revision: Schema.NonEmptyString })
+  ),
+  status: Schema.Literals(["running", "passed", "failed"]),
 });
 
 const ActiveRuns = Schema.Array(

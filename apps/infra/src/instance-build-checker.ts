@@ -5,6 +5,7 @@ import { Effect, Schema } from "effect";
 import { BuildBox, Toolchains } from "./instance-build-box.js";
 
 export const CheckResult = Schema.Struct({
+  code: Schema.optionalKey(Schema.String),
   diagnostics: Schema.String,
   ok: Schema.Boolean,
 });
@@ -110,7 +111,11 @@ export class BuildChecker extends Cloudflare.DurableObject<BuildChecker>()(
 
     // @effect-diagnostics-next-line returnEffectInGen:off -- Alchemy's Durable Object init returns the Effect that builds the object's methods.
     return Effect.succeed({
-      check: (toolchain: string, files: Readonly<Record<string, string>>) =>
+      check: (
+        toolchain: string,
+        files: Readonly<Record<string, string>>,
+        entry: string | null
+      ) =>
         Effect.gen(function* check() {
           yield* box
             .start({
@@ -134,7 +139,11 @@ export class BuildChecker extends Cloudflare.DurableObject<BuildChecker>()(
           const checked = yield* exec(
             "check",
             "3 minutes",
-            ["node", `/toolchains/${toolchain}/build-check.mjs`],
+            [
+              "node",
+              `/toolchains/${toolchain}/build-check.mjs`,
+              ...(entry === null ? [] : [entry]),
+            ],
             new Blob([JSON.stringify(files)]).stream()
           );
 

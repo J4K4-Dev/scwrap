@@ -45,28 +45,38 @@ Any other status has `deployment_failed`. The `scwrap` CLI prints the status and
 
 ## Builds
 
-`POST /builds` checks a Scraper's source with the instance's own SDKs, so the caller needs no toolchain. The body names each file by its path, up to 100 `.ts` files and 1 MiB in all:
+`POST /builds` checks a Scraper's source with the instance's own SDKs, and with `deploy` also deploys it, so the caller needs no toolchain. The body names each file by its path, up to 100 `.ts` files and 1 MiB in all:
 
 ```json
-{ "files": { "hn-top.ts": "import { Deployment } from \"@scwrap/deploy\"; …" } }
+{ "files": { "hn-top.ts": "import { Deployment } from \"@scwrap/deploy\"; …" }, "deploy": true }
 ```
 
-The answer is a build status, `{ "buildId", "status", "diagnostics" }`:
+| Field | Means |
+| --- | --- |
+| `files` | The source, by path. |
+| `entry` | The file whose default export is the Release, `export default Deployment.worker({ ... })`. Optional for one file, which is its own entry. A deploying build of several files names it. |
+| `deploy` | Optional. `true` deploys the built Release once the build passes. |
+
+The answer is a build status, `{ "buildId", "status", "diagnostics" }`, and for a build with an entry also `scraper`, the Release's `{ "id", "revision" }`, and for a deploying build `deployment`, the deployment's `{ "deploymentId", "generation", "status" }`:
 
 | `status` | Means |
 | --- | --- |
 | `running` | The build has not ended within 20 seconds of the request, HTTP 202. Read it again with `GET /builds/<buildId>`. |
-| `passed` | Every file typechecks. `diagnostics` is empty. |
-| `failed` | The source imports something it may not, or does not typecheck. `diagnostics` holds the reason or the compiler's output, with each diagnostic on the file's own lines. |
+| `passed` | Every file typechecks and the entry built. `diagnostics` is empty. |
+| `failed` | The source imports something it may not, does not typecheck, does not bundle, or its entry exports no Release. `diagnostics` holds the reason or the compiler's output, with each diagnostic on the file's own lines. |
 
-A build that cannot end answers 503 `unavailable`. A body that is not a file map answers 400, a larger one 413.
+A build that cannot end answers 503 `unavailable` with the reason, such as the build Container's output when the check crashed. A body that is not a file map answers 400, a larger one 413.
 
 **What a build checks.**
 
 1. Its files import only `effect`, its subpaths, the seven SDKs and their subpaths, and each other. Any other package, and any relative import that leaves the submitted files, fails the build without typechecking.
 2. The files typecheck with the Effect diagnostics of a [one-file Scraper](../deploy/one-file.md#check-it), so an undeclared error or a missing Capability fails it.
+3. The entry bundles against the instance's `scwrap-sdk.mjs` exactly as the [CLI builds a Release](../deploy/how-releases-are-built.md).
+4. The release Worker loads the bundle in a Dynamic Worker with no network and reads the Release's `id`, `revision` and `maxRunDuration` from it.
 
-**Where it runs.** The controller authenticates the request and forwards it, with the digest of the instance's toolchain, to `scwrap-instance-<stage>-builder`, a Worker that holds no secrets and that nothing else can reach. Each build is a run of the `Check` workflow, Effect's `effect/workflow` on Durable Objects: a build that a restart cuts short runs again, and the same files on the same toolchain are the same build, so sending them twice returns the first build. The workflow's one step runs in the `BuildBox` Container, `basic` and without internet access. On its first build after a start or an upgrade the Container unpacks the toolchain from the `Toolchains` bucket, which takes about 6 seconds; a cold Container answers in about 11 seconds, a warm one in about 3. It sleeps 10 minutes after its last build.
+**How a build deploys.** A passed build with `deploy: true` becomes a deployment with the ID `build-<buildId>`: the controller submits the built artifact to its own [`POST /deployments`](#routes) at the generation it finds, under the same lock, journal and guarantees as any other deploy. It does this when it answers the build, so a build that answered `running` deploys on the `GET /builds/<buildId>` that first sees it pass. Reading the build again answers that deployment's status and never deploys it twice; a build whose Release the instance already runs answers `active` without a new deployment. The caller's deployer token must be allowed to deploy the Release's Scraper ID, otherwise the answer is 403 and nothing is deployed. A deployment the controller refuses with 409, such as while another deploy is pending, records nothing, and the next read of the build submits it again at the then current generation.
+
+**Where it runs.** The controller authenticates the request and forwards it, with the digest of the instance's toolchain, to `scwrap-instance-<stage>-builder`, a Worker that holds no secrets and that nothing else can reach. Each build is a run of the `Check` workflow, Effect's `effect/workflow` on Durable Objects: a build that a restart cuts short runs again, and the same request on the same toolchain is the same build, so sending it twice returns the first build. The workflow's one step runs in the `BuildBox` Container, `basic` and without internet access. On its first build after a start or an upgrade the Container unpacks the toolchain from the `Toolchains` bucket, which takes up to a minute; a warm Container answers in about 10 seconds. It sleeps 10 minutes after its last build.
 
 The toolchain is built from the instance's own SDKs whenever the Stack applies a change to them ([What the Stack creates](infrastructure.md#what-the-stack-creates)), so a build always checks against the SDK version the instance runs.
 

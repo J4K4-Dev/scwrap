@@ -1,4 +1,5 @@
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import { bundleRelease } from "@scwrap/deploy/client";
 import {
   Console,
   Effect,
@@ -32,6 +33,7 @@ class SourceRejected extends Schema.TaggedError<SourceRejected>()(
 ) {}
 
 const CheckResult = Schema.Struct({
+  code: Schema.optionalKey(Schema.String),
   diagnostics: Schema.String,
   ok: Schema.Boolean,
 });
@@ -145,6 +147,7 @@ export const checkSource = Effect.fn("BuildCheck.check")(
     readonly root: string;
     readonly tsconfig: typeof Tsconfig.Type;
     readonly files: typeof Files.Type;
+    readonly entry?: string | undefined;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -179,7 +182,21 @@ export const checkSource = Effect.fn("BuildCheck.check")(
       JSON.stringify({ ...options.tsconfig, include: names })
     );
 
-    return yield* typecheck(directory, options.root);
+    const checked = yield* typecheck(directory, options.root);
+
+    if (!checked.ok || options.entry === undefined) {
+      return checked;
+    }
+
+    const { code } = yield* bundleRelease(
+      (yield* path.toFileUrl(path.join(directory, options.entry))).href
+    ).pipe(
+      Effect.mapError(
+        ({ reason }) => new SourceRejected({ diagnostics: reason })
+      )
+    );
+
+    return CheckResult.make({ ...checked, code });
   },
   Effect.catchTag("SourceRejected", ({ diagnostics }) =>
     Effect.succeed(CheckResult.make({ diagnostics, ok: false }))
@@ -204,7 +221,14 @@ const main = Effect.gen(function* main() {
     Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Files)))
   );
 
-  const result = yield* checkSource({ files, root, tsconfig });
+  const [entry] = yield* stdio.args;
+
+  const result = yield* checkSource({
+    entry,
+    files,
+    root,
+    tsconfig,
+  });
 
   yield* Console.log(
     yield* Schema.encodeEffect(Schema.fromJsonString(CheckResult))(result)

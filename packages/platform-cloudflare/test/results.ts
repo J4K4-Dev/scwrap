@@ -264,3 +264,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     storage,
   };
 });
+
+export const promising = Effect.fnUntraced(function* promising() {
+  return Effect.runPromiseWith(yield* Effect.context());
+});

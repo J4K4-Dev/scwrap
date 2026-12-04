@@ -6,7 +6,8 @@ import tsconfig from "../../deploy/src/one-file-tsconfig.json" with { type: "jso
 import { checkSource } from "../src/build-check.js";
 
 const check = Effect.fn("check")(function* check(
-  edit: (source: string) => Record<string, string>
+  edit: (source: string) => Record<string, string>,
+  entry?: string
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -16,6 +17,7 @@ const check = Effect.fn("check")(function* check(
   );
 
   return yield* checkSource({
+    entry,
     files: edit(yield* fs.readFileString(fixture)),
     root: path.resolve(path.dirname(fixture), "..", "..", ".."),
     tsconfig,
@@ -71,6 +73,21 @@ describe("checkSource", () => {
 
       expect(result).toEqual({ diagnostics: "", ok: true });
     }).pipe(Effect.provide(NodeServices.layer))
+  );
+
+  it.effect(
+    "bundles the entry against the shared SDK module after it typechecks",
+    () =>
+      Effect.gen(function* bundles() {
+        const result = yield* check(
+          (source) => ({ "hn-top.ts": source }),
+          "hn-top.ts"
+        );
+
+        expect(result.ok).toBe(true);
+        expect(result.code).toContain('from"scwrap-sdk.mjs"');
+        expect(result.code).toContain("hacker-news.firebaseio.com");
+      }).pipe(Effect.provide(NodeServices.layer))
   );
 
   it.effect("refuses packages outside effect and the SDKs", () =>

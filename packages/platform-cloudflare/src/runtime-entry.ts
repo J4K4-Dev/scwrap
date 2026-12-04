@@ -11,6 +11,7 @@ import { makeRunner } from "./runner-lifecycle.js";
 import { forwardTraces, traceExport } from "./tracing.js";
 import { aiFetch, browserClose, browserOpen, proxyFetch } from "./credentials.js";
 import { sandboxContract, verifiedArtifact } from "./release-contract.js";
+import { digest as artifactDigest } from "@scwrap/deploy/protocol";
 import { accessTokens } from "./bearer.js";
 
 const secureRandom = SecureRandom.make(size => crypto.getRandomValues(new Uint8Array(size)));
@@ -36,20 +37,22 @@ export class DeploymentController extends DurableObject {
   }
 }
 
+const verified = (env, key, digest) => run(verifiedArtifact(artifact => env.ARTIFACTS.get(artifact), key, digest)).catch(error => { throw new Error(String(error?.reason ?? error?.message ?? error)) });
+const loadSandbox = (env, name, releaseCode, globalOutbound) => env.LOADER.get(name+'@'+__SANDBOX_DIGEST__+'@'+__SHARED_SDK_DIGEST__, async () => {
+  const [code, shared] = await Promise.all([releaseCode(),verified(env,'sdk/'+__SHARED_SDK_DIGEST__+'.mjs',__SHARED_SDK_DIGEST__)]);
+  return {
+    compatibilityDate: '2026-11-12',
+    compatibilityFlags: ['nodejs_compat'],
+    mainModule: 'sandbox.mjs',
+    modules: {'sandbox.mjs':{js:__SANDBOX_SOURCE__},'release.mjs':{js:code},'scwrap-sdk.mjs':{js:shared}},
+    env: {},
+    globalOutbound,
+  };
+}).getEntrypoint('Release');
+
 const sandboxOf = (env, exports, spec) => () => {
   const scraperId = spec.identity.id;
-  const release = env.LOADER.get(scraperId+'@'+spec.identity.digest+'@'+__SANDBOX_DIGEST__+'@'+__SHARED_SDK_DIGEST__, async () => {
-    const verified = (key, digest) => run(verifiedArtifact(artifact => env.ARTIFACTS.get(artifact), key, digest)).catch(error => { throw new Error(String(error?.reason ?? error?.message ?? error)) });
-    const [code, shared] = await Promise.all([verified('releases/'+spec.identity.digest+'.mjs',spec.identity.digest),verified('sdk/'+__SHARED_SDK_DIGEST__+'.mjs',__SHARED_SDK_DIGEST__)]);
-    return {
-      compatibilityDate: '2026-11-12',
-      compatibilityFlags: ['nodejs_compat'],
-      mainModule: 'sandbox.mjs',
-      modules: {'sandbox.mjs':{js:__SANDBOX_SOURCE__},'release.mjs':{js:code},'scwrap-sdk.mjs':{js:shared}},
-      env: {},
-      globalOutbound: exports.Egress({props:{scraperId}}),
-    };
-  }).getEntrypoint('Release');
+  const release = loadSandbox(env, scraperId+'@'+spec.identity.digest, () => verified(env,'releases/'+spec.identity.digest+'.mjs',spec.identity.digest), exports.Egress({props:{scraperId}}));
   return {
     checkInput: input => release.checkInput(input),
     schemas: () => release.schemas(),
@@ -205,6 +208,10 @@ export class ProxyRelay extends DurableObject {
 
 const apiPaths = ['/scrapers','/results','/mcp'];
 export default class extends WorkerEntrypoint {
+  async identify(code) {
+    const digest = await run(artifactDigest(code));
+    return loadSandbox(this.env, 'identify@'+digest, async () => code, null).identity();
+  }
   async activeRuns() {
     return run(activeRuns(resultsOf(this.env), Object.keys(installed)));
   }

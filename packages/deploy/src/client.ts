@@ -176,15 +176,43 @@ export const buildSharedModule = () =>
     },
   }).pipe(Effect.map(({ code }) => ({ content: code, name: sharedModule })));
 
+export const bundleRelease = Effect.fn("Deployment.bundleRelease")(
+  function* bundleRelease(module: string) {
+    if (effectPackage.version !== effectVersion) {
+      return yield* new DeploymentFailure({
+        reason: `Releases build against effect ${effectPackage.version}, but the instance shares effect ${effectVersion}. Install effect ${effectVersion} exactly.`,
+      });
+    }
+
+    const worker = yield* bundle({
+      conditions: ["workerd", "worker", "browser"],
+      external: ["cloudflare:*", "node:*"],
+      platform: "browser",
+      plugins: [sharedImports],
+      stdin: {
+        contents: `import release from ${JSON.stringify(fileURLToPath(module))}; export const definition=release.definition; export const stream=release.stream; export const revision=release.revision; export const maxRunDuration=release.maxRunDuration;`,
+        loader: "js",
+        resolveDir: fileURLToPath(new URL(".", module)),
+      },
+    });
+
+    const embedded = worker.inputs.find((input) =>
+      /node_modules\/effect\//u.test(input)
+    );
+
+    if (embedded !== undefined) {
+      return yield* new DeploymentFailure({
+        reason: `Release embeds Effect instead of the shared SDK module: ${embedded}. A dependency imports its own copy of effect by path. Make it import effect by package name, with effect ${effectVersion} as a peer dependency, so the build links it to scwrap-sdk.mjs.`,
+      });
+    }
+
+    return worker;
+  }
+);
+
 const prepare = Effect.fn("Deployment.prepare")(function* prepare(
   release: ReleaseSource
 ) {
-  if (effectPackage.version !== effectVersion) {
-    return yield* new DeploymentFailure({
-      reason: `Releases build against effect ${effectPackage.version}, but the instance shares effect ${effectVersion}. Install effect ${effectVersion} exactly.`,
-    });
-  }
-
   if (
     release.maxRunDuration !== undefined &&
     !(
@@ -197,29 +225,7 @@ const prepare = Effect.fn("Deployment.prepare")(function* prepare(
     });
   }
 
-  const source = fileURLToPath(release.module);
-
-  const worker = yield* bundle({
-    conditions: ["workerd", "worker", "browser"],
-    external: ["cloudflare:*", "node:*"],
-    platform: "browser",
-    plugins: [sharedImports],
-    stdin: {
-      contents: `import release from ${JSON.stringify(source)}; export const definition=release.definition; export const stream=release.stream; export const revision=release.revision; export const maxRunDuration=release.maxRunDuration;`,
-      loader: "js",
-      resolveDir: fileURLToPath(new URL(".", release.module)),
-    },
-  });
-
-  const embedded = worker.inputs.find((input) =>
-    /node_modules\/effect\//u.test(input)
-  );
-
-  if (embedded !== undefined) {
-    return yield* new DeploymentFailure({
-      reason: `Release embeds Effect instead of the shared SDK module: ${embedded}. A dependency imports its own copy of effect by path. Make it import effect by package name, with effect ${effectVersion} as a peer dependency, so the build links it to scwrap-sdk.mjs.`,
-    });
-  }
+  const worker = yield* bundleRelease(release.module);
 
   const deprecated = [...sharedImportsOf(worker.code)].filter((name) =>
     Object.hasOwn(deprecatedSharedExports, name)
