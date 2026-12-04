@@ -90,14 +90,44 @@ describe("checkSource", () => {
       }).pipe(Effect.provide(NodeServices.layer))
   );
 
-  it.effect("refuses packages outside effect and the SDKs", () =>
+  it.effect("typechecks and bundles the curated cheerio package", () =>
+    Effect.gen(function* curated() {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+
+      const storyTitle = yield* fs.readFileString(
+        yield* path.fromFileUrl(
+          new URL("fixtures/build/story-title.ts", import.meta.url)
+        )
+      );
+
+      const result = yield* check(
+        (source) => ({
+          "hn-top.ts": `import { storyTitle } from "./story-title.ts";\n${source.replace(
+            "Story),",
+            "Story).pipe(Effect.map((story) => ({ ...story, title: storyTitle(story.title) }))),"
+          )}`,
+          "story-title.ts": storyTitle,
+        }),
+        "hn-top.ts"
+      );
+
+      expect(result.diagnostics).toBe("");
+      expect(result.ok).toBe(true);
+      expect(result.code).toContain("cheerio");
+    }).pipe(Effect.provide(NodeServices.layer))
+  );
+
+  it.effect("refuses packages outside effect, the SDKs and cheerio", () =>
     Effect.gen(function* refuses() {
       const result = yield* check((source) => ({
-        "hn-top.ts": `import jpeg from "jpeg-js";\n${source}`,
+        "hn-top.ts": `import jpeg from "jpeg-js";\nimport { selectAll } from "cheerio-select";\n${source}`,
       }));
 
       expect(result.ok).toBe(false);
-      expect(result.diagnostics).toMatch(/^Imports jpeg-js\. /u);
+      expect(result.diagnostics).toMatch(
+        /^Imports jpeg-js, cheerio-select\. .*cheerio 1\.2\.0/u
+      );
     }).pipe(Effect.provide(NodeServices.layer))
   );
 

@@ -90,11 +90,11 @@ pnpm dlx @scwrap/deploy@<version> deploy hn-top.ts
 
 ## What the file may import
 
-`effect`, its subpaths, and the seven SDKs: `@scwrap/domain`, `@scwrap/deploy`, `@scwrap/browser`, `@scwrap/platform-apify`, `@scwrap/captcha-templates`, `@scwrap/ai-cloudflare` and `@scwrap/client`, with their subpaths. The file may also import other `.ts` files of your own by relative path, and packages of your workspace whose `types` point at `.ts` source: the CLI sends those files along and rewrites a workspace package import to a relative one ([What the CLI sends](cli.md#what-the-cli-sends)). Any other package fails the build:
+`effect`, its subpaths, and the seven SDKs: `@scwrap/domain`, `@scwrap/deploy`, `@scwrap/browser`, `@scwrap/platform-apify`, `@scwrap/captcha-templates`, `@scwrap/ai-cloudflare` and `@scwrap/client`, with their subpaths. Beyond those, the instance installs a curated list of npm packages at one pinned version each, today `cheerio` 1.2.0 for parsing HTML ([What a build checks](../instance/deployment-service.md#builds)); pin the same version in your own `package.json` so your tests run against it. The file may also import other `.ts` files of your own by relative path, and packages of your workspace whose `types` point at `.ts` source: the CLI sends those files along and rewrites a workspace package import to a relative one ([What the CLI sends](cli.md#what-the-cli-sends)). Any other package fails the build:
 
 ```text
 hn-top.ts failed to build:
-Imports jpeg-js. A Scraper built on the instance imports only effect, the @scwrap SDKs (…) and its own files.
+Imports jpeg-js. A Scraper built on the instance imports only effect, the @scwrap SDKs (…), the curated packages (cheerio 1.2.0) and its own files.
 ```
 
 The Worker release rules apply as well: an Effect subpath that `scwrap-sdk.mjs` does not share fails the build ([Supported Effect imports](how-releases-are-built.md#supported-effect-imports)).

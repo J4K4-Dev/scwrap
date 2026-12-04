@@ -1,5 +1,5 @@
 import { NodeServices } from "@effect/platform-node";
-import { effectVersion } from "@scwrap/deploy/protocol";
+import { curatedBuildPackages, effectVersion } from "@scwrap/deploy/protocol";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -138,6 +138,7 @@ const inputs = Effect.fn("InstanceToolchain.inputs")(function* inputs(
     (yield* manifest("packages/deploy/package.json")).dependencies ?? {};
 
   const pins = {
+    ...curatedBuildPackages,
     "@effect/platform-node": effectVersion,
     "@effect/tsgo": tools["@effect/tsgo"] ?? "",
     effect: effectVersion,

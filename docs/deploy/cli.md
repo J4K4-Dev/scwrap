@@ -51,7 +51,7 @@ In the Scwrap repository, the catalog's package is `@scwrap/infra`: `pnpm turbo 
 
 `check` and `deploy` send each Release as source to the instance's `POST /builds`. The CLI starts at the Release's module, a `.ts` file, and follows its imports:
 
-- `effect`, the seven SDKs and their subpaths stay as they are. The instance provides them.
+- `effect`, the seven SDKs, the curated packages such as `cheerio`, and their subpaths stay as they are. The instance provides them.
 - A relative import of a `.ts` file, and an import of a workspace package whose `types` resolve to `.ts` source outside `node_modules`, such as `@j4k4/tff` in a Scraper repository, add that file. The CLI rewrites a package import to a relative one, such as `../../packages/tff/src/index.ts`.
 - A local import that resolves to anything but a `.ts` file stops the CLI before it sends anything. Any other package is left as it is and fails the build on the instance with the [allowed imports](../instance/deployment-service.md#builds).
 

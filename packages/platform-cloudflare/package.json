@@ -38,6 +38,7 @@
   "devDependencies": {
     "@effect/vitest": "4.2.0",
     "@types/node": "24.13.6",
+    "cheerio": "1.2.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }

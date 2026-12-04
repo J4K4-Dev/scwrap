@@ -1,6 +1,10 @@
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { bundleRelease } from "@scwrap/deploy/client";
-import { allowedBuildImport, buildSdks } from "@scwrap/deploy/protocol";
+import {
+  allowedBuildImport,
+  buildSdks,
+  curatedBuildPackages,
+} from "@scwrap/deploy/protocol";
 import {
   Console,
   Effect,
@@ -92,7 +96,11 @@ const checkImports = Effect.fn("BuildCheck.imports")(function* checkImports(
 
   if (refused.length > 0) {
     return yield* new SourceRejected({
-      diagnostics: `Imports ${refused.join(", ")}. A Scraper built on the instance imports only effect, the @scwrap SDKs (${buildSdks.map((sdk) => `@scwrap/${sdk}`).join(", ")}) and its own files.`,
+      diagnostics: `Imports ${refused.join(", ")}. A Scraper built on the instance imports only effect, the @scwrap SDKs (${buildSdks.map((sdk) => `@scwrap/${sdk}`).join(", ")}), the curated packages (${Object.entries(
+        curatedBuildPackages
+      )
+        .map(([name, version]) => `${name} ${version}`)
+        .join(", ")}) and its own files.`,
     });
   }
 

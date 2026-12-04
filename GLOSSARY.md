@@ -46,6 +46,8 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 **SDK contract**: The names `scwrap-sdk.mjs` exports, which every installed Worker module imports at load time. Listed in `sdk-contract.json`; a name is deprecated for one `@scwrap/deploy` version before it is removed, and the Instance refuses a deploy that would leave a Release importing a missing name. _Avoid_: Shared exports, SDK surface
 
+**Curated package**: An npm package other than `effect` and the SDKs that a Scraper built on the Instance may import, at the one version the Instance's build toolchain pins. Listed in `curatedBuildPackages`; today only `cheerio`. Any other package fails the build. _Avoid_: Allowed dependency, extra package
+
 **Runner**: The release Worker's Durable Object class. Its objects are the Instance's Run owners, `run-<resultId>`, and its idempotency keepers, `idempotency-<hash>`, which hold an Idempotency key's first Run. _Avoid_: Worker, sandbox
 
 ## Runs

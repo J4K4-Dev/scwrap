@@ -71,7 +71,7 @@ A build that cannot end answers 503 `unavailable` with the reason, such as the b
 
 **What a build checks.**
 
-1. Its files import only `effect`, its subpaths, the seven SDKs and their subpaths, and each other. Any other package, and any relative import that leaves the submitted files, fails the build without typechecking.
+1. Its files import only `effect`, its subpaths, the seven SDKs and their subpaths, the curated packages, and each other. The curated packages are a short list of npm packages at one pinned version each, `curatedBuildPackages` in [`protocol.ts`](../../packages/deploy/src/protocol.ts), that the toolchain installs next to the SDKs; today it holds `cheerio` 1.2.0, for parsing HTML. A Scraper that imports one depends on that exact version. Any other package, and any relative import that leaves the submitted files, fails the build without typechecking.
 2. The files typecheck with the Effect diagnostics of [`tsconfig.base.json`](../../tsconfig.base.json), so an undeclared error or a missing Capability fails it.
 3. The entry bundles against the instance's `scwrap-sdk.mjs` ([How releases are built](../deploy/how-releases-are-built.md)).
 4. The release Worker loads the bundle in a Dynamic Worker with no network and reads the Release's `id`, `revision` and `maxRunDuration` from it. A passed build whose bundle imports a [deprecated name](../deploy/how-releases-are-built.md#the-shared-module-is-a-versioned-contract) from `scwrap-sdk.mjs` says so in `diagnostics`.

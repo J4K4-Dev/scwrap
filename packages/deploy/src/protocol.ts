@@ -132,8 +132,10 @@ export const buildSdks = [
   "platform-apify",
 ] as const;
 
+export const curatedBuildPackages = { cheerio: "1.2.0" } as const;
+
 export const allowedBuildImport = new RegExp(
-  `^(?:effect|@scwrap/(?:${buildSdks.join("|")}))(?:/.+)?$`,
+  `^(?:effect|@scwrap/(?:${buildSdks.join("|")})|${Object.keys(curatedBuildPackages).join("|")})(?:/.+)?$`,
   "u"
 );
 
