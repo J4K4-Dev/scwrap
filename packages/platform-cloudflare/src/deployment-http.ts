@@ -142,6 +142,20 @@ const catalogResponse = Effect.fn("catalogResponse")(function* catalogResponse<
 
 const platformCheckPath = "/platform-deployments/check";
 
+export const callerHeader = "scwrap-caller";
+
+const deprecationOf = (
+  request: Request,
+  command: Readonly<Record<string, Schema.Json>>
+): Readonly<Record<string, string>> =>
+  Object.hasOwn(command, "artifact") &&
+  request.headers.get(callerHeader) === "external"
+    ? {
+        deprecation: "@1796342400",
+        link: '<https://scwrap.dev/instance/deployment-service#builds>; rel="deprecation"; type="text/html"',
+      }
+    : {};
+
 const outOfScope = () =>
   errorResponse(403, {
     code: "out_of_scope",
@@ -285,7 +299,9 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
 
     const intent = yield* service.deploy(body);
 
-    return Response.json(statusOf(intent));
+    return Response.json(statusOf(intent), {
+      headers: deprecationOf(request, command),
+    });
   },
   Effect.match({
     onFailure: (error): Response =>

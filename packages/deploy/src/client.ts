@@ -652,12 +652,28 @@ export const createDeployer = (options: {
     )
   );
 
+  const submitCommand: Submit<ReturnType<typeof submit>> = submit;
+
   return {
     build: submitBuild,
+    /** @deprecated -- since 0.10.0, removed in 0.11.0: the instance stops accepting client-built artifacts. Deploy with build({ files, entry, deploy: true }) instead. */
+    // oxlint-disable-next-line typescript/no-deprecated -- this line defines the deprecated method; it does not call it.
     deploy,
     prepare,
     readDeployments,
     rotateSecret,
-    submit,
+    submit: submitCommand,
   };
 };
+
+interface Submit<Submitted> {
+  /** @deprecated -- since 0.10.0, removed in 0.11.0: the instance stops accepting client-built artifacts. Deploy with build({ files, entry, deploy: true }) instead. */
+  (command: typeof DeploymentCommand.Type): Submitted;
+  // oxlint-disable-next-line typescript/unified-signatures -- a separate overload lets only the artifact command carry @deprecated.
+  (command: RemovalOrRollback): Submitted;
+}
+
+type RemovalOrRollback =
+  | typeof RemovalCommand.Type
+  | typeof RollbackCommand.Type
+  | typeof PlatformRollbackCommand.Type;

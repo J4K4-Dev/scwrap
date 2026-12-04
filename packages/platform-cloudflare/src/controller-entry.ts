@@ -4,7 +4,7 @@ import { Effect, Redacted } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { deploymentService, DeploymentError } from "./deployment-service.js";
 import { deploymentCloud } from "./deployment-cloud.js";
-import { serveDeploymentRequest } from "./deployment-http.js";
+import { callerHeader, serveDeploymentRequest } from "./deployment-http.js";
 import { accessTokens } from "./bearer.js";
 import { serveBuildRequest } from "./build-route.js";
 import { serveDeployMcp } from "./deploy-mcp.js";
@@ -58,7 +58,9 @@ export default {
     if (pathname === '/builds' || pathname.startsWith('/builds/')) return build(request, env, serveBuildRequest);
     if (pathname === '/deploy-mcp') return build(request, env, serveDeployMcp);
     if (controllerPaths.some(path => pathname === path || pathname.startsWith(path+'/'))) {
-      return deploymentsOf(env).fetch(request);
+      const external = new Request(request);
+      external.headers.set(callerHeader, 'external');
+      return deploymentsOf(env).fetch(external);
     }
     return env.RELEASE.fetch(request);
   },

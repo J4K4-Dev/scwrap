@@ -1,6 +1,6 @@
 ---
 title: Deploying from code
-description: createDeployer builds and submits Releases from your own program, and @scwrap/deploy/protocol holds the schemas of the deployment API.
+description: createDeployer builds and deploys Releases on the instance from your own program, and @scwrap/deploy/protocol holds the schemas of the deployment API.
 ---
 
 The [`scwrap` CLI](cli.md) is the usual way to deploy. It is a thin layer over `createDeployer`, which you can call yourself when a deploy is part of a larger program.
@@ -29,8 +29,8 @@ const deployer = createDeployer({
 | --- | --- | --- |
 | `prepare(release)` | Builds the artifact and returns `{ artifact, inputs, deprecated }`, where `deprecated` lists the [deprecated](how-releases-are-built.md#the-shared-module-is-a-versioned-contract) `scwrap-sdk.mjs` names it imports. Uploads nothing. | Nothing |
 | `readDeployments()` | Reads the instance's generation and installed Releases. | `HttpClient` |
-| `submit(command)` | Sends one deployment, removal or rollback command and returns its status. | `HttpClient` |
-| `deploy(release, command)` | `prepare`, then `submit` once. | `HttpClient` |
+| `submit(command)` | Sends one removal or rollback command and returns its status. A deployment command with an `artifact` is [deprecated](#client-built-artifacts). | `HttpClient` |
+| `deploy(release, command)` | Deprecated: `prepare`, then `submit` once with the artifact ([Client-built artifacts](#client-built-artifacts)). | `HttpClient` |
 | `build(request)` | Sends a `BuildRequest` to the instance's [`POST /builds`](../instance/deployment-service.md#builds) and reads `GET /builds/<buildId>` every 2 seconds, for up to 10 minutes, until the build ended and any deployment is `active`; returns the last `BuildStatus`. What `scwrap check` and `scwrap deploy` use. | `HttpClient` |
 
 `collectSource(module)`, also from `@scwrap/deploy/client`, reads a Release module and the local `.ts` files it imports into `{ entry, files }` for a `BuildRequest` ([What the CLI sends](cli.md#what-the-cli-sends)).
@@ -60,13 +60,26 @@ const program = Effect.gen(function* inspect() {
 
 `inputs` lists every file that went into the bundle. It is the quickest way to see why a Release grew, or which dependency pulled in something unexpected.
 
+## Client-built artifacts
+
+`deploy`, and `submit` with an `artifact`, upload an artifact your machine built. Both are deprecated since 0.10.0 and marked `@deprecated` in their types, and 0.11.0 removes them: the instance then installs only what it built and typechecked itself. Until then the instance still installs such an artifact and answers it with a `Deprecation` header ([Client-built artifacts](../instance/deployment-service.md#client-built-artifacts)).
+
+Deploy the source with `build` instead. `collectSource` reads a Release module and the local files it imports:
+
+```ts
+const source = yield* collectSource("./quotes.ts");
+const status = yield* deployer.build({ ...source, deploy: true });
+```
+
+`build` fails only when the instance cannot be reached or refuses the request; check `status.status`, which is `failed` with the compiler's output in `diagnostics` when the source does not typecheck.
+
 ## You own the command
 
-A deployment command has three parts, and an optional fourth.
+A removal or rollback command has three parts, and an optional fourth.
 
 | Field | Meaning |
 | --- | --- |
-| `artifact` | What `prepare` built. |
+| `remove`, `rollback` or `rollbackPlatform` | What to remove or roll back. |
 | `deploymentId` | An ID you generate for this deployment. |
 | `expectedGeneration` | The generation the instance must be at, from `readDeployments()`. `null` for an instance with nothing installed. |
 | `force` | Optional, `true` only. Stop the instance's active Runs before activating instead of letting them finish ([Forcing a deploy](../instance/deployment-service.md#forcing-a-deploy)). |
@@ -112,7 +125,7 @@ A generation is an opaque 64-character hexadecimal value the instance computes. 
 - The token is a `Redacted` value, so it does not print in logs or errors.
 - The instance must be an HTTPS URL without credentials, query string or fragment.
 - Redirects are errors, not followed.
-- The token is sent only to `<instance>/deployments`, `<instance>/platform-deployments` for a platform rollback, and `<instance>/secrets/<name>`.
+- The token is sent only to `<instance>/deployments`, `<instance>/platform-deployments` for a platform rollback, `<instance>/builds` and `<instance>/secrets/<name>`.
 
 ## Source
 

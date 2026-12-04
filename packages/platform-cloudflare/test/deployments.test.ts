@@ -7,6 +7,7 @@ import { TestClock } from "effect/testing";
 
 import { deploymentCloud } from "../src/deployment-cloud.js";
 import {
+  callerHeader,
   installInstance,
   serveDeploymentRequest,
 } from "../src/deployment-http.js";
@@ -393,6 +394,64 @@ describe("deploy service", () => {
           "platformDigest",
           expect.stringMatching(/^[a-f0-9]{64}$/u)
         );
+      })
+  );
+
+  it.effect(
+    "marks only an artifact uploaded from outside the instance as deprecated, not its own build handoff or a removal",
+    () =>
+      Effect.gen(function* deprecatedUpload() {
+        const h = yield* harness();
+        const tokens = [{ name: "default", sha256: yield* digest("owner") }];
+
+        const internal = { authorization: "Bearer owner" };
+        const external = { ...internal, [callerHeader]: "external" };
+
+        const post = Effect.fnUntraced(function* post(
+          command: Readonly<Record<string, Schema.Json>>,
+          headers: Readonly<Record<string, string>>
+        ) {
+          const state = yield* h.service.catalog();
+
+          const response = yield* serveDeploymentRequest(
+            h.service,
+            new Request("https://instance.example/deployments", {
+              body: JSON.stringify({
+                ...command,
+                expectedGeneration: state.generation,
+              }),
+              headers,
+              method: "POST",
+            }),
+            tokens
+          );
+
+          expect(response.status).toBe(200);
+
+          return response.headers.get("deprecation");
+        });
+
+        expect(
+          yield* post(
+            {
+              artifact: yield* artifact("built", "v1"),
+              deploymentId: "build-1",
+            },
+            internal
+          )
+        ).toBeNull();
+        expect(
+          yield* post(
+            {
+              artifact: yield* artifact("uploaded", "v1"),
+              deploymentId: "upload",
+            },
+            external
+          )
+        ).toBe("@1796342400");
+        expect(
+          yield* post({ deploymentId: "removal", remove: "uploaded" }, external)
+        ).toBeNull();
       })
   );
 

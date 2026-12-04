@@ -16,7 +16,7 @@ Every route needs the deployer token. The run token is refused with 401. A [name
 | Request | Does |
 | --- | --- |
 | `GET /deployments` | Returns the `generation`, the installed `releases`, the `platformDigest` and a `pendingDeploymentId`. Null fields mean the instance is not initialized. With `?include=isolation`, each Release also names its `isolation`, always `"dynamic-worker"`: every Release runs in its [own sandbox](credentials.md#each-release-in-its-own-sandbox). With `?include=runs`, `activeRuns` counts the [active Runs](#runs-during-a-deploy) per Scraper, or is `null` when the release Worker does not answer. Both can be asked at once, `?include=isolation,runs`. |
-| `POST /deployments` | Accepts a deployment command for one Release: `deploymentId`, `expectedGeneration`, an optional `force: true` that [stops active Runs](#forcing-a-deploy) first, and either the `artifact` to install, the scraper ID to `remove`, or the scraper ID to `rollback` with an optional `revision` ([Rolling back](#rolling-back)). An artifact with fields the protocol does not list, such as the `nodeCode` of a Node release, answers 400. Removing a Release the instance does not run answers 404. |
+| `POST /deployments` | Accepts a deployment command for one Release: `deploymentId`, `expectedGeneration`, an optional `force: true` that [stops active Runs](#forcing-a-deploy) first, and either the `artifact` to install, the scraper ID to `remove`, or the scraper ID to `rollback` with an optional `revision` ([Rolling back](#rolling-back)). An artifact with fields the protocol does not list, such as the `nodeCode` of a Node release, answers 400. Removing a Release the instance does not run answers 404. An `artifact` sent from outside the instance is [deprecated](#client-built-artifacts); deploy with `POST /builds` instead. |
 | `GET /deployments/<deploymentId>` | Reconciles that deployment with Cloudflare and returns its status. Unknown IDs answer 404. |
 | `POST /platform-deployments` | Accepts a new version of the instance's own platform code, `platform`, or `rollbackPlatform`, a retained platform's digest or `null` for the one the last upgrade replaced. Keeps every installed Release. |
 | `POST /platform-deployments/check` | Takes a platform's `scwrap-sdk.mjs` as the body and answers `{ "incompatible": [...] }`: each installed Release that imports a name it lacks, with `id`, `revision`, `digest` and the `missing` names. Changes nothing ([Compatibility check](#compatibility-check)). |
@@ -81,6 +81,17 @@ A build that cannot end answers 503 `unavailable` with the reason, such as the b
 **Where it runs.** The controller authenticates the request and forwards it, with the digest of the instance's toolchain, to `scwrap-instance-<stage>-builder`, a Worker that holds no secrets and that nothing else can reach. Each build is a run of the `Check` workflow, Effect's `effect/workflow` on Durable Objects: a build that a restart cuts short runs again, and the same request on the same toolchain is the same build, so sending it twice returns the first build unless that build died. The workflow's one step runs in the `BuildBox` Container, `basic` and without internet access. On its first build after a start or an upgrade the Container unpacks the toolchain from the `Toolchains` bucket, which takes up to a minute; a warm Container answers in about 10 seconds. It sleeps 10 minutes after its last build.
 
 The toolchain is built from the instance's own SDKs whenever the Stack applies a change to them ([What the Stack creates](infrastructure.md#what-the-stack-creates)), so a build always checks against the SDK version the instance runs.
+
+### Client-built artifacts
+
+A `POST /deployments` with an `artifact` that a client built and sent from outside the instance still deploys, but is deprecated since 0.10.0, and 0.11.0 removes it. The controller Worker marks every request it forwards from outside, and the controller answers such an upload with two headers:
+
+```http
+Deprecation: @1796342400
+Link: <https://scwrap.dev/instance/deployment-service#builds>; rel="deprecation"; type="text/html"
+```
+
+The handoff of a [deploying build](#builds) reaches the controller from inside the instance and carries neither header. Removals and rollbacks are not deprecated. Send the source to `POST /builds` with `deploy: true` instead, as `scwrap deploy`, the [deployer MCP server](mcp.md#the-deployer-server) and [`createDeployer().build`](../deploy/deploying-from-code.md#createdeployer) do.
 
 ## Guarantees
 
