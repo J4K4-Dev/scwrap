@@ -14,8 +14,7 @@ The importing application owns a module exporting one or more descriptors. [The 
 - `prepare(descriptor)`: an Effect producing `{ artifact, inputs, deprecated }` without uploading; `deprecated` lists the deprecated `scwrap-sdk.mjs` names the Worker module imports.
 - `readDeployments()`: an Effect requiring `HttpClient`, reading authenticated `GET /deployments` and decoding the instance generation and release identities.
 - `build(request)`: an Effect requiring `HttpClient`, sending a `BuildRequest` (`files`, optional `entry`, `deploy`, `force`; `collectSource(module)` reads one) to `POST /builds`, where the instance typechecks, bundles and, with `deploy: true`, deploys it, and waiting for the final `BuildStatus`.
-- `submit(command)`: an Effect requiring `HttpClient`, posting a removal (`remove`) or rollback (`rollback`, optional `revision`) command to `/deployments`, or a platform rollback (`rollbackPlatform`) to `/platform-deployments`, and decoding the status. A deployment command with a client-built `artifact` is deprecated since 0.10.0 and removed in 0.11.0.
-- `deploy(descriptor, { deploymentId, expectedGeneration })`: deprecated since 0.10.0 and removed in 0.11.0; prepares and submits a client-built artifact once. Use `build` with `deploy: true`.
+- `submit(command)`: an Effect requiring `HttpClient`, posting a removal (`remove`) or rollback (`rollback`, optional `revision`) command to `/deployments`, or a platform rollback (`rollbackPlatform`) to `/platform-deployments`, and decoding the status.
 
 Keep the same prepared command when retrying an ambiguous submission. The caller owns the deployment ID and expected generation; the client neither invents them nor retries a potentially completed upload. A pending status is not activation. The hosted service owns generation values, including platform upgrades, and activation/reconciliation.
 

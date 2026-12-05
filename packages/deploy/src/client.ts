@@ -18,7 +18,6 @@ import {
   Artifact,
   BuildRequest,
   BuildStatus,
-  DeploymentCommand,
   DeploymentFailure,
   DeploymentState,
   DeploymentStatus,
@@ -512,7 +511,6 @@ export const createDeployer = (options: {
 
   const submit = Effect.fn("Deployment.submit")(function* submit(
     command:
-      | typeof DeploymentCommand.Type
       | typeof RemovalCommand.Type
       | typeof RollbackCommand.Type
       | typeof PlatformRollbackCommand.Type
@@ -520,7 +518,6 @@ export const createDeployer = (options: {
   ) {
     const checked = yield* Schema.decodeEffect(
       Schema.Union([
-        DeploymentCommand,
         RemovalCommand,
         RollbackCommand,
         PlatformRollbackCommand,
@@ -553,15 +550,6 @@ export const createDeployer = (options: {
         })
       )
     );
-  });
-
-  const deploy = Effect.fn("Deployment.deploy")(function* deploy(
-    release: ReleaseSource,
-    command: Omit<typeof DeploymentCommand.Type, "artifact">
-  ) {
-    const { artifact, inputs } = yield* prepare(release);
-
-    return { inputs, status: yield* submit({ ...command, artifact }) };
   });
 
   const readAccess = Effect.fn("Deployment.readAccess")(function* readAccess() {
@@ -673,30 +661,12 @@ export const createDeployer = (options: {
     )
   );
 
-  const submitCommand: Submit<ReturnType<typeof submit>> = submit;
-
   return {
     build: submitBuild,
-    /** @deprecated -- since 0.10.0, removed in 0.11.0: the instance stops accepting client-built artifacts. Deploy with build({ files, entry, deploy: true }) instead. */
-    // oxlint-disable-next-line typescript/no-deprecated -- this line defines the deprecated method; it does not call it.
-    deploy,
     prepare,
     readAccess,
     readDeployments,
     rotateSecret,
-    submit: submitCommand,
+    submit,
   };
 };
-
-interface Submit<Submitted> {
-  /** @deprecated -- since 0.10.0, removed in 0.11.0: the instance stops accepting client-built artifacts. Deploy with build({ files, entry, deploy: true }) instead. */
-  (command: typeof DeploymentCommand.Type): Submitted;
-  // oxlint-disable-next-line typescript/unified-signatures -- a separate overload lets only the artifact command carry @deprecated.
-  (command: RemovalOrRollback): Submitted;
-}
-
-type RemovalOrRollback =
-  | typeof RemovalCommand.Type
-  | typeof RollbackCommand.Type
-  | typeof PlatformRollbackCommand.Type
-  | typeof AccessCommand.Type;

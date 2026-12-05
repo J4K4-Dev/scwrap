@@ -159,17 +159,12 @@ const accessPath = "/platform-deployments/access";
 
 export const callerHeader = "scwrap-caller";
 
-const deprecationOf = (
+const uploadedFromOutside = (
   request: Request,
   command: Readonly<Record<string, Schema.Json>>
-): Readonly<Record<string, string>> =>
+) =>
   Object.hasOwn(command, "artifact") &&
-  request.headers.get(callerHeader) === "external"
-    ? {
-        deprecation: "@1796342400",
-        link: '<https://scwrap.dev/instance/deployment-service#builds>; rel="deprecation"; type="text/html"',
-      }
-    : {};
+  request.headers.get(callerHeader) === "external";
 
 const outOfScope = () =>
   errorResponse(403, {
@@ -344,15 +339,21 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
       });
     }
 
+    if (uploadedFromOutside(request, command)) {
+      return errorResponse(400, {
+        code: "invalid_request",
+        error:
+          "The instance installs only what it built: send the source to POST /builds with deploy: true",
+      });
+    }
+
     if (!withinScope(token, command)) {
       return outOfScope();
     }
 
     const intent = yield* service.deploy(body, token.name);
 
-    return Response.json(statusOf(intent), {
-      headers: deprecationOf(request, command),
-    });
+    return Response.json(statusOf(intent));
   },
   Effect.match({
     onFailure: (error): Response =>

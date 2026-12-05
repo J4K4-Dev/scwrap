@@ -16,7 +16,7 @@ Every route needs the `default` deployer token or a token from the [access table
 | Request | Does |
 | --- | --- |
 | `GET /deployments` | Returns the `generation`, the installed `releases`, the `platformDigest` and a `pendingDeploymentId`. Null fields mean the instance is not initialized. With `?include=isolation`, each Release also names its `isolation`, always `"dynamic-worker"`: every Release runs in its [own sandbox](credentials.md#each-release-in-its-own-sandbox). With `?include=runs`, `activeRuns` counts the [active Runs](#runs-during-a-deploy) per Scraper, or is `null` when the release Worker does not answer. With `?include=deployed`, each Release also has `deployedAt`, when it was installed, `deploymentId`, the command that installed it, and `deployedBy`, the name of the token that sent it: `default` or an [access table](infrastructure.md#the-access-table) entry; each is `null` when the instance did not record it. They can be combined, `?include=deployed,isolation,runs`. |
-| `POST /deployments` | Accepts a deployment command for one Release: `deploymentId`, `expectedGeneration`, an optional `force: true` that [stops active Runs](#forcing-a-deploy) first, and either the `artifact` to install, the scraper ID to `remove`, or the scraper ID to `rollback` with an optional `revision` ([Rolling back](#rolling-back)). An artifact with fields the protocol does not list, such as the `nodeCode` of a Node release, answers 400. Removing a Release the instance does not run answers 404. An `artifact` sent from outside the instance is [deprecated](#client-built-artifacts); deploy with `POST /builds` instead. |
+| `POST /deployments` | Accepts a deployment command for one Release: `deploymentId`, `expectedGeneration`, an optional `force: true` that [stops active Runs](#forcing-a-deploy) first, and either the `artifact` to install, the scraper ID to `remove`, or the scraper ID to `rollback` with an optional `revision` ([Rolling back](#rolling-back)). An artifact with fields the protocol does not list, such as the `nodeCode` of a Node release, answers 400. Removing a Release the instance does not run answers 404. An `artifact` sent from outside the instance answers 400 `invalid_request` ([Only instance builds deploy](#only-instance-builds-deploy)); deploy with `POST /builds` instead. |
 | `GET /deployments/history` | Returns the retained `platforms` as digests, newest first, and `releases`, from each Scraper ID to its retained Releases, newest first, with the same `deployedAt`, `deploymentId` and `deployedBy`. These are the targets [rolling back](#rolling-back) chooses from. |
 | `GET /deployments/<deploymentId>` | Reconciles that deployment with Cloudflare and returns its status. Unknown IDs answer 404. |
 | `POST /platform-deployments` | Accepts a new version of the instance's own platform code, `platform`, or `rollbackPlatform`, a retained platform's digest or `null` for the one the last upgrade replaced, or `access`, a new [access table](infrastructure.md#the-access-table). Keeps every installed Release. |
@@ -85,16 +85,9 @@ A build that cannot end answers 503 `unavailable` with the reason, such as the b
 
 The toolchain is built from the instance's own SDKs whenever the Stack applies a change to them ([What the Stack creates](infrastructure.md#what-the-stack-creates)), so a build always checks against the SDK version the instance runs.
 
-### Client-built artifacts
+### Only instance builds deploy
 
-A `POST /deployments` with an `artifact` that a client built and sent from outside the instance still deploys, but is deprecated since 0.10.0, and 0.11.0 removes it. The controller Worker marks every request it forwards from outside, and the controller answers such an upload with two headers:
-
-```http
-Deprecation: @1796342400
-Link: <https://scwrap.dev/instance/deployment-service#builds>; rel="deprecation"; type="text/html"
-```
-
-The handoff of a [deploying build](#builds) reaches the controller from inside the instance and carries neither header. Removals and rollbacks are not deprecated. Send the source to `POST /builds` with `deploy: true` instead, as `scwrap deploy`, the [deployer MCP server](mcp.md#the-deployer-server) and [`createDeployer().build`](../deploy/deploying-from-code.md#createdeployer) do.
+The controller Worker marks every request it forwards from outside the instance, and the controller refuses a `POST /deployments` with an `artifact` that carries that mark with 400 `invalid_request`: an artifact a client built was not typechecked on the instance. The handoff of a [deploying build](#builds) reaches the controller from inside the instance and installs. Removals and rollbacks from outside are accepted. Send the source to `POST /builds` with `deploy: true`, as `scwrap deploy`, the [deployer MCP server](mcp.md#the-deployer-server) and [`createDeployer().build`](../deploy/deploying-from-code.md#deploying-from-source) do.
 
 ## Guarantees
 

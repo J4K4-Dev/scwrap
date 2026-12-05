@@ -497,9 +497,9 @@ describe("deploy service", () => {
   );
 
   it.effect(
-    "marks only an artifact uploaded from outside the instance as deprecated, not its own build handoff or a removal",
+    "refuses an artifact uploaded from outside the instance but installs its own build handoff and an outside removal",
     () =>
-      Effect.gen(function* deprecatedUpload() {
+      Effect.gen(function* outsideUpload() {
         const h = yield* harness();
         const tokens = [{ name: "default", sha256: yield* digest("owner") }];
 
@@ -525,9 +525,7 @@ describe("deploy service", () => {
             tokens
           );
 
-          expect(response.status).toBe(200);
-
-          return response.headers.get("deprecation");
+          return response.status;
         });
 
         expect(
@@ -538,7 +536,7 @@ describe("deploy service", () => {
             },
             internal
           )
-        ).toBeNull();
+        ).toBe(200);
         expect(
           yield* post(
             {
@@ -547,10 +545,14 @@ describe("deploy service", () => {
             },
             external
           )
-        ).toBe("@1796342400");
+        ).toBe(400);
         expect(
-          yield* post({ deploymentId: "removal", remove: "uploaded" }, external)
-        ).toBeNull();
+          (yield* h.service.catalog()).releases.map((release) => release.id)
+        ).toEqual(["built"]);
+        expect(
+          yield* post({ deploymentId: "removal", remove: "built" }, external)
+        ).toBe(200);
+        expect((yield* h.service.catalog()).releases).toEqual([]);
       })
   );
 

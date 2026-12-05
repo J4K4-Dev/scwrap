@@ -29,8 +29,7 @@ const deployer = createDeployer({
 | --- | --- | --- |
 | `prepare(release)` | Builds the artifact and returns `{ artifact, inputs, deprecated }`, where `deprecated` lists the [deprecated](how-releases-are-built.md#the-shared-module-is-a-versioned-contract) `scwrap-sdk.mjs` names it imports. Uploads nothing. | Nothing |
 | `readDeployments()` | Reads the instance's generation and installed Releases. | `HttpClient` |
-| `submit(command)` | Sends one removal or rollback command and returns its status. A deployment command with an `artifact` is [deprecated](#client-built-artifacts). | `HttpClient` |
-| `deploy(release, command)` | Deprecated: `prepare`, then `submit` once with the artifact ([Client-built artifacts](#client-built-artifacts)). | `HttpClient` |
+| `submit(command)` | Sends one removal or rollback command and returns its status. | `HttpClient` |
 | `build(request)` | Sends a `BuildRequest` to the instance's [`POST /builds`](../instance/deployment-service.md#builds) and reads `GET /builds/<buildId>` every 2 seconds, for up to 10 minutes, until the build ended and any deployment is `active`; returns the last `BuildStatus`. What `scwrap check` and `scwrap deploy` use. | `HttpClient` |
 
 `collectSource(module)`, also from `@scwrap/deploy/client`, reads a Release module and the local `.ts` files it imports into `{ entry, files }` for a `BuildRequest` ([What the CLI sends](cli.md#what-the-cli-sends)).
@@ -60,11 +59,9 @@ const program = Effect.gen(function* inspect() {
 
 `inputs` lists every file that went into the bundle. It is the quickest way to see why a Release grew, or which dependency pulled in something unexpected.
 
-## Client-built artifacts
+## Deploying from source
 
-`deploy`, and `submit` with an `artifact`, upload an artifact your machine built. Both are deprecated since 0.10.0 and marked `@deprecated` in their types, and 0.11.0 removes them: the instance then installs only what it built and typechecked itself. Until then the instance still installs such an artifact and answers it with a `Deprecation` header ([Client-built artifacts](../instance/deployment-service.md#client-built-artifacts)).
-
-Deploy the source with `build` instead. `collectSource` reads a Release module and the local files it imports:
+The instance installs only what it built and typechecked itself; it refuses an artifact your machine built ([Builds](../instance/deployment-service.md#builds)). Deploy the source with `build`. `collectSource` reads a Release module and the local files it imports:
 
 ```ts
 const source = yield* collectSource("./quotes.ts");

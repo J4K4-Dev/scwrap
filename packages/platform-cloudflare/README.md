@@ -13,7 +13,7 @@ The `/deployments` export manages immutable releases in the release Worker. The 
 | Request | Result |
 | --- | --- |
 | `GET /deployments` | Current `generation`, saved `releases`, `platformDigest`, and `pendingDeploymentId`; null fields identify an uninitialized instance. `?include=runs` adds `activeRuns`. |
-| `POST /deployments` | The SDK's `DeploymentCommand`: `deploymentId`, `expectedGeneration`, and an SDK/Effect-compatible digest-checked `artifact`. |
+| `POST /deployments` | The SDK's `DeploymentCommand`: `deploymentId`, `expectedGeneration`, and an SDK/Effect-compatible digest-checked `artifact`, accepted only from the build route's handoff; a request marked `scwrap-caller: external` with an `artifact` answers 400. Removal and rollback commands. |
 | `POST /platform-deployments` | `deploymentId`, `expectedGeneration`, and a `platform` release; preserves every saved scraper entry. |
 | `GET /deployments/<deploymentId>` | Reconciles an interrupted operation with Cloudflare and returns the SDK deployment status. Unknown IDs return 404. |
 
