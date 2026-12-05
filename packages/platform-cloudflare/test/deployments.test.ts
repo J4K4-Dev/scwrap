@@ -1896,7 +1896,7 @@ describe("rollback and platform compatibility", () => {
   );
 
   it.effect(
-    "keeps the current run tokens and grants when it rolls the platform back",
+    "keeps the current run token and grants when it rolls the platform back",
     () =>
       Effect.gen(function* platformRollbackAccess() {
         const h = yield* harness();
@@ -1906,11 +1906,6 @@ describe("rollback and platform compatibility", () => {
           metadata: {
             ...platform.metadata,
             bindings: [
-              {
-                name: "RUN_TOKENS",
-                text: `tokens-${version}`,
-                type: "plain_text",
-              },
               {
                 name: "INSTANCE_URL",
                 text: `url-${version}`,
@@ -1954,7 +1949,6 @@ describe("rollback and platform compatibility", () => {
 
         expect(restored?.bindings).toEqual([
           { name: "INSTANCE_URL", text: "url-old", type: "plain_text" },
-          { name: "RUN_TOKENS", text: "tokens-new", type: "plain_text" },
           { name: "RUN_TOKEN_SHA256", text: "sha-new", type: "plain_text" },
           { name: "GRANTS", text: "grants-new", type: "plain_text" },
         ]);
@@ -2041,6 +2035,112 @@ describe("rollback and platform compatibility", () => {
               ?.content ?? ""
           )
         ).toEqual([]);
+      })
+  );
+});
+
+describe("access table", () => {
+  it.effect(
+    "binds the applied table to every later version, through deploys, platform upgrades, rollbacks and secret rotations, until another table replaces it",
+    () =>
+      Effect.gen(function* accessTable() {
+        const h = yield* harness();
+        const sha256 = "a".repeat(64);
+
+        const table = (scrapers: readonly string[]) => ({
+          anna: { rules: [{ roles: ["run"], scrapers }], sha256 },
+        });
+
+        const accessOf = () =>
+          Schema.decodeUnknownSync(
+            Schema.Array(
+              Schema.Struct({ name: Schema.String, text: Schema.String })
+            )
+          )(h.remote.platforms.at(-1)?.bindings ?? [])
+            .filter(({ name }) => name === "ACCESS")
+            .map(({ text }) =>
+              Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(text)
+            );
+
+        expect(accessOf()).toEqual([]);
+
+        const applied = yield* h.service.deploy(
+          JSON.stringify({
+            access: table(["anna-*"]),
+            deploymentId: "access-1",
+            expectedGeneration: h.initial.manifest.generation,
+          })
+        );
+
+        expect(applied.phase).toBe("active");
+        expect(applied.manifest.generation).not.toBe(
+          h.initial.manifest.generation
+        );
+        expect(accessOf()).toEqual([table(["anna-*"])]);
+        expect(JSON.parse((yield* h.service.access) ?? "null")).toEqual(
+          table(["anna-*"])
+        );
+
+        const deployed = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: yield* artifact("anna-quotes", "r1"),
+            deploymentId: "release",
+            expectedGeneration: applied.manifest.generation,
+          })
+        );
+
+        expect(accessOf()).toEqual([table(["anna-*"])]);
+
+        const upgraded = yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "upgrade",
+            expectedGeneration: deployed.manifest.generation,
+            platform: {
+              ...platform,
+              metadata: {
+                ...platform.metadata,
+                bindings: [
+                  { name: "ACCESS", text: "{}", type: "plain_text" },
+                  { name: "GRANTS", text: "{}", type: "plain_text" },
+                ],
+              },
+            },
+          })
+        );
+
+        expect(accessOf()).toEqual([table(["anna-*"])]);
+
+        const back = yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "back",
+            expectedGeneration: upgraded.manifest.generation,
+            rollbackPlatform: null,
+          })
+        );
+
+        expect(accessOf()).toEqual([table(["anna-*"])]);
+
+        const replaced = yield* h.service.deploy(
+          JSON.stringify({
+            access: table(["quotes"]),
+            deploymentId: "access-2",
+            expectedGeneration: back.manifest.generation,
+          })
+        );
+
+        expect(accessOf()).toEqual([table(["quotes"])]);
+        expect(replaced.manifest.releases.map(({ id }) => id)).toEqual([
+          "anna-quotes",
+        ]);
+
+        const { uploads } = h.remote;
+
+        yield* h.service.rotate("SCRAPER_SETTINGS", "{}");
+
+        expect(h.remote.uploads).toBe(uploads + 1);
+        expect(JSON.parse((yield* h.service.access) ?? "null")).toEqual(
+          table(["quotes"])
+        );
       })
   );
 });

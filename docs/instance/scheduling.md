@@ -14,7 +14,7 @@ Whatever the scheduler, send an [`Idempotency-Key`](http-api.md#idempotency-key)
 | 409, 503 | Retry after a few seconds with the same key. Nothing ran yet, or the Run for this key is still starting. |
 | 400, 401, 404, 422 | Fail the job and alert. Retrying does not help. |
 
-Give each scheduler its own [named run token](infrastructure.md#named-tokens) limited to the Scrapers it starts. Every Run it starts then carries that token's name as `tokenName`, and a leaked token reaches only those Scrapers.
+Give each scheduler its own [access table entry](infrastructure.md#the-access-table) with `run` on the Scrapers it starts. Every Run it starts then carries that token's name as `tokenName`, and a leaked token reaches only those Scrapers.
 
 The scheduler only starts the Run. To learn how it ended, read its record, or list the Scraper's Runs with [`GET /scrapers/<id>/runs`](http-api.md#get-scrapers-lt-id-gt-runs) and alert on `failed` ones.
 

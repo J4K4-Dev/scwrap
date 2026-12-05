@@ -1,55 +1,62 @@
-import { digest } from "@scwrap/deploy/protocol";
+import { AccessTable, digest } from "@scwrap/deploy/protocol";
 import { Effect, Option, Schema } from "effect";
 
-export const tokenName = Schema.String.check(
-  Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,63}$/u)
-);
+type AccessRole =
+  (typeof AccessTable.Type)[string]["rules"][number]["roles"][number];
 
-const NamedToken = Schema.Struct({
-  name: tokenName,
-  scrapers: Schema.optionalKey(Schema.Array(Schema.String)),
-  sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
-});
-
-export type AccessToken = typeof NamedToken.Type;
-
-export const AccessTokenList = Schema.Array(NamedToken);
-
-export interface TokenBindings {
-  readonly RUN_TOKEN_SHA256?: string | undefined;
-  readonly RUN_TOKENS?: string | undefined;
-  readonly DEPLOYER_TOKEN_SHA256?: string | undefined;
-  readonly DEPLOYER_TOKENS?: string | undefined;
+interface AccessRule {
+  readonly roles: readonly AccessRole[];
+  readonly scrapers: readonly string[];
 }
 
-export interface AccessTokens {
-  readonly run: readonly AccessToken[];
-  readonly deployer: readonly AccessToken[];
+export interface AccessToken {
+  readonly name: string;
+  readonly rules?: readonly AccessRule[];
+  readonly sha256: string;
 }
 
-const decodeList = Schema.decodeUnknownOption(
-  Schema.fromJsonString(AccessTokenList)
+const decodeTable = Schema.decodeUnknownOption(
+  Schema.fromJsonString(AccessTable)
 );
 
-const tokensOf = (
-  single: string | undefined,
-  named: string | undefined
+export const accessTokens = (
+  root: string | undefined,
+  access?: string
 ): readonly AccessToken[] => [
-  ...(single === undefined || single === ""
+  ...(root === undefined || root === ""
     ? []
-    : [{ name: "default", sha256: single }]),
-  ...(named === undefined || named === ""
+    : [{ name: "default", sha256: root }]),
+  ...(access === undefined || access === ""
     ? []
-    : Option.getOrElse(decodeList(named), () => [])),
+    : Option.match(decodeTable(access), {
+        onNone: () => [],
+        onSome: (table) =>
+          Object.entries(table).map(([name, { rules, sha256 }]) => ({
+            name,
+            rules,
+            sha256,
+          })),
+      })),
 ];
 
-export const accessTokens = (env: TokenBindings): AccessTokens => ({
-  deployer: tokensOf(env.DEPLOYER_TOKEN_SHA256, env.DEPLOYER_TOKENS),
-  run: tokensOf(env.RUN_TOKEN_SHA256, env.RUN_TOKENS),
-});
+export const isAdmin = (token: AccessToken) => token.rules === undefined;
 
-export const mayUse = (token: AccessToken, scraper: string) =>
-  token.scrapers === undefined || token.scrapers.includes(scraper);
+const matches = (pattern: string, scraper: string) =>
+  pattern.endsWith("*")
+    ? scraper.startsWith(pattern.slice(0, -1))
+    : pattern === scraper;
+
+export const deploysAny = (token: AccessToken) =>
+  token.rules === undefined ||
+  token.rules.some(({ roles }) => roles.includes("deploy"));
+
+export const may = (token: AccessToken, role: AccessRole, scraper: string) =>
+  token.rules === undefined ||
+  token.rules.some(
+    ({ roles, scrapers }) =>
+      (roles.includes(role) || (role === "read" && roles.includes("run"))) &&
+      scrapers.some((pattern) => matches(pattern, scraper))
+  );
 
 const bearerDigest = Effect.fnUntraced(function* bearerDigest(
   authorization: string | null | undefined

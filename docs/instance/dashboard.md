@@ -13,7 +13,7 @@ Set `SCWRAP_INSTANCE_DASHBOARD=on` for the stage ([Variables](infrastructure.md#
 
 Open `https://<instance>/dashboard/`. The connect screen asks for the instance URL, filled in when the page is served by an instance, and a run token. The dashboard checks both with `GET /scrapers` before it shows anything.
 
-The URL is kept in the browser's local storage. The token is kept in session storage, so it stays in that tab and is gone when the tab closes; **Disconnect** forgets it at once. The token is sent only to the instance, as `Authorization: Bearer`. A [named run token](infrastructure.md#named-tokens) limited to some Scrapers sees only those, as it does in the API.
+The URL is kept in the browser's local storage. The token is kept in session storage, so it stays in that tab and is gone when the tab closes; **Disconnect** forgets it at once. The token is sent only to the instance, as `Authorization: Bearer`. A token from the [access table](infrastructure.md#the-access-table) sees only the Scrapers it has `read` or `run` on, as it does in the API.
 
 ## What it shows
 

@@ -92,7 +92,7 @@ A setting the front desk does not cover, such as the site's own API key or an AI
 }
 ```
 
-Each Run gets its own Scraper's entry plus `SCWRAP_RUN_ID` as `Config`, and nothing of another Scraper's entry. A Scraper missing from the table gets no settings. A value that is not such an object fails every Run, without naming the value. Set it with [`scwrap secrets set SCRAPER_SETTINGS`](../deploy/cli.md#scwrap-secrets-set), which needs an unlimited deployer token, and store the same value under `SCWRAP_INSTANCE_SCRAPER_SETTINGS` so a [fresh install](infrastructure.md#testing-a-fresh-install) of the stage gets it.
+Each Run gets its own Scraper's entry plus `SCWRAP_RUN_ID` as `Config`, and nothing of another Scraper's entry. A Scraper missing from the table gets no settings. A value that is not such an object fails every Run, without naming the value. Set it with [`scwrap secrets set SCRAPER_SETTINGS`](../deploy/cli.md#scwrap-secrets-set), which needs the `default` deployer token, and store the same value under `SCWRAP_INSTANCE_SCRAPER_SETTINGS` so a [fresh install](infrastructure.md#testing-a-fresh-install) of the stage gets it.
 
 An instance installed before `SCRAPER_SETTINGS` existed has no such secret. Until it is set, every Run gets `RELEASE_ENV` without the keys the front desk holds, as before ([Known gaps](known-gaps.md#security)).
 

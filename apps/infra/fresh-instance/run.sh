@@ -25,7 +25,7 @@ if [ -e "$env_file" ]; then
   echo "$env_file already exists; choose a new fresh-<name>." >&2
   exit 2
 fi
-trap 'rm -f "$env_file"' EXIT
+trap 'rm -f "$env_file" "$repo/.amp-fresh-access-$stage.json"' EXIT
 (cd "$repo" && pnpm -s infra:instance:setup --stage "$stage" </dev/null)
 set -a
 # shellcheck source=/dev/null
@@ -34,14 +34,19 @@ set +a
 team_token=$(openssl rand -hex 32)
 other_token=$(openssl rand -hex 32)
 other_deployer=$(openssl rand -hex 32)
-named_run_tokens() {
-  jq -cn --arg team "$team_token" --arg other "$other_token" \
-    '{team: {token: $team, scrapers: ["earthquakes"]}} + (if $ARGS.positional[0] == "with-other" then {other: {token: $other, scrapers: ["other-scraper"]}} else {} end)' \
-    --args "$1"
+sha() { printf %s "$1" | sha256sum | cut -d' ' -f1; }
+access_file="$repo/.amp-fresh-access-$stage.json"
+write_access() {
+  jq -n --arg team "$(sha "$team_token")" --arg other "$(sha "$other_token")" --arg ci "$(sha "$other_deployer")" \
+    '{team: {sha256: $team, rules: [{roles: ["run"], scrapers: ["earth*"]}]},
+      "other-ci": {sha256: $ci, rules: [{roles: ["deploy"], scrapers: ["other-scraper"]}]}}
+    + (if $ARGS.positional[0] == "with-other" then {other: {sha256: $other, rules: [{roles: ["run"], scrapers: ["other-scraper"]}]}} else {} end)' \
+    --args "$1" >"$access_file"
 }
-SCWRAP_INSTANCE_RUN_TOKENS=$(named_run_tokens with-other)
-SCWRAP_INSTANCE_DEPLOYER_TOKENS=$(jq -cn --arg t "$other_deployer" '{other: {token: $t, scrapers: ["other-scraper"]}}')
-export SCWRAP_INSTANCE_RUN_TOKENS SCWRAP_INSTANCE_DEPLOYER_TOKENS
+apply_access() {
+  write_access "$1"
+  (cd "$repo" && pnpm -s scwrap access apply "$access_file" </dev/null)
+}
 SCWRAP_INSTANCE_GRANTS='{"fresh-egress":["proxy:apify"],"fresh-throughput":["proxy:apify"],"fresh-browser-run":["browser:browser-run"],"fresh-browser-use":["browser:browser-use"],"fresh-captcha":["ai:workers-ai"]}'
 SCWRAP_INSTANCE_RELEASE_ENV=$(jq -cn \
   '{CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID}
@@ -73,7 +78,7 @@ teardown() {
   fi
   step "Tearing down $stage"
   (cd "$repo" && pnpm -s infra:instance:destroy --stage "$stage" --yes </dev/null) || status=1
-  rm -f "$env_file"
+  rm -f "$env_file" "$access_file"
   step "Done, exit $status"
   exit "$status"
 }
@@ -172,7 +177,17 @@ expect_status() {
   [ "$got" = "$expected" ] || { echo "$what answered $got, expected $expected" >&2; return 1; }
 }
 
-step "Checking named, scoped run and deployer tokens"
+step "Applying the access table"
+apply_access with-other
+for _ in $(seq 1 45); do
+  [ "$(as_token "$team_token" "$url/scrapers")" = 200 ] && break
+  sleep 2
+done
+expect_status 403 "A deploy-only entry reading the access table" "$other_deployer" "$url/platform-deployments/access"
+[ "$(cd "$repo" && pnpm -s scwrap access show </dev/null | jq -r '.team.rules[0].scrapers[0]')" = 'earth*' ] ||
+  { echo "scwrap access show does not print the applied table" >&2; exit 1; }
+
+step "Checking access entries, their roles and a prefix"
 scoped=$(curl -fsS -K <(bearer "$team_token") -X POST -H 'content-type: application/json' \
   -d '{"minMagnitude":"significant","period":"week"}' "$url/scrapers/earthquakes/run")
 scoped_id=$(jq -r .resultId <<<"$scoped")
@@ -190,10 +205,13 @@ expect_status 403 "A scoped deployer token rotating a secret" "$other_deployer" 
 expect_status 403 "A scoped deployer token removing earthquakes" "$other_deployer" -X POST -H 'content-type: application/json' \
   -d '{"deploymentId":"scoped-removal","expectedGeneration":null,"remove":"earthquakes"}' "$url/deployments"
 expect_status 200 "A scoped deployer token reading the catalog" "$other_deployer" "$url/deployments"
+[ "$(curl -fsS -K <(bearer "$other_deployer") "$url/deployments" | jq '.releases | length')" = 0 ] ||
+  { echo "A deployer entry sees Scrapers it may not deploy" >&2; exit 1; }
+expect_status 404 "A deploy-only entry listing Scrapers to run" "$other_deployer" -X POST -H 'content-type: application/json' \
+  -d '{}' "$url/scrapers/earthquakes/run"
 
-step "Revoking the other run token"
-SCWRAP_INSTANCE_RUN_TOKENS=$(named_run_tokens without-other)
-(cd "$repo" && pnpm infra:instance:deploy --stage "$stage" --no-input --yes </dev/null)
+step "Revoking the other entry at runtime"
+apply_access without-other
 refused=0
 for _ in $(seq 1 45); do
   if [ "$(as_token "$other_token" "$url/scrapers")" = 401 ]; then refused=$((refused + 1)); else refused=0; fi
@@ -203,7 +221,7 @@ done
 expect_status 401 "The revoked token" "$other_token" "$url/scrapers"
 expect_status 200 "The team token after revoking another" "$team_token" "$url/results/$scoped_id"
 expect_status 200 "The default run token after revoking another" "$SCWRAP_INSTANCE_RUN_TOKEN" "$url/results/$scoped_id"
-echo "Scoped tokens see only their Scrapers; revoking one left the others working" >&2
+echo "Access entries see only their Scrapers and roles; revoking one at runtime left the others working" >&2
 
 probe_ids=(fresh-egress fresh-throughput fresh-browser-run fresh-browser-use fresh-captcha)
 

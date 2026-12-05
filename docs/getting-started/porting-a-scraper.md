@@ -466,7 +466,7 @@ A browser Implementation is the biggest rewrite. Playwright's `page.goto`, `wait
 
 ## Other secrets
 
-A credential the front desk does not cover, such as an API key for the site itself, goes under the Scraper's ID in the instance's [`SCRAPER_SETTINGS`](../instance/credentials.md#settings) secret, and the Implementation reads it with `Config.Redacted`. Only that Scraper's Runs get it. Setting it needs an unlimited deployer token ([`scwrap secrets set`](../deploy/cli.md#scwrap-secrets-set)).
+A credential the front desk does not cover, such as an API key for the site itself, goes under the Scraper's ID in the instance's [`SCRAPER_SETTINGS`](../instance/credentials.md#settings) secret, and the Implementation reads it with `Config.Redacted`. Only that Scraper's Runs get it. Setting it needs the `default` deployer token ([`scwrap secrets set`](../deploy/cli.md#scwrap-secrets-set)).
 
 ## Scrapers written in Python
 

@@ -27,7 +27,6 @@ interface BootstrapProps {
   readonly grants: string;
   readonly sourceDigest: string;
   readonly runTokenDigest: string;
-  readonly runTokens: string;
   readonly traces: InstanceTraceTarget | null;
 }
 
@@ -82,7 +81,6 @@ export const instanceSourceDigest = Effect.fn("InstanceWorker.sourceDigest")(
             resultRetentionDays: 0,
             resultsBucketName: "",
             runTokenDigest: "",
-            runTokens: "",
             traces: null,
           }),
           metadata: platform.metadata,

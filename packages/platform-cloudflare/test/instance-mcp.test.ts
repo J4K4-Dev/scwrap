@@ -112,12 +112,12 @@ const harness = Effect.gen(function* harness() {
       { name: "default", sha256: yield* digest("test-token") },
       {
         name: "elsewhere",
-        scrapers: ["warehouse"],
+        rules: [{ roles: ["run" as const], scrapers: ["warehouse"] as const }],
         sha256: yield* digest("elsewhere-token"),
       },
       {
         name: "shop-team",
-        scrapers: ["shop"],
+        rules: [{ roles: ["run" as const], scrapers: ["shop"] as const }],
         sha256: yield* digest("shop-team-token"),
       },
     ],

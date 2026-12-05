@@ -8,7 +8,7 @@ import {
   HttpClientResponse,
 } from "effect/http";
 
-import { authorizedToken, mayUse } from "./bearer.js";
+import { authorizedToken, isAdmin, may } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
 import { deploymentCloud } from "./deployment-cloud.js";
 import type { DeploymentTarget } from "./deployment-cloud.js";
@@ -109,7 +109,7 @@ const withinScope = (
   token: AccessToken,
   command: Readonly<Record<string, Schema.Json>>
 ) =>
-  token.scrapers === undefined ||
+  isAdmin(token) ||
   (command.force !== true &&
     Schema.decodeOption(CommandTargets)(command).pipe(
       Option.map(({ artifact, remove, rollback }) =>
@@ -118,13 +118,13 @@ const withinScope = (
       Option.exists(
         (targets) =>
           targets.length > 0 &&
-          targets.every((scraper) => mayUse(token, scraper))
+          targets.every((scraper) => may(token, "deploy", scraper))
       )
     ));
 
 const catalogResponse = Effect.fn("catalogResponse")(function* catalogResponse<
   R,
->(service: DeploymentService<R>, request: Request) {
+>(service: DeploymentService<R>, request: Request, token: AccessToken) {
   const include = new Set(
     new URL(request.url).searchParams.get("include")?.split(",")
   );
@@ -134,14 +134,28 @@ const catalogResponse = Effect.fn("catalogResponse")(function* catalogResponse<
     isolation: include.has("isolation"),
   });
 
-  return Response.json(
-    include.has("runs")
-      ? { ...catalog, activeRuns: yield* service.activeRuns }
-      : catalog
-  );
+  const visible = {
+    ...catalog,
+    releases: catalog.releases.filter(({ id }) => may(token, "deploy", id)),
+  };
+
+  if (!include.has("runs")) {
+    return Response.json(visible);
+  }
+
+  const activeRuns = yield* service.activeRuns;
+
+  return Response.json({
+    ...visible,
+    activeRuns:
+      activeRuns?.filter(({ scraper }) => may(token, "deploy", scraper)) ??
+      null,
+  });
 });
 
 const platformCheckPath = "/platform-deployments/check";
+
+const accessPath = "/platform-deployments/access";
 
 export const callerHeader = "scwrap-caller";
 
@@ -226,13 +240,37 @@ const readBody = Effect.fn("readBody")(function* readBody(request: Request) {
 
 const readDeployments = Effect.fn("readDeployments")(function* readDeployments<
   R,
->(service: DeploymentService<R>, request: Request, path: string) {
+>(
+  service: DeploymentService<R>,
+  request: Request,
+  path: string,
+  token: AccessToken
+) {
   if (path === "/deployments") {
-    return yield* catalogResponse(service, request);
+    return yield* catalogResponse(service, request, token);
   }
 
   if (path === "/deployments/history") {
-    return Response.json(yield* service.history);
+    const { platforms, releases } = yield* service.history;
+
+    return Response.json({
+      platforms,
+      releases: Object.fromEntries(
+        Object.entries(releases).filter(([id]) => may(token, "deploy", id))
+      ),
+    });
+  }
+
+  if (path === accessPath) {
+    if (!isAdmin(token)) {
+      return outOfScope();
+    }
+
+    const access = yield* service.access;
+
+    return new Response(access ?? "{}", {
+      headers: { "content-type": "application/json" },
+    });
   }
 
   const id = /^\/deployments\/(?<id>[a-zA-Z0-9_-]{1,100})$/u.exec(path)?.groups
@@ -256,7 +294,7 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
     const path = new URL(request.url).pathname;
 
     if (request.method === "GET") {
-      return yield* readDeployments(service, request, path);
+      return yield* readDeployments(service, request, path, token);
     }
 
     if (
@@ -268,7 +306,7 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
       return notFound();
     }
 
-    if (path === platformCheckPath && token.scrapers !== undefined) {
+    if (path !== "/deployments" && !isAdmin(token)) {
       return outOfScope();
     }
 
@@ -296,7 +334,7 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
 
     const fields =
       path === "/platform-deployments"
-        ? ["platform", "rollbackPlatform"]
+        ? ["access", "platform", "rollbackPlatform"]
         : ["artifact", "remove", "rollback"];
 
     if (!fields.some((field) => Object.hasOwn(command, field))) {
@@ -341,7 +379,7 @@ export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
       return yield* serveDeploymentRoutes(service, request, authorized.value);
     }
 
-    if (authorized.value.scrapers !== undefined) {
+    if (!isAdmin(authorized.value)) {
       return outOfScope();
     }
 
@@ -383,7 +421,7 @@ export const checkPlatformCompatibility = Effect.fn(
 
   if (response.value.status === 401 || response.value.status === 403) {
     return yield* new DeploymentError({
-      message: `The compatibility check returned HTTP ${response.value.status}; use an unlimited deployer token`,
+      message: `The compatibility check returned HTTP ${response.value.status}; use the default deployer token`,
       status: response.value.status,
     });
   }

@@ -122,7 +122,7 @@ class ClientFailure {
 - **No Promise API.** It is Effect-first. Wrap it with `Effect.runPromise` at the edge of your program.
 
 > [!WARNING]
-> The run token runs every installed Scraper and reads every result. Use the client from servers and Workers, never from a browser. Give each caller its own [named run token](../instance/infrastructure.md#named-tokens), limited to the Scrapers it calls.
+> The run token runs every installed Scraper and reads every result. Use the client from servers and Workers, never from a browser. Give each caller its own [access table entry](../instance/infrastructure.md#the-access-table), with `run` on the Scrapers it calls.
 
 ## The protocol
 

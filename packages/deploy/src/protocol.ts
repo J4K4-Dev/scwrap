@@ -61,6 +61,43 @@ export const PlatformRollbackCommand = Schema.Struct({
   rollbackPlatform: Schema.NullOr(Digest),
 });
 
+export const TokenName = Schema.String.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,63}$/u)
+);
+
+const AccessRole = Schema.Literals(["read", "run", "deploy"]);
+
+const AccessRule = Schema.Struct({
+  roles: Schema.NonEmptyArray(AccessRole),
+  scrapers: Schema.NonEmptyArray(
+    Schema.String.check(
+      Schema.isPattern(/^(?:\*|[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}\*?)$/u)
+    )
+  ),
+});
+
+export const AccessTable = Schema.Record(
+  TokenName,
+  Schema.Struct({ rules: Schema.Array(AccessRule), sha256: Digest })
+).check(
+  Schema.makeFilter((table) => {
+    const digests = Object.values(table).map(({ sha256 }) => sha256);
+
+    if (Object.hasOwn(table, "default")) {
+      return "default names the instance's own run and deployer tokens and cannot be an entry";
+    }
+
+    return new Set(digests).size === digests.length
+      ? undefined
+      : "Each entry has a token of its own";
+  })
+);
+
+export const AccessCommand = Schema.Struct({
+  ...commandFields,
+  access: AccessTable,
+});
+
 export const Incompatibility = Schema.Struct({
   digest: Digest,
   id: Id,

@@ -8,7 +8,7 @@ import {
 import { Effect, Layer, Option, Schema } from "effect";
 import { McpServer, Tool, Toolkit } from "effect/ai";
 
-import { authorizedToken } from "./bearer.js";
+import { authorizedToken, deploysAny } from "./bearer.js";
 import { serveBuildRequest } from "./build-route.js";
 import type { BuildRoute } from "./build-route.js";
 import { notInitialized, unauthorized } from "./error-body.js";
@@ -45,7 +45,7 @@ const command = {
   force: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:
-        "Stop the instance's active Runs first instead of letting them finish. Needs an unlimited deployer token.",
+        "Stop the instance's active Runs first instead of letting them finish. Needs the default deployer token.",
     })
   ),
   scraperId,
@@ -137,7 +137,9 @@ export const serveDeployMcp = Effect.fn("Instance.deployMcp")(
       return notInitialized();
     }
 
-    if (Option.isNone(yield* authorizedToken(request, route.deployers))) {
+    const token = yield* authorizedToken(request, route.deployers);
+
+    if (Option.isNone(token) || !deploysAny(token.value)) {
       return unauthorized();
     }
 

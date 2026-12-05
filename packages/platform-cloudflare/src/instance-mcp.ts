@@ -23,7 +23,7 @@ import {
   HttpServerResponse,
 } from "effect/http";
 
-import { authorizedToken, mayUse } from "./bearer.js";
+import { authorizedToken, may } from "./bearer.js";
 import { errorResponse, notInitialized, unauthorized } from "./error-body.js";
 import { IdempotencyKey } from "./idempotency.js";
 import {
@@ -342,7 +342,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
 
     const record = (id: string) =>
       readResultRecord(env, id).pipe(
-        Effect.map(Option.filter(({ scraper }) => mayUse(token, scraper))),
+        Effect.map(Option.filter(({ scraper }) => may(token, "read", scraper))),
         Effect.flatMap(
           Option.match({
             onNone: () =>
@@ -368,7 +368,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
 
       if (
         Option.isNone(stored) ||
-        !mayUse(token, stored.value.record.scraper)
+        !may(token, "read", stored.value.record.scraper)
       ) {
         return yield* new McpFailure({
           code: "not_found",
@@ -465,7 +465,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
           return yield* scraperDetails(spec, env).pipe(unavailable);
         }).pipe(answer),
       list_runs: ({ cursor, limit: runs, scraperId: id }) =>
-        (mayUse(token, id)
+        (may(token, "read", id)
           ? listRunPage(env, id, { cursor, limit: runs ?? 50 })
           : Effect.fail(
               new McpFailure({
@@ -486,6 +486,14 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
               code: "unknown_scraper",
               reason: "Unknown scraper",
               status: 404,
+            });
+          }
+
+          if (!may(token, "run", id)) {
+            return yield* new McpFailure({
+              code: "out_of_scope",
+              reason: `This run token may read ${id} but not run it`,
+              status: 403,
             });
           }
 

@@ -23,6 +23,4 @@ export type {
   DeploymentStore,
 } from "./deployment-service.js";
 
-export { AccessTokenList, tokenName } from "./bearer.js";
-
 export { Grants } from "./credentials.js";

@@ -18,7 +18,7 @@ scwrap secrets set <name>
 ```
 
 > [!WARNING]
-> `deploy`, `retry`, `remove`, `rollback`, `platform rollback` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
+> `deploy`, `retry`, `remove`, `rollback`, `platform rollback`, `access apply` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
 
 ## Connecting to an instance
 
@@ -27,7 +27,7 @@ Every command needs the instance's URL and its deployer token.
 | Flag | Environment variable | Meaning |
 | --- | --- | --- |
 | `--instance` | `SCWRAP_INSTANCE_URL` | The instance's HTTPS origin. |
-| `--token` | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | The deployer token, sent as a bearer token. The run token is refused. A [named deployer token](../instance/infrastructure.md#named-tokens) limited to some Scrapers deploys, removes and rolls back only those, and cannot upgrade or roll back the platform or set secrets. |
+| `--token` | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | The deployer token, sent as a bearer token. The `default` run token is refused. A token from the [access table](../instance/infrastructure.md#the-access-table) deploys, removes and rolls back only the Scrapers it has `deploy` on, and cannot upgrade or roll back the platform, set secrets or change the access table. |
 
 Flags override the environment. Prefer the environment for the token, so it does not end up in your shell history or in the process list.
 
@@ -152,7 +152,7 @@ A batch is sequential, not atomic. If the third of five Releases fails, the firs
 | `active` | The instance runs this Release. | Nothing. The batch continues. |
 | `pending` | The deployment did not confirm within the CLI's wait. The batch stops and the command exits unsuccessfully, naming the `retry` command to run. | Run [`retry`](#scwrap-retry) with the same journal. |
 | `failed` | The build failed: an import the instance refuses, a type error, a bundling error or no Release. Nothing changed. | Fix the source and deploy again. |
-| Any other failure | The command exits unsuccessfully with the HTTP status and the instance's error text, such as `Build returned HTTP 403: …` for a named token limited to other Scrapers. | Run `retry`. |
+| Any other failure | The command exits unsuccessfully with the HTTP status and the instance's error text, such as `Build returned HTTP 403: …` for a token without `deploy` on that Scraper. | Run `retry`. |
 
 ## Active Runs
 
@@ -162,7 +162,7 @@ A batch is sequential, not atomic. If the third of five Releases fails, the firs
 3 Runs are active (earthquakes: 2, quotes: 1). They finish on the version they started on, for up to 15 minutes after the deploy. Pass --force to stop them now instead.
 ```
 
-Without `--force` the deploy goes ahead at once and those Runs finish with all their items on the code they started on ([Runs during a deploy](../instance/deployment-service.md#runs-during-a-deploy)). With `--force` the instance stops them first: each keeps the items it produced, ends `failed` and says which deploy stopped it. Every Scraper's Runs are counted and stopped, because every deploy replaces the Run owners of all of them, so `--force` needs an unlimited deployer token.
+Without `--force` the deploy goes ahead at once and those Runs finish with all their items on the code they started on ([Runs during a deploy](../instance/deployment-service.md#runs-during-a-deploy)). With `--force` the instance stops them first: each keeps the items it produced, ends `failed` and says which deploy stopped it. Every Scraper's Runs are counted and stopped, because every deploy replaces the Run owners of all of them, so `--force` needs the `default` deployer token.
 
 When the instance cannot count its Runs, the CLI warns `the instance could not count its active Runs` and deploys anyway.
 
@@ -224,7 +224,23 @@ Reinstalls the platform an upgrade replaced and keeps every installed Release. W
 pnpm scwrap platform rollback
 ```
 
-It needs an unlimited deployer token. The instance refuses, with 409 and nothing changed, a platform whose `scwrap-sdk.mjs` lacks a name an installed Release imports, and a platform from before a [Durable Object class](../instance/deployment-service.md#durable-object-classes) the release Worker has since added. It restores the platform's code but keeps the current run tokens and grants. [Rolling back the platform](../instance/deployment-service.md#rolling-back) covers what to do afterwards.
+It needs the `default` deployer token. The instance refuses, with 409 and nothing changed, a platform whose `scwrap-sdk.mjs` lacks a name an installed Release imports, and a platform from before a [Durable Object class](../instance/deployment-service.md#durable-object-classes) the release Worker has since added. It restores the platform's code but keeps the current run token, access table and grants. [Rolling back the platform](../instance/deployment-service.md#rolling-back) covers what to do afterwards.
+
+## scwrap access
+
+Manages the instance's [access table](../instance/infrastructure.md#the-access-table): who may read, run and deploy which Scrapers.
+
+```sh
+pnpm scwrap access token anna > anna.json
+pnpm scwrap access apply access.json
+pnpm scwrap access show
+```
+
+- `access token <name>` needs no instance. It generates a random token, prints it once on standard error for its holder, and prints the entry for the table on standard output: the token's digest and one rule, `read` on every Scraper, to edit before you add it.
+- `access apply <file>` replaces the instance's table with the file and prints the deployment status, like a deploy. It changes no Release. A pending apply is finished with `access apply <file> --deployment-id <id>`.
+- `access show` prints the table the instance holds, `{}` before one is applied.
+
+`apply` and `show` need the `default` deployer token; any other token answers 403. The instance refuses a table with an entry named `default` or two entries with the same token (400).
 
 ## scwrap secrets set
 

@@ -77,7 +77,6 @@ It asks you to type the stage name, then deletes the stage's Workers with their 
 | `CLOUDFLARE_ACCOUNT_ID` | Derived | The account the instance lives in. When unset, the only account the infrastructure token reaches; a token that reaches several needs it set. |
 | `SCWRAP_INSTANCE_ZONE_ID` | Derived | The zone of the hostname. When unset, the zone of the account whose name the hostname ends in, found with Zone Read. |
 | `SCWRAP_INSTANCE_SHARED_ACCOUNT` | No | `accept` to run in an account that holds other Workers or secrets ([A dedicated account](#a-dedicated-account)). |
-| `SCWRAP_INSTANCE_RUN_TOKENS`, `SCWRAP_INSTANCE_DEPLOYER_TOKENS` | No | [Named tokens](#named-tokens), each optionally limited to some Scrapers. |
 | `SCWRAP_INSTANCE_GRANTS` | No | The [grants table](credentials.md#grants), not secret. Becomes `GRANTS`. |
 | `SCWRAP_INSTANCE_REDIRECT_ORIGIN` | No | An HTTPS origin that every `GET` or `HEAD` outside the API answers `301` to, with the same path and query ([Other paths](http-api.md#other-paths)); unset, those answer `404`. Becomes `REDIRECT_ORIGIN`. |
 | `SCWRAP_INSTANCE_DASHBOARD` | No | `on` to serve the [dashboard](dashboard.md) at `/dashboard/` from its own Worker, `scwrap-instance-<stage>-dashboard`; `off` or unset serves none. |
@@ -177,7 +176,7 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 | `REDIRECT_ORIGIN` | Only while `SCWRAP_INSTANCE_REDIRECT_ORIGIN` is set: the origin that other `GET` requests are redirected to. |
 | `RUN_TOKEN_SHA256` | The SHA-256 digest of the run token ([Tokens](#tokens)). Plain text: the Worker stores no copy of the token. |
 | `RESULT_RETENTION_DAYS` | The result retention in days, plain text, from `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS`. The MCP `list_runs` tool states it. |
-| `RUN_TOKENS` | The named run tokens as a JSON array of name, digest and optional Scraper IDs ([Named tokens](#named-tokens)). |
+| `ACCESS` | The [access table](#the-access-table), once one is applied. The controller sets it with every version it uploads; the Stack never does. |
 | `LOADER` | The Worker Loader that runs each [isolated Release](credentials.md#each-release-in-its-own-sandbox) in its own Dynamic Worker. |
 | `BROWSER` | The account's [Browser Run](https://developers.cloudflare.com/browser-run/), which `browserRun` launches Chromium through in Worker releases ([Providing a Browser](../browser/providing-a-browser.md#browserrun)). |
 | `RELEASE_ENV` | Optional secret. A JSON object of strings that only the [front desk](credentials.md) reads: the [Apify Proxy settings](../providers/apify-proxy.md#configuration), `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_AI_TOKEN` for [Workers AI](../providers/workers-ai.md). |
@@ -198,45 +197,73 @@ The controller Worker is configured through these bindings.
 | `DASHBOARD` | Only while `SCWRAP_INSTANCE_DASHBOARD` is `on`: a service binding to the dashboard Worker, which the controller forwards `/dashboard/*` to. |
 | `DEPLOY_ACCOUNT_ID`, `DEPLOY_WORKER_NAME` | The instance's account and the release Worker's name. |
 | `DEPLOYER_TOKEN_SHA256` | The SHA-256 digest of the deployer token. |
-| `DEPLOYER_TOKENS` | The named deployer tokens, the same shape as `RUN_TOKENS`. |
 | `DEPLOY_API_TOKEN` | Secret. The instance's own Cloudflare token with Workers Scripts Write and Secrets Store Edit ([why it cannot be narrower](#a-dedicated-account)). The Stack uploads it with every controller upload, so applying the Stack rotates it. |
 
 Both Workers use compatibility date `2026-11-12`, without compatibility flags.
 
-The release Worker's secrets are installed when it is first created, and later uploads keep them, so applying the Stack does not change them. [Rotate them](#rotating-secrets) with `scwrap secrets set`. The run and deployer tokens are not secrets of either Worker, so applying the Stack rotates them.
+The release Worker's secrets are installed when it is first created, and later uploads keep them, so applying the Stack does not change them. [Rotate them](#rotating-secrets) with `scwrap secrets set`. The `default` run and deployer tokens are not secrets of either Worker, so applying the Stack rotates them.
 
 ## Tokens
 
-Callers and deployers hold different bearer tokens. Each route group checks only its own, and either group can hold several [named tokens](#named-tokens).
+An instance has two tokens of its own, both named `default`, and an [access table](#the-access-table) of tokens for everyone else.
 
 | Token | Variable | Accepted on | Held by |
 | --- | --- | --- | --- |
 | Run token | `SCWRAP_INSTANCE_RUN_TOKEN` | `/scrapers`, `/results`, `/mcp` | `@scwrap/client` callers, MCP clients, raw HTTP, the [dashboard](dashboard.md) |
-| Deployer token | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | `/deployments`, `/platform-deployments` | CI, the `scwrap` CLI and the Stack's installer |
+| Deployer token | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | `/deployments`, `/platform-deployments`, `/builds`, `/deploy-mcp`, `/secrets` | CI, the `scwrap` CLI and the Stack's installer |
 
-Each token on the other group's routes answers 401, and so does any other bearer. The dashboard page at `/dashboard/` takes no token: it is static and holds no data. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digest it binds, so a leaked digest does not authenticate.
+The two `default` tokens reach every Scraper. Only the `default` deployer token upgrades or rolls back the platform, sets secrets and changes the access table. Each `default` token on the other one's routes answers 401, and so does any bearer the instance does not know. The dashboard page at `/dashboard/` takes no token: it is static and holds no data. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digests it holds, so a leaked digest does not authenticate.
 
-To rotate the run or deployer token, store a new random value under its variable and apply the Stack. The platform upgrade binds the new digest and the old value stops working.
+To rotate a `default` token, store a new random value under its variable and apply the Stack. The platform upgrade binds the new digest and the old value stops working.
 
-### Named tokens
+### The access table
 
-Besides the one run token and the one deployer token, which are named `default` and reach everything, an instance can hold any number of named tokens, each optionally limited to some Scrapers. Give each caller or team its own, so a leak is contained to that token and its Scrapers, and every Run names the token that started it.
+Everyone else, such as a colleague, a team, a scheduler or another repository's CI, gets an entry in the instance's access table. An entry is one token's SHA-256 digest and a list of rules; each rule gives roles on some Scrapers.
 
-```sh
-SCWRAP_INSTANCE_RUN_TOKENS='{"team-a": {"token": "<random>", "scrapers": ["fff-schedule"]}, "dashboard": {"token": "<random>"}}'
-SCWRAP_INSTANCE_DEPLOYER_TOKENS='{"team-a-ci": {"token": "<random>", "scrapers": ["fff-schedule"]}}'
+```json
+{
+  "anna": {
+    "sha256": "<digest>",
+    "rules": [
+      { "scrapers": ["anna-*"], "roles": ["run", "deploy"] },
+      { "scrapers": ["fff-schedule"], "roles": ["read"] }
+    ]
+  },
+  "reporting-ci": {
+    "sha256": "<digest>",
+    "rules": [{ "scrapers": ["heimspiel-*"], "roles": ["deploy"] }]
+  }
+}
 ```
 
-A name is lowercase letters, digits and hyphens, and not `default`. A token is at least 32 characters, such as `openssl rand -hex 32`, and no two names share one. The Stack refuses anything else and names only the variable, never a value. It binds only the digests, as `RUN_TOKENS` on the release Worker and `DEPLOYER_TOKENS` on the controller.
-
-| A token limited to some Scrapers | Gets |
+| Role | Lets the token |
 | --- | --- |
-| Run token | Only those Scrapers in `GET /scrapers` and MCP `list_scrapers`. Every other Scraper's run, runs list, results and items answer 404, as if it were not installed, on HTTP and MCP alike. |
-| Deployer token | `GET /deployments` and deployment status. Deploying or removing only those Scrapers; any other command, a platform upgrade and `PUT` or `DELETE /secrets` answer 403. |
+| `read` | See the Scraper in `GET /scrapers`, MCP and the dashboard, read its Definition, its Runs, their results and items. Starting a Run answers 403. |
+| `run` | Everything `read` does, and start Runs. |
+| `deploy` | Deploy, remove and roll back the Scraper, through the `scwrap` CLI, `/builds` and `/deploy-mcp`, and see it in `GET /deployments` and the deployment history. `deploy` alone does not read or run it. |
 
-A token without `scrapers` reaches every Scraper, and only an unlimited deployer token can upgrade the platform or rotate secrets. Each result record carries `tokenName`, and every request's span carries `scwrap.token.name` ([Tracing](tracing.md)).
+A pattern in `scrapers` is a Scraper ID, a prefix ending in `*` such as `anna-*`, or `*` for every Scraper. A prefix is a namespace: the holder can deploy and run a new Scraper under it without the table changing. Give a team or organization one prefix, and every entry that should reach it a rule with that prefix.
 
-To revoke one token, delete its entry and apply the Stack. The others keep working.
+Every other Scraper is hidden from the token, on HTTP and MCP alike: it is missing from every list, and its run, runs list, results and items answer 404, as if it were not installed. A Scraper's entry in the [grants table](credentials.md#grants) and in [`SCRAPER_SETTINGS`](credentials.md#settings) stays the owner's: a prefix in the access table grants no Capability.
+
+A name is lowercase letters, digits and hyphens, at most 64, and not `default`. No two entries share a token. Each result record carries the name of the entry that started it as `tokenName`, each installed Release the name that deployed it as `deployedBy`, and every request's span carries `scwrap.token.name` ([Tracing](tracing.md)).
+
+#### Giving someone access
+
+1. Generate a token and its entry. The token goes to standard error once, for its holder; the entry, which holds only the digest, goes to standard output:
+
+   ```sh
+   pnpm scwrap access token anna > anna.json
+   ```
+
+2. Edit the entry's rules, then add it to the table file. The file holds only digests, so it can live in a repository and change through review.
+3. Apply the whole file with the `default` deployer token:
+
+   ```sh
+   pnpm scwrap access apply access.json
+   ```
+
+`scwrap access show` prints the table the instance holds. Applying a table replaces it, so to revoke an entry, delete it from the file and apply it again; the others keep working. The controller applies a table like a deploy, under the same lock and with a `deploymentId`: it stores the table in its own storage and uploads a release Worker version with the table as its `ACCESS` binding, then keeps it on every later deploy, platform upgrade, rollback and secret rotation. Applying the Stack does not change it ([`scwrap access`](../deploy/cli.md#scwrap-access)).
 
 ## A dedicated account
 
@@ -277,9 +304,9 @@ A relay kept awake all month by steady proxied traffic adds about $7 for memory 
 
 `pnpm infra:instance:fresh --stage fresh-<name>` runs the whole setup against a stage that must not exist yet, then removes it:
 
-1. It runs `infra:instance:setup` without prompts, which generates the run and deployer tokens, adds [named tokens](#named-tokens) limited to Scrapers, grants the probe Scrapers below their capabilities, and applies the Stack.
+1. It runs `infra:instance:setup` without prompts, which generates the run and deployer tokens, grants the probe Scrapers below their capabilities, and applies the Stack.
 2. It deploys the earthquakes example as a Worker release, runs it once and reads back its stored items.
-3. It checks the named tokens: a token limited to another Scraper sees no earthquakes Run and may not rotate a secret or remove the Release, and revoking one token leaves the others working.
+3. It applies an [access table](#the-access-table) with `scwrap access apply` and checks it: an entry with `run` on `earth*` runs earthquakes, an entry limited to another Scraper sees no earthquakes Run, a `deploy`-only entry may not rotate a secret, remove the Release or read the table, and revoking one entry at runtime leaves the others working.
 4. It deploys the Capability probes from [`fresh-instance/catalog.ts`](../../apps/infra/fresh-instance/catalog.ts), one Worker release per documented Capability, and runs each whose credential it has:
 
    | Probe | Checks | Runs when set |

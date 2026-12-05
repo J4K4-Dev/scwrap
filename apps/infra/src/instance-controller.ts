@@ -23,7 +23,6 @@ interface ControllerProps {
   readonly instanceUrl: string;
   readonly zoneId: string;
   readonly deployerTokenDigest: string;
-  readonly deployerTokens: string;
   readonly deployTokenDigest: string;
   readonly sourceDigest: string;
 }
@@ -95,7 +94,6 @@ const controllerMetadata = (props: ControllerProps) => ({
       text: props.deployerTokenDigest,
       type: "plain_text",
     },
-    { name: "DEPLOYER_TOKENS", text: props.deployerTokens, type: "plain_text" },
   ],
   compatibility_date: "2026-11-12",
   compatibility_flags: [],

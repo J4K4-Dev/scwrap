@@ -55,7 +55,6 @@ export const instanceMetadata = (options: {
   readonly browserOrigins: string;
   readonly grants: string;
   readonly runTokenDigest: string;
-  readonly runTokens: string;
   readonly traces: InstanceTraceTarget | null;
 }) =>
   ({
@@ -101,7 +100,6 @@ export const instanceMetadata = (options: {
         text: options.runTokenDigest,
         type: "plain_text",
       },
-      { name: "RUN_TOKENS", text: options.runTokens, type: "plain_text" },
       {
         name: "RESULT_RETENTION_DAYS",
         text: String(options.resultRetentionDays),

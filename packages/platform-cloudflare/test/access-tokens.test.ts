@@ -20,6 +20,7 @@ const catalog = {
 };
 
 const service: DeploymentService = {
+  access: Effect.succeed(null),
   activeRuns: Effect.succeed(null),
   catalog: () => Effect.succeed(catalog),
   check: () => Effect.die("Unexpected check"),
@@ -55,7 +56,11 @@ const routes = Effect.fn("routes")(function* routes(bindings: {
   readonly RUN_TOKEN_SHA256?: string;
   readonly DEPLOYER_TOKEN_SHA256?: string;
 }) {
-  const tokens = accessTokens(bindings);
+  const tokens = {
+    deployer: accessTokens(bindings.DEPLOYER_TOKEN_SHA256),
+    run: accessTokens(bindings.RUN_TOKEN_SHA256),
+  };
+
   const objects = yield* Ref.make(new Map<string, string>());
 
   const env = {
@@ -138,7 +143,15 @@ const RunRecord = Schema.Struct({
 
 const namedRuns = Effect.fn("namedRuns")(function* namedRuns(
   objects: Ref.Ref<Map<string, string>>,
-  named: readonly { readonly name: string; readonly scrapers?: string[] }[]
+  named: Readonly<
+    Record<
+      string,
+      readonly {
+        readonly roles: readonly ("read" | "run" | "deploy")[];
+        readonly scrapers: readonly string[];
+      }[]
+    >
+  >
 ) {
   const RESULTS = resultsIn(objects);
   const owned = yield* ownersIn(RESULTS, installed, { immediate: true });
@@ -146,18 +159,18 @@ const namedRuns = Effect.fn("namedRuns")(function* namedRuns(
   const env: RuntimeEnvironment = {
     RESULTS,
     owners: owned.owners,
-    runTokens: accessTokens({
-      RUN_TOKENS: JSON.stringify(
-        yield* Effect.all(
-          named.map((token) =>
-            digest(`${token.name}-secret`).pipe(
-              Effect.map((sha256) => ({ ...token, sha256 }))
+    runTokens: accessTokens(
+      yield* digest("run-secret"),
+      JSON.stringify(
+        Object.fromEntries(
+          yield* Effect.forEach(Object.entries(named), ([name, rules]) =>
+            digest(`${name}-secret`).pipe(
+              Effect.map((sha256) => [name, { rules, sha256 }] as const)
             )
           )
         )
-      ),
-      RUN_TOKEN_SHA256: yield* digest("run-secret"),
-    }).run,
+      )
+    ),
     sandbox: owned.sandbox,
   };
 
@@ -202,10 +215,10 @@ it.effect(
     Effect.gen(function* scopedRuns() {
       const objects = yield* Ref.make(new Map<string, string>());
 
-      const route = yield* namedRuns(objects, [
-        { name: "alpha-team", scrapers: ["alpha"] },
-        { name: "ops" },
-      ]);
+      const route = yield* namedRuns(objects, {
+        "alpha-team": [{ roles: ["run"], scrapers: ["alpha"] }],
+        ops: [{ roles: ["run"], scrapers: ["*"] }],
+      });
 
       const beta = yield* route.json(
         RunRecord,
@@ -261,11 +274,16 @@ it.effect(
 it.effect("revokes one named run token without affecting the others", () =>
   Effect.gen(function* revokeOne() {
     const objects = yield* Ref.make(new Map<string, string>());
-    const before = yield* namedRuns(objects, [{ name: "ops" }, { name: "ci" }]);
+    const everything = [{ roles: ["run" as const], scrapers: ["*"] }];
+
+    const before = yield* namedRuns(objects, {
+      ci: everything,
+      ops: everything,
+    });
 
     expect(yield* before.status("ci-secret", "/scrapers")).toBe(200);
 
-    const after = yield* namedRuns(objects, [{ name: "ops" }]);
+    const after = yield* namedRuns(objects, { ops: everything });
 
     expect(yield* after.status("ci-secret", "/scrapers")).toBe(401);
     expect(yield* after.status("ops-secret", "/scrapers")).toBe(200);
@@ -299,16 +317,18 @@ it.effect(
           Effect.succeed({ generation: null, name, versionId: "rotated" }),
       };
 
-      const deployers = accessTokens({
-        DEPLOYER_TOKENS: JSON.stringify([
-          {
-            name: "alpha-ci",
-            scrapers: ["alpha"],
+      const deployers = accessTokens(
+        yield* digest("deployer-secret"),
+        JSON.stringify({
+          "alpha-ci": {
+            rules: [
+              { roles: ["deploy"], scrapers: ["alpha"] },
+              { roles: ["run"], scrapers: ["beta"] },
+            ],
             sha256: yield* digest("alpha-ci-secret"),
           },
-        ]),
-        DEPLOYER_TOKEN_SHA256: yield* digest("deployer-secret"),
-      }).deployer;
+        })
+      );
 
       const send = (
         token: string,
@@ -350,6 +370,8 @@ it.effect(
         ["/platform-deployments", { platform: {} }, "POST"],
         ["/platform-deployments", { rollbackPlatform: null }, "POST"],
         ["/platform-deployments/check", {}, "POST"],
+        ["/platform-deployments", { access: {} }, "POST"],
+        ["/platform-deployments/access", {}, "GET"],
         ["/secrets/BROWSER_USE_API_KEY", {}, "PUT"],
       ] as const) {
         expect(
@@ -375,5 +397,131 @@ it.effect(
       expect(yield* send("alpha-ci-secret", "/deployments", {}, "GET")).toBe(
         200
       );
+    })
+);
+
+it.effect(
+  "gives each role its own reach: read sees without running, run runs, a prefix covers every Scraper it starts, and deploy alone reads nothing",
+  () =>
+    Effect.gen(function* roles() {
+      const objects = yield* Ref.make(new Map<string, string>());
+
+      const route = yield* namedRuns(objects, {
+        ci: [{ roles: ["deploy"], scrapers: ["*"] }],
+        reader: [{ roles: ["read"], scrapers: ["al*"] }],
+        runner: [
+          { roles: ["run"], scrapers: ["alpha"] },
+          { roles: ["read"], scrapers: ["beta"] },
+        ],
+      });
+
+      const beta = yield* route.json(
+        RunRecord,
+        "run-secret",
+        "/scrapers/beta/run",
+        "POST"
+      );
+
+      const listed = Schema.Struct({
+        scrapers: Schema.Array(Schema.Struct({ id: Schema.String })),
+      });
+
+      expect(yield* route.json(listed, "reader-secret", "/scrapers")).toEqual({
+        scrapers: [{ id: "alpha" }],
+      });
+      expect(yield* route.status("reader-secret", "/scrapers/alpha/runs")).toBe(
+        200
+      );
+      expect(
+        yield* route.status("reader-secret", "/scrapers/alpha/run", "POST")
+      ).toBe(403);
+      expect(
+        yield* route.status("reader-secret", `/results/${beta.resultId}`)
+      ).toBe(404);
+
+      expect(yield* route.json(listed, "runner-secret", "/scrapers")).toEqual({
+        scrapers: [{ id: "alpha" }, { id: "beta" }],
+      });
+      expect(
+        yield* route.status("runner-secret", `/results/${beta.resultId}`)
+      ).toBe(200);
+      expect(
+        yield* route.status("runner-secret", "/scrapers/beta/run", "POST")
+      ).toBe(403);
+      expect(
+        yield* route.json(
+          RunRecord,
+          "runner-secret",
+          "/scrapers/alpha/run",
+          "POST"
+        )
+      ).toMatchObject({ scraper: "alpha", tokenName: "runner" });
+
+      expect(yield* route.json(listed, "ci-secret", "/scrapers")).toEqual({
+        scrapers: [],
+      });
+      expect(
+        yield* route.status("ci-secret", "/scrapers/alpha/run", "POST")
+      ).toBe(404);
+    })
+);
+
+it.effect(
+  "shows a token only the Scrapers it may deploy in the deployment state and history",
+  () =>
+    Effect.gen(function* deployView() {
+      const releases = ["alpha", "alpine", "beta"].map((id) => ({
+        digest: "d".repeat(64),
+        id,
+        revision: "r1",
+      }));
+
+      const listing: DeploymentService = {
+        ...service,
+        activeRuns: Effect.succeed([
+          { count: 1, scraper: "alpha" },
+          { count: 2, scraper: "beta" },
+        ]),
+        catalog: () => Effect.succeed({ ...catalog, releases }),
+        history: Effect.succeed({
+          platforms: [],
+          releases: Object.fromEntries(releases.map(({ id }) => [id, []])),
+        }),
+      };
+
+      const deployers = accessTokens(
+        yield* digest("deployer-secret"),
+        JSON.stringify({
+          al: {
+            rules: [
+              { roles: ["deploy"], scrapers: ["al*"] },
+              { roles: ["run"], scrapers: ["beta"] },
+            ],
+            sha256: yield* digest("al-secret"),
+          },
+        })
+      );
+
+      const read = (token: string, path: string) =>
+        serveDeploymentRequest(listing, bearer(path, token), deployers).pipe(
+          Effect.flatMap((response) =>
+            Effect.promise(response.json.bind(response))
+          ),
+          Effect.orDie
+        );
+
+      expect(
+        yield* read("al-secret", "/deployments?include=runs")
+      ).toMatchObject({
+        activeRuns: [{ count: 1, scraper: "alpha" }],
+        releases: [{ id: "alpha" }, { id: "alpine" }],
+      });
+      expect(yield* read("al-secret", "/deployments/history")).toEqual({
+        platforms: [],
+        releases: { alpha: [], alpine: [] },
+      });
+      expect(
+        yield* read("deployer-secret", "/deployments?include=runs")
+      ).toMatchObject({ releases: [{}, {}, {}] });
     })
 );

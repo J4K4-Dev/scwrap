@@ -13,7 +13,7 @@ import {
 import { deprecatedSharedExports } from "@scwrap/deploy/shared";
 import { Effect, Option, Result, Schema, Struct } from "effect";
 
-import { authorizedToken } from "./bearer.js";
+import { authorizedToken, deploysAny } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
 import { DeploymentError } from "./deployment-service.js";
 import { statusErrorResponse, unauthorized } from "./error-body.js";
@@ -281,6 +281,10 @@ export const serveBuildRequest = Effect.fn("serveBuildRequest")(
 
     if (Option.isNone(token)) {
       return unauthorized();
+    }
+
+    if (!deploysAny(token.value)) {
+      return statusErrorResponse(403, "This token may not deploy any Scraper");
     }
 
     const headers = new Headers(request.headers);

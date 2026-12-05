@@ -1,4 +1,5 @@
 import {
+  AccessCommand,
   DeploymentCommand as ScraperDeploymentCommand,
   PlatformRollbackCommand,
   RemovalCommand,
@@ -139,6 +140,7 @@ const DeploymentCommand = Schema.Union([
   RemovalCommand,
   RollbackCommand,
   PlatformRollbackCommand,
+  AccessCommand,
 ]);
 
 const InstalledIdentity = Schema.Struct({
@@ -169,6 +171,7 @@ const deployedFields = (release: typeof InstalledIdentity.Type) => ({
 });
 
 const Manifest = Schema.Struct({
+  access: Schema.optionalKey(Schema.String),
   generation: Schema.NullOr(Schema.String),
   migrationTag: Schema.optionalKey(Schema.NonEmptyString),
   platformKey: Schema.String,
@@ -332,7 +335,7 @@ const verifiedArtifact = Effect.fn("verifiedArtifact")(
 );
 
 const AccessBinding = Schema.Struct({
-  name: Schema.Literals(["GRANTS", "RUN_TOKENS", "RUN_TOKEN_SHA256"]),
+  name: Schema.Literals(["GRANTS", "RUN_TOKEN_SHA256"]),
 });
 
 const accessBindings = Effect.fnUntraced(function* accessBindings(
@@ -492,6 +495,8 @@ export const describeIncompatibilities = (
     )
     .join("; ");
 
+const AccessTableBinding = Schema.Struct({ name: Schema.Literal("ACCESS") });
+
 const assembleDeployment = Effect.fn("assembleDeployment")(
   function* assembleDeployment<R>(
     manifest: typeof Manifest.Type,
@@ -520,6 +525,12 @@ const assembleDeployment = Effect.fn("assembleDeployment")(
 
     const installed = yield* Effect.all(entries);
 
+    const bindings = yield* Schema.decodeUnknownEffect(
+      Schema.Array(Schema.Json)
+    )(platform.metadata.bindings ?? []).pipe(
+      Effect.mapError(() => invalid("Invalid platform bindings"))
+    );
+
     return {
       modules: [
         ...platform.modules,
@@ -528,10 +539,66 @@ const assembleDeployment = Effect.fn("assembleDeployment")(
           name: "installed-releases.mjs",
         },
       ],
-      platform,
+      platform:
+        manifest.access === undefined
+          ? platform
+          : {
+              ...platform,
+              metadata: {
+                ...platform.metadata,
+                bindings: [
+                  ...bindings.filter(
+                    (binding) => !Schema.is(AccessTableBinding)(binding)
+                  ),
+                  { name: "ACCESS", text: manifest.access, type: "plain_text" },
+                ],
+              },
+            },
     };
   }
 );
+
+const accessText = (access: typeof AccessCommand.Type.access) =>
+  JSON.stringify(
+    Object.fromEntries(
+      Object.entries(access).toSorted(([a], [b]) => a.localeCompare(b, "en"))
+    )
+  );
+
+const plannedAccess = (
+  command: typeof DeploymentCommand.Type,
+  active: typeof Manifest.Type | undefined
+) => ("access" in command ? accessText(command.access) : active?.access);
+
+const plannedManifest = Effect.fnUntraced(function* plannedManifest(
+  platformKey: string,
+  releases: typeof Manifest.Type.releases,
+  text: string | undefined,
+  migrationTag: string
+) {
+  let manifest: typeof Manifest.Type = {
+    generation: yield* deploymentDigest(
+      JSON.stringify(
+        text === undefined
+          ? [platformKey, releases]
+          : [platformKey, releases, text]
+      )
+    ),
+    platformKey,
+    releases,
+    versionId: null,
+  };
+
+  if (text !== undefined) {
+    manifest = { ...manifest, access: text };
+  }
+
+  if (migrationTag !== bootstrapMigrationTag) {
+    manifest = { ...manifest, migrationTag };
+  }
+
+  return manifest;
+});
 
 export const deploymentService = Effect.fn("deploymentService")(
   function* deploymentService<R>(
@@ -976,21 +1043,17 @@ export const deploymentService = Effect.fn("deploymentService")(
         );
       }
 
-      const generation = yield* deploymentDigest(
-        JSON.stringify([platformKey, releases])
-      );
-
       const { migration, migrationTag } = yield* pendingMigration(
         target,
         active?.migrationTag ?? bootstrapMigrationTag
       );
 
-      const base = { generation, platformKey, releases, versionId: null };
-
-      const manifest: typeof Manifest.Type =
-        migrationTag === bootstrapMigrationTag
-          ? base
-          : { ...base, migrationTag };
+      const manifest = yield* plannedManifest(
+        platformKey,
+        releases,
+        plannedAccess(command, active),
+        migrationTag
+      );
 
       const prepared: typeof Intent.Type = {
         deploymentId: command.deploymentId,
@@ -1090,6 +1153,9 @@ export const deploymentService = Effect.fn("deploymentService")(
     });
 
     return {
+      access: read("active", Manifest).pipe(
+        Effect.map((active) => active?.access ?? null)
+      ),
       activeRuns:
         runs === undefined
           ? Effect.succeed(null)

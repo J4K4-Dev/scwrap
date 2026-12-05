@@ -5,7 +5,7 @@ import { Clock, Effect, Option, Result, Schema, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { HttpTraceContext } from "effect/http";
 
-import { authorizedToken, mayUse } from "./bearer.js";
+import { authorizedToken, may } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
 import { scraperGrants } from "./credentials.js";
 import {
@@ -517,7 +517,7 @@ export const scraperCatalog = (
 ) => ({
   generation,
   scrapers: Object.values(installed)
-    .filter(({ identity }) => mayUse(token, identity.id))
+    .filter(({ identity }) => may(token, "read", identity.id))
     .map(({ deployedAt, identity }) => ({
       ...identity,
       deployedAt: deployedAt ?? null,
@@ -529,7 +529,9 @@ export const visibleRelease = (
   id: string,
   token: AccessToken
 ) =>
-  Object.hasOwn(installed, id) && mayUse(token, id) ? installed[id] : undefined;
+  Object.hasOwn(installed, id) && may(token, "read", id)
+    ? installed[id]
+    : undefined;
 
 export const scraperDetails = Effect.fnUntraced(function* scraperDetails(
   spec: InstalledRelease,
@@ -589,6 +591,13 @@ const trigger = Effect.fnUntraced(function* trigger(
     });
   }
 
+  if (!may(token, "run", run)) {
+    return errorResponse(403, {
+      code: "out_of_scope",
+      error: `This run token may read ${run} but not run it`,
+    });
+  }
+
   return yield* invoke(spec, request, token, env);
 });
 
@@ -644,7 +653,10 @@ const readResult = Effect.fnUntraced(function* readResult(
 ) {
   const stored = yield* openResult(env, id);
 
-  if (Option.isNone(stored) || !mayUse(token, stored.value.record.scraper)) {
+  if (
+    Option.isNone(stored) ||
+    !may(token, "read", stored.value.record.scraper)
+  ) {
     return notFound();
   }
 
@@ -680,7 +692,7 @@ const readScrapers = Effect.fnUntraced(function* readScrapers(
     ?.id;
 
   if (listed !== undefined) {
-    return mayUse(token, listed)
+    return may(token, "read", listed)
       ? yield* listRuns(env, listed, url.searchParams)
       : notFound();
   }

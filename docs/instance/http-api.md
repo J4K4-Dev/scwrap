@@ -15,7 +15,7 @@ Authorization: Bearer <run token>
 
 A missing or wrong token answers 401 with the [error body](#errors), and so does the deployer token. The run token can run every installed Scraper and read every result, but it cannot deploy. Keep it on servers or in your own browser tab, as the [dashboard](dashboard.md) does. [Tokens](infrastructure.md#tokens) lists which token each route takes.
 
-An instance can also hold [named run tokens](infrastructure.md#named-tokens), each optionally limited to some Scrapers. Such a token sees only those Scrapers: `GET /scrapers` lists only them, and every other Scraper's description, run, runs list, results and items answer 404, as if it were not installed.
+A token from the instance's [access table](infrastructure.md#the-access-table) sees only the Scrapers it has `read` or `run` on: `GET /scrapers` lists only them, and every other Scraper's description, run, runs list, results and items answer 404, as if it were not installed. Starting a Run of a Scraper it may only `read` answers 403 `out_of_scope`.
 
 ## Routes
 
@@ -99,7 +99,7 @@ curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run" \
 
 - **Same key, same input:** one Run. The first request answers 202; every repeat answers 200 with the same `resultId` and an `idempotent-replayed: true` header.
 - **Same key, other input:** 422. Inputs compare as JSON values, so key order and whitespace do not matter.
-- **Scope:** a key belongs to one run token name and one Scraper. Another [named token](infrastructure.md#named-tokens), or another Scraper, using the same key starts its own Run.
+- **Scope:** a key belongs to one run token name and one Scraper. Another [access table entry](infrastructure.md#the-access-table), or another Scraper, using the same key starts its own Run.
 - **Retention:** a key is kept for 24 hours after its first request. After that, the same key starts a new Run.
 - **Failed hand-off:** when the first request answers 503, the key is released, and a retry with it starts the Run.
 
@@ -152,7 +152,7 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
 | `digest` | The digest of the Release's Worker module. |
 | `implementationDigest` | The digest of the code that ran, the same as `digest`. |
 | `startedAt`, `endedAt` | Milliseconds since the epoch. `endedAt` is `null` while running. |
-| `tokenName` | The name of the run token that started the Run: `default` for the instance's run token, or a [named token](infrastructure.md#named-tokens). Records written before named tokens existed have none. |
+| `tokenName` | The name of the run token that started the Run: `default` for the instance's run token, or the name of an [access table entry](infrastructure.md#the-access-table). Older records may have none. |
 | `traceId`, `traceUrl` | The Run's trace: its 32-hex OTLP trace ID, and a link to it when the instance has a [trace link](tracing.md#linking-a-record-to-its-trace). Only on records of an instance that exports traces. |
 
 A `running` record belongs to a Run that is still executing. Reading it asks the Run's owner; when the owner has died or never existed, the record is first marked `failed` with the error `Run abandoned: its owner stopped before the Run ended`. Its stored items are kept; the items of its last unstored chunk are lost. A Run that a [forced deploy](deployment-service.md#forcing-a-deploy) stopped is `failed` with an error that starts `Run stopped by deploy <deploymentId>`, and keeps every item it produced. One whose owner Cloudflare reset during a deploy anyway is `failed` with an error that starts `Run cut by a deploy`.
@@ -244,7 +244,7 @@ Each Run leaves its record as `<resultId>.json` and its items as `<resultId>.ndj
 
 ## Rate limits
 
-An instance has no rate limiter and no quota of its own. Every request with a valid run token is served, and every accepted Run starts at once in its own Run owner, so a caller that starts a thousand Runs gets a thousand Runs, each costing what its Scraper costs ([Monthly cost](infrastructure.md#monthly-cost)). Use [named tokens](infrastructure.md#named-tokens) to tell callers apart, and limit callers on your side.
+An instance has no rate limiter and no quota of its own. Every request with a valid run token is served, and every accepted Run starts at once in its own Run owner, so a caller that starts a thousand Runs gets a thousand Runs, each costing what its Scraper costs ([Monthly cost](infrastructure.md#monthly-cost)). Give each caller its own [access table entry](infrastructure.md#the-access-table) to tell callers apart, and limit callers on your side.
 
 What stops a request is a Cloudflare platform limit ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [Durable Objects limits](https://developers.cloudflare.com/durable-objects/platform/limits/)). A caller sees one of these:
 

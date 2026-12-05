@@ -1094,7 +1094,9 @@ describe("runtime", () => {
             ...env.runTokens,
             {
               name: "elsewhere",
-              scrapers: ["other"],
+              rules: [
+                { roles: ["run" as const], scrapers: ["other"] as const },
+              ],
               sha256: yield* digest("elsewhere"),
             },
           ],

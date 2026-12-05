@@ -12,6 +12,8 @@ import type { BuildOptions, Plugin, PluginBuild } from "esbuild";
 
 import type { ReleaseSource } from "./index.js";
 import {
+  AccessCommand,
+  AccessTable,
   allowedBuildImport,
   Artifact,
   BuildRequest,
@@ -514,6 +516,7 @@ export const createDeployer = (options: {
       | typeof RemovalCommand.Type
       | typeof RollbackCommand.Type
       | typeof PlatformRollbackCommand.Type
+      | typeof AccessCommand.Type
   ) {
     const checked = yield* Schema.decodeEffect(
       Schema.Union([
@@ -521,6 +524,7 @@ export const createDeployer = (options: {
         RemovalCommand,
         RollbackCommand,
         PlatformRollbackCommand,
+        AccessCommand,
       ]),
       { onExcessProperty: "error" }
     )(command);
@@ -533,7 +537,9 @@ export const createDeployer = (options: {
             "application/json"
           )
         ),
-      "rollbackPlatform" in checked ? "/platform-deployments" : "/deployments"
+      "rollbackPlatform" in checked || "access" in checked
+        ? "/platform-deployments"
+        : "/deployments"
     );
 
     if (response.status < 200 || response.status >= 300) {
@@ -556,6 +562,21 @@ export const createDeployer = (options: {
     const { artifact, inputs } = yield* prepare(release);
 
     return { inputs, status: yield* submit({ ...command, artifact }) };
+  });
+
+  const readAccess = Effect.fn("Deployment.readAccess")(function* readAccess() {
+    const response = yield* send(
+      HttpClientRequest.get,
+      "/platform-deployments/access"
+    );
+
+    if (response.status < 200 || response.status >= 300) {
+      return yield* rejected("Reading the access table", response);
+    }
+
+    return yield* response.json.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(AccessTable))
+    );
   });
 
   const rotateSecret = Effect.fn("Deployment.rotateSecret")(
@@ -660,6 +681,7 @@ export const createDeployer = (options: {
     // oxlint-disable-next-line typescript/no-deprecated -- this line defines the deprecated method; it does not call it.
     deploy,
     prepare,
+    readAccess,
     readDeployments,
     rotateSecret,
     submit: submitCommand,
@@ -676,4 +698,5 @@ interface Submit<Submitted> {
 type RemovalOrRollback =
   | typeof RemovalCommand.Type
   | typeof RollbackCommand.Type
-  | typeof PlatformRollbackCommand.Type;
+  | typeof PlatformRollbackCommand.Type
+  | typeof AccessCommand.Type;

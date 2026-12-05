@@ -35,7 +35,6 @@ import {
   instanceSecretDigest,
   instanceSecretProvider,
 } from "./src/instance-secret.js";
-import { instanceTokens } from "./src/instance-tokens.js";
 import {
   InstanceToolchain,
   instanceToolchainDigest,
@@ -214,9 +213,6 @@ export default Alchemy.Stack(
       runTokenDigest: yield* instanceSecretDigest(
         "SCWRAP_INSTANCE_RUN_TOKEN"
       ).pipe(Effect.orDie),
-      runTokens: yield* instanceTokens("SCWRAP_INSTANCE_RUN_TOKENS").pipe(
-        Effect.orDie
-      ),
       sourceDigest,
       traces,
       workerName,
@@ -252,9 +248,6 @@ export default Alchemy.Stack(
       ).pipe(Effect.orDie),
       deployerTokenDigest: yield* instanceSecretDigest(
         "SCWRAP_INSTANCE_DEPLOYER_TOKEN"
-      ).pipe(Effect.orDie),
-      deployerTokens: yield* instanceTokens(
-        "SCWRAP_INSTANCE_DEPLOYER_TOKENS"
       ).pipe(Effect.orDie),
       instanceUrl: address.origin,
       releaseWorkerName: bootstrap.workerName,

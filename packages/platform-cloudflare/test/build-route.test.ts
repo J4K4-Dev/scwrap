@@ -7,7 +7,6 @@ import {
 } from "@scwrap/deploy/protocol";
 import { Effect, Schema } from "effect";
 
-import { accessTokens } from "../src/bearer.js";
 import { serveBuildRequest } from "../src/build-route.js";
 import { serveDeployMcp } from "../src/deploy-mcp.js";
 import { serveDeploymentRequest } from "../src/deployment-http.js";
@@ -51,6 +50,7 @@ const instance = Effect.fn("instance")(function* instance(options: {
   const built: string[] = [];
 
   const service: DeploymentService = {
+    access: Effect.succeed(null),
     activeRuns: Effect.succeed(null),
     catalog: () =>
       Effect.succeed({
@@ -82,16 +82,14 @@ const instance = Effect.fn("instance")(function* instance(options: {
       ),
   };
 
-  const deployers = accessTokens({
-    DEPLOYER_TOKENS: JSON.stringify([
-      { name: "ci", sha256: yield* digest("ci-secret") },
-      {
-        name: "other",
-        scrapers: ["other"],
-        sha256: yield* digest("other-secret"),
-      },
-    ]),
-  }).deployer;
+  const deployers = [
+    { name: "ci", sha256: yield* digest("ci-secret") },
+    {
+      name: "other",
+      rules: [{ roles: ["deploy" as const], scrapers: ["other"] as const }],
+      sha256: yield* digest("other-secret"),
+    },
+  ];
 
   const run = yield* promising();
 
@@ -486,6 +484,7 @@ describe("serveBuildRequest", () => {
           "GET /deployments": ["list_deployments"],
           "GET /deployments/<deploymentId>": ["get_deployment"],
           "GET /deployments/history": ["deployment_history"],
+          "GET /platform-deployments/access": [],
           "POST /builds": ["check_scraper", "deploy_scraper"],
           "POST /builds/<buildId>/deploy": ["deploy_build"],
           "POST /deployments": ["remove_scraper", "rollback_scraper"],

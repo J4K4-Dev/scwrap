@@ -31,8 +31,11 @@ export class DeploymentController extends DurableObject {
       });
     }).pipe(Effect.provide(FetchHttpClient.layer)));
   }
+  async access() {
+    return run((await this.service).access);
+  }
   async fetch(request) {
-    const deployers = accessTokens(this.env).deployer;
+    const deployers = accessTokens(this.env.DEPLOYER_TOKEN_SHA256, await this.access());
     if (deployers.length === 0 || !this.env.DEPLOY_API_TOKEN) return Response.json({code:'controller_not_initialized',error:'Controller not initialized'},{status:503});
     return run(serveDeploymentRequest(await this.service, request, deployers));
   }
@@ -43,14 +46,15 @@ const dashboardPath = '/dashboard';
 
 const deploymentsOf = env => env.DEPLOYMENTS.get(env.DEPLOYMENTS.idFromName('instance'));
 
-const build = (request, env, serve) => {
+const build = async (request, env, serve) => {
   if (!env.BUILDER || !env.TOOLCHAIN) return Response.json({code:'unavailable',error:'The instance has no builder'},{status:503});
+  const deployers = accessTokens(env.DEPLOYER_TOKEN_SHA256, await deploymentsOf(env).access());
   return run(serve({
     builder: forwarded => env.BUILDER.fetch(forwarded),
     controller: forwarded => deploymentsOf(env).fetch(forwarded),
     identify: code => env.RELEASE.identify(code),
     toolchain: env.TOOLCHAIN,
-    deployers: accessTokens(env).deployer,
+    deployers,
   }, request));
 };
 

@@ -16,7 +16,13 @@ import { Argument, Command, Flag } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 
 import { collectSource, createDeployer } from "./client.js";
-import { BuildRequest, DeploymentFailure } from "./protocol.js";
+import {
+  AccessTable,
+  BuildRequest,
+  DeploymentFailure,
+  TokenName,
+  digest,
+} from "./protocol.js";
 import type {
   BuildStatus,
   DeploymentCommand,
@@ -584,6 +590,92 @@ const setSecret = Command.make(
   )
 );
 
+const accessToken = Command.make(
+  "token",
+  { name: Argument.String("name") },
+  Effect.fn(function* accessToken({ name }) {
+    if (!Schema.is(TokenName)(name) || name === "default") {
+      return yield* new DeploymentFailure({
+        reason:
+          "An entry's name is lowercase letters, digits and hyphens, at most 64, and not default",
+      });
+    }
+
+    const bytes = yield* (yield* SecureRandom.SecureRandom).randomBytes(32);
+
+    const token = [...bytes]
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+
+    yield* Console.error(
+      `Token for ${name}, shown once; hand it to its holder and keep no copy:`
+    );
+    yield* Console.error(token);
+    yield* Console.log(
+      JSON.stringify({
+        [name]: {
+          rules: [{ roles: ["read"], scrapers: ["*"] }],
+          sha256: yield* digest(token),
+        },
+      })
+    );
+
+    return yield* Effect.void;
+  })
+).pipe(
+  Command.withDescription(
+    "Generate a token and print its access table entry, which holds only the token's digest; edit its rules, add it to the table and apply it"
+  )
+);
+
+const accessShow = Command.make(
+  "show",
+  {},
+  Effect.fn(function* accessShow() {
+    const { client } = yield* deployer();
+
+    yield* Console.log(JSON.stringify(yield* client.readAccess(), null, 2));
+  })
+).pipe(
+  Command.withDescription(
+    "Print the instance's access table; needs the default deployer token"
+  )
+);
+
+const accessApply = Command.make(
+  "apply",
+  {
+    deploymentId: resubmission,
+    file: Argument.String("file"),
+  },
+  Effect.fn(function* accessApply({ deploymentId, file }) {
+    const access = yield* readJson(file, AccessTable);
+
+    return yield* submitOnce(
+      deploymentId,
+      (submitted, expectedGeneration) => ({
+        access,
+        deploymentId: submitted,
+        expectedGeneration,
+      }),
+      { access: file },
+      `scwrap access apply ${file}`,
+      false
+    );
+  })
+).pipe(
+  Command.withDescription(
+    "Replace the instance's access table with the JSON file, without changing any Release; needs the default deployer token"
+  )
+);
+
+const accessCommand = Command.make("access").pipe(
+  Command.withDescription(
+    "Manage who may read, run and deploy which Scrapers on the instance"
+  ),
+  Command.withSubcommands([accessToken, accessShow, accessApply])
+);
+
 const secrets = Command.make("secrets").pipe(
   Command.withDescription("Rotate the release Worker's secrets"),
   Command.withSubcommands([setSecret])
@@ -598,6 +690,7 @@ export const command = root.pipe(
     remove,
     rollback,
     platformCommand,
+    accessCommand,
     secrets,
   ])
 );
