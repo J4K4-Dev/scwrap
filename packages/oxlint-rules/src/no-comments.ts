@@ -212,6 +212,19 @@ const noComments = defineRule({
           })
           .filter((entry) => entry.kind !== "types");
 
+        for (const entry of entries) {
+          if (
+            entry.kind === "directive" &&
+            !tripleSlash(entry.text) &&
+            !/ -- \S/u.test(entry.text)
+          ) {
+            context.report({
+              loc: entry.comment.loc,
+              messageId: "directiveReason",
+            });
+          }
+        }
+
         for (const run of runsOf(source, entries)) {
           const [first] = run;
           const last = run.at(-1);
@@ -271,6 +284,8 @@ const noComments = defineRule({
     messages: {
       comment:
         "Comments are banned. Say it in a name, a type, a test, or the commit. Tool directives carry their reason after --; a type assertion takes a one-line SAFETY: invariant.",
+      directiveReason:
+        "A tool directive needs a nonempty reason after --. Explain why this exception is necessary, or remove it.",
     },
     type: "problem",
   },

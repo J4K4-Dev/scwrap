@@ -70,6 +70,12 @@ const moduleSourceVisitors = (
   ImportExpression(node: ESTree.ImportExpression) {
     report(node, node.source);
   },
+  TSExternalModuleReference(node: ESTree.TSExternalModuleReference) {
+    report(node, node.expression);
+  },
+  TSImportType(node: ESTree.TSImportType) {
+    report(node, node.source);
+  },
 });
 
 const importsIn = (
@@ -103,6 +109,14 @@ const noCrossLayerImports = defineRule({
       if (!isWithin(filename, "apps/infra") && isWithin(target, "apps/infra")) {
         context.report({ messageId: "infraOwner", node });
       }
+
+      if (
+        (isWithin(filename, "packages/earthquakes") ||
+          isWithin(filename, "packages/kitchen-sink")) &&
+        isWithin(target, "packages/deploy")
+      ) {
+        context.report({ messageId: "scraperDeployment", node });
+      }
     });
   },
   meta: {
@@ -114,6 +128,8 @@ const noCrossLayerImports = defineRule({
       infraOwner:
         "apps/infra owns the Alchemy Stack; import the resource's own module instead.",
       packageApp: "Packages cannot import application code.",
+      scraperDeployment:
+        "A Scraper owns its Definition and Implementation, not its Release. Move deployment wiring to apps/infra.",
     },
     type: "problem",
   },

@@ -13,12 +13,19 @@ const docsDirectory = new URL("../../../docs/", import.meta.url);
 
 const pageTitle = /^(?:title:\s*|# )(?<title>.+)$/mu;
 
-const page = (path: string) => ({
-  link: `/${path}`,
-  text:
-    pageTitle.exec(readFileSync(new URL(`${path}.md`, docsDirectory), "utf-8"))
-      ?.groups?.title ?? path,
-});
+const sidebarPages = new Set(["README.md"]);
+
+const page = (path: string) => {
+  sidebarPages.add(`${path}.md`);
+
+  return {
+    link: `/${path}`,
+    text:
+      pageTitle.exec(
+        readFileSync(new URL(`${path}.md`, docsDirectory), "utf-8")
+      )?.groups?.title ?? path,
+  };
+};
 
 const siteUrl = "https://scwrap.dev";
 
@@ -170,6 +177,24 @@ export default defineConfig({
       },
     ],
   ],
+  transformPageData: (pageData) => {
+    if (!sidebarPages.has(pageData.filePath)) {
+      throw new Error(
+        `docs/${pageData.filePath}: add this page to the sidebar in apps/docs/.vitepress/config.ts.`
+      );
+    }
+
+    for (const field of ["title", "description"] as const) {
+      if (
+        !Object.hasOwn(pageData.frontmatter, field) ||
+        pageData[field].trim() === ""
+      ) {
+        throw new Error(
+          `docs/${pageData.relativePath}: frontmatter ${field} must be a nonempty string.`
+        );
+      }
+    }
+  },
   vite: {
     plugins: [
       mermaidFromDist(),

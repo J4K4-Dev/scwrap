@@ -8,6 +8,7 @@
     "build": "vitepress build",
     "dev": "vitepress dev --port 4100",
     "preview": "vitepress preview --port 4100",
+    "test": "node --test .vitepress/*.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

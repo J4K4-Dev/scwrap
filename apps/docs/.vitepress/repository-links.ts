@@ -66,6 +66,12 @@ export const repositoryLinks = (docsRoot: string) => (md: MarkdownRenderer) => {
     const repositoryDirectory = docsRoot.slice(0, -docsDirectory.length);
 
     for (const token of state.tokens) {
+      if (token.type === "heading_open" && token.tag === "h1") {
+        throw new Error(
+          `docs/${pagePath}: use frontmatter title for the page heading, not an H1.`
+        );
+      }
+
       if (token.type === "fence" && token.info.trim() === "mermaid") {
         token.content = token.content.replaceAll(mermaidClickPattern, (href) =>
           resolveRepositoryHref(href, pagePath, repositoryDirectory)

@@ -8,7 +8,12 @@ import {
   Ref,
   Schema,
 } from "effect";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import {
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 import { TestClock } from "effect/testing";
 
 import {
@@ -108,5 +113,44 @@ it.effect.prop(
           }).reason
         ).toBe("source failure");
       }
+    })
+);
+
+it.effect.prop(
+  "waits 250 then 500 milliseconds before retrying transient reads",
+  { method: Arbitrary.schema(Schema.Literals(["GET", "HEAD"])) },
+  ({ method }) =>
+    Effect.gen(function* retryTiming() {
+      const calls = yield* Ref.make(0);
+
+      const client = retryHttpClient(
+        HttpClient.make((request) =>
+          Ref.update(calls, (count) => count + 1).pipe(
+            Effect.as(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(null, { status: 503 })
+              )
+            )
+          )
+        )
+      );
+
+      const result = yield* client
+        .execute(HttpClientRequest.make(method)("https://source.example/feed"))
+        .pipe(Effect.flip, Effect.forkChild);
+
+      yield* TestClock.adjust("249 millis");
+      expect(yield* Ref.get(calls)).toBe(1);
+      yield* TestClock.adjust("1 millis");
+      expect(yield* Ref.get(calls)).toBe(2);
+      yield* TestClock.adjust("499 millis");
+      expect(yield* Ref.get(calls)).toBe(2);
+      yield* TestClock.adjust("1 millis");
+      expect(yield* Ref.get(calls)).toBe(3);
+
+      const failure = yield* Fiber.join(result);
+
+      expect(httpFailure(failure)._tag).toBe("UpstreamDown");
     })
 );
