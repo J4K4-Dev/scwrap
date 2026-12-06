@@ -1,0 +1,4 @@
+{ "name": "spike-sandbox", "main": "index.js", "no_bundle": true, "compatibility_date": "2026-11-12",
+  "durable_objects": { "bindings": [{ "name": "RUNNER", "class_name": "Runner" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Runner"] }],
+  "worker_loaders": [{ "binding": "LOADER" }] }

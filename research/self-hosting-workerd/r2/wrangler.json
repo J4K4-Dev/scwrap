@@ -1,0 +1,2 @@
+{ "name": "spike-r2", "main": "index.js", "no_bundle": true, "compatibility_date": "2026-11-12",
+  "r2_buckets": [{ "binding": "RESULTS", "bucket_name": "run-results" }] }
