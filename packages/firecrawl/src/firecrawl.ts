@@ -1,18 +1,12 @@
 import {
-  frontDeskHttpClient,
+  Connection,
   httpStatusFailure,
-  InstanceCredentials,
   isTransientHttpFailure,
   QuotaExhausted,
   SchemaDrift,
   UpstreamDown,
 } from "@scwrap/domain";
-import type {
-  Blocked,
-  CountryCode,
-  FrontDeskFirecrawlProvider,
-  RateLimited,
-} from "@scwrap/domain";
+import type { Blocked, CountryCode, RateLimited } from "@scwrap/domain";
 import {
   Context,
   Duration,
@@ -24,7 +18,7 @@ import {
   Schedule,
   Schema,
 } from "effect";
-import type { Cause, Redacted } from "effect";
+import type { Cause } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import type { HttpClientError, HttpClientResponse } from "effect/http";
 
@@ -122,7 +116,7 @@ export class Firecrawl extends Context.Service<
     Firecrawl.use((firecrawl) => firecrawl.map(url, options));
 }
 
-const frontDeskOrigin = "https://firecrawl.front-desk";
+const origin = "https://firecrawl.connection";
 
 const sampleLength = 500;
 
@@ -317,55 +311,23 @@ const resilient = (client: HttpClient.HttpClient): Client =>
     })
   );
 
-export interface Direct {
-  readonly url: string;
-  readonly token: Option.Option<Redacted.Redacted>;
-}
-
-export const firecrawlProvider = (
-  provider: FrontDeskFirecrawlProvider,
-  direct: () => Effect.Effect<Direct, UpstreamDown>
+export const firecrawl = <const Name extends string = "default">(
+  options: { readonly connection?: Name } = {}
 ) =>
-  Layer.effect(
-    Firecrawl,
-    Effect.gen(function* provided() {
-      const http = yield* HttpClient.HttpClient;
+  Connection.layer("firecrawl", options.connection, (connection) => {
+    const client = resilient(
+      Connection.httpClient(
+        // oxlint-disable-next-line typescript/promise-function-async -- a connection's fetch is a Promise boundary.
+        (request) => connection.fetch(request),
+        { "scwrap.firecrawl.connection": options.connection ?? "default" }
+      ).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl(origin)))
+    );
 
-      const connect = Effect.gen(function* connect() {
-        const credentials = yield* InstanceCredentials;
-
-        if (Option.isSome(credentials)) {
-          return frontDeskHttpClient({
-            annotations: { "scwrap.firecrawl": provider },
-            outsideInstance:
-              "Firecrawl reaches the front desk only inside an instance",
-            // oxlint-disable-next-line typescript/promise-function-async -- firecrawlFetch is the front desk's RPC method, a Promise boundary.
-            send: (desk, request) => desk.firecrawlFetch(provider, request),
-          }).pipe(
-            HttpClient.mapRequest(HttpClientRequest.prependUrl(frontDeskOrigin))
-          );
-        }
-
-        const { token, url } = yield* direct();
-
-        return http.pipe(
-          HttpClient.mapRequest(HttpClientRequest.prependUrl(url)),
-          HttpClient.mapRequest((request) =>
-            Option.match(token, {
-              onNone: () => request,
-              onSome: (value) => HttpClientRequest.bearerToken(request, value),
-            })
-          )
-        );
-      }).pipe(Effect.map(resilient));
-
-      return Firecrawl.of({
-        map: (url, options = {}) =>
-          connect.pipe(Effect.flatMap((client) => map(client, url, options))),
-        scrape: (url, options = {}) =>
-          connect.pipe(
-            Effect.flatMap((client) => scrape(client, url, options))
-          ),
-      });
-    })
-  );
+    return Layer.succeed(
+      Firecrawl,
+      Firecrawl.of({
+        map: (url, mapOptions = {}) => map(client, url, mapOptions),
+        scrape: (url, scrapeOptions = {}) => scrape(client, url, scrapeOptions),
+      })
+    );
+  });

@@ -1,6 +1,9 @@
 import {
   Artifact,
   BuildStatus,
+  ConnectionList,
+  connectionsDeclaration,
+  connectionsFile,
   DeploymentState,
   DeploymentStatus,
   digest,
@@ -34,7 +37,6 @@ const Built = Schema.Struct({
 });
 
 interface SandboxIdentity {
-  readonly grants?: readonly string[] | undefined;
   readonly id: string | null;
   readonly maxRunDuration: number | null;
   readonly revision: string | null;
@@ -71,33 +73,6 @@ const deprecationWarning = (artifact: typeof Artifact.Type) => {
   return deprecated.length === 0
     ? ""
     : `Warning: ${artifact.id} imports ${deprecated.map((name) => `${name} (deprecated in @scwrap/deploy ${deprecatedSharedExports[name] ?? ""})`).join(", ")} from ${sharedModule}. A later platform removes them; rebuild against the replacement before upgrading.`;
-};
-
-const frontDeskCalls = {
-  "ai:workers-ai": [".aiFetch("],
-  "browser:browser-run": [".browserOpen(", '"browser-run"'],
-  "browser:browser-use": [".browserOpen(", '"browser-use"'],
-  "firecrawl:cloud": [".firecrawlFetch(", '"cloud"'],
-  "firecrawl:self-hosted": [".firecrawlFetch(", '"self-hosted"'],
-  "proxy:apify": [".proxyFetch("],
-} satisfies Readonly<Record<string, readonly string[]>>;
-
-const ungrantedWarning = (
-  artifact: typeof Artifact.Type,
-  grants: readonly string[] | undefined
-) => {
-  const ungranted = Object.entries(frontDeskCalls)
-    .filter(
-      ([capability, calls]) =>
-        grants !== undefined &&
-        !grants.includes(capability) &&
-        calls.every((marker) => artifact.code.includes(marker))
-    )
-    .map(([capability]) => capability);
-
-  return ungranted.length === 0
-    ? ""
-    : `Warning: ${artifact.id} uses ${ungranted.join(", ")}, which the instance's grants table does not give it. The front desk refuses those calls with "Scraper ${artifact.id} holds no grant for …", which the Release sees as a transport failure, until the instance owner adds ${ungranted.length === 1 ? "the grant" : "the grants"} to SCWRAP_INSTANCE_GRANTS and applies the Stack.`;
 };
 
 const failed = (status: typeof BuildStatus.Type, diagnostics: string) =>
@@ -142,10 +117,7 @@ const releaseOf = Effect.fn("Build.release")(function* releaseOf(
 
   return {
     artifact,
-    warnings: [
-      deprecationWarning(artifact),
-      ungrantedWarning(artifact, loaded.grants),
-    ]
+    warnings: [deprecationWarning(artifact)]
       .filter((warning) => warning !== "")
       .join("\n"),
   };
@@ -274,6 +246,54 @@ const DeployBuild = Schema.fromJsonString(
   Schema.Struct({ force: Schema.optionalKey(Schema.Boolean) })
 );
 
+const BuildBody = Schema.fromJsonString(
+  Schema.StructWithRest(
+    Schema.Struct({
+      entry: Schema.optionalKey(Schema.String),
+      files: Schema.Record(Schema.String, Schema.String),
+    }),
+    [Schema.Record(Schema.String, Schema.Json)]
+  )
+);
+
+const withConnections = Effect.fn("Build.connections")(
+  function* withConnections(route: BuildRoute, request: Request, body: string) {
+    const parsed = Schema.decodeUnknownOption(BuildBody)(body);
+
+    if (Option.isNone(parsed)) {
+      return body;
+    }
+
+    const response = yield* call(
+      // oxlint-disable-next-line typescript/promise-function-async -- the controller is a Durable Object stub, a Promise boundary.
+      () =>
+        route.controller(
+          new Request(new URL("/connections", request.url).href, {
+            headers: {
+              authorization: request.headers.get("authorization") ?? "",
+            },
+          })
+        ),
+      "The deployment controller"
+    );
+
+    const list = yield* json(
+      response,
+      ConnectionList,
+      "The deployment controller"
+    );
+
+    const { entry, files } = parsed.value;
+    const names = Object.keys(files).filter((name) => name !== connectionsFile);
+
+    return JSON.stringify({
+      ...parsed.value,
+      entry: entry ?? (names.length === 1 ? names[0] : undefined),
+      files: { ...files, [connectionsFile]: connectionsDeclaration(list) },
+    });
+  }
+);
+
 export const serveBuildRequest = Effect.fn("serveBuildRequest")(
   function* serveBuildRequest(
     route: BuildRoute,
@@ -348,11 +368,13 @@ export const serveBuildRequest = Effect.fn("serveBuildRequest")(
       return yield* settle(route, request, response);
     }
 
-    const body = yield* Effect.tryPromise({
+    const submitted = yield* Effect.tryPromise({
       catch: () =>
         new DeploymentError({ message: "Unreadable build body", status: 400 }),
       try: request.text.bind(request),
     });
+
+    const body = yield* withConnections(route, request, submitted);
 
     const response = yield* call(
       // oxlint-disable-next-line typescript/promise-function-async -- the builder is a service binding, a Promise boundary.

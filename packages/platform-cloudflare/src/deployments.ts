@@ -22,5 +22,3 @@ export type {
   DeploymentStateStore,
   DeploymentStore,
 } from "./deployment-service.js";
-
-export { Grants } from "./credentials.js";

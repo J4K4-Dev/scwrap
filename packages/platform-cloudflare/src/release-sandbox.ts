@@ -1,12 +1,17 @@
 // @effect-diagnostics asyncFunction:off -- requestLimit wraps the sandbox's fetch and front-desk RPC calls, which are Promise boundaries the runtime calls.
 import {
+  Connection,
   InstanceCredentials,
   InvalidInput,
   RequestLimitExceeded,
   RunTimeout,
   SchemaDrift,
 } from "@scwrap/domain";
-import type { InstanceCredentialsService } from "@scwrap/domain";
+import type {
+  AnyConnection,
+  InstanceCredentialsService,
+  LegacyInstanceCredentialsService,
+} from "@scwrap/domain";
 import { ConfigProvider, Effect, Option, Schema, Stream } from "effect";
 import {
   FetchHttpClient,
@@ -28,7 +33,9 @@ import type { TracesDesk } from "./tracing.js";
 export interface ReleaseModule {
   readonly definition: ReleaseDefinition;
   readonly maxRunDuration?: number | undefined;
-  readonly stream?: (input: Schema.Json) => Stream.Stream<unknown, unknown>;
+  readonly stream?: (
+    input: Schema.Json
+  ) => Stream.Stream<unknown, unknown, AnyConnection>;
 }
 
 export interface SandboxRun {
@@ -73,19 +80,23 @@ export const requestLimit = () => {
     credentials: (
       credentials: InstanceCredentialsService
     ): InstanceCredentialsService => ({
-      // oxlint-disable-next-line typescript/promise-function-async -- aiFetch is the front desk's RPC method, a Promise boundary.
-      aiFetch: watching((request) => credentials.aiFetch(request)),
+      aiFetch: watching(
+        // oxlint-disable-next-line typescript/promise-function-async -- aiFetch is the front desk's RPC method, a Promise boundary.
+        (connection, request) => credentials.aiFetch(connection, request)
+      ),
       browserOpen: watching(
         // oxlint-disable-next-line typescript/promise-function-async -- browserOpen is the front desk's RPC method, a Promise boundary.
-        (provider, options) => credentials.browserOpen(provider, options)
+        (provider, connection, options) =>
+          credentials.browserOpen(provider, connection, options)
       ),
       firecrawlFetch: watching(
         // oxlint-disable-next-line typescript/promise-function-async -- firecrawlFetch is the front desk's RPC method, a Promise boundary.
-        (provider, request) => credentials.firecrawlFetch(provider, request)
+        (connection, request) => credentials.firecrawlFetch(connection, request)
       ),
       proxyFetch: watching(
         // oxlint-disable-next-line typescript/promise-function-async -- proxyFetch is the front desk's RPC method, a Promise boundary.
-        (request, route) => credentials.proxyFetch(request, route)
+        (connection, request, route) =>
+          credentials.proxyFetch(connection, request, route)
       ),
     }),
     exceeded: () =>
@@ -97,6 +108,21 @@ export const requestLimit = () => {
     watching,
   };
 };
+
+const legacyDesk = (
+  desk: InstanceCredentialsService
+): LegacyInstanceCredentialsService => ({
+  // oxlint-disable-next-line typescript/promise-function-async -- the front desk is an RPC stub, a Promise boundary.
+  aiFetch: (request) => desk.aiFetch("default", request),
+  // oxlint-disable-next-line typescript/promise-function-async -- the front desk is an RPC stub, a Promise boundary.
+  browserOpen: (provider, options) =>
+    desk.browserOpen(provider, "default", options),
+  // oxlint-disable-next-line typescript/promise-function-async -- the front desk is an RPC stub, a Promise boundary.
+  firecrawlFetch: (_provider, request) =>
+    desk.firecrawlFetch("default", request),
+  // oxlint-disable-next-line typescript/promise-function-async -- the front desk is an RPC stub, a Promise boundary.
+  proxyFetch: (request, route) => desk.proxyFetch("default", request, route),
+});
 
 export const sandboxFrames = (
   release: ReleaseModule,
@@ -132,9 +158,10 @@ export const sandboxFrames = (
               SCWRAP_RUN_ID: options.runId,
             })
           ),
+          Stream.provide(Connection.frontDesk(options.credentials)),
           Stream.provideService(
             InstanceCredentials,
-            Option.some(options.credentials)
+            Option.some(legacyDesk(options.credentials))
           ),
           Stream.provideService(
             FetchHttpClient.Fetch,

@@ -64,6 +64,7 @@ const Ownership = Schema.Struct({
 
 const BrowserSessions = Schema.Array(
   Schema.Struct({
+    connection: Schema.optionalKey(Schema.String),
     expiresAt: Schema.Finite,
     id: Schema.String,
     stopAttempts: Schema.Int.pipe(
@@ -73,6 +74,7 @@ const BrowserSessions = Schema.Array(
 );
 
 const OpenedSession = Schema.Struct({
+  connection: Schema.optionalKey(Schema.String),
   expiresAt: Schema.Finite,
   id: Schema.String,
 });
@@ -99,7 +101,8 @@ export interface RunOwnerEnvironment extends SettingsEnvironment {
   readonly RESULTS: ResultBucket;
   readonly generation?: string | undefined;
   readonly stopBrowserSession: (
-    id: string
+    id: string,
+    connection: string | undefined
   ) => Effect.Effect<void, CredentialsRefused>;
   readonly sandboxFor?:
     | ((release: InstalledRelease) => () => ReleaseSandbox)
@@ -607,8 +610,8 @@ export const runOwner = (
 
       const stopped = yield* Effect.forEach(
         open,
-        ({ id }) =>
-          env.stopBrowserSession(id).pipe(
+        ({ connection, id }) =>
+          env.stopBrowserSession(id, connection).pipe(
             Effect.as([id]),
             Effect.catchCause(() =>
               Effect.logWarning(

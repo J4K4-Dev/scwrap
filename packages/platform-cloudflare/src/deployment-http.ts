@@ -8,7 +8,7 @@ import {
   HttpClientResponse,
 } from "effect/http";
 
-import { authorizedToken, isAdmin, may } from "./bearer.js";
+import { authorizedToken, deploysAny, isAdmin, may } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
 import { deploymentCloud } from "./deployment-cloud.js";
 import type { DeploymentTarget } from "./deployment-cloud.js";
@@ -362,6 +362,75 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
   })
 );
 
+const serveConnections = Effect.fn("serveConnections")(
+  function* serveConnections<R>(
+    service: DeploymentService<R>,
+    request: Request,
+    token: AccessToken
+  ) {
+    const url = new URL(request.url);
+    const caller = { admin: isAdmin(token), name: token.name };
+
+    if (!deploysAny(token)) {
+      return outOfScope();
+    }
+
+    if (url.pathname === "/connections" && request.method === "GET") {
+      const connections = yield* service.connections;
+
+      return Response.json({
+        connections: connections.filter(
+          (connection) =>
+            caller.admin || connection.shared || connection.owner === token.name
+        ),
+        token: token.name,
+      });
+    }
+
+    if (url.pathname === "/connections" && request.method === "POST") {
+      const body = yield* Effect.tryPromise({
+        catch: () =>
+          new DeploymentError({
+            message: "Unreadable connection",
+            status: 400,
+          }),
+        try: request.text.bind(request),
+      });
+
+      if (body.length > 64 * 1024) {
+        return tooLarge();
+      }
+
+      return Response.json(yield* service.connect(caller, body));
+    }
+
+    const target =
+      /^\/connections\/(?<provider>[a-z-]{1,32})\/(?<name>[a-z0-9][a-z0-9-]{0,63})$/u.exec(
+        url.pathname
+      )?.groups;
+
+    if (
+      request.method !== "DELETE" ||
+      target?.provider === undefined ||
+      target.name === undefined
+    ) {
+      return notFound();
+    }
+
+    return Response.json(
+      yield* service.disconnect(
+        caller,
+        target.provider,
+        target.name,
+        url.searchParams.get("owner") ?? token.name
+      )
+    );
+  },
+  Effect.catchTag("DeploymentError", ({ message, status }) =>
+    Effect.succeed(statusErrorResponse(status, message))
+  )
+);
+
 export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
   function* serveDeploymentRequest<R>(
     service: DeploymentService<R>,
@@ -375,6 +444,10 @@ export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
     }
 
     const path = new URL(request.url).pathname;
+
+    if (path === "/connections" || path.startsWith("/connections/")) {
+      return yield* serveConnections(service, request, authorized.value);
+    }
 
     if (!path.startsWith("/secrets/")) {
       return yield* serveDeploymentRoutes(service, request, authorized.value);

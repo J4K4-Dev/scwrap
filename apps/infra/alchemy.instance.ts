@@ -27,7 +27,6 @@ import {
   instanceDashboard,
 } from "./src/instance-dashboard.js";
 import { instanceDocsProvider } from "./src/instance-docs.js";
-import { instanceGrants } from "./src/instance-grants.js";
 import { instanceRedirectOrigin } from "./src/instance-redirect.js";
 import { instanceRetentionDays } from "./src/instance-retention.js";
 import {
@@ -201,9 +200,6 @@ export default Alchemy.Stack(
         "SCWRAP_INSTANCE_BROWSER_ORIGINS"
       ).pipe(Effect.orDie),
       bucketName: results.bucketName,
-      grants: yield* instanceGrants("SCWRAP_INSTANCE_GRANTS").pipe(
-        Effect.orDie
-      ),
       instanceUrl: address.origin,
       redirectOrigin: yield* instanceRedirectOrigin(
         "SCWRAP_INSTANCE_REDIRECT_ORIGIN"

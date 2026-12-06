@@ -10,5 +10,5 @@ export default Deployment.worker({
   maxRunDuration: 14 * 60 * 1000,
   module: import.meta.url,
   scraper: ThroughputProbe,
-  services: Layer.mergeAll(FetchHttpClient.layer, apifyProxy),
+  services: Layer.mergeAll(FetchHttpClient.layer, apifyProxy()),
 });

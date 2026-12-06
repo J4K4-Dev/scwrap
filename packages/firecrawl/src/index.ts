@@ -1,8 +1,4 @@
-export { firecrawlCloud } from "./cloud.js";
-
-export { Firecrawl } from "./firecrawl.js";
-
-export { firecrawlSelfHosted } from "./self-hosted.js";
+export { Firecrawl, firecrawl } from "./firecrawl.js";
 
 export type {
   FirecrawlError,

@@ -1,6 +1,6 @@
 import type * as Playwright from "playwright-core";
 
-export interface BrowserBinding {
+interface BrowserBinding {
   readonly fetch: (
     input: string,
     init?: { readonly headers?: Record<string, string> }

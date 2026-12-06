@@ -247,7 +247,7 @@ describe("deploy service", () => {
         });
 
         expect(
-          yield* answer(yield* rotate("RELEASE_ENV", "{}", "run-token"))
+          yield* answer(yield* rotate("SCRAPER_SETTINGS", "{}", "run-token"))
         ).toStrictEqual({
           body: { code: "unauthorized", error: "Unauthorized" },
           status: 401,
@@ -255,10 +255,13 @@ describe("deploy service", () => {
         expect(
           (yield* answer(yield* rotate("DEPLOY_API_TOKEN", "new"))).body
         ).toEqual(expect.objectContaining({ code: "not_found" }));
-        expect((yield* answer(yield* rotate("RELEASE_ENV", ""))).body).toEqual(
-          expect.objectContaining({ code: "invalid_request" })
-        );
-        expect((yield* remove("RELEASE_ENV")).status).toBe(404);
+        expect(
+          (yield* answer(yield* rotate("RELEASE_ENV", "{}"))).body
+        ).toEqual(expect.objectContaining({ code: "not_found" }));
+        expect(
+          (yield* answer(yield* rotate("SCRAPER_SETTINGS", ""))).body
+        ).toEqual(expect.objectContaining({ code: "invalid_request" }));
+        expect((yield* remove("SCRAPER_SETTINGS")).status).toBe(404);
         expect((yield* rotate("RUNNER_TOKEN", "new")).status).toBe(404);
         expect(h.remote.secrets.size).toBe(0);
 
@@ -270,8 +273,8 @@ describe("deploy service", () => {
         expect(h.remote.secrets.has("RUNNER_TOKEN")).toBe(false);
 
         const rotated = yield* rotate(
-          "RELEASE_ENV",
-          '{"APIFY_PROXY_PASSWORD":"rotated-release-secret"}'
+          "SCRAPER_SETTINGS",
+          '{"catalog":{"SITE_KEY":"rotated-release-secret"}}'
         );
 
         expect(rotated.status).toBe(200);
@@ -280,11 +283,11 @@ describe("deploy service", () => {
             Schema.Struct({ name: Schema.String, versionId: Schema.String })
           )(yield* Effect.promise(rotated.json.bind(rotated)))
         ).toStrictEqual({
-          name: "RELEASE_ENV",
+          name: "SCRAPER_SETTINGS",
           versionId: h.remote.current,
         });
-        expect(h.remote.secrets.get("RELEASE_ENV")).toBe(
-          '{"APIFY_PROXY_PASSWORD":"rotated-release-secret"}'
+        expect(h.remote.secrets.get("SCRAPER_SETTINGS")).toBe(
+          '{"catalog":{"SITE_KEY":"rotated-release-secret"}}'
         );
         expect(h.remote.activations.slice(-2)).toEqual([
           "deferred",
@@ -311,7 +314,7 @@ describe("deploy service", () => {
 
         h.remote.current = "changed-by-hand";
 
-        expect((yield* rotate("RELEASE_ENV", "{}")).status).toBe(409);
+        expect((yield* rotate("SCRAPER_SETTINGS", "{}")).status).toBe(409);
       })
   );
 
@@ -1897,70 +1900,65 @@ describe("rollback and platform compatibility", () => {
       })
   );
 
-  it.effect(
-    "keeps the current run token and grants when it rolls the platform back",
-    () =>
-      Effect.gen(function* platformRollbackAccess() {
-        const h = yield* harness();
+  it.effect("keeps the current run token when it rolls the platform back", () =>
+    Effect.gen(function* platformRollbackAccess() {
+      const h = yield* harness();
 
-        const withBindings = (names: readonly string[], version: string) => ({
-          ...sdkPlatform(names),
-          metadata: {
-            ...platform.metadata,
-            bindings: [
-              {
-                name: "INSTANCE_URL",
-                text: `url-${version}`,
-                type: "plain_text",
-              },
-              {
-                name: "RUN_TOKEN_SHA256",
-                text: `sha-${version}`,
-                type: "plain_text",
-              },
-              { name: "GRANTS", text: `grants-${version}`, type: "plain_text" },
-            ],
-          },
-        });
+      const withBindings = (names: readonly string[], version: string) => ({
+        ...sdkPlatform(names),
+        metadata: {
+          ...platform.metadata,
+          bindings: [
+            {
+              name: "INSTANCE_URL",
+              text: `url-${version}`,
+              type: "plain_text",
+            },
+            {
+              name: "RUN_TOKEN_SHA256",
+              text: `sha-${version}`,
+              type: "plain_text",
+            },
+          ],
+        },
+      });
 
-        const old = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "old",
-            expectedGeneration: h.initial.manifest.generation,
-            platform: withBindings(["Effect"], "old"),
-          })
-        );
+      const old = yield* h.service.deploy(
+        JSON.stringify({
+          deploymentId: "old",
+          expectedGeneration: h.initial.manifest.generation,
+          platform: withBindings(["Effect"], "old"),
+        })
+      );
 
-        const upgraded = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "new",
-            expectedGeneration: old.manifest.generation,
-            platform: withBindings(["Effect", "Schema"], "new"),
-          })
-        );
+      const upgraded = yield* h.service.deploy(
+        JSON.stringify({
+          deploymentId: "new",
+          expectedGeneration: old.manifest.generation,
+          platform: withBindings(["Effect", "Schema"], "new"),
+        })
+      );
 
-        yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "platform-back",
-            expectedGeneration: upgraded.manifest.generation,
-            rollbackPlatform: null,
-          })
-        );
+      yield* h.service.deploy(
+        JSON.stringify({
+          deploymentId: "platform-back",
+          expectedGeneration: upgraded.manifest.generation,
+          rollbackPlatform: null,
+        })
+      );
 
-        const restored = h.remote.platforms.at(-1);
+      const restored = h.remote.platforms.at(-1);
 
-        expect(restored?.bindings).toEqual([
-          { name: "INSTANCE_URL", text: "url-old", type: "plain_text" },
-          { name: "RUN_TOKEN_SHA256", text: "sha-new", type: "plain_text" },
-          { name: "GRANTS", text: "grants-new", type: "plain_text" },
-        ]);
-        expect(
-          [...h.versions.values()]
-            .at(-1)
-            ?.modules.find((module) => module.name === "scwrap-sdk.mjs")
-            ?.content
-        ).toBe(sdkPlatform(["Effect"]).modules[1]?.content);
-      })
+      expect(restored?.bindings).toEqual([
+        { name: "INSTANCE_URL", text: "url-old", type: "plain_text" },
+        { name: "RUN_TOKEN_SHA256", text: "sha-new", type: "plain_text" },
+      ]);
+      expect(
+        [...h.versions.values()]
+          .at(-1)
+          ?.modules.find((module) => module.name === "scwrap-sdk.mjs")?.content
+      ).toBe(sdkPlatform(["Effect"]).modules[1]?.content);
+    })
   );
 
   it.effect(

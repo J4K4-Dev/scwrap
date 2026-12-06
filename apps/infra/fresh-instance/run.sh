@@ -47,13 +47,9 @@ apply_access() {
   write_access "$1"
   (cd "$repo" && pnpm -s scwrap access apply "$access_file" </dev/null)
 }
-SCWRAP_INSTANCE_GRANTS='{"fresh-egress":["proxy:apify"],"fresh-throughput":["proxy:apify"],"fresh-browser-run":["browser:browser-run"],"fresh-browser-use":["browser:browser-use"],"fresh-captcha":["ai:workers-ai"]}'
-SCWRAP_INSTANCE_RELEASE_ENV=$(jq -cn \
-  '{CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID}
-  + (env | with_entries(select(.key == "APIFY_PROXY_PASSWORD" or .key == "SCWRAP_PROXY_GROUPS" or .key == "CLOUDFLARE_AI_TOKEN") | select(.value != "")))')
 SCWRAP_INSTANCE_SCRAPER_SETTINGS=$(jq -cn --arg gateway "scwrap-captcha-$stage" \
   '{"fresh-captcha": {CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID, SCWRAP_CAPTCHA_GATEWAY_ID: $gateway}}')
-export SCWRAP_INSTANCE_GRANTS SCWRAP_INSTANCE_RELEASE_ENV SCWRAP_INSTANCE_SCRAPER_SETTINGS
+export SCWRAP_INSTANCE_SCRAPER_SETTINGS
 
 url=${SCWRAP_INSTANCE_URL%/}
 api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
@@ -201,7 +197,9 @@ expect_status 404 "Another Scraper's token listing earthquakes runs" "$other_tok
 expect_status 404 "Another Scraper's token reading the result" "$other_token" "$url/results/$scoped_id"
 expect_status 404 "Another Scraper's token reading the items" "$other_token" "$url/results/$scoped_id/items"
 expect_status 200 "The team token reading its result" "$team_token" "$url/results/$scoped_id"
-expect_status 403 "A scoped deployer token rotating a secret" "$other_deployer" -X PUT --data-binary '{}' "$url/secrets/RELEASE_ENV"
+expect_status 403 "A scoped deployer token rotating a secret" "$other_deployer" -X PUT --data-binary '{}' "$url/secrets/SCRAPER_SETTINGS"
+expect_status 403 "A scoped deployer token sharing a connection" "$other_deployer" -X POST -H 'content-type: application/json' \
+  -d '{"provider":"browser-run","secret":{},"shared":true}' "$url/connections"
 expect_status 403 "A scoped deployer token removing earthquakes" "$other_deployer" -X POST -H 'content-type: application/json' \
   -d '{"deploymentId":"scoped-removal","expectedGeneration":null,"remove":"earthquakes"}' "$url/deployments"
 expect_status 200 "A scoped deployer token reading the catalog" "$other_deployer" "$url/deployments"
@@ -222,6 +220,14 @@ expect_status 401 "The revoked token" "$other_token" "$url/scrapers"
 expect_status 200 "The team token after revoking another" "$team_token" "$url/results/$scoped_id"
 expect_status 200 "The default run token after revoking another" "$SCWRAP_INSTANCE_RUN_TOKEN" "$url/results/$scoped_id"
 echo "Access entries see only their Scrapers and roles; revoking one at runtime left the others working" >&2
+
+step "Connecting the providers as shared default connections"
+connect() { (cd "$repo" && pnpm -s scwrap connect "$@" --share); }
+connect browser-run </dev/null
+[ -z "${APIFY_PROXY_PASSWORD:-}" ] || printf %s "$APIFY_PROXY_PASSWORD" | connect apify-proxy ${SCWRAP_PROXY_GROUPS:+--set "groups=$SCWRAP_PROXY_GROUPS"}
+[ -z "${BROWSER_USE_API_KEY:-}" ] || printf %s "$BROWSER_USE_API_KEY" | connect browser-use
+[ -z "${CLOUDFLARE_AI_TOKEN:-}" ] || printf %s "$CLOUDFLARE_AI_TOKEN" | connect workers-ai --set "account=$CLOUDFLARE_ACCOUNT_ID"
+(cd "$repo" && pnpm -s scwrap connections) >&2
 
 probe_ids=(fresh-egress fresh-throughput fresh-browser-run fresh-browser-use fresh-captcha)
 

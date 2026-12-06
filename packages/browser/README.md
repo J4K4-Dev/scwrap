@@ -4,8 +4,8 @@
 
 | Export | Import from | Provides | Source |
 | --- | --- | --- | --- |
-| `browserRun` | `@scwrap/browser/browser-run` | `Browser`: Cloudflare Browser Run through the instance's front desk, with `@cloudflare/playwright`. Needs the `browser:browser-run` grant. Covers no location. | [browser-run.ts](src/browser-run.ts) |
-| `browserUse`, `browserUseWith({ timeoutMinutes })` | `@scwrap/browser/browser-use` | `Browser` for every country: a Browser Use cloud session over CDP whose `proxyCountryCode` is the page's location. Gets the session from the instance's front desk with the `browser:browser-use` grant, or outside an instance with `BROWSER_USE_API_KEY`; stops the session and verifies it stopped when the scope closes. | [browser-use.ts](src/browser-use.ts) |
+| `browserRun({ connection? })` | `@scwrap/browser/browser-run` | `Browser`: Cloudflare Browser Run through the instance's front desk, with `@cloudflare/playwright`. Needs a `browser-run` connection. Covers no location. | [browser-run.ts](src/browser-run.ts) |
+| `browserUse({ connection?, timeoutMinutes? })` | `@scwrap/browser/browser-use` | `Browser` for every country: a Browser Use cloud session over CDP whose `proxyCountryCode` is the page's location. Gets the session through a `browser-use` connection: the instance's front desk, or `Connection.local` with `BROWSER_USE_API_KEY`; stops the session and verifies it stopped when the scope closes. | [browser-use.ts](src/browser-use.ts) |
 | `nodeBrowser({ prepare? })` | `@scwrap/browser/node` | `Browser` over a local Playwright Chromium, for acceptance tests and scripts. `prepare` receives each context, for example to `route` fixture pages. Needs the optional peer `playwright`. | [node.ts](src/node.ts) |
 | `playwrightBrowser({ connect, prepare? })` | `@scwrap/browser` | A provider over any Playwright connection, covering the countries it is typed with. | [playwright.ts](src/playwright.ts) |
 

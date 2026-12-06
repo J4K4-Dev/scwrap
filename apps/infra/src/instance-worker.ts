@@ -24,7 +24,6 @@ interface BootstrapProps {
   readonly instanceUrl: string;
   readonly redirectOrigin: string;
   readonly browserOrigins: string;
-  readonly grants: string;
   readonly sourceDigest: string;
   readonly runTokenDigest: string;
   readonly traces: InstanceTraceTarget | null;
@@ -75,7 +74,6 @@ export const instanceSourceDigest = Effect.fn("InstanceWorker.sourceDigest")(
           instance: instanceMetadata({
             browserOrigins: "",
             bucketName: "",
-            grants: "",
             instanceUrl: "",
             redirectOrigin: "",
             resultRetentionDays: 0,
@@ -110,12 +108,6 @@ const platformFor = Effect.fn("InstanceWorker.platform")(function* platformFor(
 
   return {
     bootstrapSecrets: {
-      BROWSER_USE_API_KEY: yield* Config.Redacted("BROWSER_USE_API_KEY").pipe(
-        Config.withDefault(Redacted.make(""))
-      ),
-      RELEASE_ENV: yield* Config.Redacted("SCWRAP_INSTANCE_RELEASE_ENV").pipe(
-        Config.withDefault(Redacted.make("{}"))
-      ),
       SCRAPER_SETTINGS: yield* Config.Redacted(
         "SCWRAP_INSTANCE_SCRAPER_SETTINGS"
       ).pipe(Config.withDefault(Redacted.make("{}"))),

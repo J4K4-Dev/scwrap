@@ -11,13 +11,13 @@
 | Implementation | `KitchenSinkLive({ browserRun, browserUse, decisionModel, firecrawl })` in [kitchen-sink.ts](src/kitchen-sink.ts). Requires `HttpClient` and `ProxiedHttpClient`. |
 | Release | `kitchen-sink`, a Worker release in [instance-kitchen-sink.ts](../../apps/infra/src/instance-kitchen-sink.ts) |
 
-The checks are `settings`, `http`, `proxy`, `captcha-templates`, `workers-ai`, `browser-run`, `browser-use` and `firecrawl`. What each one does, and the grants and settings an instance gives the Scraper, are in [Example Scrapers](../../docs/catalog/scrapers.md#kitchen-sink).
+The checks are `settings`, `http`, `proxy`, `captcha-templates`, `workers-ai`, `browser-run`, `browser-use` and `firecrawl`. What each one does, and the connections and settings it needs, are in [Example Scrapers](../../docs/catalog/scrapers.md#kitchen-sink).
 
 Each item looks like this:
 
 ```json
 {
-  "capability": "ProxiedHttpClient through apifyProxy (proxy:apify)",
+  "capability": "ProxiedHttpClient through apifyProxy (apify-proxy connection)",
   "check": "proxy",
   "detail": "egress from 203.0.113.7 instead of 192.0.2.1",
   "durationMs": 812,

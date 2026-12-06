@@ -9,5 +9,5 @@ export default Deployment.worker({
   implementation: EgressProbeLive,
   module: import.meta.url,
   scraper: EgressProbe,
-  services: Layer.mergeAll(FetchHttpClient.layer, apifyProxy),
+  services: Layer.mergeAll(FetchHttpClient.layer, apifyProxy()),
 });

@@ -77,14 +77,11 @@ It asks you to type the stage name, then deletes the stage's Workers with their 
 | `CLOUDFLARE_ACCOUNT_ID` | Derived | The account the instance lives in. When unset, the only account the infrastructure token reaches; a token that reaches several needs it set. |
 | `SCWRAP_INSTANCE_ZONE_ID` | Derived | The zone of the hostname. When unset, the zone of the account whose name the hostname ends in, found with Zone Read. |
 | `SCWRAP_INSTANCE_SHARED_ACCOUNT` | No | `accept` to run in an account that holds other Workers or secrets ([A dedicated account](#a-dedicated-account)). |
-| `SCWRAP_INSTANCE_GRANTS` | No | The [grants table](credentials.md#grants), not secret. Becomes `GRANTS`. |
 | `SCWRAP_INSTANCE_REDIRECT_ORIGIN` | No | An HTTPS origin that every `GET` or `HEAD` outside the API answers `301` to, with the same path and query ([Other paths](http-api.md#other-paths)); unset, those answer `404`. Becomes `REDIRECT_ORIGIN`. |
 | `SCWRAP_INSTANCE_DASHBOARD` | No | `on` to serve the [dashboard](dashboard.md) at `/dashboard/` from its own Worker, `scwrap-instance-<stage>-dashboard`; `off` or unset serves none. |
 | `SCWRAP_INSTANCE_BROWSER_ORIGINS` | No | A JSON array of HTTPS origins whose browser pages may read `/scrapers` and `/results` ([Browsers](http-api.md#browsers)); unset, none may. Becomes `BROWSER_ORIGINS`. |
 | `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` | No | How many days Run records and items are kept, a whole number from 1 to 3650; 30 when unset. Sets the `RunResults` lifecycle rule and becomes `RESULT_RETENTION_DAYS`. |
-| `SCWRAP_INSTANCE_RELEASE_ENV` | No | The JSON object that becomes `RELEASE_ENV` on a fresh install: the [Apify Proxy](../providers/apify-proxy.md#configuration) and [Workers AI](../providers/workers-ai.md) settings the front desk reads. An AI token inside it needs Workers AI Read and AI Gateway Run. |
 | `SCWRAP_INSTANCE_SCRAPER_SETTINGS` | No | The JSON object from Scraper IDs to their [settings](credentials.md#settings) that becomes `SCRAPER_SETTINGS` on a fresh install; `{}` when unset. |
-| `BROWSER_USE_API_KEY` | No | The Browser Use key. Becomes `BROWSER_USE_API_KEY` on a fresh install. |
 | `SCWRAP_INSTANCE_TRACES_URL`, `…_HEADERS`, `…_TOKEN`, `…_PROTOCOL`, `…_LINK` | No | Connect a traces provider with an ingest-only credential. Without `SCWRAP_INSTANCE_TRACES_URL` the instance exports no traces ([Connecting your provider](tracing.md#connecting-your-provider)). |
 
 The wrapper, [`with-credentials.ts --instance`](../../apps/infra/src/with-credentials.ts), names every missing required variable without printing any value, derives the two IDs, and starts the command with the variables in its environment. Credentials never reach a log or a shell argument.
@@ -131,7 +128,7 @@ The maintainer's production instance, stage `production` at `https://scwrap.j4k4
 | `SCWRAP_OPENBAO_AUDIENCE` | `urn:openbao:amp:personal:manager` | The audience of the Amp identity token. |
 | `SCWRAP_OPENBAO_TOKEN` | | The token of the `token` login. |
 
-The document's fields replace any `SCWRAP_INSTANCE_*` and `BROWSER_USE_API_KEY` values already in the environment, except `SCWRAP_INSTANCE_SHARED_ACCOUNT`, which production plans set there, and a missing document stops the command. Production's document is `scwrap/production/instance`. CI's deploy job reads it through the GitHub OIDC role `scwrap-ci` and revokes its token before deploying; it reads only the fields it lists, so add a new variable to that list once the document holds it.
+The document's fields replace any `SCWRAP_INSTANCE_*` values already in the environment, except `SCWRAP_INSTANCE_SHARED_ACCOUNT`, which production plans set there, and a missing document stops the command. Production's document is `scwrap/production/instance`. CI's deploy job reads it through the GitHub OIDC role `scwrap-ci` and revokes its token before deploying; it reads only the fields it lists, so add a new variable to that list once the document holds it.
 
 ## What the Stack creates
 
@@ -145,7 +142,7 @@ The Stack creates resources in this order.
 4. **The dashboard Worker.** Only while `SCWRAP_INSTANCE_DASHBOARD` is `on`: `scwrap-instance-<stage>-dashboard`, an Alchemy Worker with no bindings, no route and no workers.dev URL that serves the [dashboard](dashboard.md). It comes before the controller, which binds it.
 5. **The controller Worker.** The `Controller` resource uploads `scwrap-instance-<stage>-controller` with the Cloudflare API, `DEPLOY_API_TOKEN` included, and attaches the instance hostname to it as its Custom Domain. It refuses a hostname that another Worker serves, then waits for the controller to answer `GET /deployments`. workers.dev and preview routes are disabled. Both are retained on teardown.
 6. **The release Worker's platform.** The `SharedWorker` resource builds the platform and calls [`installInstance`](deployment-service.md#installing-and-upgrading-the-platform), which uploads it through the controller. It has no route of its own: the controller forwards every request that is not a deployment request to it through a service binding. `installInstance` turns off its workers.dev and preview URLs on every apply.
-7. **The AI Gateway.** `scwrap-captcha-<stage>`, authenticated, with logs and no cache, which Clef captcha calls from Worker releases with the `ai:workers-ai` grant go through with the AI token ([Workers AI](../providers/workers-ai.md)).
+7. **The AI Gateway.** `scwrap-captcha-<stage>`, authenticated, with logs and no cache, which Clef captcha calls from Worker releases with a `workers-ai` connection go through with the AI token ([Workers AI](../providers/workers-ai.md)).
 8. **The Container application.** `ProxyRelay`, created with `scheduling_policy: "durable_object"` and attached to the Worker's `ProxyRelay` class, the [proxy relay](credentials.md#the-proxy-relay).
 
 `Runner`, the class of Run owners and idempotency keepers, and `ProxyRelay` are Durable Object classes of the release Worker. The deployment controller is a Durable Object class of the controller Worker, which release code cannot reach: it shares no isolate with the release Worker, and the release Worker has no binding to it.
@@ -168,7 +165,6 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 | --- | --- |
 | `RUNNER` | The `Runner` Durable Object class: each [Run owner](overview.md#the-parts), `run-<resultId>`, and each idempotency keeper, `idempotency-<hash>`. It has no Container. |
 | `PROXY_RELAY` | The `ProxyRelay` Durable Object class, attached to its own Container application, the [proxy relay](credentials.md#the-proxy-relay). Only the front desk uses it. |
-| `GRANTS` | The owner's [grants table](credentials.md#grants), plain text, from `SCWRAP_INSTANCE_GRANTS`. |
 | `RESULTS` | The `RunResults` bucket: Run records, items and the run index. |
 | `ARTIFACTS` | The `Results` bucket, read for Release modules and `scwrap-sdk.mjs`. |
 | `INSTANCE_URL` | The instance's public HTTPS origin. |
@@ -179,9 +175,8 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 | `ACCESS` | The [access table](#the-access-table), once one is applied. The controller sets it with every version it uploads; the Stack never does. |
 | `LOADER` | The Worker Loader that runs each [isolated Release](credentials.md#each-release-in-its-own-sandbox) in its own Dynamic Worker. |
 | `BROWSER` | The account's [Browser Run](https://developers.cloudflare.com/browser-run/), which `browserRun` launches Chromium through in Worker releases ([Providing a Browser](../browser/providing-a-browser.md#browserrun)). |
-| `RELEASE_ENV` | Optional secret. A JSON object of strings that only the [front desk](credentials.md) reads: the [Apify Proxy settings](../providers/apify-proxy.md#configuration), `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_AI_TOKEN` for [Workers AI](../providers/workers-ai.md), and `FIRECRAWL_API_KEY`, `FIRECRAWL_SELF_HOSTED_URL` and `FIRECRAWL_SELF_HOSTED_TOKEN` for [Firecrawl](../providers/firecrawl.md#on-an-instance). |
-| `SCRAPER_SETTINGS` | Optional secret. A JSON object from Scraper IDs to objects of strings, the only `Config` a Worker release reads: each Run gets its own Scraper's entry plus its own `SCWRAP_RUN_ID`, its result ID ([Settings](credentials.md#settings)). A value that is not such an object fails every Worker Run. While it is unset, every Run gets `RELEASE_ENV` without the keys the front desk holds. |
-| `BROWSER_USE_API_KEY` | Optional secret. The Browser Use key the [front desk](credentials.md#how-a-run-reaches-it) opens each Browser Use session with, for Worker releases that use `browserUse`. |
+| `CONNECTION_<hash>` | Secrets the controller writes, one per [connection](credentials.md#connections): its provider, name, owner and key. Only the front desk reads them. |
+| `SCRAPER_SETTINGS` | Optional secret. A JSON object from Scraper IDs to objects of strings, the only `Config` a Worker release reads: each Run gets its own Scraper's entry plus its own `SCWRAP_RUN_ID`, its result ID ([Settings](credentials.md#settings)). A value that is not such an object fails every Worker Run. While it is unset, an instance from before it gets `RELEASE_ENV` without the provider keys ([Settings](credentials.md#settings)). |
 | `TRACES_URL`, `TRACES_PROTOCOL`, `TRACES_LINK` | Only while the instance exports traces: the OTLP/HTTP traces endpoint, `http/protobuf` when set, and the URL template of a trace ([Tracing](tracing.md)). |
 | `TRACES_HEADERS`, `TRACES_TOKEN` | Optional. Secrets Store secrets `scwrap-instance-<stage>-traces-headers` and `-traces-token`: the headers sent with every export and the bearer token. Unlike the secrets above, applying the Stack updates them. |
 
@@ -244,7 +239,7 @@ Everyone else, such as a colleague, a team, a scheduler or another repository's 
 
 A pattern in `scrapers` is a Scraper ID, a prefix ending in `*` such as `anna-*`, or `*` for every Scraper. A prefix is a namespace: the holder can deploy and run a new Scraper under it without the table changing. Give a team or organization one prefix, and every entry that should reach it a rule with that prefix.
 
-Every other Scraper is hidden from the token, on HTTP and MCP alike: it is missing from every list, and its run, runs list, results and items answer 404, as if it were not installed. A Scraper's entry in the [grants table](credentials.md#grants) and in [`SCRAPER_SETTINGS`](credentials.md#settings) stays the owner's: a prefix in the access table grants no Capability.
+Every other Scraper is hidden from the token, on HTTP and MCP alike: it is missing from every list, and its run, runs list, results and items answer 404, as if it were not installed. A Scraper's entry in [`SCRAPER_SETTINGS`](credentials.md#settings) stays the owner's. An entry's Releases use its own [connections](credentials.md#connections) and the shared ones, by the name of the entry that deployed them.
 
 A name is lowercase letters, digits and hyphens, at most 64, and not `default`. No two entries share a token. Each result record carries the name of the entry that started it as `tokenName`, each installed Release the name that deployed it as `deployedBy`, and every request's span carries `scwrap.token.name` ([Tracing](tracing.md)).
 
@@ -304,7 +299,7 @@ A relay kept awake all month by steady proxied traffic adds about $7 for memory 
 
 `pnpm infra:instance:fresh --stage fresh-<name>` runs the whole setup against a stage that must not exist yet, then removes it:
 
-1. It runs `infra:instance:setup` without prompts, which generates the run and deployer tokens, grants the probe Scrapers below their capabilities, and applies the Stack.
+1. It runs `infra:instance:setup` without prompts, which generates the run and deployer tokens and applies the Stack.
 2. It deploys the earthquakes example as a Worker release, runs it once and reads back its stored items.
 3. It applies an [access table](#the-access-table) with `scwrap access apply` and checks it: an entry with `run` on `earth*` runs earthquakes, an entry limited to another Scraper sees no earthquakes Run, a `deploy`-only entry may not rotate a secret, remove the Release or read the table, and revoking one entry at runtime leaves the others working.
 4. It deploys the Capability probes from [`fresh-instance/catalog.ts`](../../apps/infra/fresh-instance/catalog.ts), one Worker release per documented Capability, and runs each whose credential it has:
@@ -317,7 +312,7 @@ A relay kept awake all month by steady proxied traffic adds about $7 for memory 
    | `fresh-captcha` | captcha-templates, `firstConfident` and Clef through `AiGateway` read a [fixture captcha](../../apps/infra/fresh-instance/fixtures/captcha.jpg). | `CLOUDFLARE_AI_TOKEN` |
    | `fresh-throughput` | Three Runs: `SCWRAP_FRESH_ITEMS` items without requests (20,000), `SCWRAP_FRESH_FETCHES` items with one direct request each (2,000), and `SCWRAP_FRESH_PROXIED` items with one Apify Proxy request each (50, when `APIFY_PROXY_PASSWORD` is set). Each must store every item. | Always |
 
-   `SCWRAP_PROXY_GROUPS` chooses the Apify Proxy group, as on any instance. The three credentials go into the stage's `RELEASE_ENV`, and `fresh-captcha`'s gateway into its entry of `SCRAPER_SETTINGS`; none is required.
+   `SCWRAP_PROXY_GROUPS` chooses the Apify Proxy group, as on any instance. The three credentials become shared `default` [connections](credentials.md#connections) with `scwrap connect --share`, and `fresh-captcha`'s gateway goes into its entry of `SCRAPER_SETTINGS`; none is required.
 5. It removes the stage with `infra:instance:destroy`, which fails if anything of the stage is left.
 
 It takes the three required [variables](#variables) from the environment, and it refuses a stage name that does not start with `fresh-`. One run takes 8 to 13 minutes. The [Fresh instance](../../.github/workflows/fresh-instance.yml) workflow runs it on demand and for every `v*` tag, with the variables as secrets of the GitHub environment `fresh-instance`. Set `SCWRAP_FRESH_KEEP=1` to keep the stage for inspection; remove it with `infra:instance:destroy` afterwards. Each run creates the instance's hostname anew; running stages back to back on one hostname can meet resolvers that still cache it as missing, for up to the zone's 30-minute negative TTL. The workflow therefore resolves through Cloudflare's 1.1.1.1, which answered for a recreated hostname within seconds where other resolvers still cached it as missing; elsewhere, point the machine at it too or wait out the TTL.
@@ -330,14 +325,15 @@ The instance URL must be an HTTPS origin without credentials, query, fragment or
 
 | Secret | Rotate it with |
 | --- | --- |
-| `BROWSER_USE_API_KEY`, `RELEASE_ENV`, `SCRAPER_SETTINGS` | `scwrap secrets set <name>`, below. |
+| `SCRAPER_SETTINGS` | `scwrap secrets set SCRAPER_SETTINGS`, below. |
+| A [connection](credentials.md#connections)'s key | `scwrap connect` with the same provider and name. |
 | Run token, deployer token, `DEPLOY_API_TOKEN` | A new value under its [variable](#variables), then applying the Stack. |
 | `TRACES_HEADERS`, `TRACES_TOKEN` | A new value under `SCWRAP_INSTANCE_TRACES_HEADERS` or `SCWRAP_INSTANCE_TRACES_TOKEN`, then applying the Stack, which updates the Secrets Store secret. |
 
 `scwrap secrets set` takes the new value on standard input and the instance and deployer token like every [`scwrap` command](../deploy/cli.md#scwrap-secrets-set):
 
 ```sh
-pnpm scwrap secrets set RELEASE_ENV < release-env.json
+pnpm scwrap secrets set SCRAPER_SETTINGS < scraper-settings.json
 ```
 
 The controller sets the secret under its deployment lock: it uploads a new version of the release Worker with the active platform and Releases, the new value and every other secret inherited by name, activates it like a deploy, and records that version as its own. Cloudflare's secrets endpoints take no code update strategy, so the controller does not use them. It refuses while a deployment is pending, and refuses when the active version is not the one it last deployed. It keeps no copy of the value. Store the new value under its variable too, so a [fresh install](#testing-a-fresh-install) of the same stage gets it.

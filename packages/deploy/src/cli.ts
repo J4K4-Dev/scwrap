@@ -12,13 +12,19 @@ import {
   Stream,
   Struct,
 } from "effect";
-import { Argument, Command, Flag } from "effect/cli";
+import { Argument, Command, Flag, Prompt } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
+import { HttpClient, HttpClientRequest } from "effect/http";
 
 import { collectSource, createDeployer } from "./client.js";
 import {
   AccessTable,
   BuildRequest,
+  ConnectionName,
+  ConnectionProvider,
+  connectionKey,
+  connectionsDeclaration,
+  connectionsFile,
   DeploymentFailure,
   TokenName,
   digest,
@@ -676,6 +682,232 @@ const accessCommand = Command.make("access").pipe(
   Command.withSubcommands([accessToken, accessShow, accessApply])
 );
 
+const providerArgument = Argument.Literals(
+  "provider",
+  ConnectionProvider.literals
+);
+
+const readKey = Effect.fn("DeploymentCli.readKey")(function* readKey(
+  provider: typeof ConnectionProvider.Type
+) {
+  const asked = connectionKey[provider];
+
+  if (asked === null) {
+    return "";
+  }
+
+  const stdio = yield* Stdio.Stdio;
+
+  if (yield* stdio.stdinIsTerminal) {
+    return Redacted.value(
+      yield* Prompt.run(Prompt.Password({ message: `Enter ${asked}` }))
+    );
+  }
+
+  return (yield* stdio.stdin.pipe(Stream.decodeText, Stream.mkString)).replace(
+    /\r?\n$/u,
+    ""
+  );
+});
+
+const verified = Effect.fn("DeploymentCli.verifyKey")(function* verified(
+  provider: typeof ConnectionProvider.Type,
+  secret: Readonly<Record<string, string>>
+) {
+  const http = yield* HttpClient.HttpClient;
+
+  const probe = (request: HttpClientRequest.HttpClientRequest) =>
+    http.execute(request).pipe(
+      Effect.map((response) => response.status),
+      Effect.orElseSucceed(() => 0)
+    );
+
+  const keyCheck = (key: string) => {
+    if (provider === "browser-use") {
+      return HttpClientRequest.get(
+        "https://api.browser-use.com/api/v4/browsers?pageSize=1"
+      ).pipe(HttpClientRequest.setHeader("X-Browser-Use-API-Key", key));
+    }
+
+    if (provider === "workers-ai") {
+      return HttpClientRequest.get(
+        "https://api.cloudflare.com/client/v4/user/tokens/verify"
+      ).pipe(HttpClientRequest.bearerToken(key));
+    }
+
+    if (provider === "firecrawl" && secret.url === undefined) {
+      return HttpClientRequest.get(
+        "https://api.firecrawl.dev/v2/team/credit-usage"
+      ).pipe(HttpClientRequest.bearerToken(key));
+    }
+
+    return null;
+  };
+
+  const request = secret.key === undefined ? null : keyCheck(secret.key);
+  const status = request === null ? null : yield* probe(request);
+
+  if (status === 401 || status === 403) {
+    return yield* new DeploymentFailure({
+      reason: `${provider} refused the key (HTTP ${status}); nothing was stored`,
+    });
+  }
+
+  if (status === null || status < 200 || status >= 300) {
+    yield* Console.error(
+      `The key was not checked with ${provider}${status === null ? "" : ` (HTTP ${status})`}; the first call that uses it will tell.`
+    );
+  }
+
+  return yield* Effect.void;
+});
+
+const connect = Command.make(
+  "connect",
+  {
+    name: Flag.optional(
+      Flag.String("name").pipe(
+        Flag.withSchema(ConnectionName),
+        Flag.withDescription(
+          "The connection's name; default, then default-2, default-3 and so on"
+        )
+      )
+    ),
+    provider: providerArgument,
+    settings: Flag.KeyValuePair("set").pipe(
+      Flag.withDescription(
+        "A setting besides the key, such as --set url=https://firecrawl.example for a self-hosted Firecrawl, --set account=<id> for workers-ai, or --set groups=RESIDENTIAL for apify-proxy"
+      ),
+      Flag.withDefault({})
+    ),
+    share: Flag.Boolean("share").pipe(
+      Flag.withDescription(
+        "Let every token's Releases use it; needs the default deployer token"
+      ),
+      Flag.withDefault(false)
+    ),
+  },
+  Effect.fn(function* connect({ name, provider, settings, share }) {
+    const { client } = yield* deployer();
+    const key = yield* readKey(provider);
+
+    const secret = {
+      ...settings,
+      ...(key === "" ? undefined : { key }),
+    };
+
+    yield* verified(provider, secret);
+
+    const entry = yield* client.connect({
+      provider,
+      secret,
+      ...(Option.isSome(name) ? { name: name.value } : undefined),
+      ...(share ? { shared: true } : undefined),
+    });
+
+    yield* Console.log(JSON.stringify(entry));
+  })
+).pipe(
+  Command.withDescription(
+    "Store a provider's key on the instance as a connection; the key is entered at a prompt or piped to standard input and never printed"
+  )
+);
+
+const connectionsPull = Command.make(
+  "pull",
+  {
+    out: Flag.String("out").pipe(
+      Flag.withDescription("Where to write the declaration"),
+      Flag.withDefault(connectionsFile)
+    ),
+  },
+  Effect.fn(function* connectionsPull({ out }) {
+    const { client } = yield* deployer();
+    const fs = yield* FileSystem.FileSystem;
+
+    yield* fs.writeFileString(
+      out,
+      connectionsDeclaration(yield* client.readConnections())
+    );
+    yield* Console.error(
+      `Wrote ${out}: the type checker now refuses a connection this token cannot use`
+    );
+  })
+).pipe(
+  Command.withDescription(
+    `Write ${connectionsFile}, the connections this token's Releases can use, for the type checker`
+  )
+);
+
+const connectionsCommand = Command.make(
+  "connections",
+  {},
+  Effect.fn(function* connections() {
+    const { client } = yield* deployer();
+    const reachable = yield* client.readConnections();
+
+    yield* Console.log(
+      [
+        ["provider", "name", "owner", "shared"],
+        ...reachable.connections.map((entry) => [
+          entry.provider,
+          entry.name,
+          entry.owner,
+          entry.shared ? "yes" : "no",
+        ]),
+      ]
+        .map((row) =>
+          row
+            .map((cell) => cell.padEnd(14))
+            .join("")
+            .trimEnd()
+        )
+        .join("\n")
+    );
+  })
+).pipe(
+  Command.withDescription(
+    "List the connections this token's Releases can use, its own and the shared ones"
+  ),
+  Command.withSubcommands([connectionsPull])
+);
+
+const disconnect = Command.make(
+  "disconnect",
+  {
+    name: Flag.String("name").pipe(
+      Flag.withSchema(ConnectionName),
+      Flag.withDefault("default")
+    ),
+    owner: Flag.optional(
+      Flag.String("owner").pipe(
+        Flag.withDescription(
+          "The connection's owner, for the default deployer token removing another token's"
+        )
+      )
+    ),
+    provider: providerArgument,
+  },
+  Effect.fn(function* disconnect({ name, owner, provider }) {
+    const { client } = yield* deployer();
+    const { token } = yield* client.readConnections();
+
+    yield* Console.log(
+      JSON.stringify(
+        yield* client.disconnect({
+          name,
+          owner: Option.getOrElse(owner, () => token),
+          provider,
+        })
+      )
+    );
+  })
+).pipe(
+  Command.withDescription(
+    "Remove a connection and its key; Releases that used it switch on their next call"
+  )
+);
+
 const secrets = Command.make("secrets").pipe(
   Command.withDescription("Rotate the release Worker's secrets"),
   Command.withSubcommands([setSecret])
@@ -691,6 +923,9 @@ export const command = root.pipe(
     rollback,
     platformCommand,
     accessCommand,
+    connect,
+    connectionsCommand,
+    disconnect,
     secrets,
   ])
 );

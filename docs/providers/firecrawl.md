@@ -5,22 +5,20 @@ description: "@scwrap/firecrawl reads pages through Firecrawl Cloud or your own 
 
 `@scwrap/firecrawl` gives a Scraper [Firecrawl](https://www.firecrawl.dev): it renders a page and returns it as Markdown, HTML or links, and it lists a site's URLs. The same `Firecrawl` service works with two providers, Firecrawl Cloud and a Firecrawl server you run yourself, because both speak Firecrawl's v2 API.
 
-| Export | Provides | Grant on an instance | Outside an instance it reads |
-| --- | --- | --- | --- |
-| `Firecrawl` | The service: `Firecrawl.scrape(url, options?)` and `Firecrawl.map(url, options?)` | | |
-| `firecrawlCloud` | `Firecrawl` through Firecrawl Cloud, `https://api.firecrawl.dev` | `firecrawl:cloud` | `FIRECRAWL_API_KEY` |
-| `firecrawlSelfHosted` | `Firecrawl` through the instance owner's own Firecrawl server | `firecrawl:self-hosted` | `FIRECRAWL_SELF_HOSTED_URL` and, optionally, `FIRECRAWL_SELF_HOSTED_TOKEN` |
+| Export | Provides |
+| --- | --- |
+| `Firecrawl` | The service: `Firecrawl.scrape(url, options?)` and `Firecrawl.map(url, options?)` |
+| `firecrawl({ connection? })` | `Firecrawl` through a `firecrawl` [connection](../instance/credentials.md#connections), `"default"` unless named: Firecrawl Cloud, or your own server when the connection has a `url` |
 
-Both providers require an `HttpClient`, such as `FetchHttpClient.layer`. The package uses Effect's HTTP client and no Firecrawl SDK, so a Release built on an instance may import it.
+`firecrawl()` requires `Connection<"firecrawl">`, which an instance provides and `Connection.local` provides from `FIRECRAWL_API_KEY` and `FIRECRAWL_URL` outside one. The package uses Effect's HTTP client and no Firecrawl SDK, so a Release built on an instance may import it.
 
 **Example** (A Scraper that reads one page through Firecrawl Cloud)
 
 ```ts
 import { Deployment } from "@scwrap/deploy";
 import { Blocked, QuotaExhausted, RateLimited, Scraper, SchemaDrift, UpstreamDown } from "@scwrap/domain";
-import { Firecrawl, firecrawlCloud } from "@scwrap/firecrawl";
-import { Effect, Layer, Schema } from "effect";
-import { FetchHttpClient } from "effect/http";
+import { Firecrawl, firecrawl } from "@scwrap/firecrawl";
+import { Effect, Schema } from "effect";
 
 const PageText = Scraper.make("page-text", {
   error: Schema.Union([Blocked, QuotaExhausted, RateLimited, SchemaDrift, UpstreamDown]),
@@ -38,7 +36,7 @@ export default Deployment.worker({
   implementation: PageTextLive,
   module: import.meta.url,
   scraper: PageText,
-  services: firecrawlCloud.pipe(Layer.provide(FetchHttpClient.layer)),
+  services: firecrawl(),
 });
 ```
 
@@ -78,35 +76,31 @@ Every call fails with one of the Shared errors ([Errors](../domain/errors.md)):
 | The page answered another status outside 2xx | `UpstreamDown` |
 | Firecrawl answered a body the package does not recognise | `SchemaDrift` |
 
-Firecrawl's own 401 is `UpstreamDown`, not `Blocked`: a rejected key is a fault of the configuration, not of the site. Timeouts, transport failures, 408 and 5xx are tried twice more, one and then two seconds later. A front-desk refusal, such as a missing grant, is a transport failure too, so it ends as `UpstreamDown` after the same retries.
+Firecrawl's own 401 is `UpstreamDown`, not `Blocked`: a rejected key is a fault of the configuration, not of the site. Timeouts, transport failures, 408 and 5xx are tried twice more, one and then two seconds later. A front-desk refusal, such as a missing connection, is a transport failure too, so it ends as `UpstreamDown` after the same retries.
 
 ## On an instance
 
-In a Worker release, both providers send every request to the instance's [front desk](../instance/credentials.md) with `firecrawlFetch(provider, request)` and read no credential. The front desk:
+In a Worker release, `firecrawl()` sends every request to the instance's [front desk](../instance/credentials.md) with `firecrawlFetch(connection, request)` and reads no key. The front desk refuses anything but `POST /v2/scrape` and `POST /v2/map`, and sends the request to the connection's `url`, or `https://api.firecrawl.dev` without one, with the connection's key in `Authorization`.
 
-1. Refuses the call unless the Scraper holds the provider's own grant, `firecrawl:cloud` or `firecrawl:self-hosted` ([Grants](../instance/credentials.md#grants)).
-2. Refuses anything but `POST /v2/scrape` and `POST /v2/map`.
-3. Sends the request to the provider's address, replacing any `Authorization` header with the instance's credential.
+```sh
+scwrap connect firecrawl --share                                    # Firecrawl Cloud
+scwrap connect firecrawl --name self --set url=https://fc.example   # your own server
+```
 
-| Provider | Address | Credential | Both from `RELEASE_ENV` |
-| --- | --- | --- | --- |
-| `cloud` | `https://api.firecrawl.dev` | `FIRECRAWL_API_KEY` | |
-| `self-hosted` | `FIRECRAWL_SELF_HOSTED_URL`, an `http:` or `https:` URL, with any path prefix | `FIRECRAWL_SELF_HOSTED_TOKEN`, if set | |
-
-A provider whose keys are missing is refused with `firecrawl:<provider> is not configured on the instance`. The two grants are separate on purpose: Firecrawl Cloud is billed and sends the page addresses to a third party, a self-hosted server does neither.
+A Release picks the self-hosted one with `firecrawl({ connection: "self" })`. Keep them apart on purpose: Firecrawl Cloud is billed and sends the page addresses to a third party, a self-hosted server does neither.
 
 ## Self-hosting Firecrawl
 
 A Firecrawl server cannot run inside a Cloudflare instance; it runs on a machine the instance owner controls, and the front desk reaches it over the internet.
 
-- **[Firecrawl Local](https://docs.firecrawl.dev/quickstarts/firecrawl-local)** is one binary, `cargo install firecrawl-local`, that answers `/v2/scrape` and `/v2/map` on port 3002 with no database or queue, and renders pages with the Chrome or Chromium it finds. Run it as `FIRECRAWL_CLOUD=off firecrawl-local serve --host 0.0.0.0 --token <token>`: `FIRECRAWL_CLOUD=off` keeps pages it cannot fetch from going to Firecrawl Cloud, and `--token` is required on any address other than localhost. Set the same token as `FIRECRAWL_SELF_HOSTED_TOKEN`.
-- **[The full self-hosted stack](https://docs.firecrawl.dev/contributing/self-host)**, Docker Compose with Redis, RabbitMQ and Postgres, has no authentication by default. Put it behind a reverse proxy or tunnel that checks a bearer token, and set that token as `FIRECRAWL_SELF_HOSTED_TOKEN`.
+- **[Firecrawl Local](https://docs.firecrawl.dev/quickstarts/firecrawl-local)** is one binary, `cargo install firecrawl-local`, that answers `/v2/scrape` and `/v2/map` on port 3002 with no database or queue, and renders pages with the Chrome or Chromium it finds. Run it as `FIRECRAWL_CLOUD=off firecrawl-local serve --host 0.0.0.0 --token <token>`: `FIRECRAWL_CLOUD=off` keeps pages it cannot fetch from going to Firecrawl Cloud, and `--token` is required on any address other than localhost. Enter the same token as the connection's key.
+- **[The full self-hosted stack](https://docs.firecrawl.dev/contributing/self-host)**, Docker Compose with Redis, RabbitMQ and Postgres, has no authentication by default. Put it behind a reverse proxy or tunnel that checks a bearer token, and enter that token as the connection's key.
 
 Neither has Firecrawl Cloud's anti-bot proxies, page actions or screenshots. Firecrawl is licensed AGPL-3.0; `@scwrap/firecrawl` contains none of its code and talks to it only over HTTP.
 
 ## Testing
 
-Tests provide their own `Firecrawl` with `Layer.succeed(Firecrawl, { scrape, map })` and never call Firecrawl Cloud, whose every page costs a credit. To try an Implementation against real pages without credits, run Firecrawl Local and provide `firecrawlSelfHosted` with `FIRECRAWL_SELF_HOSTED_URL=http://localhost:3002`.
+Tests provide their own `Firecrawl` with `Layer.succeed(Firecrawl, { scrape, map })` and never call Firecrawl Cloud, whose every page costs a credit. To try an Implementation against real pages without credits, run Firecrawl Local and provide `firecrawl()` with `Connection.local` and `FIRECRAWL_URL=http://localhost:3002`.
 
 ## Cost
 
@@ -114,5 +108,5 @@ Firecrawl Cloud bills credits: 1 per scraped page, including pages that answer 4
 
 ## Source
 
-- [firecrawl.ts](../../packages/firecrawl/src/firecrawl.ts), [cloud.ts](../../packages/firecrawl/src/cloud.ts), [self-hosted.ts](../../packages/firecrawl/src/self-hosted.ts)
+- [firecrawl.ts](../../packages/firecrawl/src/firecrawl.ts): the service and `firecrawl()`
 - [credentials.ts](../../packages/platform-cloudflare/src/credentials.ts): the front desk's `firecrawlFetch`

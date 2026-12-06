@@ -7,5 +7,5 @@ export default Deployment.worker({
   implementation: BrowserRunProbeLive,
   module: import.meta.url,
   scraper: BrowserRunProbe,
-  services: browserRun,
+  services: browserRun(),
 });

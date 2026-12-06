@@ -7,7 +7,6 @@ import { HttpTraceContext } from "effect/http";
 
 import { authorizedToken, may } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
-import { scraperGrants } from "./credentials.js";
 import {
   errorResponse,
   notFound,
@@ -125,7 +124,6 @@ interface RunOwners {
 
 export interface RuntimeEnvironment {
   readonly RESULTS: ResultBucket;
-  readonly GRANTS?: string | undefined;
   readonly runTokens: readonly AccessToken[];
   readonly owners: RunOwners;
   readonly resultRetentionDays?: number | undefined;
@@ -536,7 +534,7 @@ export const visibleRelease = (
 
 export const scraperDetails = Effect.fnUntraced(function* scraperDetails(
   spec: InstalledRelease,
-  env: Pick<RuntimeEnvironment, "GRANTS" | "sandbox">
+  env: Pick<RuntimeEnvironment, "sandbox">
 ) {
   const contract = releaseContract(spec, env.sandbox);
 
@@ -544,7 +542,6 @@ export const scraperDetails = Effect.fnUntraced(function* scraperDetails(
     ...spec.identity,
     deployedAt: spec.deployedAt ?? null,
     ...(yield* contract.schemas),
-    grants: scraperGrants(env.GRANTS, spec.identity.id),
     maxRunDuration: yield* contract.maxRunDuration,
   };
 });

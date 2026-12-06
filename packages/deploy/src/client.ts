@@ -18,6 +18,9 @@ import {
   Artifact,
   BuildRequest,
   BuildStatus,
+  ConnectionEntry,
+  ConnectionList,
+  ConnectionRequest,
   DeploymentFailure,
   DeploymentState,
   DeploymentStatus,
@@ -595,6 +598,61 @@ export const createDeployer = (options: {
     }
   );
 
+  const readConnections = Effect.fn("Deployment.readConnections")(
+    function* readConnections() {
+      const response = yield* send(HttpClientRequest.get, "/connections");
+
+      if (response.status < 200 || response.status >= 300) {
+        return yield* rejected("Reading connections", response);
+      }
+
+      return yield* response.json.pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(ConnectionList))
+      );
+    }
+  );
+
+  const connect = Effect.fn("Deployment.connect")(function* connect(
+    request: typeof ConnectionRequest.Type
+  ) {
+    const body = JSON.stringify(
+      yield* Schema.decodeEffect(ConnectionRequest)(request)
+    );
+
+    const response = yield* send(
+      (url) =>
+        HttpClientRequest.post(url).pipe(
+          HttpClientRequest.bodyText(body, "application/json")
+        ),
+      "/connections"
+    );
+
+    if (response.status < 200 || response.status >= 300) {
+      return yield* rejected(`Connecting ${request.provider}`, response);
+    }
+
+    return yield* response.json.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(ConnectionEntry))
+    );
+  });
+
+  const disconnect = Effect.fn("Deployment.disconnect")(function* disconnect(
+    connection: Omit<typeof ConnectionEntry.Type, "shared">
+  ) {
+    const response = yield* send(
+      HttpClientRequest.delete,
+      `/connections/${connection.provider}/${connection.name}?owner=${encodeURIComponent(connection.owner)}`
+    );
+
+    if (response.status < 200 || response.status >= 300) {
+      return yield* rejected(`Disconnecting ${connection.provider}`, response);
+    }
+
+    return yield* response.json.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(ConnectionEntry))
+    );
+  });
+
   const buildOnce = Effect.fn("Deployment.buildOnce")(function* buildOnce(
     route: string,
     body?: string
@@ -663,8 +721,11 @@ export const createDeployer = (options: {
 
   return {
     build: submitBuild,
+    connect,
+    disconnect,
     prepare,
     readAccess,
+    readConnections,
     readDeployments,
     rotateSecret,
     submit,

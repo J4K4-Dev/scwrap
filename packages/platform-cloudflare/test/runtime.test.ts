@@ -10,6 +10,7 @@ import {
   SchemaDrift,
   Scraper,
 } from "@scwrap/domain";
+import type { AnyConnection } from "@scwrap/domain";
 import { apifyProxy } from "@scwrap/platform-apify";
 import {
   Arbitrary,
@@ -133,7 +134,7 @@ const request = (
   return new Request(`https://instance.test${path}`, init);
 };
 
-const installed = (stream: Stream.Stream<Schema.Json>) =>
+const installed = (stream: Stream.Stream<Schema.Json, never, AnyConnection>) =>
   ({
     catalog: {
       deployedBy: "anna",
@@ -444,7 +445,7 @@ describe("runtime", () => {
               Effect.flatMap((response) => response.text),
               Effect.provide(
                 ProxiedHttpClient.layerHttpClient({ country: "BR" }).pipe(
-                  Layer.provide(apifyProxy)
+                  Layer.provide(apifyProxy())
                 )
               )
             )
@@ -465,8 +466,8 @@ describe("runtime", () => {
               await Promise.reject(new Error("Unexpected browser")),
             firecrawlFetch: async () =>
               await Promise.reject(new Error("No Firecrawl")),
-            proxyFetch: async (forwarded, route) => {
-              calls.push({ identity, route, url: forwarded.url });
+            proxyFetch: async (connection, forwarded, route) => {
+              calls.push({ connection, identity, route, url: forwarded.url });
 
               return await Promise.resolve(new Response("via-front-desk"));
             },
@@ -476,6 +477,7 @@ describe("runtime", () => {
         expect(record.status).toBe("completed");
         expect(calls).toEqual([
           {
+            connection: "default",
             identity: {
               deployedBy: "anna",
               runId: record.resultId,
@@ -1080,7 +1082,7 @@ describe("runtime", () => {
   );
 
   it.effect(
-    "describes one Scraper with its schemas, run limit, grants and deploy time, and hides it from a token scoped elsewhere",
+    "describes one Scraper with its schemas, run limit and deploy time, and hides it from a token scoped elsewhere",
     () =>
       Effect.gen(function* describeScraper() {
         const { env } = yield* environment;
@@ -1094,10 +1096,6 @@ describe("runtime", () => {
 
         const scoped: RuntimeEnvironment = {
           ...env,
-          GRANTS: JSON.stringify({
-            catalog: ["proxy:apify"],
-            other: ["ai:workers-ai"],
-          }),
           runTokens: [
             ...env.runTokens,
             {
@@ -1125,7 +1123,6 @@ describe("runtime", () => {
         expect(body).toMatchObject({
           deployedAt: 1_765_000_000_000,
           digest: "release-v1",
-          grants: ["proxy:apify"],
           id: "catalog",
           maxRunDuration: 10 * 60_000,
           revision: "v1",

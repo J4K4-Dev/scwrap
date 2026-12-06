@@ -86,8 +86,9 @@ describe("checkSource", () => {
         }));
 
         expect(result.ok).toBe(false);
+        expect(result.diagnostics).toContain("hn-top.ts(45,3): error TS2375");
         expect(result.diagnostics).toContain(
-          "hn-top.ts(42,3): error TS377034: Missing 'HttpClient' in the expected Layer context."
+          "Type 'HttpClient' is not assignable to type 'never'."
         );
       }).pipe(Effect.provide(NodeServices.layer))
   );

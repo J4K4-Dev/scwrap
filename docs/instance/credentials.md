@@ -1,37 +1,36 @@
 ---
 title: Credentials
-description: The instance's front desk holds vendor credentials and hands Releases capabilities instead of values, checked against the owner's grants table on every call.
+description: The instance's front desk holds each provider's key as a connection and hands Releases capabilities instead of values, resolving the connection on every call.
 ---
 
-An instance's vendor credentials sit with one platform service, the front desk: the `Credentials` entrypoint of the release Worker. A Release never gets a credential. It gets a capability, such as sending a request through a proxy, and the front desk checks on every call that the Release's Scraper holds a grant for it.
+An instance's vendor keys sit with one platform service, the front desk: the `Credentials` entrypoint of the release Worker. A Release never gets a key. It gets a capability, such as sending a request through a proxy, and the front desk looks up on every call which [connection](#connections) holds the key.
 
-Today it hands out six capabilities, all to Worker releases:
+It serves five providers, all to Worker releases:
 
-- `proxy:apify`, for `apifyProxy` from `@scwrap/platform-apify`
-- `browser:browser-use` and `browser:browser-run`, for `browserUse` and `browserRun` from `@scwrap/browser`
-- `ai:workers-ai`, for `AiGateway.layerConfig` from `@scwrap/ai-cloudflare`
-- `firecrawl:cloud` and `firecrawl:self-hosted`, for `firecrawlCloud` and `firecrawlSelfHosted` from `@scwrap/firecrawl`
+| Provider | Layer |
+| --- | --- |
+| `apify-proxy` | `apifyProxy()` from `@scwrap/platform-apify` |
+| `browser-use` | `browserUse()` from `@scwrap/browser` |
+| `browser-run` | `browserRun()` from `@scwrap/browser` |
+| `workers-ai` | `AiGateway.layerConfig()` from `@scwrap/ai-cloudflare` |
+| `firecrawl` | `firecrawl()` from `@scwrap/firecrawl`, Firecrawl Cloud or a self-hosted server |
 
 ## How a Run reaches it
 
-1. The Run owner, the Durable Object that executes the Run, creates a `Credentials` stub for the Run with `ctx.exports.Credentials({ props: { scraperId, runId } })`. The props name the Release's own Scraper and the Run's result ID. A Release cannot choose or change them.
-2. It provides the stub to the Run as `InstanceCredentials`, from `@scwrap/domain`.
-3. `apifyProxy` sends each request to the stub's `proxyFetch(request, route)` with the Scraper's `ProxyRoute`.
-4. The front desk refuses the call unless the grants table lists `proxy:apify` for that Scraper. Otherwise it builds the Apify Proxy username from the route and the Run's session, as described in [Apify Proxy](../providers/apify-proxy.md#how-a-route-becomes-a-proxy), and passes the request and the proxy address to the proxy relay.
-5. The site's response comes back to the Release. A refusal or a relay failure fails the request with an `HttpClientError`, so the Scraper's declared error union does not change.
+1. The Run owner creates a `Credentials` stub for the Run with `ctx.exports.Credentials({ props: { scraperId, runId, deployedBy } })`. A Release cannot choose or change the props.
+2. The sandbox provides each provider's `Connection` service from `@scwrap/domain` over that stub.
+3. `apifyProxy()` sends each request to the stub's `proxyFetch(connection, request, route)` with the connection's name and the Scraper's `ProxyRoute`.
+4. The front desk [resolves the connection](#connections), builds the Apify Proxy username from the route and the Run's session ([Apify Proxy](../providers/apify-proxy.md#how-a-route-becomes-a-proxy)), and passes the request and the proxy address to the proxy relay.
+5. The site's response streams back to the Release. A refusal or a relay failure fails the request with an `HttpClientError`, so the Scraper's declared error union does not change.
 
-A browser works the same way: `browserUse` and `browserRun` call the stub's `browserOpen(provider, options)` when a page opens.
+The other providers work the same way:
 
-- For `browser-use`, the front desk checks the grant, creates a Browser Use session with the instance's `BROWSER_USE_API_KEY` secret, the page's country and the provider's timeout, records it with the Run's owner, and returns a session stub. Playwright connects through the stub's `fetch`, which the front desk answers with the session's CDP WebSocket. When the page's scope closes, the provider calls the stub's `close()`, and the front desk stops the session, checks that it stopped, and tells the Run owner. The Run owner stops whatever the Release leaves open ([Browser Use sessions end with their Run](#browser-use-sessions-end-with-their-run)).
-- For `browser-run`, the front desk checks the grant and returns a session stub whose `fetch` goes to the release Worker's `BROWSER` binding. `@cloudflare/playwright` launches Chromium through it.
+- **`browser-use`**: `browserOpen("browser-use", connection, options)` creates a Browser Use session with the connection's key, the page's country and the timeout, records it with the Run owner, and returns a session stub whose `fetch` answers with the CDP WebSocket. Closing the page stops the session with the same connection ([Browser Use sessions end with their Run](#browser-use-sessions-end-with-their-run)).
+- **`browser-run`**: the session stub's `fetch` goes to the release Worker's `BROWSER` binding. Its connection holds no key; it only says who may use it.
+- **`workers-ai`**: `aiFetch(connection, request)` refuses any URL outside `https://api.cloudflare.com/client/v4/accounts/<account>/ai/`, puts the connection's `account` in the URL and its token in `Authorization`, and sends it. A refusal is an `AiError`.
+- **`firecrawl`**: `firecrawlFetch(connection, request)` refuses anything but `POST /v2/scrape` and `POST /v2/map`, and sends it to the connection's `url`, or `https://api.firecrawl.dev` without one, with its key. A refusal is a transport failure, which `@scwrap/firecrawl` reports as `UpstreamDown`.
 
-A refusal fails the open with `BrowserError`. The Release never sees the Browser Use key or the CDP URL.
-
-Workers AI goes through the stub's `aiFetch(request)`. The front desk checks the grant, refuses any URL outside `https://api.cloudflare.com/client/v4/accounts/{account}/ai/` for the instance's `CLOUDFLARE_ACCOUNT_ID`, replaces the request's `Authorization` header with the instance's `CLOUDFLARE_AI_TOKEN`, and sends it. A refusal fails the request as an `AiError`.
-
-Firecrawl goes through the stub's `firecrawlFetch(provider, request)`. The front desk checks the provider's own grant, refuses anything but `POST /v2/scrape` and `POST /v2/map`, and sends the request to `https://api.firecrawl.dev` with the instance's `FIRECRAWL_API_KEY` for `cloud`, or to `FIRECRAWL_SELF_HOSTED_URL` with `FIRECRAWL_SELF_HOSTED_TOKEN`, if set, for `self-hosted`, in place of any `Authorization` header the Release sent ([Firecrawl](../providers/firecrawl.md#on-an-instance)). A refusal fails the request as a transport failure, which `@scwrap/firecrawl` reports as `UpstreamDown`.
-
-The front desk reads `APIFY_PROXY_PASSWORD`, `APIFY_PROXY_HOSTNAME`, `APIFY_PROXY_PORT`, `SCWRAP_PROXY_GROUPS`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_AI_TOKEN`, `FIRECRAWL_API_KEY`, `FIRECRAWL_SELF_HOSTED_URL` and `FIRECRAWL_SELF_HOSTED_TOKEN` from the release Worker's `RELEASE_ENV` secret. No Release reads `RELEASE_ENV`; each reads its own [settings](#settings).
+A browser refusal fails the open with `BrowserError`. The Release never sees a key or the CDP URL.
 
 ### Browser Use sessions end with their Run
 
@@ -56,32 +55,28 @@ Every Worker release runs in its own [Dynamic Worker](https://developers.cloudfl
 
 The controller refuses an artifact a `scwrap` CLI before 0.4.0 built ([Versions an instance accepts](../deploy/how-releases-are-built.md#versions-an-instance-accepts)).
 
-## Grants
+## Connections
 
-The owner keeps the grants table on the instance, not in a Definition or a Release: `SCWRAP_INSTANCE_GRANTS`, a JSON object from Scraper IDs to capabilities.
+A connection is one provider's key on the instance, with a `name` (`default`, then `default-2`, …), an `owner`, the deployer token that added it, and `shared`, off unless the `default` token adds it with `--share`. The key is a release Worker secret and never leaves the front desk.
 
 ```sh
-SCWRAP_INSTANCE_GRANTS='{"cbf-bid-publications": ["proxy:apify"], "fff-schedule": ["browser:browser-use"]}'
+scwrap connect browser-use                 # key at a prompt, or piped
+scwrap connect apify-proxy --share --set groups=RESIDENTIAL
+scwrap connect firecrawl --name self --set url=https://firecrawl.example
+scwrap connect workers-ai --share --set account=0123abcd
+scwrap connections                         # what this token's Releases can use
+scwrap disconnect browser-use --name eu
 ```
 
-Applying the Stack binds it as the release Worker's `GRANTS` ([Bindings](infrastructure.md#bindings)). The Stack refuses an unknown capability and a table that is not such an object. A Scraper missing from the table holds no grants. To revoke a grant, remove it and apply the Stack.
+A Layer asks for a connection by name, `"default"` unless given:
 
-A call without its grant is refused with `Scraper <id> holds no grant for <capability>`, as a transport failure of that request: an `HttpClientError` for `apifyProxy`, Workers AI and Firecrawl, a `BrowserError` for a browser. The Scraper maps it like any other transport failure, usually to `UpstreamDown`, so the Run's `failure` cannot tell a missing grant from a site that is down. A [build](deployment-service.md#builds) catches it earlier: when the Release's bundle calls the front desk for a capability its Scraper holds no grant for, the build still passes and deploys, and its `diagnostics` warn, which `scwrap deploy` prints:
-
-```text
-Warning: quotes uses proxy:apify, which the instance's grants table does not give it. The front desk refuses those calls with "Scraper quotes holds no grant for …", which the Release sees as a transport failure, until the instance owner adds the grant to SCWRAP_INSTANCE_GRANTS and applies the Stack.
+```ts
+services: Layer.mergeAll(browserUse({ connection: "eu" }), apifyProxy()),
 ```
 
-The build finds the calls in the bundle's code, so a Release that bundles a provider it never opens is warned about too.
+On every call the front desk uses the personal connection of the token that deployed the Release (`deployedBy`) with that name, else the shared one. So a connection added, replaced or removed applies to the next call, without a redeploy. A call that no connection reaches is refused with `No <provider> connection named "<name>" reaches Scraper <id> …`, as a transport failure of that request.
 
-| Capability | Lets a Release |
-| --- | --- |
-| `proxy:apify` | Send HTTP requests through Apify Proxy with `apifyProxy`. |
-| `browser:browser-use` | Open pages in Browser Use sessions with `browserUse` or `browserUseWith`. |
-| `browser:browser-run` | Open pages in Cloudflare Browser Run with `browserRun`. |
-| `ai:workers-ai` | Ask Workers AI models, such as Clef, through `AiGateway.layerConfig`. |
-| `firecrawl:cloud` | Scrape pages and map sites through Firecrawl Cloud with `firecrawlCloud`. Billed per page. |
-| `firecrawl:self-hosted` | Scrape pages and map sites through the instance owner's Firecrawl server with `firecrawlSelfHosted`. |
+A build catches that earlier: it typechecks against `scwrap-connections.d.ts` for the deploying token ([Builds](deployment-service.md#builds)), so a name the token cannot reach fails it. `scwrap connections pull` writes the same file for your editor. Outside an instance, `Connection.local` provides every connection from the environment for scripts and tests ([Testing](../getting-started/testing-your-scraper.md)).
 
 ## Settings
 
@@ -99,7 +94,7 @@ A setting the front desk does not cover, such as the site's own API key or an AI
 
 Each Run gets its own Scraper's entry plus `SCWRAP_RUN_ID` as `Config`, and nothing of another Scraper's entry. A Scraper missing from the table gets no settings. A value that is not such an object fails every Run, without naming the value. Set it with [`scwrap secrets set SCRAPER_SETTINGS`](../deploy/cli.md#scwrap-secrets-set), which needs the `default` deployer token, and store the same value under `SCWRAP_INSTANCE_SCRAPER_SETTINGS` so a [fresh install](infrastructure.md#testing-a-fresh-install) of the stage gets it.
 
-An instance installed before `SCRAPER_SETTINGS` existed has no such secret. Until it is set, every Run gets `RELEASE_ENV` without the keys the front desk holds, as before ([Known gaps](known-gaps.md#security)).
+An instance installed before `SCRAPER_SETTINGS` existed may still have `RELEASE_ENV`. Until `SCRAPER_SETTINGS` is set, every Run gets `RELEASE_ENV` without the provider keys in it, and the front desk falls back to those keys for a provider's `default` connection until it has one. Once both are moved, delete it with [`DELETE /secrets/RELEASE_ENV`](deployment-service.md#routes).
 
 ## The proxy relay
 
@@ -111,9 +106,9 @@ A Worker cannot speak TLS with a site through a `CONNECT` tunnel: `startTls` sen
 
 ## Source
 
-- [credentials.ts](../../packages/platform-cloudflare/src/credentials.ts): the grant check, each Scraper's settings, and the proxy, browser and AI capabilities
+- [credentials.ts](../../packages/platform-cloudflare/src/credentials.ts): connection lookup, each Scraper's settings, and every provider's calls
+- [connection.ts](../../packages/domain/src/connection.ts): the `Connection` services, `Connection.local` and `Connection.frontDesk`
 - [proxy-relay.ts](../../packages/platform-cloudflare/src/proxy-relay.ts): the relay's Node server
 - [runtime-entry.ts](../../packages/platform-cloudflare/src/runtime-entry.ts): the `Credentials`, `Traces`, `BrowserSession` and `Egress` entrypoints, the sandbox loader and the `ProxyRelay` class
 - [sandbox-entry.ts](../../packages/platform-cloudflare/src/sandbox-entry.ts) and [release-sandbox.ts](../../packages/platform-cloudflare/src/release-sandbox.ts): the code that runs a Release inside its sandbox
 - [release-contract.ts](../../packages/platform-cloudflare/src/release-contract.ts): input and schema checks for both kinds of Release
-- [instance-grants.ts](../../apps/infra/src/instance-grants.ts): how the Stack checks and binds the grants table

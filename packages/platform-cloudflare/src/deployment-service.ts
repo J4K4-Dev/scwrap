@@ -1,5 +1,8 @@
 import {
   AccessCommand,
+  ConnectionEntry,
+  ConnectionRequest,
+  ConnectionSecret,
   DeploymentCommand as ScraperDeploymentCommand,
   PlatformRollbackCommand,
   RemovalCommand,
@@ -19,6 +22,8 @@ import {
   Semaphore,
   Struct,
 } from "effect";
+
+import { connectionBinding, sharedOwner } from "./connection-binding.js";
 
 const Module = Schema.Struct({ content: Schema.String, name: Schema.String });
 
@@ -114,19 +119,21 @@ export interface ReleaseRuns<R = never> {
   readonly stop: (reason: string) => Effect.Effect<void, DeploymentError, R>;
 }
 
-const rotatableSecrets = [
-  "BROWSER_USE_API_KEY",
-  "RELEASE_ENV",
-  "SCRAPER_SETTINGS",
-] as const;
+const rotatableSecrets = ["SCRAPER_SETTINGS"] as const;
 
 const retiredSecrets = [
   "BROWSER_ENDPOINT",
   "BROWSER_HEADERS",
+  "BROWSER_USE_API_KEY",
   "INSTANCE_TOKEN",
+  "RELEASE_ENV",
   "RUNNER_ENV",
   "RUNNER_TOKEN",
 ] as const;
+
+const ConnectionEntries = Schema.Array(
+  Schema.Struct({ ...ConnectionEntry.fields, binding: Schema.String })
+);
 
 const PlatformDeploymentCommand = Schema.Struct({
   deploymentId: Schema.String,
@@ -335,7 +342,7 @@ const verifiedArtifact = Effect.fn("verifiedArtifact")(
 );
 
 const AccessBinding = Schema.Struct({
-  name: Schema.Literals(["GRANTS", "RUN_TOKEN_SHA256"]),
+  name: Schema.Literal("RUN_TOKEN_SHA256"),
 });
 
 const accessBindings = Effect.fnUntraced(function* accessBindings(
@@ -1074,6 +1081,67 @@ export const deploymentService = Effect.fn("deploymentService")(
       return yield* reconcile(intent);
     });
 
+    const writeSecret = Effect.fn("Deployment.writeSecret")(
+      function* writeSecret(name: string, value: string | null) {
+        const pending = yield* read("pending", Schema.NullOr(Schema.String));
+
+        if (pending !== undefined && pending !== null) {
+          return yield* invalid(
+            "Another deployment is pending; reconcile it first",
+            409
+          );
+        }
+
+        const active = yield* read("active", Manifest);
+
+        if (active?.versionId === undefined || active.versionId === null) {
+          return yield* invalid(
+            "Initialize platform before rotating secrets",
+            409
+          );
+        }
+
+        const rotating = yield* read("rotating", Schema.NullOr(Schema.String));
+        const previous = rotating ?? active.versionId;
+        const before = yield* cloud.current;
+
+        if (before !== previous && before !== active.versionId) {
+          return yield* invalid(
+            "Worker changed outside the deployment controller",
+            409
+          );
+        }
+
+        yield* state.put("rotating", JSON.stringify(previous));
+
+        const assembled = yield* assembleDeployment(active, artifacts);
+
+        const versionId = yield* cloud.uploadSecret(
+          assembled.platform,
+          assembled.modules,
+          `secret-${name}-${yield* Clock.currentTimeMillis}`,
+          name,
+          value
+        );
+
+        yield* cloud.activate(versionId, "deferred");
+
+        if (
+          (yield* currentUntil((version) => version === versionId)) !==
+          versionId
+        ) {
+          return yield* invalid("Rotated version not yet visible", 503);
+        }
+
+        yield* state.commit({
+          active: JSON.stringify({ ...active, versionId }),
+          rotating: "null",
+        });
+
+        return { generation: active.generation, name, versionId };
+      }
+    );
+
     const rotate = Effect.fn("Deployment.rotate")(function* rotate(
       name: string,
       value: string | null
@@ -1095,61 +1163,134 @@ export const deploymentService = Effect.fn("deploymentService")(
         return yield* invalid("A secret value cannot be empty");
       }
 
-      const pending = yield* read("pending", Schema.NullOr(Schema.String));
+      return yield* writeSecret(name, value);
+    });
 
-      if (pending !== undefined && pending !== null) {
-        return yield* invalid(
-          "Another deployment is pending; reconcile it first",
-          409
-        );
-      }
+    const connections = read("connections", ConnectionEntries).pipe(
+      Effect.map((entries) => entries ?? [])
+    );
 
-      const active = yield* read("active", Manifest);
+    const connect = Effect.fn("Deployment.connect")(function* connect(
+      token: { readonly name: string; readonly admin: boolean },
+      body: string
+    ) {
+      const request = yield* decode(ConnectionRequest, body);
+      const secretSchema = ConnectionSecret[request.provider];
 
-      if (active?.versionId === undefined || active.versionId === null) {
-        return yield* invalid(
-          "Initialize platform before rotating secrets",
-          409
-        );
-      }
-
-      const rotating = yield* read("rotating", Schema.NullOr(Schema.String));
-      const previous = rotating ?? active.versionId;
-      const before = yield* cloud.current;
-
-      if (before !== previous && before !== active.versionId) {
-        return yield* invalid(
-          "Worker changed outside the deployment controller",
-          409
-        );
-      }
-
-      yield* state.put("rotating", JSON.stringify(previous));
-
-      const assembled = yield* assembleDeployment(active, artifacts);
-
-      const versionId = yield* cloud.uploadSecret(
-        assembled.platform,
-        assembled.modules,
-        `secret-${name}-${yield* Clock.currentTimeMillis}`,
-        name,
-        value
+      const secret = yield* Schema.decodeUnknownEffect(secretSchema)(
+        request.secret,
+        { onExcessProperty: "error" }
+      ).pipe(
+        Effect.mapError((issue) =>
+          invalid(`Invalid ${request.provider} connection: ${issue.message}`)
+        )
       );
 
-      yield* cloud.activate(versionId, "deferred");
+      const shared = request.shared === true;
 
-      if (
-        (yield* currentUntil((version) => version === versionId)) !== versionId
-      ) {
-        return yield* invalid("Rotated version not yet visible", 503);
+      if (shared && !token.admin) {
+        return yield* invalid(
+          "Only the default deployer token shares a connection",
+          403
+        );
       }
 
-      yield* state.commit({
-        active: JSON.stringify({ ...active, versionId }),
-        rotating: "null",
-      });
+      const existing = yield* connections;
 
-      return { generation: active.generation, name, versionId };
+      const taken = (name: string) =>
+        existing.find(
+          (entry) =>
+            entry.provider === request.provider &&
+            entry.name === name &&
+            (shared
+              ? entry.shared
+              : !entry.shared && entry.owner === token.name)
+        );
+
+      const name =
+        request.name ??
+        [
+          "default",
+          ...Array.from({ length: 98 }, (_, index) => `default-${index + 2}`),
+        ].find((candidate) => taken(candidate) === undefined) ??
+        (yield* invalid("Name the connection with --name", 409));
+
+      const replaced = taken(name);
+
+      if (
+        replaced !== undefined &&
+        replaced.owner !== token.name &&
+        !token.admin
+      ) {
+        return yield* invalid(
+          `The shared ${request.provider} connection ${name} belongs to ${replaced.owner}`,
+          403
+        );
+      }
+
+      const entry = {
+        binding: yield* connectionBinding(
+          request.provider,
+          shared ? sharedOwner : token.name,
+          name
+        ),
+        name,
+        owner: token.name,
+        provider: request.provider,
+        shared,
+      };
+
+      yield* writeSecret(
+        entry.binding,
+        JSON.stringify({ ...Struct.omit(entry, ["binding"]), secret })
+      );
+      yield* state.put(
+        "connections",
+        JSON.stringify([
+          ...existing.filter((other) => other.binding !== entry.binding),
+          entry,
+        ])
+      );
+
+      return Struct.omit(entry, ["binding"]);
+    });
+
+    const disconnect = Effect.fn("Deployment.disconnect")(function* disconnect(
+      token: { readonly name: string; readonly admin: boolean },
+      provider: string,
+      name: string,
+      owner: string
+    ) {
+      const existing = yield* connections;
+
+      const entry = existing.find(
+        (other) =>
+          other.provider === provider &&
+          other.name === name &&
+          other.owner === owner
+      );
+
+      if (entry === undefined) {
+        return yield* invalid(
+          `${owner} has no ${provider} connection named ${name}`,
+          404
+        );
+      }
+
+      if (entry.owner !== token.name && !token.admin) {
+        return yield* invalid(
+          "Only its owner or the default deployer token removes a connection",
+          403
+        );
+      }
+
+      yield* writeSecret(entry.binding, null);
+      yield* state.put(
+        "connections",
+        JSON.stringify(existing.filter((other) => other !== entry))
+      );
+
+      return Struct.omit(entry, ["binding"]);
     });
 
     return {
@@ -1221,8 +1362,23 @@ export const deploymentService = Effect.fn("deploymentService")(
             );
           })
         ),
+      connect: (
+        token: { readonly name: string; readonly admin: boolean },
+        body: string
+      ) => lock.withPermit(connect(token, body)),
+      connections: connections.pipe(
+        Effect.map((entries) =>
+          entries.map((entry) => Struct.omit(entry, ["binding"]))
+        )
+      ),
       deploy: (body: string, deployedBy: string | null = null) =>
         lock.withPermit(deploy(body, deployedBy)),
+      disconnect: (
+        token: { readonly name: string; readonly admin: boolean },
+        provider: string,
+        name: string,
+        owner: string
+      ) => lock.withPermit(disconnect(token, provider, name, owner)),
       history: lock.withPermit(
         Effect.gen(function* history() {
           const stored = yield* state.list("history/releases/");

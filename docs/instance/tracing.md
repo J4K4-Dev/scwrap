@@ -113,7 +113,8 @@ Each front-desk span names the call's Run and who is behind it:
 | `scwrap.result.id` | The Run's `resultId`. |
 | `scwrap.token.name` | The token that started the Run ([The access table](infrastructure.md#the-access-table)). |
 | `scwrap.deployed_by` | The token that deployed the Release; absent for Releases deployed before the instance recorded it. |
-| `scwrap.connection` | The Capability the call used, such as `proxy:apify`, `ai:workers-ai`, `firecrawl:cloud` or `browser:browser-use`. |
+| `scwrap.capability` | The provider, such as `apify-proxy`, `workers-ai`, `firecrawl` or `browser-use`. |
+| `scwrap.connection` | The [connection](credentials.md#connections) the call used, `<provider>/<owner>/<name>` with owner `*` when shared, such as `browser-use/*/default`. |
 
 It carries the numbers each provider gives for that call:
 

@@ -53,7 +53,6 @@ export const instanceMetadata = (options: {
   readonly instanceUrl: string;
   readonly redirectOrigin: string;
   readonly browserOrigins: string;
-  readonly grants: string;
   readonly runTokenDigest: string;
   readonly traces: InstanceTraceTarget | null;
 }) =>
@@ -75,7 +74,6 @@ export const instanceMetadata = (options: {
         name: "PROXY_RELAY",
         type: "durable_object_namespace",
       },
-      { name: "GRANTS", text: options.grants, type: "plain_text" },
       ...(options.browserOrigins === ""
         ? []
         : [

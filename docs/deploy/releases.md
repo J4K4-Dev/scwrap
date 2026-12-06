@@ -69,7 +69,7 @@ export default Deployment.worker({
   implementation: QuotesBrowserLive,
   module: import.meta.url,
   scraper: Quotes,
-  services: browserRun,
+  services: browserRun(),
 });
 ```
 

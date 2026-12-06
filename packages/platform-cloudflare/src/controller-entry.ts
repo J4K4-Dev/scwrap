@@ -41,7 +41,7 @@ export class DeploymentController extends DurableObject {
   }
 }
 
-const controllerPaths = ['/deployments','/platform-deployments','/secrets'];
+const controllerPaths = ['/connections','/deployments','/platform-deployments','/secrets'];
 const dashboardPath = '/dashboard';
 
 const deploymentsOf = env => env.DEPLOYMENTS.get(env.DEPLOYMENTS.idFromName('instance'));

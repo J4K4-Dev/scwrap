@@ -1,6 +1,6 @@
 ---
 title: The scwrap CLI
-description: scwrap deployments shows what an instance runs, scwrap check builds a Release on the instance without deploying it, scwrap deploy has the instance build and deploy Releases through a journal, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, and scwrap secrets set rotates a secret.
+description: scwrap deployments shows what an instance runs, scwrap check builds a Release on the instance without deploying it, scwrap deploy has the instance build and deploy Releases through a journal, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, scwrap connect stores a provider's key, and scwrap secrets set rotates a secret.
 ---
 
 `scwrap` is the command-line tool for an instance's Releases. It is the bin of `@scwrap/deploy`. A Scraper repository and the Scwrap repository both run it as `pnpm scwrap`, whose script sets the default catalog ([Installation](../getting-started/installation.md#the-root-package-json)).
@@ -14,11 +14,14 @@ scwrap retry --journal <dir>
 scwrap remove [--force] [--deployment-id <id>] <scraper-id>
 scwrap rollback [--force] [--deployment-id <id>] <scraper-id> [revision]
 scwrap platform rollback [--force] [--deployment-id <id>] [platform-digest]
+scwrap connect <provider> [--name <name>] [--share] [--set name=value…]
+scwrap connections [pull [--out <file>]]
+scwrap disconnect <provider> [--name <name>] [--owner <token>]
 scwrap secrets set <name>
 ```
 
 > [!WARNING]
-> `deploy`, `retry`, `remove`, `rollback`, `platform rollback`, `access apply` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
+> `deploy`, `retry`, `remove`, `rollback`, `platform rollback`, `access apply`, `connect`, `disconnect` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
 
 ## Connecting to an instance
 
@@ -134,7 +137,7 @@ A Release that imports a [deprecated name](how-releases-are-built.md#the-shared-
 Warning: quotes imports OldName (deprecated in @scwrap/deploy 0.2.0) from scwrap-sdk.mjs. A later platform removes them; rebuild against the replacement before upgrading.
 ```
 
-A Release whose bundle uses a capability its Scraper holds no grant for, such as `apifyProxy` without `proxy:apify`, also deploys with a warning on standard error ([Grants](../instance/credentials.md#grants)).
+A Release that names a [connection](../instance/credentials.md#connections) the deploying token cannot reach fails the build's typecheck.
 
 ### What deploy does
 
@@ -242,9 +245,27 @@ pnpm scwrap access show
 
 `apply` and `show` need the `default` deployer token; any other token answers 403. The instance refuses a table with an entry named `default` or two entries with the same token (400).
 
+## scwrap connect
+
+Stores a provider's key on the instance as a [connection](../instance/credentials.md#connections), owned by the token. The key is read at a hidden prompt, or from standard input when piped, and never printed. Before storing it, the CLI checks it with the provider where it can (Browser Use, Cloudflare, Firecrawl Cloud) and stops on 401 or 403.
+
+```sh
+scwrap connect browser-use
+printf %s "$KEY" | scwrap connect firecrawl --name self --set url=https://fc.example
+scwrap connect apify-proxy --share --set groups=RESIDENTIAL
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--name` | The connection's name; without it `default`, then `default-2`, `default-3`, …. |
+| `--share` | Makes it reach every token's Releases. Only the `default` token may share. |
+| `--set name=value` | A provider setting: `groups`, `hostname` and `port` for `apify-proxy`, `url` for `firecrawl`, `account` for `workers-ai`. |
+
+`scwrap connections` lists the connections the token's Releases can use; `scwrap connections pull` writes them as `scwrap-connections.d.ts`, so your editor refuses a name the instance would. `scwrap disconnect <provider> [--name] [--owner]` removes one; Releases that used it change on their next call.
+
 ## scwrap secrets set
 
-Replaces one of the release Worker's secrets, `BROWSER_USE_API_KEY`, `RELEASE_ENV` or `SCRAPER_SETTINGS`, with the value on standard input. The instance answers 404 for any other name. One trailing newline is dropped.
+Replaces the release Worker's `SCRAPER_SETTINGS` secret with the value on standard input. The instance answers 404 for any other name. One trailing newline is dropped.
 
 ```sh
 pnpm scwrap secrets set SCRAPER_SETTINGS < scraper-settings.json

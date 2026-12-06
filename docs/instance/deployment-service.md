@@ -26,8 +26,11 @@ Every route needs the `default` deployer token or a token from the [access table
 | `GET /builds/<buildId>` | Returns that build's status, and deploys a passed deploying build that is not deployed yet. Unknown IDs answer 404. |
 | `POST /builds/<buildId>/deploy` | Deploys the Release a passed build bundled, whether or not it was sent with `deploy: true`, without building it again. The optional body `{ "force": true }` [stops active Runs](#forcing-a-deploy) first. Answers the build status like `GET /builds/<buildId>`: a running build answers `running` and deploys nothing, so send it again once it passed. Repeating it never deploys the build twice. |
 | `/deploy-mcp` | The [deployer MCP server](mcp.md#the-deployer-server), whose tools call `/builds` and `/deployments`. |
-| `PUT /secrets/<name>` | Sets `BROWSER_USE_API_KEY`, `RELEASE_ENV` or `SCRAPER_SETTINGS` to the request body and records the resulting Worker version ([Rotating secrets](infrastructure.md#rotating-secrets)). Other names answer 404. |
-| `DELETE /secrets/<name>` | Deletes a retired secret, `BROWSER_ENDPOINT`, `BROWSER_HEADERS`, `INSTANCE_TOKEN`, `RUNNER_ENV` or `RUNNER_TOKEN`, from the release Worker and records the resulting Worker version, under the same lock and guard as `PUT`. Other names answer 404. |
+| `GET /connections` | Returns `{ connections, token }`: the [connections](credentials.md#connections) the token's Releases can use, its own and the shared ones (every connection for the `default` token), each with `provider`, `name`, `owner` and `shared`, never the key. |
+| `POST /connections` | Adds or replaces a connection: `provider`, an optional `name`, `secret` (the key and the provider's settings) and an optional `shared: true`, which only the `default` token may send. Without a name it takes `default`, else the first free `default-2`, `default-3`, …. Writes the key as a release Worker secret, under the same lock and guard as `PUT /secrets/<name>`. |
+| `DELETE /connections/<provider>/<name>` | Removes a connection of the token, or with `?owner=<token>` another token's, which only that token or `default` may. |
+| `PUT /secrets/<name>` | Sets `SCRAPER_SETTINGS` to the request body and records the resulting Worker version ([Rotating secrets](infrastructure.md#rotating-secrets)). Other names answer 404. |
+| `DELETE /secrets/<name>` | Deletes a retired secret, `BROWSER_ENDPOINT`, `BROWSER_HEADERS`, `BROWSER_USE_API_KEY`, `INSTANCE_TOKEN`, `RELEASE_ENV`, `RUNNER_ENV` or `RUNNER_TOKEN`, from the release Worker and records the resulting Worker version, under the same lock and guard as `PUT`. Other names answer 404. |
 
 The command and status schemas are in [`@scwrap/deploy/protocol`](../deploy/deploying-from-code.md#the-protocol).
 
@@ -67,7 +70,7 @@ The answer is a build status, `{ "buildId", "status", "diagnostics" }`, and for 
 | `status` | Means |
 | --- | --- |
 | `running` | The build has not ended within 20 seconds of the request, HTTP 202. Read it again with `GET /builds/<buildId>`. |
-| `passed` | Every file typechecks and the entry built. `diagnostics` is empty, or warns about a deprecated import or a [capability the Scraper holds no grant for](credentials.md#grants). |
+| `passed` | Every file typechecks and the entry built. `diagnostics` is empty, or warns about a deprecated import. |
 | `failed` | The source imports something it may not, does not typecheck, does not bundle, or its entry exports no Release. `diagnostics` holds the reason or the compiler's output, with each diagnostic on the file's own lines. |
 
 A build that cannot end answers 503 `unavailable` with the reason, such as the build Container's output when the check crashed. Sending the same request again starts that build once more under a new `buildId`, up to three times, so `scwrap retry` recovers from a build the Container could not finish. A body that is not a file map answers 400, a larger one 413.
@@ -75,9 +78,9 @@ A build that cannot end answers 503 `unavailable` with the reason, such as the b
 **What a build checks.**
 
 1. Its files import only `effect`, its subpaths, the seven SDKs and their subpaths, the curated packages, and each other. The curated packages are a short list of npm packages at one pinned version each, `curatedBuildPackages` in [`protocol.ts`](../../packages/deploy/src/protocol.ts), that the toolchain installs next to the SDKs; today it holds `cheerio` 1.2.0, for parsing HTML. A Scraper that imports one depends on that exact version. Any other package, and any relative import that leaves the submitted files, fails the build without typechecking.
-2. The files typecheck with the Effect diagnostics of [`tsconfig.base.json`](../../tsconfig.base.json), so an undeclared error or a missing Capability fails it.
+2. The files typecheck with the Effect diagnostics of [`tsconfig.base.json`](../../tsconfig.base.json), so an undeclared error or a missing Capability fails it. The controller adds `scwrap-connections.d.ts` for the deploying token, in place of any submitted one, so a [connection](credentials.md#connections) the token cannot reach fails it too.
 3. The entry bundles against the instance's `scwrap-sdk.mjs` ([How releases are built](../deploy/how-releases-are-built.md)).
-4. The release Worker loads the bundle in a Dynamic Worker with no network and reads the Release's `id`, `revision` and `maxRunDuration` from it. A passed build whose bundle imports a [deprecated name](../deploy/how-releases-are-built.md#the-shared-module-is-a-versioned-contract) from `scwrap-sdk.mjs`, or calls the front desk for a capability the grants table does not give its Scraper ([Grants](credentials.md#grants)), says so in `diagnostics`.
+4. The release Worker loads the bundle in a Dynamic Worker with no network and reads the Release's `id`, `revision` and `maxRunDuration` from it. A passed build whose bundle imports a [deprecated name](../deploy/how-releases-are-built.md#the-shared-module-is-a-versioned-contract) from `scwrap-sdk.mjs`, says so in `diagnostics`.
 
 **How a build deploys.** A passed build with `deploy: true` becomes a deployment with the ID `build-<buildId>`: the controller submits the built artifact to its own [`POST /deployments`](#routes) at the generation it finds, under the same lock, journal and guarantees as any other deploy. It does this when it answers the build, so a build that answered `running` deploys on the `GET /builds/<buildId>` that first sees it pass. Reading the build again answers that deployment's status and never deploys it twice; a build whose Release the instance already runs answers `active` without a new deployment. The caller's deployer token must be allowed to deploy the Release's Scraper ID, otherwise the answer is 403 and nothing is deployed. A deployment the controller refuses with 409, such as while another deploy is pending, records nothing, and the next read of the build submits it again at the then current generation.
 
@@ -197,7 +200,7 @@ A rollback lasts until the next deploy of the same thing. CI deploys the catalog
 1. Run `pnpm scwrap platform rollback` with the `default` deployer token. The previous platform is active once it prints `"status":"active"`.
 2. Revert the platform change on `main` and push. The Stack then installs the platform `main` builds, which is the one already active unless something else changed.
 
-A platform rollback restores that platform's code and its other plain-text bindings, and keeps the Worker's secrets and the current access bindings: `RUN_TOKEN_SHA256` and `GRANTS` stay as the replaced platform had them, and `ACCESS` stays the table applied last, so a run token rotated since, an entry revoked since, or a grant removed since, stays that way. When those bindings differ, the controller retains the restored platform with the current ones as a new platform, so `scwrap deployments` then shows a platform digest of its own. The controller Worker is not part of a platform rollback: the Stack uploads it, so reverting `main` rolls it back on the next apply.
+A platform rollback restores that platform's code and its other plain-text bindings, and keeps the Worker's secrets and the current access bindings: `RUN_TOKEN_SHA256` stays as the replaced platform had it, and `ACCESS` stays the table applied last, so a run token rotated since or an entry revoked since stays that way. Connections are Worker secrets, so they stay too. When those bindings differ, the controller retains the restored platform with the current ones as a new platform, so `scwrap deployments` then shows a platform digest of its own. The controller Worker is not part of a platform rollback: the Stack uploads it, so reverting `main` rolls it back on the next apply.
 
 ## Durable Object classes
 

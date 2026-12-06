@@ -421,14 +421,14 @@ The instance builds the Release from its source before it deploys anything, so a
 
 ## Proxies, browsers and captchas
 
-These are the parts of an old scraper that usually hold credentials: a proxy URL with a password, a browser vendor's API key, a captcha service key. In Scwrap none of them is in the Scraper or the Release. The Implementation requires a Capability, the Release names a provider, and on an instance the provider asks the [front desk](../instance/credentials.md), which holds the vendor credentials and checks the Scraper's grant on every call.
+These are the parts of an old scraper that usually hold credentials: a proxy URL with a password, a browser vendor's API key, a captcha service key. In Scwrap none of them is in the Scraper or the Release. The Implementation requires a Capability, the Release names a provider, and on an instance the provider asks the [front desk](../instance/credentials.md), which holds the vendor keys as [connections](../instance/credentials.md#connections) and looks one up on every call.
 
-| Old code | Implementation requires | Release provides | Grant | Guide |
+| Old code | Implementation requires | Release provides | Connection | Guide |
 | --- | --- | --- | --- | --- |
-| A proxy agent, `proxies=` in `requests` | `ProxiedHttpClient<"DE">` | `apifyProxy` | `proxy:apify` | [Adding a proxy](adding-a-proxy.md) |
-| Puppeteer, Playwright, Selenium | `Browser` | `browserRun` | `browser:browser-run` | [Adding a browser](adding-a-browser.md) |
-| The same, from a given country | `Browser<"FR">` | `browserUse` | `browser:browser-use` | [A browser in a country](adding-a-browser.md#a-browser-in-a-country) |
-| A captcha service | `TextCaptchaSolver` | A template engine, a Decision model or both | `ai:workers-ai` for Workers AI | [Captcha solving](../domain/captcha-solving.md) |
+| A proxy agent, `proxies=` in `requests` | `ProxiedHttpClient<"DE">` | `apifyProxy()` | `apify-proxy` | [Adding a proxy](adding-a-proxy.md) |
+| Puppeteer, Playwright, Selenium | `Browser` | `browserRun()` | `browser-run` | [Adding a browser](adding-a-browser.md) |
+| The same, from a given country | `Browser<"FR">` | `browserUse()` | `browser-use` | [A browser in a country](adding-a-browser.md#a-browser-in-a-country) |
+| A captcha service | `TextCaptchaSolver` | A template engine, a Decision model or both | `workers-ai` for Workers AI | [Captcha solving](../domain/captcha-solving.md) |
 
 When the old scraper sent its requests through a German proxy, the port keeps `HackerNewsApiLive` unchanged and adds a second Implementation that gets its `HttpClient` from a proxy route:
 
@@ -456,11 +456,11 @@ export default Deployment.worker({
   implementation: HackerNewsProxiedLive,
   module: import.meta.url,
   scraper: TopStories,
-  services: apifyProxy,
+  services: apifyProxy(),
 });
 ```
 
-Keeping `FetchHttpClient.layer` here does not compile: `Missing 'ProxiedHttpClient<"DE">' in the expected Layer context`. The instance owner grants `proxy:apify` to `hn-top-stories` in the [grants table](../instance/credentials.md#grants); without the grant every proxied request fails, and the Run with it.
+Keeping `FetchHttpClient.layer` here does not compile: `Missing 'ProxiedHttpClient<"DE">' in the expected Layer context`. Deploying it needs an `apify-proxy` [connection](../instance/credentials.md#connections) the deploying token can reach; without one the build's typecheck fails.
 
 A browser Implementation is the biggest rewrite. Playwright's `page.goto`, `waitForSelector` and `$$eval` become the `Page`'s `goto`, `waitFor` and `evaluate`, the browser opens inside the stream so it closes with the Run, and `BrowserError` is mapped to a declared error. [Adding a browser](adding-a-browser.md) walks through all of it.
 

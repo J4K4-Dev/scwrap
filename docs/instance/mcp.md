@@ -22,7 +22,7 @@ A client on `2026-07-28` sends every request on its own, with no session. A clie
 | Tool | Does | Read-only |
 | --- | --- | --- |
 | `list_scrapers` | Lists the installed Release identities and the generation. | Yes |
-| `get_scraper` | Returns what [`GET /scrapers/<id>`](http-api.md#get-scrapers-lt-id-gt) does: one Release's identity, when it was deployed, the input, output and error JSON Schemas of its Definition, its grants and its maximum Run duration. | Yes |
+| `get_scraper` | Returns what [`GET /scrapers/<id>`](http-api.md#get-scrapers-lt-id-gt) does: one Release's identity, when it was deployed, the input, output and error JSON Schemas of its Definition and its maximum Run duration. | Yes |
 | `run_scraper` | Runs a Scraper and returns its result record with the first page of items. | No |
 | `get_run` | Returns a result record by `resultId`. | Yes |
 | `list_runs` | Lists one Scraper's result records, newest first, up to 50 per page. | Yes |
@@ -125,7 +125,7 @@ The run token can run every installed Scraper and read every result, but it cann
 
 | Tool | Does | Read-only |
 | --- | --- | --- |
-| `get_authoring_guide` | Returns how to write a Scraper this instance builds: `Scraper.make`, `Scraper.layer`, `Download`, `Deployment.worker` with its `revision` and `maxRunDuration`, the proxy, browser and AI Capabilities with the [grant](credentials.md#grants) each needs, the imports a file may use, how long builds take, and the [`hn-top.ts`](../deploy/one-file.md) example. | Yes |
+| `get_authoring_guide` | Returns how to write a Scraper this instance builds: `Scraper.make`, `Scraper.layer`, `Download`, `Deployment.worker` with its `revision` and `maxRunDuration`, the Capabilities with the [connection](credentials.md#connections) each needs, the imports a file may use, how long builds take, and the [`hn-top.ts`](../deploy/one-file.md) example. | Yes |
 | `check_scraper` | Typechecks and bundles a Scraper on the instance, without deploying it. | Yes |
 | `deploy_build` | Deploys a passed build by its `buildId`, through [`POST /builds/<buildId>/deploy`](deployment-service.md#routes), without building it again. | No, idempotent |
 | `deploy_scraper` | Builds a Scraper like `check_scraper` and deploys the Release it built. | No, idempotent |
@@ -134,6 +134,7 @@ The run token can run every installed Scraper and read every result, but it cann
 | `rollback_scraper` | Reinstalls a replaced Release, the latest or the latest with a `revision` ([Rolling back](deployment-service.md#rolling-back)). | No |
 | `list_deployments` | Returns what [`GET /deployments?include=deployed,runs`](deployment-service.md#routes) does: the generation, the installed Releases with when and by whom each was deployed, the pending deployment and the active Runs. | Yes |
 | `get_deployment` | Returns what [`GET /deployments/<deploymentId>`](deployment-service.md#routes) does: one deployment's status. | Yes |
+| `list_connections` | Returns what [`GET /connections`](deployment-service.md#routes) does: the connections the token's Releases can use. | Yes |
 | `deployment_history` | Returns what [`GET /deployments/history`](deployment-service.md#routes) does: the retained platforms and Releases a rollback chooses from. | Yes |
 
 Each tool calls the instance's deployer route in process and answers its body, so the answers, the checks and the guarantees are the same as for the CLI. `remove_scraper` and `rollback_scraper` read the generation and send the command to `POST /deployments`. The build tools call [`/builds`](deployment-service.md#builds) and answer its build status:

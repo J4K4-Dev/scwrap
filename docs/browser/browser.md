@@ -75,7 +75,7 @@ export default Deployment.worker({
   implementation: QuotesFranceLive,
   module: import.meta.url,
   scraper: Quotes,
-  services: browserRun,
+  services: browserRun(),
 });
 ```
 

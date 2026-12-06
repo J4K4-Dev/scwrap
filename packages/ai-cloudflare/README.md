@@ -5,7 +5,7 @@
 | Export | Provides | Requires |
 | --- | --- | --- |
 | `AiGateway.layer({ accountId, apiToken, gatewayId })` | `@effect/ai-cloudflare`'s `CloudflareClient`, routed through the named AI Gateway | `HttpClient` |
-| `AiGateway.layerConfig({ gatewayId })` | The same, with `CLOUDFLARE_ACCOUNT_ID` from configuration. Inside a Scwrap instance it sends through the front desk with the `ai:workers-ai` grant; elsewhere it reads the redacted `CLOUDFLARE_AI_TOKEN` | `HttpClient` outside an instance |
+| `AiGateway.layerConfig({ gatewayId, connection? })` | The same, through a `workers-ai` connection, `"default"` unless named: the instance's front desk, or `Connection.local` with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_AI_TOKEN` outside one | `Connection<"workers-ai">` |
 | `CloudflareDecisionModel` | `@effect/ai-cloudflare`'s module, re-exported: `CloudflareDecisionModel.layer({ model })` provides `effect/ai`'s `DecisionModel` | `CloudflareClient` |
 
 Provide `AiGateway.layer` under a model Layer. Both come from this package, so a Release that imports only `effect` and the Scwrap SDKs can use Clef:

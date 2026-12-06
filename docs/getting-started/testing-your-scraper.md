@@ -252,9 +252,9 @@ const fixtureBrowserInFrance = (html: string) =>
   });
 ```
 
-**The real site.** A test never calls it. To check an Implementation against it, run it from a script with `nodeBrowser()` and no `prepare`, which opens the live pages in your local Chromium ([Run it in a local Chromium](adding-a-browser.md#run-it-in-a-local-chromium)). Its requests leave from your own address. To see what a site answers an address in another country, run the script with [`browserUse`](../browser/providing-a-browser.md#browseruse) and `BROWSER_USE_API_KEY` set, or deploy the Release and call it.
+**The real site.** A test never calls it. To check an Implementation against it, run it from a script with `nodeBrowser()` and no `prepare`, which opens the live pages in your local Chromium ([Run it in a local Chromium](adding-a-browser.md#run-it-in-a-local-chromium)). Its requests leave from your own address. To see what a site answers an address in another country, run the script with [`browserUse()`](../browser/providing-a-browser.md#browseruse), `Connection.local` and `BROWSER_USE_API_KEY` set, or deploy the Release and call it.
 
-**No paid browser sessions in tests.** Every `browserUse` open starts a paid Browser Use session. Tests provide `nodeBrowser` or their own `playwrightBrowser` and never import `@scwrap/browser/browser-use`; only the Release chooses `browserUse` or `browserRun`. Outside an instance `browserUse` reads `BROWSER_USE_API_KEY`, so keep the key out of the environment your tests run in: without it, every open fails with `BrowserError` instead of starting a session.
+**No paid browser sessions in tests.** Every `browserUse` open starts a paid Browser Use session. Tests provide `nodeBrowser` or their own `playwrightBrowser` and never import `@scwrap/browser/browser-use`; only the Release chooses `browserUse` or `browserRun`. Outside an instance `Connection.local` gives `browserUse` the `BROWSER_USE_API_KEY`, so keep the key out of the environment your tests run in: without it, every open fails with `BrowserError` instead of starting a session.
 
 For a unit test that needs no rendering, `Browser.layer` hands back a fake `Page` ([Testing with a fake](../browser/browser.md#testing-with-a-fake)). [Writing browser Implementations](../browser/browser-implementations.md) covers the stalls, cycles and step limits worth a test.
 

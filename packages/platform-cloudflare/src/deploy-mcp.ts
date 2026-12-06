@@ -2,6 +2,7 @@ import { ErrorBody } from "@scwrap/client/protocol";
 import {
   BuildRequest,
   BuildStatus,
+  ConnectionList,
   DeploymentState,
   DeploymentStatus,
 } from "@scwrap/deploy/protocol";
@@ -57,7 +58,7 @@ const commandNote =
 const tools = Toolkit.make(
   Tool.make("get_authoring_guide", {
     description:
-      "Read how to write a Scraper this instance builds: Scraper.make, Scraper.layer, Download, Deployment.worker with its revision and maxRunDuration, the proxy, browser and AI Capabilities with the grant each needs, the imports a file may use, how long builds take, and a complete one-file example. Read it before writing a Scraper's source.",
+      "Read how to write a Scraper this instance builds: Scraper.make, Scraper.layer, Download, Deployment.worker with its revision and maxRunDuration, the proxy, browser, AI and Firecrawl Capabilities with the connection each needs, the imports a file may use, how long builds take, and a complete one-file example. Read it before writing a Scraper's source.",
     success: Schema.String,
   }).annotate(Tool.Readonly, true),
   Tool.make("check_scraper", {
@@ -117,6 +118,12 @@ const tools = Toolkit.make(
     parameters: Schema.Struct({ deploymentId }),
     success: DeploymentStatus,
   }).annotate(Tool.Readonly, true),
+  Tool.make("list_connections", {
+    ...answers,
+    description:
+      'Read the connections this token\'s Releases can use: each provider\'s key the instance holds, with provider, name, owner and shared. A Run uses the personal connection of whoever deployed its Release, else the shared one with the requested name. A Layer such as browserUse({ connection: "name" }) asks for a name, "default" unless given; a name this token cannot reach fails the build\'s typecheck. scwrap connect adds a connection.',
+    success: ConnectionList,
+  }).annotate(Tool.Readonly, true),
   Tool.make("deployment_history", {
     ...answers,
     description:
@@ -126,7 +133,7 @@ const tools = Toolkit.make(
 );
 
 const instructions =
-  "Builds, deploys, removes and rolls back Scrapers on this private instance from their TypeScript source. Read get_authoring_guide before writing a Scraper. check_scraper typechecks and bundles, and deploy_build deploys a passed build by its buildId; deploy_scraper does both in one call. Builds answer a buildId to poll with get_build while the status is running. remove_scraper and rollback_scraper change the installed Releases; list_deployments, get_deployment and deployment_history read them. deploy_build, deploy_scraper, remove_scraper and rollback_scraper change production. Running Scrapers is not part of this server: use /mcp with a run token.";
+  "Builds, deploys, removes and rolls back Scrapers on this private instance from their TypeScript source. Read get_authoring_guide before writing a Scraper. check_scraper typechecks and bundles, and deploy_build deploys a passed build by its buildId; deploy_scraper does both in one call. Builds answer a buildId to poll with get_build while the status is running. remove_scraper and rollback_scraper change the installed Releases; list_deployments, get_deployment and deployment_history read them, and list_connections the provider connections a Release can use. deploy_build, deploy_scraper, remove_scraper and rollback_scraper change production. Running Scrapers is not part of this server: use /mcp with a run token.";
 
 export const serveDeployMcp = Effect.fn("Instance.deployMcp")(
   function* serveDeployMcp(
@@ -272,6 +279,7 @@ export const serveDeployMcp = Effect.fn("Instance.deployMcp")(
       get_build: ({ buildId: id }) => send(`/builds/${id}`, null, BuildStatus),
       get_deployment: ({ deploymentId: id }) =>
         send(`/deployments/${id}`, null, DeploymentStatus),
+      list_connections: () => send("/connections", null, ConnectionList),
       list_deployments: () =>
         send("/deployments?include=deployed,runs", null, Schema.JsonObject),
       remove_scraper: (input) => submit("remove", input),

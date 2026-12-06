@@ -1,5 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
+import type { ConnectionEntry } from "@scwrap/deploy/protocol";
 import {
+  connectionsDeclaration,
+  connectionsFile,
   DeploymentCommand,
   digest,
   RemovalCommand,
@@ -33,9 +36,9 @@ const activeIntent = (deploymentId: string) => ({
 
 const instance = Effect.fn("instance")(function* instance(options: {
   readonly code?: string;
+  readonly connections?: (typeof ConnectionEntry.Type)[];
   readonly deploy: boolean;
   readonly identity?: {
-    readonly grants?: readonly string[];
     readonly id: string | null;
     readonly revision: string | null;
   };
@@ -60,6 +63,8 @@ const instance = Effect.fn("instance")(function* instance(options: {
         releases: [],
       }),
     check: () => Effect.die("Unexpected check"),
+    connect: () => Effect.die("Unexpected connect"),
+    connections: Effect.succeed(options.connections ?? []),
     deploy: (body) =>
       Schema.decodeEffect(Schema.fromJsonString(Command))(body).pipe(
         Effect.orDie,
@@ -69,6 +74,7 @@ const instance = Effect.fn("instance")(function* instance(options: {
           return activeIntent(command.deploymentId);
         })
       ),
+    disconnect: () => Effect.die("Unexpected disconnect"),
     history: Effect.succeed({
       platforms: ["c".repeat(64)],
       releases: {},
@@ -280,31 +286,59 @@ describe("serveBuildRequest", () => {
   );
 
   it.effect(
-    "deploys a Release that calls the front desk for a Capability its Scraper holds no grant for, and warns about only that Capability",
+    "builds with the connections the deploying token can use, its own and the shared ones, in place of any submitted declaration",
     () =>
-      Effect.gen(function* ungranted() {
-        const proxiedBrowserRun =
-          'const s=(c,r)=>c.proxyFetch(r,{});const b=c=>c.browserOpen("browser-run",{});';
-
-        const { deployed, send } = yield* instance({
-          code: proxiedBrowserRun,
+      Effect.gen(function* declared() {
+        const { built, tool } = yield* instance({
+          connections: [
+            {
+              name: "default",
+              owner: "default",
+              provider: "firecrawl",
+              shared: true,
+            },
+            { name: "eu", owner: "ci", provider: "browser-use", shared: false },
+            {
+              name: "default",
+              owner: "other",
+              provider: "apify-proxy",
+              shared: false,
+            },
+          ],
           deploy: true,
-          identity: {
-            grants: ["browser:browser-run"],
-            id: "hn-top",
-            revision: "v2",
+        });
+
+        yield* tool("ci-secret", "deploy_scraper", {
+          files: {
+            "hn-top.ts": "export default {};",
+            [connectionsFile]: "declare const forged: true;",
           },
         });
 
-        expect(yield* send("ci-secret")).toMatchObject({
-          body: {
-            diagnostics: `Warning: hn-top uses proxy:apify, which the instance's grants table does not give it. The front desk refuses those calls with "Scraper hn-top holds no grant for …", which the Release sees as a transport failure, until the instance owner adds the grant to SCWRAP_INSTANCE_GRANTS and applies the Stack.`,
-            status: "passed",
-          },
-          status: 200,
-        });
-        expect(deployed.map(({ deploymentId }) => deploymentId)).toEqual([
-          "build-b1",
+        const files = yield* Schema.decodeUnknownEffect(
+          Schema.fromJsonString(
+            Schema.Struct({
+              entry: Schema.String,
+              files: Schema.Record(Schema.String, Schema.String),
+            })
+          )
+        )(built[0]);
+
+        const declaration = files.files[connectionsFile] ?? "";
+
+        expect(files.entry).toBe("hn-top.ts");
+        expect(declaration).not.toContain("forged");
+        expect(
+          declaration
+            .split("\n")
+            .filter((line) => /^\s+"[a-z-]+": /u.test(line))
+            .map((line) => line.trim())
+        ).toEqual([
+          '"apify-proxy": never;',
+          '"browser-run": never;',
+          '"browser-use": "eu";',
+          '"firecrawl": "default";',
+          '"workers-ai": never;',
         ]);
       })
   );
@@ -357,9 +391,23 @@ describe("serveBuildRequest", () => {
 
         expect(status).toBe(200);
         expect(text).toContain('"deploymentId":"build-b1"');
-        expect(built).toEqual([
-          JSON.stringify({ deploy: true, files, force: true }),
-        ]);
+        expect(built).toHaveLength(1);
+        expect(
+          yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(
+            built[0] ?? ""
+          )
+        ).toEqual({
+          deploy: true,
+          entry: "hn-top.ts",
+          files: {
+            ...files,
+            [connectionsFile]: connectionsDeclaration({
+              connections: [],
+              token: "ci",
+            }),
+          },
+          force: true,
+        });
         expect(
           deployed.map(({ deploymentId, force }) => ({ deploymentId, force }))
         ).toEqual([{ deploymentId: "build-b1", force: true }]);
@@ -479,14 +527,17 @@ describe("serveBuildRequest", () => {
 
         const toolsOfRoute = {
           "/deploy-mcp": ["get_authoring_guide"],
+          "DELETE /connections/<provider>/<name>": [],
           "DELETE /secrets/<name>": [],
           "GET /builds/<buildId>": ["get_build"],
+          "GET /connections": ["list_connections"],
           "GET /deployments": ["list_deployments"],
           "GET /deployments/<deploymentId>": ["get_deployment"],
           "GET /deployments/history": ["deployment_history"],
           "GET /platform-deployments/access": [],
           "POST /builds": ["check_scraper", "deploy_scraper"],
           "POST /builds/<buildId>/deploy": ["deploy_build"],
+          "POST /connections": [],
           "POST /deployments": ["remove_scraper", "rollback_scraper"],
           "POST /platform-deployments": [],
           "POST /platform-deployments/check": [],

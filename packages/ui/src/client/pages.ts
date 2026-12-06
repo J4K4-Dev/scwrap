@@ -290,11 +290,7 @@ export const ScraperPage = Html.component({
           h.dt.children("Deployed"),
           h.dd.children(time(scraper.deployedAt)),
           h.dt.children("Longest Run"),
-          h.dd.children(`${Math.round(scraper.maxRunDuration / 60_000)} min`),
-          h.dt.children("Grants"),
-          h.dd.children(
-            scraper.grants.length > 0 ? scraper.grants.join(", ") : "none"
-          )
+          h.dd.children(`${Math.round(scraper.maxRunDuration / 60_000)} min`)
         ),
       h.div.class("two").children(
         StartForm(h, {

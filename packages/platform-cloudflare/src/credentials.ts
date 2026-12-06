@@ -1,8 +1,8 @@
+import type { ConnectionProvider } from "@scwrap/deploy/protocol";
 import { CountryCode } from "@scwrap/domain";
 import type {
+  BrowserOpenOptions,
   FrontDeskBrowserProvider,
-  FrontDeskFirecrawlProvider,
-  InstanceCredentialsService,
   ProxyRoute,
 } from "@scwrap/domain";
 import { apifyProxyEndpoint } from "@scwrap/platform-apify";
@@ -20,6 +20,11 @@ import type { Cause } from "effect";
 import type { HttpClient } from "effect/http";
 
 import { openBrowserUse, stopBrowserUse } from "./browser-use.js";
+import {
+  connectionBinding,
+  sharedOwner,
+  StoredConnection,
+} from "./connection-binding.js";
 import { relayHeader } from "./relay-protocol.js";
 
 const ReleaseEnv = Schema.fromJsonString(
@@ -67,24 +72,6 @@ export const scraperSettings = Effect.fn("Credentials.settings")(
   }
 );
 
-const Capability = Schema.Literals([
-  "proxy:apify",
-  "browser:browser-run",
-  "browser:browser-use",
-  "ai:workers-ai",
-  "firecrawl:cloud",
-  "firecrawl:self-hosted",
-]);
-
-export const Grants = Schema.Record(Schema.String, Schema.Array(Capability));
-
-export const scraperGrants = (table: string | undefined, scraperId: string) =>
-  Schema.decodeUnknownOption(Schema.fromJsonString(Grants))(table ?? "{}").pipe(
-    Option.filter((grants) => Object.hasOwn(grants, scraperId)),
-    Option.flatMapNullishOr((grants) => grants[scraperId]),
-    Option.getOrElse((): readonly (typeof Capability.Type)[] => [])
-  );
-
 export class CredentialsRefused extends Schema.TaggedError<CredentialsRefused>()(
   "CredentialsRefused",
   { reason: Schema.String }
@@ -101,13 +88,24 @@ export interface CredentialsIdentity {
   readonly deployedBy: string | null;
 }
 
+const connectionLabel = (
+  provider: typeof ConnectionProvider.Type,
+  connection: {
+    readonly owner: string;
+    readonly name: string;
+    readonly shared?: boolean;
+  }
+) =>
+  `${provider}/${connection.shared === true ? sharedOwner : connection.owner}/${connection.name}`;
+
 const annotateCall = Effect.fnUntraced(function* annotateCall(
   identity: CredentialsIdentity,
-  capability: typeof Capability.Type
+  provider: typeof ConnectionProvider.Type,
+  connection: string
 ) {
   yield* Effect.annotateCurrentSpan({
-    "scwrap.capability": capability,
-    "scwrap.connection": capability,
+    "scwrap.capability": provider,
+    "scwrap.connection": connection,
     "scwrap.result.id": identity.runId,
     "scwrap.scraper": identity.scraperId,
     "scwrap.token.name": identity.tokenName,
@@ -174,9 +172,7 @@ const FirecrawlAnswer = Schema.Struct({
 });
 
 export interface FrontDeskEnvironment {
-  readonly BROWSER_USE_API_KEY?: string | undefined;
-  readonly GRANTS?: string | undefined;
-  readonly RELEASE_ENV?: string | undefined;
+  readonly secret: (name: string) => string | undefined;
   readonly relay: (request: Request) => Promise<Response>;
 }
 
@@ -188,51 +184,143 @@ const RelayedHeaders = Schema.fromJsonString(
   Schema.Array(Schema.Tuple([Schema.String, Schema.String]))
 );
 
-const granted = Effect.fn("Credentials.grant")(function* granted(
+const sharedConnectionBinding = (
+  provider: typeof ConnectionProvider.Type,
+  name: string
+) => connectionBinding(provider, sharedOwner, name);
+
+const decodeStored = Schema.decodeUnknownOption(StoredConnection);
+
+const legacyConnection = (
   env: FrontDeskEnvironment,
-  scraperId: string,
-  capability: typeof Capability.Type
-) {
-  const grants = yield* Schema.decodeEffect(Schema.fromJsonString(Grants))(
-    env.GRANTS ?? "{}"
-  ).pipe(Effect.mapError(refused("The instance's GRANTS table is invalid")));
+  provider: typeof ConnectionProvider.Type
+) => {
+  const legacy = Schema.decodeUnknownOption(ReleaseEnv)(
+    env.secret("RELEASE_ENV") ?? "{}"
+  ).pipe(Option.getOrElse((): Readonly<Record<string, string>> => ({})));
 
-  const held =
-    Object.hasOwn(grants, scraperId) &&
-    grants[scraperId]?.includes(capability) === true;
+  const secret: Readonly<Record<string, string | undefined>> = {
+    "apify-proxy": {
+      groups: legacy.SCWRAP_PROXY_GROUPS,
+      hostname: legacy.APIFY_PROXY_HOSTNAME,
+      key: legacy.APIFY_PROXY_PASSWORD,
+      port: legacy.APIFY_PROXY_PORT,
+    },
+    "browser-run": {},
+    "browser-use": { key: env.secret("BROWSER_USE_API_KEY") },
+    firecrawl: {
+      key: legacy.FIRECRAWL_API_KEY ?? legacy.FIRECRAWL_SELF_HOSTED_TOKEN,
+      url: legacy.FIRECRAWL_SELF_HOSTED_URL,
+    },
+    "workers-ai": {
+      account: legacy.CLOUDFLARE_ACCOUNT_ID,
+      key: legacy.CLOUDFLARE_AI_TOKEN,
+    },
+  }[provider];
 
-  return held
-    ? capability
-    : yield* new CredentialsRefused({
-        reason: `Scraper ${scraperId} holds no grant for ${capability}`,
-      });
+  const present = Object.fromEntries(
+    Object.entries(secret ?? {}).filter(
+      (entry): entry is [string, string] =>
+        entry[1] !== undefined && entry[1] !== ""
+    )
+  );
+
+  return provider === "browser-run" || Object.keys(present).length > 0
+    ? Option.some({
+        binding: "legacy",
+        name: "default",
+        owner: "legacy",
+        secret: present,
+        shared: true,
+      })
+    : Option.none();
+};
+
+export interface ResolvedConnection {
+  readonly binding: string;
+  readonly name: string;
+  readonly owner: string;
+  readonly secret: Readonly<Record<string, string>>;
+  readonly shared: boolean;
+}
+
+export const resolveConnection = Effect.fnUntraced(function* resolveConnection(
+  env: FrontDeskEnvironment,
+  identity: CredentialsIdentity,
+  provider: typeof ConnectionProvider.Type,
+  name: string
+): Effect.fn.Return<ResolvedConnection, CredentialsRefused> {
+  const bindings = [
+    ...(identity.deployedBy === null
+      ? []
+      : [yield* connectionBinding(provider, identity.deployedBy, name)]),
+    yield* sharedConnectionBinding(provider, name),
+  ];
+
+  const found = bindings
+    .map((binding) =>
+      decodeStored(env.secret(binding) ?? "").pipe(
+        Option.map((stored) => ({ ...stored, binding }))
+      )
+    )
+    .find(Option.isSome);
+
+  const resolved =
+    found ??
+    (name === "default" ? legacyConnection(env, provider) : Option.none());
+
+  if (Option.isNone(resolved)) {
+    return yield* new CredentialsRefused({
+      reason: `No ${provider} connection named "${name}" reaches Scraper ${identity.scraperId}: neither ${identity.deployedBy ?? "its deployer"}'s own nor a shared one. scwrap connect ${provider} adds one.`,
+    });
+  }
+
+  yield* annotateCall(
+    identity,
+    provider,
+    connectionLabel(provider, resolved.value)
+  );
+
+  return resolved.value;
 });
 
-const releaseSettings = (env: FrontDeskEnvironment) =>
-  Schema.decodeEffect(ReleaseEnv)(env.RELEASE_ENV ?? "{}").pipe(
-    Effect.mapError(refused("RELEASE_ENV is not a JSON object"))
+const storedConnection = (env: FrontDeskEnvironment, binding: string) =>
+  decodeStored(env.secret(binding) ?? "").pipe(
+    Option.map((stored): ResolvedConnection => ({
+      binding,
+      name: stored.name,
+      owner: stored.owner,
+      secret: stored.secret,
+      shared: stored.shared,
+    }))
   );
 
 const relayProxy = Effect.fnUntraced(function* relayProxy(
   env: FrontDeskEnvironment,
   identity: CredentialsIdentity,
+  name: string,
   request: Request,
   route: ProxyRoute
 ) {
-  yield* annotateCall(identity, "proxy:apify");
-  yield* granted(env, identity.scraperId, "proxy:apify");
-
-  const settings = yield* releaseSettings(env);
+  const { secret } = yield* resolveConnection(
+    env,
+    identity,
+    "apify-proxy",
+    name
+  );
 
   const endpoint = yield* apifyProxyEndpoint(route).pipe(
     Effect.provideService(
       ConfigProvider.ConfigProvider,
       ConfigProvider.fromUnknown({
-        ...settings,
+        APIFY_PROXY_HOSTNAME: secret.hostname,
+        APIFY_PROXY_PASSWORD: secret.key,
+        APIFY_PROXY_PORT: secret.port,
+        SCWRAP_PROXY_GROUPS: secret.groups,
         SCWRAP_RUN_ID: identity.runId,
       })
     ),
-    Effect.mapError(refused("Apify Proxy is not configured on the instance"))
+    Effect.mapError(refused("The apify-proxy connection has no password"))
   );
 
   const proxy = new URL(endpoint.server);
@@ -248,8 +336,8 @@ const relayProxy = Effect.fnUntraced(function* relayProxy(
     [relayHeader.url]: request.url,
   });
 
-  for (const [name, value] of request.headers) {
-    forwarded.append(`${relayHeader.forwarded}${name}`, value);
+  for (const [header, value] of request.headers) {
+    forwarded.append(`${relayHeader.forwarded}${header}`, value);
   }
 
   const relayed = yield* Effect.tryPromise({
@@ -293,8 +381,8 @@ const relayProxy = Effect.fnUntraced(function* relayProxy(
 
   const responseHeaders = new Headers();
 
-  for (const [name, value] of headers) {
-    responseHeaders.append(name, value);
+  for (const [header, value] of headers) {
+    responseHeaders.append(header, value);
   }
 
   return {
@@ -349,6 +437,7 @@ const counted = (
 export const proxyFetch = Effect.fnUntraced(function* proxyFetch(
   env: FrontDeskEnvironment,
   identity: CredentialsIdentity,
+  name: string,
   request: Request,
   route: ProxyRoute,
   bodyEnded: () => void = Function.constVoid
@@ -372,7 +461,7 @@ export const proxyFetch = Effect.fnUntraced(function* proxyFetch(
     bodyEnded();
   };
 
-  const relayed = yield* relayProxy(env, identity, request, route).pipe(
+  const relayed = yield* relayProxy(env, identity, name, request, route).pipe(
     Effect.withParentSpan(span),
     Effect.onExit((exit) =>
       Exit.isFailure(exit)
@@ -407,15 +496,16 @@ const BrowserRequest = Schema.Struct({
   ),
 });
 
-const browserUseKey = (env: FrontDeskEnvironment) =>
-  Effect.fromNullishOr(env.BROWSER_USE_API_KEY).pipe(
+const browserUseKey = (connection: ResolvedConnection) =>
+  Effect.fromNullishOr(connection.secret.key).pipe(
     Effect.map(Redacted.make),
-    Effect.mapError(refused("Browser Use is not configured on the instance"))
+    Effect.mapError(refused("The browser-use connection has no API key"))
   );
 
 export interface OpenedBrowserSession {
   readonly id: string;
   readonly expiresAt: number;
+  readonly connection: string;
 }
 
 export const browserOpen = Effect.fn("Credentials.browserOpen")(
@@ -423,31 +513,40 @@ export const browserOpen = Effect.fn("Credentials.browserOpen")(
     env: FrontDeskEnvironment,
     identity: CredentialsIdentity,
     provider: FrontDeskBrowserProvider,
-    options: Parameters<InstanceCredentialsService["browserOpen"]>[1],
+    name: string,
+    options: BrowserOpenOptions,
     record: (
       session: OpenedBrowserSession
     ) => Effect.Effect<boolean, Cause.UnknownError>
   ): Effect.fn.Return<
-    { readonly cdpUrl: string | null; readonly id: string | null },
+    {
+      readonly cdpUrl: string | null;
+      readonly connection: string;
+      readonly id: string | null;
+      readonly label: string;
+    },
     CredentialsRefused,
     HttpClient.HttpClient
   > {
-    const capability = yield* Schema.decodeUnknownEffect(Capability)(
-      `browser:${provider}`
-    ).pipe(Effect.mapError(refused(`Unknown browser provider ${provider}`)));
+    const known = yield* Schema.decodeUnknownEffect(
+      Schema.Literals(["browser-run", "browser-use"])
+    )(provider).pipe(
+      Effect.mapError(refused(`Unknown browser provider ${provider}`))
+    );
 
-    yield* annotateCall(identity, capability);
-    yield* granted(env, identity.scraperId, capability);
+    const connection = yield* resolveConnection(env, identity, known, name);
 
-    if (capability === "browser:browser-run") {
-      return { cdpUrl: null, id: null };
+    const label = connectionLabel(known, connection);
+
+    if (known === "browser-run") {
+      return { cdpUrl: null, connection: connection.binding, id: null, label };
     }
 
     const { country, timeoutMinutes = 10 } = yield* Schema.decodeUnknownEffect(
       BrowserRequest
     )(options).pipe(Effect.mapError(refused("Invalid browser options")));
 
-    const key = yield* browserUseKey(env);
+    const key = yield* browserUseKey(connection);
 
     const session = yield* openBrowserUse(key, {
       country,
@@ -455,6 +554,7 @@ export const browserOpen = Effect.fn("Credentials.browserOpen")(
     }).pipe(Effect.mapError(refused("Browser Use session creation failed")));
 
     const recorded = yield* record({
+      connection: connection.binding,
       expiresAt:
         (yield* Clock.currentTimeMillis) + (timeoutMinutes + 1) * 60 * 1000,
       id: session.id,
@@ -476,12 +576,18 @@ export const browserOpen = Effect.fn("Credentials.browserOpen")(
       });
     }
 
-    return { cdpUrl: Redacted.value(session.cdpUrl), id: session.id };
+    return {
+      cdpUrl: Redacted.value(session.cdpUrl),
+      connection: connection.binding,
+      id: session.id,
+      label,
+    };
   }
 );
 
 export interface ClosingBrowserSession {
   readonly identity: CredentialsIdentity;
+  readonly label: string;
   readonly openedAt: number;
 }
 
@@ -491,12 +597,14 @@ export const browserClose = Effect.fn("Credentials.browserClose")(
   function* browserClose(
     env: FrontDeskEnvironment,
     id: string | null,
+    binding: string | undefined,
     session?: ClosingBrowserSession
   ) {
     if (session !== undefined) {
       yield* annotateCall(
         session.identity,
-        id === null ? "browser:browser-run" : "browser:browser-use"
+        id === null ? "browser-run" : "browser-use",
+        session.label
       );
     }
 
@@ -507,10 +615,27 @@ export const browserClose = Effect.fn("Credentials.browserClose")(
         });
       }
 
-      return;
+      return yield* Effect.void;
     }
 
-    const usage = yield* stopBrowserUse(yield* browserUseKey(env), id).pipe(
+    const connection = Option.orElse(
+      storedConnection(
+        env,
+        binding ?? (yield* sharedConnectionBinding("browser-use", "default"))
+      ),
+      () => legacyConnection(env, "browser-use")
+    );
+
+    if (Option.isNone(connection)) {
+      return yield* new CredentialsRefused({
+        reason: `Browser Use session ${id} could not be stopped: its connection was removed; its timeout remains active`,
+      });
+    }
+
+    const usage = yield* stopBrowserUse(
+      yield* browserUseKey(connection.value),
+      id
+    ).pipe(
       Effect.mapError(
         refused(
           `Browser Use session ${id} could not be stopped; its timeout remains active`
@@ -518,43 +643,46 @@ export const browserClose = Effect.fn("Credentials.browserClose")(
       )
     );
 
-    yield* annotateUsage({
+    return yield* annotateUsage({
       bytes: Math.round(usage.proxyUsedMb * 1_000_000),
       minutes: usage.millis === undefined ? undefined : minutes(usage.millis),
     });
   }
 );
 
+const workersAiPath =
+  /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[^/]+\/ai\//u;
+
 export const aiFetch = Effect.fn("Credentials.aiFetch")(function* aiFetch(
   env: FrontDeskEnvironment,
   identity: CredentialsIdentity,
+  name: string,
   request: Request,
   send: (request: Request) => Promise<Response>
 ): Effect.fn.Return<Response, CredentialsRefused> {
-  yield* annotateCall(identity, "ai:workers-ai");
-  yield* granted(env, identity.scraperId, "ai:workers-ai");
+  const { secret } = yield* resolveConnection(
+    env,
+    identity,
+    "workers-ai",
+    name
+  );
 
-  const settings = yield* releaseSettings(env);
+  const { account, key } = secret;
 
-  const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_AI_TOKEN: token } =
-    settings;
-
-  if (account === undefined || token === undefined) {
+  if (account === undefined || key === undefined) {
     return yield* new CredentialsRefused({
-      reason: "Workers AI is not configured on the instance",
+      reason: "The workers-ai connection has no account or token",
     });
   }
 
-  const allowed = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}/ai/`;
-
-  if (!request.url.startsWith(allowed)) {
+  if (!workersAiPath.test(request.url)) {
     return yield* new CredentialsRefused({
-      reason: `ai:workers-ai reaches only the instance account's Workers AI API, not ${new URL(request.url).origin}${new URL(request.url).pathname}`,
+      reason: `workers-ai reaches only the Workers AI API, not ${new URL(request.url).origin}${new URL(request.url).pathname}`,
     });
   }
 
   const headers = new Headers(request.headers);
-  headers.set("authorization", `Bearer ${token}`);
+  headers.set("authorization", `Bearer ${key}`);
 
   // oxlint-disable-next-line typescript/promise-function-async -- arrayBuffer is the Request body's Promise boundary.
   const body = yield* Effect.promise(() => request.arrayBuffer());
@@ -564,11 +692,17 @@ export const aiFetch = Effect.fn("Credentials.aiFetch")(function* aiFetch(
     // oxlint-disable-next-line typescript/promise-function-async -- send is the Worker's fetch, a Promise boundary.
     try: () =>
       send(
-        new Request(request.url, {
-          body: request.method === "GET" ? null : body,
-          headers,
-          method: request.method,
-        })
+        new Request(
+          request.url.replace(
+            workersAiPath,
+            `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}/ai/`
+          ),
+          {
+            body: request.method === "GET" ? null : body,
+            headers,
+            method: request.method,
+          }
+        )
       ),
   });
 
@@ -588,48 +722,26 @@ export const aiFetch = Effect.fn("Credentials.aiFetch")(function* aiFetch(
 
 const firecrawlPaths: ReadonlySet<string> = new Set(["/v2/map", "/v2/scrape"]);
 
-const firecrawlTarget = (
-  provider: FrontDeskFirecrawlProvider,
-  settings: Readonly<Record<string, string>>
-) => {
-  if (provider === "cloud") {
-    const token = settings.FIRECRAWL_API_KEY;
-
-    return token === undefined
-      ? undefined
-      : { origin: "https://api.firecrawl.dev", token };
-  }
-
-  const base = URL.parse(settings.FIRECRAWL_SELF_HOSTED_URL ?? "");
-
-  return base === null || !/^https?:$/u.test(base.protocol)
-    ? undefined
-    : {
-        origin: base.href.replace(/\/+$/u, ""),
-        token: settings.FIRECRAWL_SELF_HOSTED_TOKEN,
-      };
-};
-
 export const firecrawlFetch = Effect.fn("Credentials.firecrawlFetch")(
   function* firecrawlFetch(
     env: FrontDeskEnvironment,
     identity: CredentialsIdentity,
-    provider: FrontDeskFirecrawlProvider,
+    name: string,
     request: Request,
     send: (request: Request) => Promise<Response>
   ): Effect.fn.Return<Response, CredentialsRefused> {
-    const capability = yield* Schema.decodeUnknownEffect(Capability)(
-      `firecrawl:${provider}`
-    ).pipe(Effect.mapError(refused(`Unknown Firecrawl provider ${provider}`)));
+    const { secret } = yield* resolveConnection(
+      env,
+      identity,
+      "firecrawl",
+      name
+    );
 
-    yield* annotateCall(identity, capability);
-    yield* granted(env, identity.scraperId, capability);
+    const base = URL.parse(secret.url ?? "https://api.firecrawl.dev");
 
-    const target = firecrawlTarget(provider, yield* releaseSettings(env));
-
-    if (target === undefined) {
+    if (base === null || !/^https?:$/u.test(base.protocol)) {
       return yield* new CredentialsRefused({
-        reason: `${capability} is not configured on the instance`,
+        reason: "The firecrawl connection's url is not an HTTP URL",
       });
     }
 
@@ -637,26 +749,26 @@ export const firecrawlFetch = Effect.fn("Credentials.firecrawlFetch")(
 
     if (request.method !== "POST" || !firecrawlPaths.has(pathname)) {
       return yield* new CredentialsRefused({
-        reason: `${capability} reaches only POST /v2/scrape and POST /v2/map, not ${request.method} ${pathname}`,
+        reason: `firecrawl reaches only POST /v2/scrape and POST /v2/map, not ${request.method} ${pathname}`,
       });
     }
 
     const headers = new Headers(request.headers);
     headers.delete("authorization");
 
-    if (target.token !== undefined) {
-      headers.set("authorization", `Bearer ${target.token}`);
+    if (secret.key !== undefined) {
+      headers.set("authorization", `Bearer ${secret.key}`);
     }
 
     // oxlint-disable-next-line typescript/promise-function-async -- arrayBuffer is the Request body's Promise boundary.
     const body = yield* Effect.promise(() => request.arrayBuffer());
 
     const response = yield* Effect.tryPromise({
-      catch: refused(`Firecrawl is unreachable for ${capability}`),
+      catch: refused("Firecrawl is unreachable"),
       // oxlint-disable-next-line typescript/promise-function-async -- send is the Worker's fetch, a Promise boundary.
       try: () =>
         send(
-          new Request(`${target.origin}${pathname}`, {
+          new Request(`${base.href.replace(/\/+$/u, "")}${pathname}`, {
             body,
             headers,
             method: "POST",
@@ -672,7 +784,7 @@ export const firecrawlFetch = Effect.fn("Credentials.firecrawlFetch")(
 
     yield* annotateUsage({ calls: 1 });
 
-    if (provider === "cloud") {
+    if (secret.url === undefined) {
       yield* Effect.annotateCurrentSpan({
         "scwrap.usage.credits": Option.getOrElse(answered, () =>
           response.ok ? 1 : 0

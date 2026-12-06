@@ -45,22 +45,38 @@ export interface KitchenSinkProviders<
   BrowserRunError,
   BrowserUseError,
   AiError,
+  BrowserRunNeeds = never,
+  BrowserUseNeeds = never,
+  AiNeeds = never,
+  FirecrawlNeeds = never,
 > {
-  readonly browserRun: Layer.Layer<Browser<never>, BrowserRunError>;
-  readonly browserUse: Layer.Layer<Browser<never>, BrowserUseError>;
-  readonly decisionModel: Layer.Layer<DecisionModel.DecisionModel, AiError>;
-  readonly firecrawl: Layer.Layer<Firecrawl, never, HttpClient.HttpClient>;
+  readonly browserRun: Layer.Layer<
+    Browser<never>,
+    BrowserRunError,
+    BrowserRunNeeds
+  >;
+  readonly browserUse: Layer.Layer<
+    Browser<never>,
+    BrowserUseError,
+    BrowserUseNeeds
+  >;
+  readonly decisionModel: Layer.Layer<
+    DecisionModel.DecisionModel,
+    AiError,
+    AiNeeds
+  >;
+  readonly firecrawl: Layer.Layer<Firecrawl, never, FirecrawlNeeds>;
 }
 
 const capabilities: Record<CheckNameType, string> = {
-  "browser-run": "Browser through browserRun (browser:browser-run)",
-  "browser-use": "Browser through browserUse (browser:browser-use)",
+  "browser-run": "Browser through browserRun (browser-run connection)",
+  "browser-use": "Browser through browserUse (browser-use connection)",
   "captcha-templates": "TextCaptchaSolver from @scwrap/captcha-templates",
-  firecrawl: "Firecrawl through firecrawlCloud (firecrawl:cloud)",
+  firecrawl: "Firecrawl through firecrawl (firecrawl connection)",
   http: "HttpClient, fetching directly",
-  proxy: "ProxiedHttpClient through apifyProxy (proxy:apify)",
+  proxy: "ProxiedHttpClient through apifyProxy (apify-proxy connection)",
   settings: "The Scraper's settings and SCWRAP_RUN_ID",
-  "workers-ai": "DecisionModel Clef through AiGateway (ai:workers-ai)",
+  "workers-ai": "DecisionModel Clef through AiGateway (workers-ai connection)",
 };
 
 const echoedIp = Download.json(
@@ -203,8 +219,24 @@ const skipped = (check: CheckNameType): CheckReportType => ({
   status: "skipped",
 });
 
-export const KitchenSinkLive = <BrowserRunError, BrowserUseError, AiError>(
-  providers: KitchenSinkProviders<BrowserRunError, BrowserUseError, AiError>
+export const KitchenSinkLive = <
+  BrowserRunError,
+  BrowserUseError,
+  AiError,
+  BrowserRunNeeds,
+  BrowserUseNeeds,
+  AiNeeds,
+  FirecrawlNeeds,
+>(
+  providers: KitchenSinkProviders<
+    BrowserRunError,
+    BrowserUseError,
+    AiError,
+    BrowserRunNeeds,
+    BrowserUseNeeds,
+    AiNeeds,
+    FirecrawlNeeds
+  >
 ) => {
   const checks = {
     "browser-run": report(
@@ -231,10 +263,17 @@ export const KitchenSinkLive = <BrowserRunError, BrowserUseError, AiError>(
 
   return Scraper.layer(KitchenSink, (input) =>
     Stream.fromIterable(CheckName.literals).pipe(
-      Stream.mapEffect((check) =>
-        input.checks.includes(check)
-          ? checks[check]
-          : Effect.succeed(skipped(check))
+      Stream.mapEffect(
+        (
+          check
+        ): Effect.Effect<
+          CheckReportType,
+          never,
+          Effect.Services<(typeof checks)[CheckNameType]>
+        > =>
+          input.checks.includes(check)
+            ? checks[check]
+            : Effect.succeed(skipped(check))
       )
     )
   );

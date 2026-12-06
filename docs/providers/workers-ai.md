@@ -8,7 +8,7 @@ description: "@scwrap/ai-cloudflare connects AI Capabilities to Cloudflare Worke
 | Export | Provides | Requires |
 | --- | --- | --- |
 | `AiGateway.layer({ accountId, apiToken, gatewayId })` | `@effect/ai-cloudflare`'s `CloudflareClient`, routed through the named AI Gateway | `HttpClient` |
-| `AiGateway.layerConfig({ gatewayId })` | The same, with the account ID and token read from configuration | `HttpClient` |
+| `AiGateway.layerConfig({ gatewayId, connection? })` | The same, through a `workers-ai` [connection](../instance/credentials.md#connections), `"default"` unless named, which holds the account and token | `Connection<"workers-ai">` |
 | `CloudflareDecisionModel` | `@effect/ai-cloudflare`'s module, re-exported: `CloudflareDecisionModel.layer({ model })` provides `effect/ai`'s `DecisionModel` | `CloudflareClient` |
 
 `CloudflareDecisionModel` is re-exported so a Release can use a Workers AI decision model while importing only `effect` and the Scwrap SDKs, which is all a [one-file Scraper](../deploy/one-file.md#what-the-file-may-import) and an instance build accept.
@@ -32,14 +32,13 @@ const Clef = CloudflareDecisionModel.layer({ model: "clef" }).pipe(
 );
 ```
 
-`AiGateway.layerConfig` reads:
+On an instance, `AiGateway.layerConfig` sends every request through the [front desk](../instance/credentials.md), which accepts only the Workers AI API and puts the connection's account in the URL and its token in `Authorization`. The Release reads only its gateway through `Config`, from its entry of [`SCRAPER_SETTINGS`](../instance/credentials.md#settings). A refusal fails the request as an `AiError`.
 
-| Variable | Meaning |
-| --- | --- |
-| `CLOUDFLARE_ACCOUNT_ID` | The account that owns the gateway. |
-| `CLOUDFLARE_AI_TOKEN` | The API token, redacted. Read only outside an instance. |
+```sh
+scwrap connect workers-ai --share --set account=0123abcd   # the token at the prompt
+```
 
-In a Worker release on an instance, `AiGateway.layerConfig` sends every request through the instance's [front desk](../instance/credentials.md) instead and reads no token. The front desk needs the Scraper's `ai:workers-ai` grant ([Grants](../instance/credentials.md#grants)), accepts only URLs under the instance account's Workers AI API (`https://api.cloudflare.com/client/v4/accounts/{account}/ai/`), and puts the instance's `CLOUDFLARE_AI_TOKEN` from `RELEASE_ENV` in the `Authorization` header. The Release itself still reads `CLOUDFLARE_ACCOUNT_ID` and its gateway through `Config`, so both go in its Scraper's entry of [`SCRAPER_SETTINGS`](../instance/credentials.md#settings). A refusal fails the request as an `AiError`.
+Outside an instance, `Connection.local` reads `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_AI_TOKEN` instead.
 
 ### Requests
 

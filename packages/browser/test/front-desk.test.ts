@@ -1,29 +1,29 @@
 // @effect-diagnostics asyncFunction:off -- The fake front desk is a Promise-based RPC stub, as on an instance.
 import { describe, expect, it } from "@effect/vitest";
-import { Browser, InstanceCredentials } from "@scwrap/domain";
+import { Browser, Connection } from "@scwrap/domain";
 import type {
+  BrowserOpenOptions,
   FrontDeskBrowserProvider,
   InstanceCredentialsService,
 } from "@scwrap/domain";
-import { ConfigProvider, Effect, Option } from "effect";
+import { ConfigProvider, Effect, Layer } from "effect";
 
 import { browserRun } from "../src/browser-run.js";
-import { browserUse, browserUseWith } from "../src/browser-use.js";
-
-type BrowserOptions = Parameters<InstanceCredentialsService["browserOpen"]>[1];
+import { browserUse } from "../src/browser-use.js";
 
 const frontDesk = () => {
   const events: string[] = [];
 
   const opened: {
-    options: BrowserOptions;
+    connection: string;
+    options: BrowserOpenOptions;
     provider: FrontDeskBrowserProvider;
   }[] = [];
 
   const service: InstanceCredentialsService = {
     aiFetch: async () => await Promise.reject(new Error("Unexpected AI call")),
-    browserOpen: async (provider, options) => {
-      opened.push({ options, provider });
+    browserOpen: async (provider, connection, options) => {
+      opened.push({ connection, options, provider });
 
       return await Promise.resolve({
         session: {
@@ -47,12 +47,12 @@ const frontDesk = () => {
       await Promise.reject(new Error("Unexpected proxy call")),
   };
 
-  return { events, opened, service };
+  return { events, layer: Connection.frontDesk(service), opened };
 };
 
-describe("Browser providers inside an instance", () => {
+describe("Browser providers through a connection", () => {
   it.effect(
-    "open Browser Use through the front desk with the page's location and timeout, and close the session when the page fails",
+    "open Browser Use on the named connection with the page's location and timeout, and close the session when the page fails",
     () =>
       Effect.gen(function* throughFrontDesk() {
         const desk = frontDesk();
@@ -60,10 +60,10 @@ describe("Browser providers inside an instance", () => {
         const failure = yield* Effect.flip(
           Browser.openIn({ location: "DE" }).pipe(
             Effect.scoped,
-            Effect.provide(browserUseWith({ timeoutMinutes: 4 })),
-            Effect.provideService(
-              InstanceCredentials,
-              Option.some(desk.service)
+            Effect.provide(
+              browserUse({ connection: "research", timeoutMinutes: 4 }).pipe(
+                Layer.provide(desk.layer)
+              )
             )
           )
         );
@@ -71,6 +71,7 @@ describe("Browser providers inside an instance", () => {
         expect(failure._tag).toBe("BrowserError");
         expect(desk.opened).toEqual([
           {
+            connection: "research",
             options: { country: "DE", timeoutMinutes: 4 },
             provider: "browser-use",
           },
@@ -79,41 +80,49 @@ describe("Browser providers inside an instance", () => {
       })
   );
 
-  it.effect("open Browser Run only through the front desk", () =>
+  it.effect("open Browser Run on the default connection", () =>
     Effect.gen(function* browserRunThroughFrontDesk() {
       const desk = frontDesk();
 
       yield* Effect.flip(
         Browser.open().pipe(
           Effect.scoped,
-          Effect.provide(browserRun),
-          Effect.provideService(InstanceCredentials, Option.some(desk.service))
+          Effect.provide(browserRun().pipe(Layer.provide(desk.layer)))
         )
       );
 
       const outside = yield* Effect.flip(
-        Browser.open().pipe(Effect.scoped, Effect.provide(browserRun))
-      );
-
-      expect(desk.opened).toEqual([{ options: {}, provider: "browser-run" }]);
-      expect(outside.reason).toContain("front desk");
-    })
-  );
-
-  it.effect("keep Browser Use's own key outside an instance", () =>
-    Effect.gen(function* outsideInstance() {
-      const failure = yield* Effect.flip(
         Browser.open().pipe(
           Effect.scoped,
-          Effect.provide(browserUse),
-          Effect.provideService(
-            ConfigProvider.ConfigProvider,
-            ConfigProvider.fromUnknown({})
-          )
+          Effect.provide(browserRun().pipe(Layer.provide(Connection.local)))
         )
       );
 
-      expect(failure.reason).toBe("Browser Use is not configured");
+      expect(desk.opened).toEqual([
+        { connection: "default", options: {}, provider: "browser-run" },
+      ]);
+      expect(outside.reason).toContain("only inside a Scwrap instance");
     })
+  );
+
+  it.effect(
+    "read Browser Use's key from the environment with Connection.local",
+    () =>
+      Effect.gen(function* outsideInstance() {
+        const failure = yield* Effect.flip(
+          Browser.open().pipe(
+            Effect.scoped,
+            Effect.provide(browserUse().pipe(Layer.provide(Connection.local))),
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown({})
+            )
+          )
+        );
+
+        expect(failure.reason).toContain(
+          "reads BROWSER_USE_API_KEY from the environment"
+        );
+      })
   );
 });

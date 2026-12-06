@@ -4,13 +4,13 @@
 
 | Export | Import from | Provides | Source |
 | --- | --- | --- | --- |
-| `apifyProxy` | `@scwrap/platform-apify` | `ProxiedHttpClient` from `@scwrap/domain` for Worker releases: each request goes to the instance's front desk through `InstanceCredentials`, which holds the proxy settings and checks the Scraper's grant. | [worker.ts](src/worker.ts) |
+| `apifyProxy({ connection? })` | `@scwrap/platform-apify` | `ProxiedHttpClient` from `@scwrap/domain` for Worker releases: each request goes to the instance's front desk through an `apify-proxy` connection, which holds the proxy settings. | [worker.ts](src/worker.ts) |
 | `apifyProxyEndpoint(route)` | `@scwrap/platform-apify` | The proxy server, username and password for a route, from the settings below. | [proxy.ts](src/proxy.ts) |
 | `apifyProxy` | `@scwrap/platform-apify/node` | `ProxiedHttpClient` for Node: each `route` call returns a Node `HttpClient` whose requests leave through the proxy. | [node.ts](src/node.ts) |
 
-Both versions of `apifyProxy` cover every country. The Node version and the front desk read `APIFY_PROXY_PASSWORD` (required), `SCWRAP_PROXY_GROUPS`, `SCWRAP_RUN_ID` (the Run's proxy session), `ACTOR_RUN_ID` (the shared session, default `local`), `APIFY_PROXY_HOSTNAME` and `APIFY_PROXY_PORT` ([proxy.ts](src/proxy.ts)). The password is a proxy credential, never an Apify management token.
+Both versions of `apifyProxy` cover every country. The Node version reads `APIFY_PROXY_PASSWORD` (required), `SCWRAP_PROXY_GROUPS`, `SCWRAP_RUN_ID` (the Run's proxy session), `ACTOR_RUN_ID` (the shared session, default `local`), `APIFY_PROXY_HOSTNAME` and `APIFY_PROXY_PORT` ([proxy.ts](src/proxy.ts)). The password is a proxy credential, never an Apify management token.
 
-A Worker release passes `apifyProxy` from the root entry as its `services`; scripts and tests in Node provide the one from `/node`.
+A Worker release passes `apifyProxy()` from the root entry as its `services`; scripts and tests in Node provide the one from `/node`.
 
 The reference is [Apify Proxy](https://scwrap.dev/providers/apify-proxy).
 

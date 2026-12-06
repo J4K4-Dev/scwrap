@@ -1,3 +1,5 @@
+import type { ConnectionProvider } from "./connection.js";
+
 export { decodeScrapedRecord } from "./decode-scraped-record.js";
 
 export {
@@ -50,16 +52,47 @@ export type { BrowserOptions, NavigationOptions, Page } from "./browser.js";
 
 export { CountryCode } from "./proxied-http-client.js";
 
+export { Connection, ConnectionUnavailable } from "./connection.js";
+
+export type {
+  AnyConnection,
+  BrowserOpenOptions,
+  ConnectionCalls,
+  ConnectionProvider,
+} from "./connection.js";
+
+// oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type -- scwrap-connections.d.ts augments it.
+export interface Connections {}
+
+export type ConnectionName<P extends ConnectionProvider> = [
+  keyof Connections,
+] extends [never]
+  ? string
+  : P extends keyof Connections
+    ? Connections[P] & string
+    : never;
+
+export type ConnectedLayer<
+  P extends ConnectionProvider,
+  Name extends string,
+  L,
+> = [Name] extends [ConnectionName<P>]
+  ? L
+  : {
+      readonly "scwrap connections lists the ones it can use": `This token has no ${P} connection named "${Name}"`;
+    };
+
 export {
   frontDeskHttpClient,
   InstanceCredentials,
-} from "./instance-credentials.js";
+} from "./legacy-instance-credentials.js";
+
+export type { LegacyInstanceCredentialsService } from "./legacy-instance-credentials.js";
 
 export type {
   FrontDeskBrowser,
   FrontDeskBrowserProvider,
   FrontDeskBrowserSession,
-  FrontDeskFirecrawlProvider,
   InstanceCredentialsService,
 } from "./instance-credentials.js";
 

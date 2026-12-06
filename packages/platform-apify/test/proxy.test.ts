@@ -4,8 +4,8 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 
 import { describe, expect, it } from "@effect/vitest";
-import { InstanceCredentials, ProxiedHttpClient } from "@scwrap/domain";
-import type { ProxyRoute } from "@scwrap/domain";
+import { Connection, ProxiedHttpClient } from "@scwrap/domain";
+import type { InstanceCredentialsService, ProxyRoute } from "@scwrap/domain";
 import {
   ConfigProvider,
   Deferred,
@@ -177,6 +177,7 @@ describe("Apify Proxy route", () => {
 });
 
 interface FrontDeskCall {
+  readonly connection: string;
   readonly body: string;
   readonly method: string;
   readonly route: ProxyRoute;
@@ -186,13 +187,14 @@ interface FrontDeskCall {
 const unexpected = async () =>
   await Promise.reject(new Error("Unexpected front desk call"));
 
-const frontDesk = (calls: FrontDeskCall[]) => ({
+const frontDesk = (calls: FrontDeskCall[]): InstanceCredentialsService => ({
   aiFetch: unexpected,
   browserOpen: unexpected,
   firecrawlFetch: unexpected,
-  proxyFetch: async (request: Request, route: ProxyRoute) => {
+  proxyFetch: async (connection, request, route) => {
     calls.push({
       body: await request.text(),
+      connection,
       method: request.method,
       route,
       url: request.url,
@@ -214,29 +216,27 @@ const workerPost = HttpClient.execute(
   ),
   Effect.provide(
     ProxiedHttpClient.layerHttpClient({ country: "BR" }).pipe(
-      Layer.provide(workerProxy)
+      Layer.provide(workerProxy({ connection: "brazil" }))
     )
   )
 );
 
 describe("apifyProxy for Workers", () => {
   it.effect(
-    "sends every request, HTTPS included, through the instance's front desk with its route",
+    "sends every request, HTTPS included, through the named apify-proxy connection with its route",
     () =>
       Effect.gen(function* throughFrontDesk() {
         const calls: FrontDeskCall[] = [];
 
         const response = yield* workerPost.pipe(
-          Effect.provideService(
-            InstanceCredentials,
-            Option.some(frontDesk(calls))
-          )
+          Effect.provide(Connection.frontDesk(frontDesk(calls)))
         );
 
         expect(response).toEqual({ status: 203, text: "relayed" });
         expect(calls).toEqual([
           {
             body: "term=open",
+            connection: "brazil",
             method: "POST",
             route: { country: "BR" },
             url: "https://upstream.test/search?q=1",
@@ -252,13 +252,12 @@ describe("apifyProxy for Workers", () => {
         const received = yield* Deferred.make<Request>();
 
         const fiber = yield* workerPost.pipe(
-          Effect.provideService(
-            InstanceCredentials,
-            Option.some({
+          Effect.provide(
+            Connection.frontDesk({
               aiFetch: unexpected,
               browserOpen: unexpected,
               firecrawlFetch: unexpected,
-              proxyFetch: async (request: Request) => {
+              proxyFetch: async (_connection, request) => {
                 Deferred.doneUnsafe(received, Effect.succeed(request));
                 await once(new EventTarget(), "never");
 
@@ -276,11 +275,13 @@ describe("apifyProxy for Workers", () => {
       })
   );
 
-  it.effect("fails every request outside an instance", () =>
+  it.effect("fails every request with Connection.local", () =>
     Effect.gen(function* outsideInstance() {
-      const error = yield* Effect.flip(workerPost);
+      const error = yield* Effect.flip(
+        workerPost.pipe(Effect.provide(Connection.local))
+      );
 
-      expect(error.message).toContain("front desk");
+      expect(error.message).toContain("platform-apify/node");
     })
   );
 });

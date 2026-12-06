@@ -8,17 +8,17 @@ A browser Implementation requires `Browser`, or `Browser<Country>` when it opens
 | Provider | Import from | Runs in | Covers |
 | --- | --- | --- | --- |
 | [`browserRun`](#browserrun) | `@scwrap/browser/browser-run` | A Worker release | No location: `Browser` only. |
-| [`browserUse`](#browseruse), `browserUseWith` | `@scwrap/browser/browser-use` | A Worker release | Every country. |
+| [`browserUse`](#browseruse) | `@scwrap/browser/browser-use` | A Worker release | Every country. |
 | [`nodeBrowser`](#nodebrowser) | `@scwrap/browser/node` | Node: tests and scripts | No location. |
 | [`playwrightBrowser`](#playwrightbrowser) | `@scwrap/browser` | Wherever its connection works | The countries you name. |
 
 Every provider opens a new browser connection and context for each `Browser.open` or `Browser.openIn` call, and closes both when the caller's `Scope` closes.
 
-A browser Scraper on an instance is a [Worker release](../deploy/releases.md#deployment-worker) with `services: browserRun` or `services: browserUse`. The Scraper's code runs in the release Worker; only Chromium runs elsewhere.
+A browser Scraper on an instance is a [Worker release](../deploy/releases.md#deployment-worker) with `services: browserRun()` or `services: browserUse()`. The Scraper's code runs in the release Worker; only Chromium runs elsewhere.
 
 ## browserRun
 
-`browserRun` opens pages in [Cloudflare Browser Run](https://developers.cloudflare.com/browser-run/). Each call asks the instance's [front desk](../instance/credentials.md) for a Browser Run session, which goes to the release Worker's `BROWSER` binding ([Bindings](../instance/infrastructure.md#bindings)), and launches a fresh Chromium through it with `@cloudflare/playwright`. The Scraper needs the `browser:browser-run` grant ([Grants](../instance/credentials.md#grants)); without it, opening fails with `BrowserError`. Outside an instance, opening always fails.
+`browserRun` opens pages in [Cloudflare Browser Run](https://developers.cloudflare.com/browser-run/). Each call asks the instance's [front desk](../instance/credentials.md) for a Browser Run session, which goes to the release Worker's `BROWSER` binding ([Bindings](../instance/infrastructure.md#bindings)), and launches a fresh Chromium through it with `@cloudflare/playwright`. It needs a `browser-run` [connection](../instance/credentials.md#connections), which holds no key; without one, opening fails with `BrowserError`. Outside an instance, opening always fails.
 
 **Example** (A Worker release for `QuotesBrowserLive` from [Adding a browser](../getting-started/adding-a-browser.md))
 
@@ -31,7 +31,7 @@ export default Deployment.worker({
   implementation: QuotesBrowserLive,
   module: import.meta.url,
   scraper: Quotes,
-  services: browserRun,
+  services: browserRun(),
 });
 ```
 
@@ -54,13 +54,13 @@ export default Deployment.worker({
   implementation: QuotesFranceLive,
   module: import.meta.url,
   scraper: Quotes,
-  services: browserUse,
+  services: browserUse(),
 });
 ```
 
 For each open, `browserUse`:
 
-1. Gets a session with the location's proxy country and a timeout. On an instance it asks the [front desk](../instance/credentials.md), which holds the Browser Use key and needs the Scraper's `browser:browser-use` grant ([Grants](../instance/credentials.md#grants)). Outside an instance, such as in a script, it reads `BROWSER_USE_API_KEY` from `Config` and calls Browser Use itself; without the key, opening fails with `BrowserError` and the reason `Browser Use is not configured`.
+1. Gets a session with the location's proxy country and a timeout. On an instance it asks the [front desk](../instance/credentials.md), which opens it with the key of the `browser-use` [connection](../instance/credentials.md#connections) the Layer names, `browserUse({ connection: "eu" })`, `"default"` unless given. Outside an instance, such as in a script, `Connection.local` reads `BROWSER_USE_API_KEY` and calls Browser Use itself; without the key, opening fails with `BrowserError`.
 2. Creation that is refused, fails or takes more than 30 seconds fails the open with `BrowserError`; it is not retried.
 3. Annotates the current span with `browserUse.location` (the country, or `any`) and `browserUse.session.id`.
 4. Connects to the session with `@cloudflare/playwright` and opens the page.
@@ -68,10 +68,10 @@ For each open, `browserUse`:
 
 On an instance, the Run's owner also stops every Browser Use session the Run opened and did not stop, once the Run ends, and keeps retrying a stop that fails ([Browser Use sessions end with their Run](../instance/credentials.md#browser-use-sessions-end-with-their-run)).
 
-`browserUse` gives each session a 10-minute timeout at Browser Use, its last resort against a session that was never stopped. `browserUseWith({ timeoutMinutes })` builds the same provider with another timeout:
+`browserUse` gives each session a 10-minute timeout at Browser Use, its last resort against a session that was never stopped. `timeoutMinutes` sets another:
 
 ```ts
-browserUseWith({ timeoutMinutes: 5 })
+browserUse({ timeoutMinutes: 5 })
 ```
 
 `timeoutMinutes` is a whole number from 1 to 240, the range Browser Use accepts; on an instance the front desk refuses any other value, and the open fails with `BrowserError`. A longer session timeout does not make a Run longer: the Run still ends at its maximum duration, 10 minutes unless the Release sets [`maxRunDuration`](../deploy/releases.md#deployment-worker), at most 14, and ending it closes the page's scope and stops the session ([Run duration](../instance/http-api.md#run-duration)). The session timeout only bounds a session that nobody managed to stop.
@@ -143,7 +143,7 @@ Name only the countries the connection really serves. A provider that covers a c
 ## Source
 
 - [browser-run.ts](../../packages/browser/src/browser-run.ts): `browserRun`
-- [browser-use.ts](../../packages/browser/src/browser-use.ts): `browserUse` and `browserUseWith`
+- [browser-use.ts](../../packages/browser/src/browser-use.ts): `browserUse`
 - [node.ts](../../packages/browser/src/node.ts): `nodeBrowser`
 - [playwright.ts](../../packages/browser/src/playwright.ts): `playwrightBrowser` and the `Page` over Playwright
 - [node.test.ts](../../packages/browser/test/node.test.ts): a real Chromium through the `Page` API

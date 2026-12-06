@@ -1,5 +1,9 @@
 import { Scraper } from "@scwrap/domain";
-import type { ScraperDefinition, ScraperHandler } from "@scwrap/domain";
+import type {
+  AnyConnection,
+  ScraperDefinition,
+  ScraperHandler,
+} from "@scwrap/domain";
 import { Duration, Stream } from "effect";
 import type { Layer, Schema } from "effect";
 
@@ -25,6 +29,7 @@ const worker = <
   E,
   R,
   ServicesError,
+  Connections extends AnyConnection = never,
 >(
   options: Source & {
     readonly scraper: ScraperDefinition<Tag, Input, Output, Error>;
@@ -34,8 +39,11 @@ const worker = <
       R
     >;
     readonly services: Layer.Layer<
-      R | Input["DecodingServices"] | Output["EncodingServices"],
-      ServicesError
+      | Exclude<R, AnyConnection>
+      | Input["DecodingServices"]
+      | Output["EncodingServices"],
+      ServicesError,
+      Connections
     >;
     readonly maxRunDuration?: Duration.Input;
   }

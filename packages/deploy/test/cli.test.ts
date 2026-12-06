@@ -11,6 +11,8 @@ import {
   Predicate,
   Redacted,
   Schema,
+  Stdio,
+  Stream,
 } from "effect";
 import { Command } from "effect/cli";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -800,6 +802,85 @@ it.effect(
       expect(errors.at(-1)).toMatch(
         /^3 Runs are active \(earthquakes: 2, quotes: 1\)\. Stopping them before the deploy/u
       );
+    }).pipe(
+      Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+      Effect.provideService(ConfigProvider.ConfigProvider, environment)
+    )
+);
+
+it.effect(
+  "connects a provider with the piped key after Browser Use accepts it, stores nothing when it refuses, and never prints the key",
+  () =>
+    Effect.gen(function* connectCommand() {
+      const key = "bu-test-key-never-printed";
+      const printed: string[] = [];
+      const stored: Schema.Json[] = [];
+      let browserUseStatus = 401;
+
+      const http = HttpClient.make((request) =>
+        Effect.gen(function* serveConnect() {
+          if (request.url.startsWith("https://api.browser-use.com/")) {
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({}, { status: browserUseStatus })
+            );
+          }
+
+          if (request.method === "GET") {
+            return yield* answer(request, { connections: [], token: "ci" });
+          }
+
+          stored.push(
+            yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(
+              Predicate.isTagged(request.body, "Uint8Array")
+                ? new TextDecoder().decode(request.body.body)
+                : "null"
+            ).pipe(Effect.orDie)
+          );
+
+          return yield* answer(request, {
+            name: "eu",
+            owner: "ci",
+            provider: "browser-use",
+            shared: false,
+          });
+        })
+      );
+
+      const print = (...parts: readonly unknown[]) => {
+        printed.push(parts.map(String).join(" "));
+      };
+
+      const execute = run(["connect", "browser-use", "--name", "eu"]).pipe(
+        Effect.provideService(HttpClient.HttpClient, http),
+        Effect.provideService(Console.Console, {
+          ...globalThis.console,
+          error: print,
+          log: print,
+        }),
+        Effect.provide(
+          Stdio.layerTest({
+            stdin: Stream.make(new TextEncoder().encode(`${key}\n`)),
+          })
+        )
+      );
+
+      const refused = yield* Effect.flip(execute);
+
+      expect(refused.message).toContain(
+        "browser-use refused the key (HTTP 401)"
+      );
+      expect(stored).toEqual([]);
+
+      browserUseStatus = 200;
+
+      yield* execute;
+
+      expect(stored).toEqual([
+        { name: "eu", provider: "browser-use", secret: { key } },
+      ]);
+      expect(printed.join("\n")).not.toContain(key);
+      expect(refused.message).not.toContain(key);
     }).pipe(
       Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
       Effect.provideService(ConfigProvider.ConfigProvider, environment)

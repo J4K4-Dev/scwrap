@@ -1,8 +1,8 @@
 import { AiGateway, CloudflareDecisionModel } from "@scwrap/ai-cloudflare";
 import { browserRun } from "@scwrap/browser/browser-run";
-import { browserUseWith } from "@scwrap/browser/browser-use";
+import { browserUse } from "@scwrap/browser/browser-use";
 import { Deployment } from "@scwrap/deploy";
-import { firecrawlCloud } from "@scwrap/firecrawl";
+import { firecrawl } from "@scwrap/firecrawl";
 import { KitchenSink, KitchenSinkLive } from "@scwrap/kitchen-sink";
 import { apifyProxy } from "@scwrap/platform-apify";
 import { Config, Layer } from "effect";
@@ -13,18 +13,17 @@ const clef = CloudflareDecisionModel.layer({ model: "clef" }).pipe(
     AiGateway.layerConfig({
       gatewayId: Config.NonEmptyString("SCWRAP_CAPTCHA_GATEWAY_ID"),
     })
-  ),
-  Layer.provide(FetchHttpClient.layer)
+  )
 );
 
 export default Deployment.worker({
   implementation: KitchenSinkLive({
-    browserRun,
-    browserUse: browserUseWith({ timeoutMinutes: 2 }),
+    browserRun: browserRun(),
+    browserUse: browserUse({ timeoutMinutes: 2 }),
     decisionModel: clef,
-    firecrawl: firecrawlCloud,
+    firecrawl: firecrawl(),
   }),
   module: import.meta.url,
   scraper: KitchenSink,
-  services: Layer.mergeAll(FetchHttpClient.layer, apifyProxy),
+  services: Layer.mergeAll(FetchHttpClient.layer, apifyProxy()),
 });

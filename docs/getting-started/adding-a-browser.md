@@ -261,7 +261,7 @@ export default Deployment.worker({
   implementation: QuotesBrowserLive,
   module: import.meta.url,
   scraper: Quotes,
-  services: browserRun,
+  services: browserRun(),
 });
 ```
 
@@ -319,11 +319,11 @@ export default Deployment.worker({
   implementation: QuotesFranceLive,
   module: import.meta.url,
   scraper: Quotes,
-  services: browserUse,
+  services: browserUse(),
 });
 ```
 
-It needs the instance's `BROWSER_USE_API_KEY` secret ([Infrastructure](../instance/infrastructure.md#bindings)) and the Scraper's `browser:browser-use` [grant](../instance/credentials.md#grants).
+It needs a `browser-use` [connection](../instance/credentials.md#connections): `scwrap connect browser-use`.
 
 ## Where to go from here
 

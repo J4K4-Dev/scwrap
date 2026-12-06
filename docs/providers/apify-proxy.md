@@ -7,7 +7,7 @@ description: "@scwrap/platform-apify provides proxy routes through Apify Proxy: 
 
 | Export | Import from | Runs in | Provides |
 | --- | --- | --- | --- |
-| `apifyProxy` | `@scwrap/platform-apify` | A Worker release on an instance | `ProxiedHttpClient`, through the instance's [front desk](../instance/credentials.md) |
+| `apifyProxy({ connection? })` | `@scwrap/platform-apify` | A Worker release on an instance | `ProxiedHttpClient`, through the instance's [front desk](../instance/credentials.md) |
 | `apifyProxy` | `@scwrap/platform-apify/node` | Node | `ProxiedHttpClient`, over Node's HTTP agent |
 | `apifyProxyEndpoint(route)` | `@scwrap/platform-apify` | Anywhere | The proxy server, username and password for a route, read from the settings below; the front desk uses it |
 
@@ -15,7 +15,11 @@ Both versions of `apifyProxy` cover every country and apply a route the same way
 
 ## Configuration
 
-The Node version reads these settings through Effect's `Config`. On an instance the front desk reads them from `RELEASE_ENV` and keeps them away from Worker releases ([Credentials](../instance/credentials.md)).
+The Node version reads these settings through Effect's `Config`. On an instance the front desk reads them from an `apify-proxy` [connection](../instance/credentials.md#connections) and keeps them away from Worker releases: the password is its key, and `groups`, `hostname` and `port` its settings.
+
+```sh
+scwrap connect apify-proxy --share --set groups=RESIDENTIAL
+```
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -73,18 +77,18 @@ export default Deployment.worker({
   implementation: QuotesProxiedLive,
   module: import.meta.url,
   scraper: Quotes,
-  services: apifyProxy,
+  services: apifyProxy(),
 });
 ```
 
-A Scraper never silently runs without the proxy it asked for: a request the proxy cannot carry fails with an `HttpClientError`. On an instance the Release's Scraper also needs the `proxy:apify` [grant](../instance/credentials.md#grants).
+A Scraper never silently runs without the proxy it asked for: a request the proxy cannot carry fails with an `HttpClientError`. On an instance an `apify-proxy` [connection](../instance/credentials.md#connections) must reach the Release.
 
 ### In a Worker
 
-The Worker version holds no proxy settings. Each request goes to the instance's front desk, which checks the Scraper's grant, builds the route's username with the Run's own session and hands the request to the proxy relay, a small Node Container. The relay opens the `CONNECT` tunnel and speaks TLS with the site's own name, which a Worker cannot do: `startTls` sends no SNI ([workerd #6903](https://github.com/cloudflare/workerd/issues/6903)). The Release never sees the password or the relay ([Credentials](../instance/credentials.md)).
+The Worker version holds no proxy settings. Each request goes to the instance's front desk, which resolves the connection, builds the route's username with the Run's own session and hands the request to the proxy relay, a small Node Container. The relay opens the `CONNECT` tunnel and speaks TLS with the site's own name, which a Worker cannot do: `startTls` sends no SNI ([workerd #6903](https://github.com/cloudflare/workerd/issues/6903)). The Release never sees the password or the relay ([Credentials](../instance/credentials.md)).
 
 - The relay reads the whole request body before it sends it, and the site's response streams back. Compressed responses arrive decoded.
-- Outside an instance, in a test or a script, every request fails with a transport error that names the Node version. Tests use `FakeSite` or provide `InstanceCredentials` themselves.
+- Outside an instance, in a test or a script, every request fails with a transport error that names the Node version. Tests use `FakeSite` or provide `Connection.make` themselves.
 
 ### In Node
 

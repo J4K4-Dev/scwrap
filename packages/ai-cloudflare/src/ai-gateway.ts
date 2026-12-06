@@ -1,10 +1,7 @@
 import { CloudflareClient } from "@effect/ai-cloudflare";
-import {
-  frontDeskHttpClient,
-  InstanceCredentials,
-  isTransientHttpFailure,
-} from "@scwrap/domain";
-import { Config, Effect, Layer, Option, Redacted, Schedule } from "effect";
+import { Connection, isTransientHttpFailure } from "@scwrap/domain";
+import { Effect, Layer, Redacted, Schedule } from "effect";
+import type { Config } from "effect";
 import { HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 import type { HttpClientResponse } from "effect/http";
 
@@ -56,38 +53,35 @@ const layer = (options: AiGatewayOptions) =>
     transformClient: throughGateway(options.gatewayId),
   });
 
-const throughFrontDesk = Layer.succeed(
-  HttpClient.HttpClient,
-  frontDeskHttpClient({
-    outsideInstance:
-      "AiGateway reaches Workers AI through the instance's front desk",
-    // oxlint-disable-next-line typescript/promise-function-async -- aiFetch is the front desk's RPC method, a Promise boundary.
-    send: (credentials, request) => credentials.aiFetch(request),
-  })
-);
-
-const frontDeskToken = Redacted.make("held-by-the-front-desk");
+const heldByTheConnection = Redacted.make("held-by-the-connection");
 
 export const AiGateway = {
   layer,
-  layerConfig: (options: { readonly gatewayId: Config.Config<string> }) =>
-    Layer.unwrap(
-      Effect.gen(function* aiGateway() {
-        const credentials = yield* InstanceCredentials;
+  layerConfig: <const Name extends string = "default">(options: {
+    readonly gatewayId: Config.Config<string>;
+    readonly connection?: Name;
+  }) =>
+    Connection.layer("workers-ai", options.connection, (connection) =>
+      Layer.unwrap(
+        Effect.gen(function* aiGateway() {
+          const gatewayId = yield* options.gatewayId;
 
-        const accountId = yield* Config.NonEmptyString("CLOUDFLARE_ACCOUNT_ID");
-
-        const gatewayId = yield* options.gatewayId;
-
-        return Option.isSome(credentials)
-          ? layer({ accountId, apiToken: frontDeskToken, gatewayId }).pipe(
-              Layer.provide(throughFrontDesk)
+          return layer({
+            accountId: "connection",
+            apiToken: heldByTheConnection,
+            gatewayId,
+          }).pipe(
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                Connection.httpClient(
+                  // oxlint-disable-next-line typescript/promise-function-async -- a connection's fetch is a Promise boundary.
+                  (request) => connection.fetch(request)
+                )
+              )
             )
-          : layer({
-              accountId,
-              apiToken: yield* Config.Redacted("CLOUDFLARE_AI_TOKEN"),
-              gatewayId,
-            });
-      })
+          );
+        })
+      )
     ),
 };

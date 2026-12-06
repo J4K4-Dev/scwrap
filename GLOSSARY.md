@@ -14,9 +14,9 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 **Proxied HTTP client**: A Capability that hands out an HTTP client for a Proxy route, so the Scraper decides where its requests must leave from and whoever provides the Capability decides how: `ProxiedHttpClient`. Releases provide it with `apifyProxy` from `@scwrap/platform-apify`. _Avoid_: Egress client, proxy client, country client
 
-**Front desk**: The instance service that alone holds vendor credentials, such as the Apify Proxy password, and hands Releases Capabilities instead of values, checking a Grant on every call. _Avoid_: Credentials broker, vault, secret service
+**Front desk**: The instance service that alone holds vendor credentials, such as the Apify Proxy password, and hands Releases Capabilities instead of values, resolving a Connection on every call. _Avoid_: Credentials broker, vault, secret service
 
-**Grant**: An entry in the instance owner's grants table that lets one Scraper use one front-desk Capability, such as `proxy:apify`. _Avoid_: Permission, scope, entitlement
+**Connection**: One provider's key the instance holds, such as a Browser Use API key, with a name, an owner token and a shared flag. A Release uses its deployer's own Connection by name, else the shared one. _Avoid_: Grant, credential, integration
 
 **Proxy route**: Where a Scraper's requests must leave from: an optional ISO 3166-1 alpha-2 country code such as `BR`, typed so a provider that cannot reach the country cannot satisfy the Scraper. It belongs to the Scraper because it is a fact about the site, not deployment configuration. _Avoid_: Egress, proxy country, region
 

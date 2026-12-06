@@ -158,14 +158,14 @@ export default Deployment.worker({
   implementation: QuotesProxiedLive,
   module: import.meta.url,
   scraper: Quotes,
-  services: apifyProxy,
+  services: apifyProxy(),
 });
 ```
 
-In the release Worker, `apifyProxy` holds no proxy settings. It hands each request to the instance's [front desk](../instance/credentials.md), which keeps the Apify Proxy password, checks that the Scraper holds the `proxy:apify` grant and sends the request through its proxy relay. The instance owner grants it in `SCWRAP_INSTANCE_GRANTS`:
+In the release Worker, `apifyProxy` holds no proxy settings. It hands each request to the instance's [front desk](../instance/credentials.md), which keeps the Apify Proxy password in an `apify-proxy` [connection](../instance/credentials.md#connections) and sends the request through its proxy relay. Your own connection, or the instance's shared one, does:
 
 ```sh
-SCWRAP_INSTANCE_GRANTS='{"quotes": ["proxy:apify"]}'
+scwrap connect apify-proxy --set groups=RESIDENTIAL   # the password at the prompt
 ```
 
 ## What you have now
@@ -173,7 +173,7 @@ SCWRAP_INSTANCE_GRANTS='{"quotes": ["proxy:apify"]}'
 | Implementation | Needs | Runs as |
 | --- | --- | --- |
 | `QuotesApiLive` | `HttpClient` | A Worker release, deployed in the previous guide. |
-| `QuotesProxiedLive` | `ProxiedHttpClient<"US">` | In tests, and in Node scripts with `apifyProxy` from `@scwrap/platform-apify/node`. A Worker release with `apifyProxy` from `@scwrap/platform-apify`, once its Scraper holds the `proxy:apify` [grant](../instance/credentials.md#grants). |
+| `QuotesProxiedLive` | `ProxiedHttpClient<"US">` | In tests, and in Node scripts with `apifyProxy` from `@scwrap/platform-apify/node`. A Worker release with `apifyProxy()` from `@scwrap/platform-apify`, once an `apify-proxy` [connection](../instance/credentials.md#connections) reaches it. |
 
 ## Next
 

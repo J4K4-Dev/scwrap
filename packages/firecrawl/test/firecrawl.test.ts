@@ -1,18 +1,15 @@
 // @effect-diagnostics asyncFunction:off -- The fake front desk stands in for the instance's Promise-based RPC stub.
 import { describe, expect, it } from "@effect/vitest";
-import { InstanceCredentials } from "@scwrap/domain";
+import { Connection } from "@scwrap/domain";
 import type { InstanceCredentialsService } from "@scwrap/domain";
-import { ConfigProvider, Effect, Layer, Option, Schema } from "effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { ConfigProvider, Effect, Layer, Schema } from "effect";
+import { FetchHttpClient } from "effect/http";
+import { TestClock } from "effect/testing";
 
-import {
-  Firecrawl,
-  firecrawlCloud,
-  firecrawlSelfHosted,
-} from "../src/index.js";
+import { Firecrawl, firecrawl } from "../src/index.js";
 
 interface Sent {
-  readonly provider: string;
+  readonly connection: string;
   readonly method: string;
   readonly url: string;
   readonly authorization: string | null;
@@ -42,14 +39,14 @@ const frontDesk = (answer: (sent: Sent) => Response) => {
   const service: InstanceCredentialsService = {
     aiFetch: unexpected,
     browserOpen: unexpected,
-    firecrawlFetch: async (provider, request) => {
+    firecrawlFetch: async (connection, request) => {
       const call = {
         authorization: request.headers.get("authorization"),
         body: Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(
           await request.text()
         ),
+        connection,
         method: request.method,
-        provider,
         url: request.url,
       };
 
@@ -63,24 +60,21 @@ const frontDesk = (answer: (sent: Sent) => Response) => {
   return { sent, service };
 };
 
-const noDirectHttp = Layer.succeed(
-  HttpClient.HttpClient,
-  HttpClient.make(() =>
-    Effect.die("Firecrawl must be reached through the front desk")
-  )
-);
-
 const throughDesk =
-  (provider: typeof firecrawlCloud, desk: ReturnType<typeof frontDesk>) =>
+  (connection: string | undefined, desk: ReturnType<typeof frontDesk>) =>
   <A, E>(effect: Effect.Effect<A, E, Firecrawl>) =>
     effect.pipe(
-      Effect.provide(provider.pipe(Layer.provide(noDirectHttp))),
-      Effect.provideService(InstanceCredentials, Option.some(desk.service))
+      Effect.provide(
+        (connection === undefined
+          ? firecrawl()
+          : firecrawl({ connection })
+        ).pipe(Layer.provide(Connection.frontDesk(desk.service)))
+      )
     );
 
-describe("Firecrawl inside an instance", () => {
+describe("Firecrawl through a connection", () => {
   it.effect(
-    "sends scrape and map to the front desk under the provider's own name, with no credential of its own",
+    "sends scrape and map to the named connection, with no credential of its own",
     () =>
       Effect.gen(function* sends() {
         const desk = frontDesk(({ url }) =>
@@ -95,11 +89,11 @@ describe("Firecrawl inside an instance", () => {
         const scraped = yield* Firecrawl.scrape("https://scwrap.dev/", {
           location: "DE",
           waitFor: "2 seconds",
-        }).pipe(throughDesk(firecrawlCloud, desk));
+        }).pipe(throughDesk(undefined, desk));
 
         const mapped = yield* Firecrawl.map("https://scwrap.dev/", {
           limit: 5,
-        }).pipe(throughDesk(firecrawlSelfHosted, desk));
+        }).pipe(throughDesk("self-hosted", desk));
 
         expect(scraped).toMatchObject({
           markdown: "# Scwrap",
@@ -124,16 +118,16 @@ describe("Firecrawl inside an instance", () => {
               url: "https://scwrap.dev/",
               waitFor: 2000,
             },
+            connection: "default",
             method: "POST",
-            provider: "cloud",
-            url: "https://firecrawl.front-desk/v2/scrape",
+            url: "https://firecrawl.connection/v2/scrape",
           },
           {
             authorization: null,
             body: { limit: 5, url: "https://scwrap.dev/" },
+            connection: "self-hosted",
             method: "POST",
-            provider: "self-hosted",
-            url: "https://firecrawl.front-desk/v2/map",
+            url: "https://firecrawl.connection/v2/map",
           },
         ]);
       })
@@ -146,7 +140,7 @@ describe("Firecrawl inside an instance", () => {
         const failure = (answer: Response) =>
           Firecrawl.scrape("https://scwrap.dev/").pipe(
             throughDesk(
-              firecrawlCloud,
+              undefined,
               frontDesk(() => answer.clone())
             ),
             Effect.flip,
@@ -179,46 +173,41 @@ describe("Firecrawl inside an instance", () => {
   );
 });
 
-describe("Firecrawl outside an instance", () => {
+describe("Firecrawl with Connection.local", () => {
   it.effect(
-    "calls the configured self-hosted server directly with its token, and fails as UpstreamDown when Firecrawl Cloud has no key",
+    "calls the self-hosted server in FIRECRAWL_URL directly with FIRECRAWL_API_KEY, and fails as UpstreamDown naming the keys when neither is set",
     () =>
       Effect.gen(function* direct() {
-        const sent: { url: string; authorization: string | undefined }[] = [];
+        const sent: { url: string; authorization: string | null }[] = [];
 
-        const http = Layer.succeed(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.sync(() => {
-              sent.push({
-                authorization: request.headers.authorization,
-                url: request.url,
-              });
+        const scrape = (settings: Readonly<Record<string, string>>) =>
+          Firecrawl.scrape("https://scwrap.dev/").pipe(
+            Effect.provide(firecrawl().pipe(Layer.provide(Connection.local))),
+            Effect.provideService(
+              FetchHttpClient.Fetch,
+              async (input, init) => {
+                sent.push({
+                  authorization: new Headers(init?.headers).get(
+                    "authorization"
+                  ),
+                  url: input instanceof Request ? input.url : input.toString(),
+                });
 
-              return HttpClientResponse.fromWeb(request, page(200));
-            })
-          )
-        );
+                return await Promise.resolve(page(200));
+              }
+            ),
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown(settings)
+            )
+          );
 
-        const scraped = yield* Firecrawl.scrape("https://scwrap.dev/").pipe(
-          Effect.provide(firecrawlSelfHosted.pipe(Layer.provide(http))),
-          Effect.provideService(
-            ConfigProvider.ConfigProvider,
-            ConfigProvider.fromUnknown({
-              FIRECRAWL_SELF_HOSTED_TOKEN: "local-token",
-              FIRECRAWL_SELF_HOSTED_URL: "http://localhost:3002/",
-            })
-          )
-        );
+        const scraped = yield* scrape({
+          FIRECRAWL_API_KEY: "local-token",
+          FIRECRAWL_URL: "http://localhost:3002/",
+        });
 
-        const missing = yield* Firecrawl.scrape("https://scwrap.dev/").pipe(
-          Effect.provide(firecrawlCloud.pipe(Layer.provide(http))),
-          Effect.provideService(
-            ConfigProvider.ConfigProvider,
-            ConfigProvider.fromUnknown({})
-          ),
-          Effect.flip
-        );
+        const missing = yield* Effect.flip(scrape({})).pipe(TestClock.withLive);
 
         expect(scraped.status).toBe(200);
         expect(sent).toEqual([
@@ -227,10 +216,8 @@ describe("Firecrawl outside an instance", () => {
             url: "http://localhost:3002/v2/scrape",
           },
         ]);
-        expect([missing._tag, missing.reason]).toEqual([
-          "UpstreamDown",
-          "Firecrawl Cloud is not configured: set FIRECRAWL_API_KEY",
-        ]);
+        expect(missing._tag).toBe("UpstreamDown");
+        expect(missing.reason).toContain("FIRECRAWL_API_KEY");
       })
   );
 });

@@ -22,7 +22,7 @@ A token from the instance's [access table](infrastructure.md#the-access-table) s
 | Request | Answer |
 | --- | --- |
 | [`GET /scrapers`](#get-scrapers) | The generation and the installed Release identities. |
-| [`GET /scrapers/<id>`](#get-scrapers-lt-id-gt) | One Scraper's Release, schemas, grants and maximum Run duration. |
+| [`GET /scrapers/<id>`](#get-scrapers-lt-id-gt) | One Scraper's Release, schemas and maximum Run duration. |
 | [`POST /scrapers/<id>/run`](#post-scrapers-lt-id-gt-run) | Runs a Scraper and returns its result record. |
 | [`GET /scrapers/<id>/runs`](#get-scrapers-lt-id-gt-runs) | One Scraper's stored Runs, newest first, a page at a time. |
 | [`GET /results/<resultId>`](#get-results-lt-resultid-gt) | A result record. |
@@ -51,7 +51,6 @@ The deployment routes, `/deployments` and `/platform-deployments`, are described
   "deployedAt": 1764852000000,
   "digest": "…",
   "errorSchema": { "…": "…" },
-  "grants": ["proxy:apify"],
   "id": "earthquakes",
   "inputSchema": { "…": "…" },
   "maxRunDuration": 600000,
@@ -60,7 +59,7 @@ The deployment routes, `/deployments` and `/platform-deployments`, are described
 }
 ```
 
-The installed Release of one Scraper: its identity and `deployedAt` as in `GET /scrapers`, the input, output and error JSON Schemas of its Definition, the Capabilities the [grants table](credentials.md#grants) gives it, and its [maximum Run duration](#run-duration) in milliseconds. A Scraper that is not installed, or that the token may not use, answers 404. A Release that cannot describe itself answers 503 with `release_unavailable`.
+The installed Release of one Scraper: its identity and `deployedAt` as in `GET /scrapers`, the input, output and error JSON Schemas of its Definition, and its [maximum Run duration](#run-duration) in milliseconds. A Scraper that is not installed, or that the token may not use, answers 404. A Release that cannot describe itself answers 503 with `release_unavailable`.
 
 ### POST /scrapers/&lt;id&gt;/run
 

@@ -87,20 +87,16 @@ pnpm --filter @scwrap/earthquakes test
 | --- | --- | --- |
 | `settings` | The Scraper's [settings](../instance/credentials.md#settings) and `SCWRAP_RUN_ID` | `SCWRAP_RUN_ID`, `CLOUDFLARE_ACCOUNT_ID` and `SCWRAP_CAPTCHA_GATEWAY_ID` are set. |
 | `http` | `HttpClient`, fetching directly | `https://api.ipify.org/?format=json` answers with an address. |
-| `proxy` | `ProxiedHttpClient` through `apifyProxy`, grant `proxy:apify` | The same request through the proxy answers with a different address. |
+| `proxy` | `ProxiedHttpClient` through `apifyProxy()`, connection `apify-proxy` | The same request through the proxy answers with a different address. |
 | `captcha-templates` | `TextCaptchaSolver` from `@scwrap/captcha-templates` | A glyph model trained on a sample captcha reads it back. Needs no network. |
-| `workers-ai` | `DecisionModel` Clef through `AiGateway`, grant `ai:workers-ai` | Clef answers for the sample captcha. Its reading is in `detail`; a wrong reading still passes, because the check is whether Workers AI answers. |
-| `browser-run` | `Browser` through `browserRun`, grant `browser:browser-run` | `https://scwrap.dev/` opens with a 2xx status. |
-| `browser-use` | `Browser` through `browserUse`, grant `browser:browser-use` | The same, in one Browser Use session with a 2-minute timeout. Browser Use bills each session, so it runs only when `checks` names it. |
-| `firecrawl` | `Firecrawl` through `firecrawlCloud`, grant `firecrawl:cloud` | Firecrawl Cloud scrapes `https://scwrap.dev/` with a 2xx status. It costs a credit, so it runs only when `checks` names it, and it needs `FIRECRAWL_API_KEY` in `RELEASE_ENV`. |
+| `workers-ai` | `DecisionModel` Clef through `AiGateway`, connection `workers-ai` | Clef answers for the sample captcha. Its reading is in `detail`; a wrong reading still passes, because the check is whether Workers AI answers. |
+| `browser-run` | `Browser` through `browserRun()`, connection `browser-run` | `https://scwrap.dev/` opens with a 2xx status. |
+| `browser-use` | `Browser` through `browserUse()`, connection `browser-use` | The same, in one Browser Use session with a 2-minute timeout. Browser Use bills each session, so it runs only when `checks` names it. |
+| `firecrawl` | `Firecrawl` through `firecrawl()`, connection `firecrawl` | Firecrawl scrapes `https://scwrap.dev/` with a 2xx status. Firecrawl Cloud costs a credit, so it runs only when `checks` names it. |
 
-Each check runs on its own with a 90-second limit and becomes one item whatever happens, so a missing grant or a vendor outage shows as a `failed` item with the error in `detail`, and the Run still completes. Every check is also a `KitchenSink.<check>` span with `kitchen_sink.status`.
+Each check runs on its own with a 90-second limit and becomes one item whatever happens, so a missing connection or a vendor outage shows as a `failed` item with the error in `detail`, and the Run still completes. Every check is also a `KitchenSink.<check>` span with `kitchen_sink.status`.
 
-The instance must grant `kitchen-sink` its four capabilities and give it the settings of the `workers-ai` check:
-
-```sh
-SCWRAP_INSTANCE_GRANTS='{"kitchen-sink": ["ai:workers-ai", "browser:browser-run", "browser:browser-use", "proxy:apify"]}'
-```
+Its checks use the `default` [connection](../instance/credentials.md#connections) of each provider that reaches its deployer, and its entry of `SCRAPER_SETTINGS` holds the settings of the `workers-ai` check:
 
 ```json
 { "kitchen-sink": { "CLOUDFLARE_ACCOUNT_ID": "0123abcd", "SCWRAP_CAPTCHA_GATEWAY_ID": "scwrap-captcha" } }
@@ -111,14 +107,14 @@ The Release in [instance-kitchen-sink.ts](../../apps/infra/src/instance-kitchen-
 ```ts
 export default Deployment.worker({
   implementation: KitchenSinkLive({
-    browserRun,
-    browserUse: browserUseWith({ timeoutMinutes: 2 }),
+    browserRun: browserRun(),
+    browserUse: browserUse({ timeoutMinutes: 2 }),
     decisionModel: clef,
-    firecrawl: firecrawlCloud,
+    firecrawl: firecrawl(),
   }),
   module: import.meta.url,
   scraper: KitchenSink,
-  services: Layer.mergeAll(FetchHttpClient.layer, apifyProxy),
+  services: Layer.mergeAll(FetchHttpClient.layer, apifyProxy()),
 });
 ```
 

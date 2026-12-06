@@ -20,7 +20,6 @@ export const ScraperDetails = Schema.Struct({
   ...ReleaseIdentity.fields,
   deployedAt: Schema.NullOr(Schema.Finite),
   errorSchema: Schema.Json,
-  grants: Schema.Array(Schema.String),
   inputSchema: Schema.Json,
   maxRunDuration: Schema.Int,
   outputSchema: Schema.Json,

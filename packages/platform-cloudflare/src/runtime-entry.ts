@@ -9,7 +9,7 @@ import { serveInstanceMcp } from "./instance-mcp.js";
 import { RunnerFailure } from "./runner-protocol.js";
 import { makeRunner } from "./runner-lifecycle.js";
 import { forwardTraces, traceExport, withinRun } from "./tracing.js";
-import { aiFetch, browserClose, browserOpen, firecrawlFetch, proxyFetch, scraperGrants } from "./credentials.js";
+import { aiFetch, browserClose, browserOpen, firecrawlFetch, proxyFetch } from "./credentials.js";
 import { sandboxContract, verifiedArtifact } from "./release-contract.js";
 import { digest as artifactDigest } from "@scwrap/deploy/protocol";
 import { accessTokens } from "./bearer.js";
@@ -93,7 +93,7 @@ export class Runner extends DurableObject {
       readSessions: io(() => ctx.storage.get('browserSessions')),
       writeSessions: sessions => io(() => sessions.length === 0 ? ctx.storage.delete('browserSessions') : ctx.storage.put('browserSessions', sessions)).pipe(Effect.asVoid),
       setAlarm: at => io(() => ctx.storage.setAlarm(at)),
-    }, installed, {RESULTS:resultsOf(this.env),generation:runtimeGeneration,RELEASE_ENV:this.env.RELEASE_ENV,SCRAPER_SETTINGS:this.env.SCRAPER_SETTINGS,sandboxFor:spec=>sandboxOf(this.env,this.ctx.exports,spec),stopBrowserSession:id=>browserClose(deskOf(this.env),id).pipe(Effect.provide(FetchHttpClient.layer))});
+    }, installed, {RESULTS:resultsOf(this.env),generation:runtimeGeneration,RELEASE_ENV:this.env.RELEASE_ENV,SCRAPER_SETTINGS:this.env.SCRAPER_SETTINGS,sandboxFor:spec=>sandboxOf(this.env,this.ctx.exports,spec),stopBrowserSession:(id,connection)=>browserClose(deskOf(this.env),id,connection).pipe(Effect.provide(FetchHttpClient.layer))});
   }
   keeper() {
     const ctx = this.ctx;
@@ -130,7 +130,7 @@ export class Runner extends DurableObject {
 }
 
 const relayOf = env => env.PROXY_RELAY.get(env.PROXY_RELAY.idFromName('relay-'+__PROXY_RELAY_DIGEST__));
-const deskOf = env => ({BROWSER_USE_API_KEY:env.BROWSER_USE_API_KEY,GRANTS:env.GRANTS,RELEASE_ENV:env.RELEASE_ENV,relay:relayed=>relayOf(env).fetch(relayed)});
+const deskOf = env => ({secret:name=>typeof env[name]==='string'?env[name]:undefined,relay:relayed=>relayOf(env).fetch(relayed)});
 const sessionCall = (env, runId, path, body) => env.RUNNER.get(env.RUNNER.idFromName('run-'+runId)).fetch(new Request('http://owner/'+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})).then(response => {
   if (!response.ok) throw Error('Run owner returned '+response.status);
   return path === 'session-opened' ? response.json() : undefined;
@@ -140,22 +140,22 @@ const fetching = effect => run(effect.pipe(Effect.provide(FetchHttpClient.layer)
 const identityOf = ({runId, scraperId, tokenName, deployedBy}) => ({runId,scraperId,tokenName:tokenName ?? 'default',deployedBy:deployedBy ?? null});
 const atDesk = (entrypoint, effect, settle) => answered(traced(entrypoint.env, entrypoint.ctx, () => withinRun(entrypoint.ctx.props.trace)(effect.pipe(Effect.provide(FetchHttpClient.layer))), settle));
 export class Credentials extends WorkerEntrypoint {
-  async proxyFetch(request, route) {
+  async proxyFetch(connection, request, route) {
     let ended;
     const bodyEnded = new Promise(resolve => { ended = resolve });
-    return atDesk(this, proxyFetch(deskOf(this.env),identityOf(this.ctx.props),request,route,() => ended()), close => this.ctx.waitUntil(bodyEnded.then(close)));
+    return atDesk(this, proxyFetch(deskOf(this.env),identityOf(this.ctx.props),connection,request,route,() => ended()), close => this.ctx.waitUntil(bodyEnded.then(close)));
   }
-  async aiFetch(request) {
-    return atDesk(this, aiFetch(deskOf(this.env),identityOf(this.ctx.props),request,forwarded=>fetch(forwarded)));
+  async aiFetch(connection, request) {
+    return atDesk(this, aiFetch(deskOf(this.env),identityOf(this.ctx.props),connection,request,forwarded=>fetch(forwarded)));
   }
-  async firecrawlFetch(provider, request) {
-    return atDesk(this, firecrawlFetch(deskOf(this.env),identityOf(this.ctx.props),provider,request,forwarded=>fetch(forwarded)));
+  async firecrawlFetch(connection, request) {
+    return atDesk(this, firecrawlFetch(deskOf(this.env),identityOf(this.ctx.props),connection,request,forwarded=>fetch(forwarded)));
   }
-  async browserOpen(provider, options) {
+  async browserOpen(provider, connection, options) {
     const {runId} = this.ctx.props;
     const record = session => Effect.tryPromise(() => sessionCall(this.env,runId,'session-opened',session)).pipe(Effect.map(recorded => recorded === true));
-    const opened = await atDesk(this, browserOpen(deskOf(this.env),identityOf(this.ctx.props),provider,options,record));
-    return {session:this.ctx.exports.BrowserSession({props:{...this.ctx.props,cdpUrl:opened.cdpUrl,id:opened.id,openedAt:Date.now()}}),sessionId:opened.id};
+    const opened = await atDesk(this, browserOpen(deskOf(this.env),identityOf(this.ctx.props),provider,connection,options,record));
+    return {session:this.ctx.exports.BrowserSession({props:{...this.ctx.props,cdpUrl:opened.cdpUrl,connection:opened.connection,label:opened.label,id:opened.id,openedAt:Date.now()}}),sessionId:opened.id};
   }
 }
 export class Traces extends WorkerEntrypoint {
@@ -172,8 +172,8 @@ export class BrowserSession extends WorkerEntrypoint {
     return cdpUrl === null ? this.env.BROWSER.fetch(request) : fetch(cdpUrl.replace(/^ws/,'http'),{headers:{Upgrade:'websocket'}});
   }
   async close() {
-    const {id, openedAt, runId} = this.ctx.props;
-    await atDesk(this, browserClose(deskOf(this.env),id,{identity:identityOf(this.ctx.props),openedAt}));
+    const {connection, id, label, openedAt, runId} = this.ctx.props;
+    await atDesk(this, browserClose(deskOf(this.env),id,connection,{identity:identityOf(this.ctx.props),label,openedAt}));
     if (id !== null) await sessionCall(this.env,runId,'session-closed',{id}).catch(() => undefined);
   }
 }
@@ -216,7 +216,7 @@ export default class extends WorkerEntrypoint {
   async identify(code) {
     const digest = await run(artifactDigest(code));
     const identity = await loadSandbox(this.env, 'identify@'+digest, async () => code, null).identity();
-    return {...identity, grants: identity.id === null ? [] : scraperGrants(this.env.GRANTS, identity.id)};
+    return identity;
   }
   async activeRuns() {
     return run(activeRuns(resultsOf(this.env), Object.keys(installed)));
@@ -235,7 +235,7 @@ export default class extends WorkerEntrypoint {
     }
     const cors = browserAccess(env.BROWSER_ORIGINS, request);
     if (cors !== undefined && request.method === 'OPTIONS') return new Response(null,{status:204,headers:cors});
-    const runtimeEnv = traces => ({RESULTS:resultsOf(env),GRANTS:env.GRANTS,resultRetentionDays:Number(env.RESULT_RETENTION_DAYS ?? 30),runTokens:accessTokens(env.RUN_TOKEN_SHA256,env.ACCESS),owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),traces});
+    const runtimeEnv = traces => ({RESULTS:resultsOf(env),resultRetentionDays:Number(env.RESULT_RETENTION_DAYS ?? 30),runTokens:accessTokens(env.RUN_TOKEN_SHA256,env.ACCESS),owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),traces});
     if (url.pathname === '/mcp') {
       return traced(env, ctx, traces => serveInstanceMcp(installed,runtimeGeneration,request,runtimeEnv(traces)));
     }

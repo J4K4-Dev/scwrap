@@ -2,12 +2,7 @@
 
 `@scwrap/firecrawl` gives a Scraper the `Firecrawl` service: `Firecrawl.scrape(url, options?)` renders a page and returns it as Markdown, HTML or links, and `Firecrawl.map(url, options?)` lists a site's URLs.
 
-| Export | Provides | Grant on an instance | Outside an instance it reads |
-| --- | --- | --- | --- |
-| `firecrawlCloud` | `Firecrawl` through Firecrawl Cloud | `firecrawl:cloud` | `FIRECRAWL_API_KEY` |
-| `firecrawlSelfHosted` | `Firecrawl` through your own Firecrawl server, such as Firecrawl Local | `firecrawl:self-hosted` | `FIRECRAWL_SELF_HOSTED_URL`, `FIRECRAWL_SELF_HOSTED_TOKEN` |
-
-Both require an `HttpClient`. Inside an instance they send every request to the front desk, which holds the key or server address in `RELEASE_ENV`.
+`firecrawl({ connection? })` provides it through a `firecrawl` connection, `"default"` unless named: Firecrawl Cloud, or your own server, such as Firecrawl Local, when the connection has a `url`. On an instance the front desk holds the connection; outside one, `Connection.local` reads `FIRECRAWL_API_KEY` and `FIRECRAWL_URL`.
 
 The reference is [Firecrawl](https://scwrap.dev/providers/firecrawl).
 

@@ -1,21 +1,7 @@
 // @effect-diagnostics asyncFunction:off -- The fake front desk is a Promise-based RPC stub, as on an instance.
 import { describe, expect, it } from "@effect/vitest";
-import {
-  InstanceCredentials,
-  TextCaptcha,
-  TextCaptchaSolver,
-} from "@scwrap/domain";
-import {
-  Config,
-  ConfigProvider,
-  Effect,
-  Fiber,
-  Layer,
-  Match,
-  Option,
-  Redacted,
-  Schema,
-} from "effect";
+import { Connection, TextCaptcha, TextCaptchaSolver } from "@scwrap/domain";
+import { Config, Effect, Fiber, Layer, Match, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
@@ -47,6 +33,7 @@ const ClefRequest = Schema.Struct({
 type ClefRequestType = typeof ClefRequest.Type;
 
 interface Sent {
+  readonly connection?: string;
   readonly url: string;
   readonly authorization: string | undefined;
   readonly gateway: string | undefined;
@@ -155,61 +142,62 @@ const readThroughGateway = (statuses: readonly number[], sent: Sent[]) =>
 const throughFrontDesk = (sent: Sent[]) =>
   readCaptcha.pipe(
     Effect.provide(
-      CloudflareDecisionModel.layer({ model: "clef" }).pipe(
-        Layer.provide(
-          AiGateway.layerConfig({ gatewayId: Config.succeed(gatewayId) })
-        ),
-        Layer.provide(
-          Layer.succeed(
-            HttpClient.HttpClient,
-            HttpClient.make(() =>
-              Effect.die("Workers AI must be reached through the front desk")
+      CloudflareDecisionModel.layer({ model: "clef" })
+        .pipe(
+          Layer.provide(
+            AiGateway.layerConfig({ gatewayId: Config.succeed(gatewayId) })
+          ),
+          Layer.provide(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make(() =>
+                Effect.die("Workers AI must be reached through the front desk")
+              )
             )
           )
         )
-      )
-    ),
-    Effect.provideService(
-      InstanceCredentials,
-      Option.some({
-        aiFetch: async (request: Request) => {
-          const body = Schema.decodeUnknownSync(
-            Schema.fromJsonString(ClefRequest)
-          )(await request.text());
+        .pipe(
+          Layer.provide(
+            Connection.frontDesk({
+              aiFetch: async (connection, request) => {
+                const body = Schema.decodeUnknownSync(
+                  Schema.fromJsonString(ClefRequest)
+                )(await request.text());
 
-          sent.push({
-            authorization: request.headers.get("authorization") ?? undefined,
-            body,
-            gateway: request.headers.get("cf-aig-gateway-id") ?? undefined,
-            url: request.url,
-          });
+                sent.push({
+                  authorization:
+                    request.headers.get("authorization") ?? undefined,
+                  body,
+                  connection,
+                  gateway:
+                    request.headers.get("cf-aig-gateway-id") ?? undefined,
+                  url: request.url,
+                });
 
-          return Response.json({
-            result: {
-              answers: clefAnswers(body),
-              model: "clef",
-              usage: { input_tokens: 1776, output_tokens: 0 },
-            },
-            success: true,
-          });
-        },
-        browserOpen: async () =>
-          await Promise.reject(new Error("Unexpected browser")),
-        firecrawlFetch: async () =>
-          await Promise.reject(new Error("Unexpected Firecrawl")),
-        proxyFetch: async () =>
-          await Promise.reject(new Error("Unexpected proxy")),
-      })
-    ),
-    Effect.provideService(
-      ConfigProvider.ConfigProvider,
-      ConfigProvider.fromUnknown({ CLOUDFLARE_ACCOUNT_ID: accountId })
+                return Response.json({
+                  result: {
+                    answers: clefAnswers(body),
+                    model: "clef",
+                    usage: { input_tokens: 1776, output_tokens: 0 },
+                  },
+                  success: true,
+                });
+              },
+              browserOpen: async () =>
+                await Promise.reject(new Error("Unexpected browser")),
+              firecrawlFetch: async () =>
+                await Promise.reject(new Error("Unexpected Firecrawl")),
+              proxyFetch: async () =>
+                await Promise.reject(new Error("Unexpected proxy")),
+            })
+          )
+        )
     )
   );
 
 describe("AiGateway", () => {
   it.effect(
-    "inside an instance, sends Clef requests through the front desk without reading an AI token",
+    "sends Clef requests through the workers-ai connection, which holds the account and token",
     () =>
       Effect.gen(function* frontDesk() {
         const sent: Sent[] = [];
@@ -218,16 +206,16 @@ describe("AiGateway", () => {
 
         expect(reading.text).toBe("XX");
         expect(
-          sent.map(({ authorization, gateway, url }) => ({
-            authorization,
+          sent.map(({ connection, gateway, url }) => ({
+            connection,
             gateway,
             url,
           }))
         ).toStrictEqual([
           {
-            authorization: "Bearer held-by-the-front-desk",
+            connection: "default",
             gateway: gatewayId,
-            url: `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/cloudflare/clef`,
+            url: "https://api.cloudflare.com/client/v4/accounts/connection/ai/run/@cf/cloudflare/clef",
           },
         ]);
       })
