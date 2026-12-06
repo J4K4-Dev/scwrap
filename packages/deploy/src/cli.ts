@@ -729,9 +729,9 @@ const verified = Effect.fn("DeploymentCli.verifyKey")(function* verified(
       ).pipe(HttpClientRequest.setHeader("X-Browser-Use-API-Key", key));
     }
 
-    if (provider === "workers-ai") {
+    if (provider === "workers-ai" && secret.account !== undefined) {
       return HttpClientRequest.get(
-        "https://api.cloudflare.com/client/v4/user/tokens/verify"
+        `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(secret.account)}/ai/models/search?per_page=1`
       ).pipe(HttpClientRequest.bearerToken(key));
     }
 

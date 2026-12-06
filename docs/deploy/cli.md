@@ -247,7 +247,7 @@ pnpm scwrap access show
 
 ## scwrap connect
 
-Stores a provider's key on the instance as a [connection](../instance/credentials.md#connections), owned by the token. The key is read at a hidden prompt, or from standard input when piped, and never printed. Before storing it, the CLI checks it with the provider where it can (Browser Use, Cloudflare, Firecrawl Cloud) and stops on 401 or 403.
+Stores a provider's key on the instance as a [connection](../instance/credentials.md#connections), owned by the token. The key is read at a hidden prompt, or from standard input when piped, and never printed. Before storing it, the CLI checks it with the provider where it can (Browser Use, Workers AI on the connection's account, Firecrawl Cloud) and stops on 401 or 403.
 
 ```sh
 scwrap connect browser-use
