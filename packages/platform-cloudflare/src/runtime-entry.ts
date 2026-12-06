@@ -8,7 +8,7 @@ import { idempotencyKeeper } from "./idempotency.js";
 import { serveInstanceMcp } from "./instance-mcp.js";
 import { RunnerFailure } from "./runner-protocol.js";
 import { makeRunner } from "./runner-lifecycle.js";
-import { forwardTraces, traceExport } from "./tracing.js";
+import { forwardTraces, traceExport, withinRun } from "./tracing.js";
 import { aiFetch, browserClose, browserOpen, firecrawlFetch, proxyFetch, scraperGrants } from "./credentials.js";
 import { sandboxContract, verifiedArtifact } from "./release-contract.js";
 import { digest as artifactDigest } from "@scwrap/deploy/protocol";
@@ -57,7 +57,7 @@ const sandboxOf = (env, exports, spec) => () => {
     checkInput: input => release.checkInput(input),
     schemas: () => release.schemas(),
     maxRunDuration: () => release.maxRunDuration(),
-    run: (input, options) => release.run(input, {...options, credentials:exports.Credentials({props:{runId:options.runId,scraperId}}), ...(env.TRACES_URL ? {traces:exports.Traces({props:{runId:options.runId,scraperId}}),tracesProtocol:env.TRACES_PROTOCOL||'http/json'} : {})}),
+    run: (input, {tokenName, deployedBy, ...options}) => release.run(input, {...options, credentials:exports.Credentials({props:{runId:options.runId,scraperId,tokenName,deployedBy,trace:options.trace}}), ...(env.TRACES_URL ? {traces:exports.Traces({props:{runId:options.runId,scraperId}}),tracesProtocol:env.TRACES_PROTOCOL||'http/json'} : {})}),
   };
 };
 
@@ -137,24 +137,23 @@ const sessionCall = (env, runId, path, body) => env.RUNNER.get(env.RUNNER.idFrom
 });
 const answered = promise => promise.catch(error=>{throw new Error(String(error?.message??error))});
 const fetching = effect => run(effect.pipe(Effect.provide(FetchHttpClient.layer)));
+const identityOf = ({runId, scraperId, tokenName, deployedBy}) => ({runId,scraperId,tokenName:tokenName ?? 'default',deployedBy:deployedBy ?? null});
+const atDesk = (entrypoint, effect) => answered(traced(entrypoint.env, entrypoint.ctx, () => withinRun(entrypoint.ctx.props.trace)(effect.pipe(Effect.provide(FetchHttpClient.layer)))));
 export class Credentials extends WorkerEntrypoint {
   async proxyFetch(request, route) {
-    const {runId, scraperId} = this.ctx.props;
-    return answered(run(proxyFetch(deskOf(this.env),{runId,scraperId},request,route)));
+    return atDesk(this, proxyFetch(deskOf(this.env),identityOf(this.ctx.props),request,route));
   }
   async aiFetch(request) {
-    const {runId, scraperId} = this.ctx.props;
-    return answered(run(aiFetch(deskOf(this.env),{runId,scraperId},request,forwarded=>fetch(forwarded))));
+    return atDesk(this, aiFetch(deskOf(this.env),identityOf(this.ctx.props),request,forwarded=>fetch(forwarded)));
   }
   async firecrawlFetch(provider, request) {
-    const {runId, scraperId} = this.ctx.props;
-    return answered(run(firecrawlFetch(deskOf(this.env),{runId,scraperId},provider,request,forwarded=>fetch(forwarded))));
+    return atDesk(this, firecrawlFetch(deskOf(this.env),identityOf(this.ctx.props),provider,request,forwarded=>fetch(forwarded)));
   }
   async browserOpen(provider, options) {
-    const {runId, scraperId} = this.ctx.props;
+    const {runId} = this.ctx.props;
     const record = session => Effect.tryPromise(() => sessionCall(this.env,runId,'session-opened',session)).pipe(Effect.map(recorded => recorded === true));
-    const opened = await answered(fetching(browserOpen(deskOf(this.env),{runId,scraperId},provider,options,record)));
-    return {session:this.ctx.exports.BrowserSession({props:{cdpUrl:opened.cdpUrl,id:opened.id,runId,scraperId}}),sessionId:opened.id};
+    const opened = await atDesk(this, browserOpen(deskOf(this.env),identityOf(this.ctx.props),provider,options,record));
+    return {session:this.ctx.exports.BrowserSession({props:{...this.ctx.props,cdpUrl:opened.cdpUrl,id:opened.id,openedAt:Date.now()}}),sessionId:opened.id};
   }
 }
 export class Traces extends WorkerEntrypoint {
@@ -171,8 +170,8 @@ export class BrowserSession extends WorkerEntrypoint {
     return cdpUrl === null ? this.env.BROWSER.fetch(request) : fetch(cdpUrl.replace(/^ws/,'http'),{headers:{Upgrade:'websocket'}});
   }
   async close() {
-    const {id, runId} = this.ctx.props;
-    await answered(fetching(browserClose(deskOf(this.env),id)));
+    const {id, openedAt, runId} = this.ctx.props;
+    await atDesk(this, browserClose(deskOf(this.env),id,{identity:identityOf(this.ctx.props),openedAt}));
     if (id !== null) await sessionCall(this.env,runId,'session-closed',{id}).catch(() => undefined);
   }
 }

@@ -1655,7 +1655,7 @@ describe("Release isolation", () => {
 
         expect(uploaded).not.toContain(`release-${isolated.digest}.mjs`);
         expect(installed).toContain(
-          `"isolated":{isolated:true,identity:{"digest":"${isolated.digest}","id":"isolated","revision":"v2"},deployedAt:0}`
+          `"isolated":{isolated:true,identity:{"digest":"${isolated.digest}","id":"isolated","revision":"v2"},deployedAt:0,deployedBy:null}`
         );
         expect(h.artifacts.get(`releases/${isolated.digest}.mjs`)).toBe(
           isolated.code

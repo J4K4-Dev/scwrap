@@ -150,6 +150,8 @@ export interface ReleaseSandbox {
 
 export interface SandboxRunArguments {
   readonly runId: string;
+  readonly tokenName: string;
+  readonly deployedBy: string | null;
   readonly settings: Readonly<Record<string, string>>;
   readonly stopRequested: () => Promise<void>;
 }

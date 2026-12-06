@@ -136,6 +136,7 @@ const request = (
 const installed = (stream: Stream.Stream<Schema.Json>) =>
   ({
     catalog: {
+      deployedBy: "anna",
       identity: {
         digest: "release-v1",
         id: "catalog",
@@ -475,7 +476,12 @@ describe("runtime", () => {
         expect(record.status).toBe("completed");
         expect(calls).toEqual([
           {
-            identity: { runId: record.resultId, scraperId: "catalog" },
+            identity: {
+              deployedBy: "anna",
+              runId: record.resultId,
+              scraperId: "catalog",
+              tokenName: "default",
+            },
             route: { country: "BR" },
             url: "https://bid.test/publications?page=2",
           },

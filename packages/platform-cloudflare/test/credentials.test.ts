@@ -1,6 +1,6 @@
 // @effect-diagnostics asyncFunction:off -- The fake relay stands in for the proxy Container's Promise-based fetch.
 import { describe, expect, it } from "@effect/vitest";
-import { Cause, Effect, Predicate } from "effect";
+import { Cause, Effect, Predicate, Tracer } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
@@ -47,7 +47,12 @@ const frontDesk = (grants: Record<string, readonly string[]>) => {
   };
 };
 
-const identity = { runId: "run-7.Ab", scraperId: "cbf-bid-publications" };
+const identity = {
+  deployedBy: "anna",
+  runId: "run-7.Ab",
+  scraperId: "cbf-bid-publications",
+  tokenName: "ci",
+};
 
 const outgoing = () =>
   new Request("https://bid.test/publications", {
@@ -145,7 +150,12 @@ const browserUseApi = () => {
         sent,
         sent.method === "POST"
           ? Response.json({ cdpUrl: "wss://browser.test/cdp", id: sessionId })
-          : Response.json({ status: "stopped" })
+          : Response.json({
+              finishedAt: "2026-12-06T10:04:30Z",
+              proxyUsedMb: "1.5",
+              startedAt: "2026-12-06T10:00:00Z",
+              status: "stopped",
+            })
       );
     })
   );
@@ -171,7 +181,7 @@ describe("front desk browser capability", () => {
 
         const opened = yield* browserOpen(
           env,
-          { runId: "run-1", scraperId: "fff-schedule" },
+          { ...identity, runId: "run-1", scraperId: "fff-schedule" },
           "browser-use",
           { country: "GB", timeoutMinutes: 3 },
           (session) =>
@@ -221,7 +231,7 @@ describe("front desk browser capability", () => {
           const failure = yield* Effect.flip(
             browserOpen(
               browserDesk(grants),
-              { runId: "run-1", scraperId: "fff-schedule" },
+              { ...identity, runId: "run-1", scraperId: "fff-schedule" },
               provider,
               {},
               () => Effect.die("Unexpected session record")
@@ -250,7 +260,7 @@ describe("front desk browser capability", () => {
           const failure = yield* Effect.flip(
             browserOpen(
               browserDesk({ "fff-schedule": ["browser:browser-use"] }),
-              { runId: "run-1", scraperId: "fff-schedule" },
+              { ...identity, runId: "run-1", scraperId: "fff-schedule" },
               "browser-use",
               {},
               record
@@ -532,6 +542,192 @@ describe("front desk Firecrawl capability", () => {
           "firecrawl:cloud is not configured on the instance",
         ]);
         expect(sent).toEqual([]);
+      })
+  );
+});
+
+const spanAttributes = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
+  const spans: Tracer.NativeSpan[] = [];
+
+  return effect.pipe(
+    Effect.withTracer(
+      Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+
+          return span;
+        },
+      })
+    ),
+    Effect.map(() =>
+      spans.flatMap(({ attributes, name }) =>
+        name.startsWith("Credentials.") && name !== "Credentials.grant"
+          ? [
+              {
+                attributes: Object.fromEntries(
+                  [...attributes].filter(([key]) => key.startsWith("scwrap."))
+                ),
+                name,
+              },
+            ]
+          : []
+      )
+    )
+  );
+};
+
+const who = (capability: string) => ({
+  "scwrap.capability": capability,
+  "scwrap.connection": capability,
+  "scwrap.deployed_by": "anna",
+  "scwrap.result.id": "run-7.Ab",
+  "scwrap.scraper": "cbf-bid-publications",
+  "scwrap.token.name": "ci",
+});
+
+describe("front desk usage in spans", () => {
+  it.effect(
+    "records on each call's span who used which capability and the provider's usage, estimating Firecrawl Cloud credits only when the answer has none",
+    () =>
+      Effect.gen(function* usage() {
+        const grants = {
+          "cbf-bid-publications": [
+            "proxy:apify",
+            "ai:workers-ai",
+            "firecrawl:cloud",
+            "firecrawl:self-hosted",
+            "browser:browser-run",
+            "browser:browser-use",
+          ],
+        };
+
+        const firecrawlAnswers = [
+          Response.json({ data: { metadata: { creditsUsed: 5 } } }),
+          Response.json({ links: [] }),
+          Response.json({ error: "Insufficient credits" }, { status: 402 }),
+          Response.json({ links: [] }),
+        ];
+
+        const api = browserUseApi();
+
+        yield* TestClock.setTime(0);
+
+        const spans = yield* spanAttributes(
+          Effect.gen(function* calls() {
+            yield* proxyFetch(frontDesk(grants).env, identity, outgoing(), {});
+            yield* aiFetch(
+              { ...aiDesk(grants), GRANTS: JSON.stringify(grants) },
+              identity,
+              aiRequest(workersAi),
+              async () =>
+                await Promise.resolve(
+                  Response.json({
+                    result: {
+                      usage: { completion_tokens: 7, prompt_tokens: 120 },
+                    },
+                  })
+                )
+            );
+
+            for (const [provider, path] of [
+              ["cloud", "/v2/scrape"],
+              ["cloud", "/v2/map"],
+              ["cloud", "/v2/scrape"],
+              ["self-hosted", "/v2/map"],
+            ] as const) {
+              yield* firecrawlFetch(
+                firecrawlDesk(grants),
+                identity,
+                provider,
+                firecrawlRequest(path),
+                async () =>
+                  await Promise.resolve(
+                    firecrawlAnswers.shift() ?? new Response()
+                  )
+              );
+            }
+
+            yield* TestClock.adjust("150 seconds");
+            yield* browserClose(browserDesk(grants), null, {
+              identity,
+              openedAt: 0,
+            });
+            yield* browserClose(browserDesk(grants), sessionId, {
+              identity,
+              openedAt: 0,
+            });
+          }).pipe(Effect.provideService(HttpClient.HttpClient, api.client))
+        );
+
+        expect(spans).toEqual([
+          {
+            attributes: {
+              ...who("proxy:apify"),
+              "scwrap.usage.bytes": "page=2".length + "relayed body".length,
+              "scwrap.usage.requests": 1,
+            },
+            name: "Credentials.proxyFetch",
+          },
+          {
+            attributes: {
+              ...who("ai:workers-ai"),
+              "scwrap.usage.calls": 1,
+              "scwrap.usage.input_tokens": 120,
+              "scwrap.usage.output_tokens": 7,
+            },
+            name: "Credentials.aiFetch",
+          },
+          {
+            attributes: {
+              ...who("firecrawl:cloud"),
+              "scwrap.usage.calls": 1,
+              "scwrap.usage.credits": 5,
+              "scwrap.usage.credits_estimated": false,
+            },
+            name: "Credentials.firecrawlFetch",
+          },
+          {
+            attributes: {
+              ...who("firecrawl:cloud"),
+              "scwrap.usage.calls": 1,
+              "scwrap.usage.credits": 1,
+              "scwrap.usage.credits_estimated": true,
+            },
+            name: "Credentials.firecrawlFetch",
+          },
+          {
+            attributes: {
+              ...who("firecrawl:cloud"),
+              "scwrap.usage.calls": 1,
+              "scwrap.usage.credits": 0,
+              "scwrap.usage.credits_estimated": true,
+            },
+            name: "Credentials.firecrawlFetch",
+          },
+          {
+            attributes: {
+              ...who("firecrawl:self-hosted"),
+              "scwrap.usage.calls": 1,
+            },
+            name: "Credentials.firecrawlFetch",
+          },
+          {
+            attributes: {
+              ...who("browser:browser-run"),
+              "scwrap.usage.minutes": 2.5,
+            },
+            name: "Credentials.browserClose",
+          },
+          {
+            attributes: {
+              ...who("browser:browser-use"),
+              "scwrap.usage.bytes": 1_500_000,
+              "scwrap.usage.minutes": 4.5,
+            },
+            name: "Credentials.browserClose",
+          },
+        ]);
       })
   );
 });

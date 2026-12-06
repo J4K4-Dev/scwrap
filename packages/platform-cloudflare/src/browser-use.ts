@@ -61,12 +61,20 @@ export const openBrowserUse = Effect.fn("BrowserUse.open")(
   }
 );
 
+const StoppedSession = Schema.Struct({
+  finishedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  proxyUsedMb: Schema.optional(Schema.String),
+  startedAt: Schema.optional(Schema.String),
+  status: Schema.Literal("stopped"),
+});
+
 export const stopBrowserUse = Effect.fn("BrowserUse.stop")(
   function* stopBrowserUse(key: Redacted.Redacted, id: string) {
     const client = yield* browserUseApi(key);
 
     yield* Effect.annotateCurrentSpan({ "browserUse.session.id": id });
-    yield* client
+
+    return yield* client
       .execute(
         HttpClientRequest.patch(`/browsers/${id}`).pipe(
           HttpClientRequest.bodyJsonUnsafe({ action: "stop" })
@@ -74,13 +82,19 @@ export const stopBrowserUse = Effect.fn("BrowserUse.stop")(
       )
       .pipe(
         Effect.andThen(() => client.get(`/browsers/${id}`)),
-        Effect.flatMap(
-          HttpClientResponse.schemaBodyJson(
-            Schema.Struct({ status: Schema.Literal("stopped") })
-          )
-        ),
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(StoppedSession)),
         Effect.timeout("10 seconds"),
-        Effect.retry({ schedule: Schedule.spaced("1 second"), times: 2 })
+        Effect.retry({ schedule: Schedule.spaced("1 second"), times: 2 }),
+        Effect.map((stopped) => {
+          const millis =
+            Date.parse(stopped.finishedAt ?? "") -
+            Date.parse(stopped.startedAt ?? "");
+
+          return {
+            millis: Number.isFinite(millis) ? millis : undefined,
+            proxyUsedMb: Number(stopped.proxyUsedMb ?? "0") || 0,
+          };
+        })
       );
   }
 );

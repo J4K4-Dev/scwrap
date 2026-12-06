@@ -95,7 +95,79 @@ export class CredentialsRefused extends Schema.TaggedError<CredentialsRefused>()
 export interface CredentialsIdentity {
   readonly scraperId: string;
   readonly runId: string;
+  readonly tokenName: string;
+  readonly deployedBy: string | null;
 }
+
+const annotateCall = Effect.fnUntraced(function* annotateCall(
+  identity: CredentialsIdentity,
+  capability: typeof Capability.Type
+) {
+  yield* Effect.annotateCurrentSpan({
+    "scwrap.capability": capability,
+    "scwrap.connection": capability,
+    "scwrap.result.id": identity.runId,
+    "scwrap.scraper": identity.scraperId,
+    "scwrap.token.name": identity.tokenName,
+  });
+
+  if (identity.deployedBy !== null) {
+    yield* Effect.annotateCurrentSpan(
+      "scwrap.deployed_by",
+      identity.deployedBy
+    );
+  }
+});
+
+const annotateUsage = (usage: Readonly<Record<string, number | undefined>>) =>
+  Effect.forEach(
+    Object.entries(usage),
+    ([name, value]) =>
+      value === undefined
+        ? Effect.void
+        : Effect.annotateCurrentSpan(`scwrap.usage.${name}`, value),
+    { discard: true }
+  );
+
+const jsonAnswer = <
+  S extends Schema.Top & { readonly DecodingServices: never },
+>(
+  response: Response,
+  schema: S
+) =>
+  response.ok &&
+  (response.headers.get("content-type") ?? "").includes("application/json")
+    ? // oxlint-disable-next-line typescript/promise-function-async -- text reads a cloned response body, a Promise boundary.
+      Effect.tryPromise(() => response.clone().text()).pipe(
+        Effect.flatMap(
+          Schema.decodeUnknownEffect(Schema.fromJsonString(schema))
+        ),
+        Effect.option
+      )
+    : Effect.succeedNone;
+
+const TokenUsage = Schema.Struct({
+  completion_tokens: Schema.optional(Schema.Finite),
+  prompt_tokens: Schema.optional(Schema.Finite),
+});
+
+const AiAnswer = Schema.Struct({
+  result: Schema.optional(
+    Schema.Struct({ usage: Schema.optional(TokenUsage) })
+  ),
+  usage: Schema.optional(TokenUsage),
+});
+
+const FirecrawlAnswer = Schema.Struct({
+  creditsUsed: Schema.optional(Schema.Finite),
+  data: Schema.optional(
+    Schema.Struct({
+      metadata: Schema.optional(
+        Schema.Struct({ creditsUsed: Schema.optional(Schema.Finite) })
+      ),
+    })
+  ),
+});
 
 export interface FrontDeskEnvironment {
   readonly BROWSER_USE_API_KEY?: string | undefined;
@@ -144,10 +216,7 @@ export const proxyFetch = Effect.fn("Credentials.proxyFetch")(
     request: Request,
     route: ProxyRoute
   ): Effect.fn.Return<Response, CredentialsRefused> {
-    yield* Effect.annotateCurrentSpan({
-      "scwrap.capability": "proxy:apify",
-      "scwrap.scraper": identity.scraperId,
-    });
+    yield* annotateCall(identity, "proxy:apify");
     yield* granted(env, identity.scraperId, "proxy:apify");
 
     const settings = yield* releaseSettings(env);
@@ -216,7 +285,17 @@ export const proxyFetch = Effect.fn("Credentials.proxyFetch")(
       relayed.headers.get(relayHeader.headers) ?? "[]"
     ).pipe(Effect.mapError(refused("The proxy relay sent malformed headers")));
 
-    yield* Effect.annotateCurrentSpan({ "http.status": status });
+    const answer = yield* Effect.tryPromise({
+      catch: refused("The proxy relay failed while sending the response"),
+      // oxlint-disable-next-line typescript/promise-function-async -- arrayBuffer reads the relay's response body, a Promise boundary.
+      try: () => relayed.arrayBuffer(),
+    });
+
+    yield* Effect.annotateCurrentSpan("http.status", status);
+    yield* annotateUsage({
+      bytes: body.byteLength + answer.byteLength,
+      requests: 1,
+    });
 
     const responseHeaders = new Headers();
 
@@ -224,7 +303,7 @@ export const proxyFetch = Effect.fn("Credentials.proxyFetch")(
       responseHeaders.append(name, value);
     }
 
-    return new Response(nullBodyStatuses.has(status) ? null : relayed.body, {
+    return new Response(nullBodyStatuses.has(status) ? null : answer, {
       headers: responseHeaders,
       status,
     });
@@ -267,10 +346,7 @@ export const browserOpen = Effect.fn("Credentials.browserOpen")(
       `browser:${provider}`
     ).pipe(Effect.mapError(refused(`Unknown browser provider ${provider}`)));
 
-    yield* Effect.annotateCurrentSpan({
-      "scwrap.capability": capability,
-      "scwrap.scraper": identity.scraperId,
-    });
+    yield* annotateCall(identity, capability);
     yield* granted(env, identity.scraperId, capability);
 
     if (capability === "browser:browser-run") {
@@ -314,19 +390,48 @@ export const browserOpen = Effect.fn("Credentials.browserOpen")(
   }
 );
 
+export interface ClosingBrowserSession {
+  readonly identity: CredentialsIdentity;
+  readonly openedAt: number;
+}
+
+const minutes = (millis: number) => Math.round(millis / 600) / 100;
+
 export const browserClose = Effect.fn("Credentials.browserClose")(
-  function* browserClose(env: FrontDeskEnvironment, id: string | null) {
+  function* browserClose(
+    env: FrontDeskEnvironment,
+    id: string | null,
+    session?: ClosingBrowserSession
+  ) {
+    if (session !== undefined) {
+      yield* annotateCall(
+        session.identity,
+        id === null ? "browser:browser-run" : "browser:browser-use"
+      );
+    }
+
     if (id === null) {
+      if (session !== undefined) {
+        yield* annotateUsage({
+          minutes: minutes((yield* Clock.currentTimeMillis) - session.openedAt),
+        });
+      }
+
       return;
     }
 
-    yield* stopBrowserUse(yield* browserUseKey(env), id).pipe(
+    const usage = yield* stopBrowserUse(yield* browserUseKey(env), id).pipe(
       Effect.mapError(
         refused(
           `Browser Use session ${id} could not be stopped; its timeout remains active`
         )
       )
     );
+
+    yield* annotateUsage({
+      bytes: Math.round(usage.proxyUsedMb * 1_000_000),
+      minutes: usage.millis === undefined ? undefined : minutes(usage.millis),
+    });
   }
 );
 
@@ -336,10 +441,7 @@ export const aiFetch = Effect.fn("Credentials.aiFetch")(function* aiFetch(
   request: Request,
   send: (request: Request) => Promise<Response>
 ): Effect.fn.Return<Response, CredentialsRefused> {
-  yield* Effect.annotateCurrentSpan({
-    "scwrap.capability": "ai:workers-ai",
-    "scwrap.scraper": identity.scraperId,
-  });
+  yield* annotateCall(identity, "ai:workers-ai");
   yield* granted(env, identity.scraperId, "ai:workers-ai");
 
   const settings = yield* releaseSettings(env);
@@ -367,7 +469,7 @@ export const aiFetch = Effect.fn("Credentials.aiFetch")(function* aiFetch(
   // oxlint-disable-next-line typescript/promise-function-async -- arrayBuffer is the Request body's Promise boundary.
   const body = yield* Effect.promise(() => request.arrayBuffer());
 
-  return yield* Effect.tryPromise({
+  const response = yield* Effect.tryPromise({
     catch: refused("Workers AI is unreachable"),
     // oxlint-disable-next-line typescript/promise-function-async -- send is the Worker's fetch, a Promise boundary.
     try: () =>
@@ -379,6 +481,19 @@ export const aiFetch = Effect.fn("Credentials.aiFetch")(function* aiFetch(
         })
       ),
   });
+
+  const usage = (yield* jsonAnswer(response, AiAnswer)).pipe(
+    Option.flatMapNullishOr((answer) => answer.usage ?? answer.result?.usage),
+    Option.getOrElse((): typeof TokenUsage.Type => ({}))
+  );
+
+  yield* annotateUsage({
+    calls: 1,
+    input_tokens: usage.prompt_tokens,
+    output_tokens: usage.completion_tokens,
+  });
+
+  return response;
 });
 
 const firecrawlPaths: ReadonlySet<string> = new Set(["/v2/map", "/v2/scrape"]);
@@ -417,10 +532,7 @@ export const firecrawlFetch = Effect.fn("Credentials.firecrawlFetch")(
       `firecrawl:${provider}`
     ).pipe(Effect.mapError(refused(`Unknown Firecrawl provider ${provider}`)));
 
-    yield* Effect.annotateCurrentSpan({
-      "scwrap.capability": capability,
-      "scwrap.scraper": identity.scraperId,
-    });
+    yield* annotateCall(identity, capability);
     yield* granted(env, identity.scraperId, capability);
 
     const target = firecrawlTarget(provider, yield* releaseSettings(env));
@@ -449,7 +561,7 @@ export const firecrawlFetch = Effect.fn("Credentials.firecrawlFetch")(
     // oxlint-disable-next-line typescript/promise-function-async -- arrayBuffer is the Request body's Promise boundary.
     const body = yield* Effect.promise(() => request.arrayBuffer());
 
-    return yield* Effect.tryPromise({
+    const response = yield* Effect.tryPromise({
       catch: refused(`Firecrawl is unreachable for ${capability}`),
       // oxlint-disable-next-line typescript/promise-function-async -- send is the Worker's fetch, a Promise boundary.
       try: () =>
@@ -461,5 +573,24 @@ export const firecrawlFetch = Effect.fn("Credentials.firecrawlFetch")(
           })
         ),
     });
+
+    const answered = (yield* jsonAnswer(response, FirecrawlAnswer)).pipe(
+      Option.flatMapNullishOr(
+        (answer) => answer.creditsUsed ?? answer.data?.metadata?.creditsUsed
+      )
+    );
+
+    yield* annotateUsage({ calls: 1 });
+
+    if (provider === "cloud") {
+      yield* Effect.annotateCurrentSpan({
+        "scwrap.usage.credits": Option.getOrElse(answered, () =>
+          response.ok ? 1 : 0
+        ),
+        "scwrap.usage.credits_estimated": Option.isNone(answered),
+      });
+    }
+
+    return response;
   }
 );

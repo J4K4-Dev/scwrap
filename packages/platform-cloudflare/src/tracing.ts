@@ -1,5 +1,11 @@
-import { Effect, Layer, Redacted } from "effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { Effect, Layer, Option, Redacted } from "effect";
+import {
+  FetchHttpClient,
+  Headers,
+  HttpClient,
+  HttpClientRequest,
+  HttpTraceContext,
+} from "effect/http";
 import { OtlpSerialization, OtlpTracer } from "effect/observability";
 
 export interface TraceTarget {
@@ -72,3 +78,11 @@ export const forwardTraces = Effect.fnUntraced(
   },
   Effect.orElseSucceed(() => 502)
 );
+
+export const withinRun =
+  (trace: Readonly<Record<string, string>> | undefined) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Option.match(HttpTraceContext.fromHeaders(Headers.fromInput(trace ?? {})), {
+      onNone: () => effect,
+      onSome: (parent) => Effect.withParentSpan(effect, parent),
+    }).pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false));

@@ -87,6 +87,7 @@ The values live in the instance's OpenBao document.
 | `Runtime.storeResult` | `scwrap-instance` | The final write of the result record. |
 | `Sandbox.run` | `scwrap-instance` | A Release in its own sandbox running one Run, a child of `Runtime.run`, with `scwrap.result.id` ([Spans from a Release's sandbox](#spans-from-a-releases-sandbox)). |
 | `Scraper.run` and below | `scwrap-instance` | The Release's own spans below `Sandbox.run`: every `Effect.fn` step, `Download.*`, `Browser`, proxy and captcha spans, with their annotations. |
+| `Credentials.proxyFetch`, `Credentials.aiFetch`, `Credentials.firecrawlFetch`, `Credentials.browserOpen`, `Credentials.browserClose` | `scwrap-instance` | The front desk answering one Capability call from a Release's sandbox, children of `Runtime.run`, with who made the call and the provider's usage ([Capability usage](#capability-usage)). |
 
 Every span comes from `scwrap-instance`.
 
@@ -101,6 +102,36 @@ An MCP request's tool call, and with it `Runtime.trigger`, joins the trace of th
 A Release in its own sandbox holds no traces credential. While the instance exports traces, its env gets `TRACES`, a stub of the release Worker's `Traces` entrypoint, and `TRACES_PROTOCOL`. The sandbox's own `OtlpTracer` sends its spans to that stub, and the entrypoint posts them to `SCWRAP_INSTANCE_TRACES_URL` with the instance's headers and token, whatever address and headers the sandbox used. The Run owner hands the sandbox its `Runtime.run` span as a `traceparent`, so the sandbox's `Sandbox.run` span and the Scraper's steps below it belong to the Run's trace.
 
 The sandbox exports every 5 seconds and once more when its Run ends. An instance without a traces endpoint gives the sandbox no `TRACES`, and the sandbox exports nothing ([Known gaps](known-gaps.md#capabilities)).
+
+## Capability usage
+
+Each front-desk span names the call's Run and who is behind it:
+
+| Attribute | Meaning |
+| --- | --- |
+| `scwrap.scraper` | The Scraper whose Release made the call. |
+| `scwrap.result.id` | The Run's `resultId`. |
+| `scwrap.token.name` | The token that started the Run ([The access table](infrastructure.md#the-access-table)). |
+| `scwrap.deployed_by` | The token that deployed the Release; absent for Releases deployed before the instance recorded it. |
+| `scwrap.connection` | The Capability the call used, such as `proxy:apify`, `ai:workers-ai`, `firecrawl:cloud` or `browser:browser-use`. |
+
+It carries the numbers each provider gives for that call:
+
+| Span | Attributes |
+| --- | --- |
+| `Credentials.proxyFetch` | `scwrap.usage.requests` (1) and `scwrap.usage.bytes`, the request body plus the response body. The front desk reads the whole response before answering, so it can count it. |
+| `Credentials.aiFetch` | `scwrap.usage.calls` (1), and `scwrap.usage.input_tokens` and `scwrap.usage.output_tokens` from Workers AI's `usage` when the answer is JSON with one. |
+| `Credentials.firecrawlFetch` | `scwrap.usage.calls` (1). For Firecrawl Cloud also `scwrap.usage.credits`, the answer's `creditsUsed`; when the answer has none, `scwrap.usage.credits_estimated` is `true` and the credits are 1 for a successful scrape or map and 0 otherwise. |
+| `Credentials.browserClose` | `scwrap.usage.minutes`, the session's length: Browser Use's own `startedAt` to `finishedAt`, with `scwrap.usage.bytes`, its proxy traffic; for Browser Run, the time from opening to closing the session. |
+
+The instance stores no usage itself; the traces backend keeps it as long as its retention does. An instance without tracing has no record of usage. In Axiom, usage by connection and token over the query's time range:
+
+```text copy Copy APL
+['scwrap-traces-production']
+| where name startswith "Credentials." and isnotempty(['attributes.custom']['scwrap.connection'])
+| extend connection = tostring(['attributes.custom']['scwrap.connection']), token = tostring(['attributes.custom']['scwrap.token.name'])
+| summarize calls = count(), minutes = sum(todouble(['attributes.custom']['scwrap.usage.minutes'])), bytes = sum(tolong(['attributes.custom']['scwrap.usage.bytes'])), input_tokens = sum(tolong(['attributes.custom']['scwrap.usage.input_tokens'])), output_tokens = sum(tolong(['attributes.custom']['scwrap.usage.output_tokens'])), credits = sum(todouble(['attributes.custom']['scwrap.usage.credits'])) by connection, token
+```
 
 ## Linking a record to its trace
 
@@ -160,6 +191,7 @@ Applying it again updates the dashboard in place; destroying the Stack deletes i
 ## How it is wired
 
 - The Worker builds an `OtlpTracer` from `effect/observability` for each request, with the JSON or protobuf serializer, and flushes it with `waitUntil` after the response, so export never delays a caller.
+- The front desk's `Credentials` and `BrowserSession` entrypoints build the same tracer for each call. Their props carry the Run's identity and the `traceparent` of its `Runtime.run` span, which the Run owner hands the sandbox, so their spans join the Run's trace.
 - The Stack turns the URL, protocol and link into the Worker's `TRACES_URL`, `TRACES_PROTOCOL` (only for `http/protobuf`) and `TRACES_LINK` plain-text bindings. Without `SCWRAP_INSTANCE_TRACES_URL` it adds no tracing binding at all.
 - `TRACES_HEADERS` and `TRACES_TOKEN` are Secrets Store secrets, `scwrap-instance-<stage>-traces-headers` and `scwrap-instance-<stage>-traces-token`, which the Stack writes from their variables. Applying the Stack with a new value updates them in place. When a binding exists but its secret cannot be read, the Worker exports nothing for that request rather than sending spans without credentials.
 

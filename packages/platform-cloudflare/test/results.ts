@@ -47,12 +47,20 @@ const inProcessSandbox = Effect.fnUntraced(function* inProcessSandbox(
         Option.getOrNull(await run(contract.checkInput(input))),
       maxRunDuration: async () =>
         await Promise.resolve(release.maxRunDuration ?? null),
-      run: async (input, { runId, settings, stopRequested }) =>
+      run: async (
+        input,
+        { deployedBy, runId, settings, stopRequested, tokenName }
+      ) =>
         await Promise.resolve(
           Stream.toReadableStreamWith(
             Stream.encodeText(
               sandboxFrames(release, input, {
-                credentials: credentialsFor({ runId, scraperId: identity.id }),
+                credentials: credentialsFor({
+                  deployedBy,
+                  runId,
+                  scraperId: identity.id,
+                  tokenName,
+                }),
                 runId,
                 settings,
                 stopRequested,

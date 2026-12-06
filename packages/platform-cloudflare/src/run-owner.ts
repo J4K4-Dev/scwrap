@@ -348,11 +348,13 @@ const execute = Effect.fn("Runtime.run")(function* execute(
             ),
             Effect.map((settings) =>
               sandboxItems(sandbox, run.input, {
+                deployedBy: spec.deployedBy ?? null,
                 runId: resultId,
                 settings,
                 // oxlint-disable-next-line typescript/promise-function-async -- The sandbox awaits this over RPC; it settles when a deploy asks the Run to stop.
                 stopRequested: () =>
                   Effect.runPromiseWith(services)(Effect.asVoid(stopRequest)),
+                tokenName: run.tokenName,
               })
             )
           )

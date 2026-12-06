@@ -30,6 +30,7 @@ export interface InstalledRelease {
     readonly digest: string;
   };
   readonly deployedAt?: number | null | undefined;
+  readonly deployedBy?: string | null | undefined;
 }
 
 const noSandboxes = new ReleaseUnavailable({
