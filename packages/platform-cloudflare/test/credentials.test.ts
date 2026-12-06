@@ -615,7 +615,14 @@ describe("front desk usage in spans", () => {
 
         const spans = yield* spanAttributes(
           Effect.gen(function* calls() {
-            yield* proxyFetch(frontDesk(grants).env, identity, outgoing(), {});
+            const proxied = yield* proxyFetch(
+              frontDesk(grants).env,
+              identity,
+              outgoing(),
+              {}
+            );
+
+            yield* Effect.promise(async () => await proxied.text());
             yield* aiFetch(
               { ...aiDesk(grants), GRANTS: JSON.stringify(grants) },
               identity,

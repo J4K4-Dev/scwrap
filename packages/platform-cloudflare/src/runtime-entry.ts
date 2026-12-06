@@ -23,13 +23,13 @@ const traceTarget = async env => {
   if (headers === null || token === null) return undefined;
   return {url:env.TRACES_URL,headers:JSON.parse(headers || '{}'),token:token ? Redacted.make(token) : undefined,protocol:env.TRACES_PROTOCOL};
 };
-const traced = async (env, ctx, effectFor, settle = closing => ctx.waitUntil(closing)) => {
+const traced = async (env, ctx, effectFor, settle = close => ctx.waitUntil(close())) => {
   const target = await traceTarget(env);
   if (target === undefined) return run(effectFor(undefined));
   const scope = Scope.makeUnsafe();
   const tracer = await run(Layer.buildWithScope(traceExport(target,'scwrap-instance'),scope));
   try { return await run(effectFor({link:env.TRACES_LINK || undefined}).pipe(Effect.provideContext(tracer))) }
-  finally { await settle(run(Scope.close(scope,Exit.void))) }
+  finally { await settle(() => run(Scope.close(scope,Exit.void))) }
 };
 export class DeploymentController extends DurableObject {
   async fetch() {
@@ -125,7 +125,7 @@ export class Runner extends DurableObject {
   }
   async alarm() {
     if (await this.ctx.storage.get('claim') !== undefined) return run(this.keeper().alarm);
-    if (await this.ctx.storage.get('run') !== undefined || await this.ctx.storage.get('browserSessions') !== undefined) return traced(this.env, this.ctx, () => this.owner().alarm, closing => closing);
+    if (await this.ctx.storage.get('run') !== undefined || await this.ctx.storage.get('browserSessions') !== undefined) return traced(this.env, this.ctx, () => this.owner().alarm, close => close());
   }
 }
 
@@ -138,10 +138,12 @@ const sessionCall = (env, runId, path, body) => env.RUNNER.get(env.RUNNER.idFrom
 const answered = promise => promise.catch(error=>{throw new Error(String(error?.message??error))});
 const fetching = effect => run(effect.pipe(Effect.provide(FetchHttpClient.layer)));
 const identityOf = ({runId, scraperId, tokenName, deployedBy}) => ({runId,scraperId,tokenName:tokenName ?? 'default',deployedBy:deployedBy ?? null});
-const atDesk = (entrypoint, effect) => answered(traced(entrypoint.env, entrypoint.ctx, () => withinRun(entrypoint.ctx.props.trace)(effect.pipe(Effect.provide(FetchHttpClient.layer)))));
+const atDesk = (entrypoint, effect, settle) => answered(traced(entrypoint.env, entrypoint.ctx, () => withinRun(entrypoint.ctx.props.trace)(effect.pipe(Effect.provide(FetchHttpClient.layer))), settle));
 export class Credentials extends WorkerEntrypoint {
   async proxyFetch(request, route) {
-    return atDesk(this, proxyFetch(deskOf(this.env),identityOf(this.ctx.props),request,route));
+    let ended;
+    const bodyEnded = new Promise(resolve => { ended = resolve });
+    return atDesk(this, proxyFetch(deskOf(this.env),identityOf(this.ctx.props),request,route,() => ended()), close => this.ctx.waitUntil(bodyEnded.then(close)));
   }
   async aiFetch(request) {
     return atDesk(this, aiFetch(deskOf(this.env),identityOf(this.ctx.props),request,forwarded=>fetch(forwarded)));

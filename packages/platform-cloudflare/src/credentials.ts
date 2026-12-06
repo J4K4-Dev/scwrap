@@ -10,6 +10,8 @@ import {
   Clock,
   ConfigProvider,
   Effect,
+  Exit,
+  Function,
   Option,
   Redacted,
   Schema,
@@ -211,106 +213,192 @@ const releaseSettings = (env: FrontDeskEnvironment) =>
     Effect.mapError(refused("RELEASE_ENV is not a JSON object"))
   );
 
-export const proxyFetch = Effect.fn("Credentials.proxyFetch")(
-  function* proxyFetch(
-    env: FrontDeskEnvironment,
-    identity: CredentialsIdentity,
-    request: Request,
-    route: ProxyRoute
-  ): Effect.fn.Return<Response, CredentialsRefused> {
-    yield* annotateCall(identity, "proxy:apify");
-    yield* granted(env, identity.scraperId, "proxy:apify");
+const relayProxy = Effect.fnUntraced(function* relayProxy(
+  env: FrontDeskEnvironment,
+  identity: CredentialsIdentity,
+  request: Request,
+  route: ProxyRoute
+) {
+  yield* annotateCall(identity, "proxy:apify");
+  yield* granted(env, identity.scraperId, "proxy:apify");
 
-    const settings = yield* releaseSettings(env);
+  const settings = yield* releaseSettings(env);
 
-    const endpoint = yield* apifyProxyEndpoint(route).pipe(
-      Effect.provideService(
-        ConfigProvider.ConfigProvider,
-        ConfigProvider.fromUnknown({
-          ...settings,
-          SCWRAP_RUN_ID: identity.runId,
+  const endpoint = yield* apifyProxyEndpoint(route).pipe(
+    Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromUnknown({
+        ...settings,
+        SCWRAP_RUN_ID: identity.runId,
+      })
+    ),
+    Effect.mapError(refused("Apify Proxy is not configured on the instance"))
+  );
+
+  const proxy = new URL(endpoint.server);
+  proxy.username = encodeURIComponent(endpoint.username);
+  proxy.password = encodeURIComponent(Redacted.value(endpoint.password));
+
+  // oxlint-disable-next-line typescript/promise-function-async -- arrayBuffer is the Request body's Promise boundary.
+  const body = yield* Effect.promise(() => request.arrayBuffer());
+
+  const forwarded = new Headers({
+    [relayHeader.method]: request.method,
+    [relayHeader.proxy]: proxy.href,
+    [relayHeader.url]: request.url,
+  });
+
+  for (const [name, value] of request.headers) {
+    forwarded.append(`${relayHeader.forwarded}${name}`, value);
+  }
+
+  const relayed = yield* Effect.tryPromise({
+    catch: refused("The proxy relay is unavailable"),
+    // oxlint-disable-next-line typescript/promise-function-async -- the relay is the proxy Container's fetch, a Promise boundary.
+    try: () =>
+      env.relay(
+        new Request("http://relay/", {
+          body,
+          headers: forwarded,
+          method: "POST",
         })
       ),
-      Effect.mapError(refused("Apify Proxy is not configured on the instance"))
-    );
+  });
 
-    const proxy = new URL(endpoint.server);
-    proxy.username = encodeURIComponent(endpoint.username);
-    proxy.password = encodeURIComponent(Redacted.value(endpoint.password));
+  const failure = relayed.headers.get(relayHeader.error);
+  const status = Number(relayed.headers.get(relayHeader.status));
 
-    // oxlint-disable-next-line typescript/promise-function-async -- arrayBuffer is the Request body's Promise boundary.
-    const body = yield* Effect.promise(() => request.arrayBuffer());
+  if (
+    failure !== null ||
+    !Number.isInteger(status) ||
+    status < 200 ||
+    status > 599
+  ) {
+    // oxlint-disable-next-line typescript/promise-function-async -- cancel is the response body's Promise boundary.
+    yield* Effect.promise(() => relayed.body?.cancel() ?? Promise.resolve());
 
-    const forwarded = new Headers({
-      [relayHeader.method]: request.method,
-      [relayHeader.proxy]: proxy.href,
-      [relayHeader.url]: request.url,
-    });
-
-    for (const [name, value] of request.headers) {
-      forwarded.append(`${relayHeader.forwarded}${name}`, value);
-    }
-
-    const relayed = yield* Effect.tryPromise({
-      catch: refused("The proxy relay is unavailable"),
-      // oxlint-disable-next-line typescript/promise-function-async -- the relay is the proxy Container's fetch, a Promise boundary.
-      try: () =>
-        env.relay(
-          new Request("http://relay/", {
-            body,
-            headers: forwarded,
-            method: "POST",
-          })
-        ),
-    });
-
-    const failure = relayed.headers.get(relayHeader.error);
-    const status = Number(relayed.headers.get(relayHeader.status));
-
-    if (
-      failure !== null ||
-      !Number.isInteger(status) ||
-      status < 200 ||
-      status > 599
-    ) {
-      // oxlint-disable-next-line typescript/promise-function-async -- cancel is the response body's Promise boundary.
-      yield* Effect.promise(() => relayed.body?.cancel() ?? Promise.resolve());
-
-      return yield* new CredentialsRefused({
-        reason: decodeURIComponent(
-          failure ?? `The proxy relay answered HTTP ${relayed.status}`
-        ),
-      });
-    }
-
-    const headers = yield* Schema.decodeEffect(RelayedHeaders)(
-      relayed.headers.get(relayHeader.headers) ?? "[]"
-    ).pipe(Effect.mapError(refused("The proxy relay sent malformed headers")));
-
-    const answer = yield* Effect.tryPromise({
-      catch: refused("The proxy relay failed while sending the response"),
-      // oxlint-disable-next-line typescript/promise-function-async -- arrayBuffer reads the relay's response body, a Promise boundary.
-      try: () => relayed.arrayBuffer(),
-    });
-
-    yield* Effect.annotateCurrentSpan("http.status", status);
-    yield* annotateUsage({
-      bytes: body.byteLength + answer.byteLength,
-      requests: 1,
-    });
-
-    const responseHeaders = new Headers();
-
-    for (const [name, value] of headers) {
-      responseHeaders.append(name, value);
-    }
-
-    return new Response(nullBodyStatuses.has(status) ? null : answer, {
-      headers: responseHeaders,
-      status,
+    return yield* new CredentialsRefused({
+      reason: decodeURIComponent(
+        failure ?? `The proxy relay answered HTTP ${relayed.status}`
+      ),
     });
   }
-);
+
+  const headers = yield* Schema.decodeEffect(RelayedHeaders)(
+    relayed.headers.get(relayHeader.headers) ?? "[]"
+  ).pipe(Effect.mapError(refused("The proxy relay sent malformed headers")));
+
+  yield* Effect.annotateCurrentSpan("http.status", status);
+  yield* annotateUsage({ requests: 1 });
+
+  const responseHeaders = new Headers();
+
+  for (const [name, value] of headers) {
+    responseHeaders.append(name, value);
+  }
+
+  return {
+    body: nullBodyStatuses.has(status) ? null : relayed.body,
+    headers: responseHeaders,
+    sent: body.byteLength,
+    status,
+  };
+});
+
+const counted = (
+  body: ReadableStream<Uint8Array>,
+  onEnd: (bytes: number) => void
+) => {
+  const reader = body.getReader();
+  let bytes = 0;
+
+  return new ReadableStream<Uint8Array>({
+    // oxlint-disable-next-line typescript/promise-function-async -- cancel is the relay body's Promise boundary.
+    cancel: (reason) => {
+      onEnd(bytes);
+
+      return reader.cancel(reason);
+    },
+    // oxlint-disable-next-line typescript/promise-function-async -- pull is the response stream's Promise boundary.
+    pull: (controller) =>
+      Effect.runPromise(
+        Effect.tryPromise(
+          // oxlint-disable-next-line typescript/promise-function-async -- read is the relay body's Promise boundary.
+          () => reader.read()
+        ).pipe(
+          Effect.match({
+            onFailure: (error) => {
+              onEnd(bytes);
+              controller.error(error.cause);
+            },
+            onSuccess: (chunk) => {
+              if (chunk.done) {
+                onEnd(bytes);
+                controller.close();
+              } else {
+                bytes += chunk.value.byteLength;
+                controller.enqueue(chunk.value);
+              }
+            },
+          })
+        )
+      ),
+  });
+};
+
+export const proxyFetch = Effect.fnUntraced(function* proxyFetch(
+  env: FrontDeskEnvironment,
+  identity: CredentialsIdentity,
+  request: Request,
+  route: ProxyRoute,
+  bodyEnded: () => void = Function.constVoid
+): Effect.fn.Return<Response, CredentialsRefused> {
+  const span = yield* Effect.makeSpan("Credentials.proxyFetch");
+  const clock = yield* Clock.clockWith(Effect.succeed);
+  let ended = false;
+
+  const end = (exit: Exit.Exit<unknown, unknown>, bytes?: number) => {
+    if (ended) {
+      return;
+    }
+
+    ended = true;
+
+    if (bytes !== undefined) {
+      span.attribute("scwrap.usage.bytes", bytes);
+    }
+
+    span.end(clock.currentTimeNanosUnsafe(), exit);
+    bodyEnded();
+  };
+
+  const relayed = yield* relayProxy(env, identity, request, route).pipe(
+    Effect.withParentSpan(span),
+    Effect.onExit((exit) =>
+      Exit.isFailure(exit)
+        ? Effect.sync(() => {
+            end(exit);
+          })
+        : Effect.void
+    )
+  );
+
+  const finished = (received: number) => {
+    end(Exit.void, relayed.sent + received);
+  };
+
+  if (relayed.body === null) {
+    finished(0);
+  }
+
+  return new Response(
+    relayed.body === null ? null : counted(relayed.body, finished),
+    {
+      headers: relayed.headers,
+      status: relayed.status,
+    }
+  );
+});
 
 const BrowserRequest = Schema.Struct({
   country: Schema.optional(CountryCode),
