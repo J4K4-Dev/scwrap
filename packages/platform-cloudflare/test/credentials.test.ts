@@ -624,7 +624,7 @@ describe("front desk usage in spans", () => {
                 await Promise.resolve(
                   Response.json({
                     result: {
-                      usage: { completion_tokens: 7, prompt_tokens: 120 },
+                      usage: { input_tokens: 120, output_tokens: 7 },
                     },
                   })
                 )

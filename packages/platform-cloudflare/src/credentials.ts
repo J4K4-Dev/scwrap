@@ -148,6 +148,8 @@ const jsonAnswer = <
 
 const TokenUsage = Schema.Struct({
   completion_tokens: Schema.optional(Schema.Finite),
+  input_tokens: Schema.optional(Schema.Finite),
+  output_tokens: Schema.optional(Schema.Finite),
   prompt_tokens: Schema.optional(Schema.Finite),
 });
 
@@ -489,8 +491,8 @@ export const aiFetch = Effect.fn("Credentials.aiFetch")(function* aiFetch(
 
   yield* annotateUsage({
     calls: 1,
-    input_tokens: usage.prompt_tokens,
-    output_tokens: usage.completion_tokens,
+    input_tokens: usage.input_tokens ?? usage.prompt_tokens,
+    output_tokens: usage.output_tokens ?? usage.completion_tokens,
   });
 
   return response;

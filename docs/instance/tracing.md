@@ -120,7 +120,7 @@ It carries the numbers each provider gives for that call:
 | Span | Attributes |
 | --- | --- |
 | `Credentials.proxyFetch` | `scwrap.usage.requests` (1) and `scwrap.usage.bytes`, the request body plus the response body. The front desk reads the whole response before answering, so it can count it. |
-| `Credentials.aiFetch` | `scwrap.usage.calls` (1), and `scwrap.usage.input_tokens` and `scwrap.usage.output_tokens` from Workers AI's `usage` when the answer is JSON with one. |
+| `Credentials.aiFetch` | `scwrap.usage.calls` (1), and `scwrap.usage.input_tokens` and `scwrap.usage.output_tokens` from the answer's `usage`: Clef's `input_tokens` and `output_tokens`, or a text model's `prompt_tokens` and `completion_tokens`. Answers without `usage` carry no token counts. |
 | `Credentials.firecrawlFetch` | `scwrap.usage.calls` (1). For Firecrawl Cloud also `scwrap.usage.credits`, the answer's `creditsUsed`; when the answer has none, `scwrap.usage.credits_estimated` is `true` and the credits are 1 for a successful scrape or map and 0 otherwise. |
 | `Credentials.browserClose` | `scwrap.usage.minutes`, the session's length: Browser Use's own `startedAt` to `finishedAt`, with `scwrap.usage.bytes`, its proxy traffic; for Browser Run, the time from opening to closing the session. |
 
