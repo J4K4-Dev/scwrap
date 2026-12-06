@@ -189,6 +189,7 @@ const unexpected = async () =>
 const frontDesk = (calls: FrontDeskCall[]) => ({
   aiFetch: unexpected,
   browserOpen: unexpected,
+  firecrawlFetch: unexpected,
   proxyFetch: async (request: Request, route: ProxyRoute) => {
     calls.push({
       body: await request.text(),
@@ -256,6 +257,7 @@ describe("apifyProxy for Workers", () => {
             Option.some({
               aiFetch: unexpected,
               browserOpen: unexpected,
+              firecrawlFetch: unexpected,
               proxyFetch: async (request: Request) => {
                 Deferred.doneUnsafe(received, Effect.succeed(request));
                 await once(new EventTarget(), "never");

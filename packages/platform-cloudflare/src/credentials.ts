@@ -1,6 +1,7 @@
 import { CountryCode } from "@scwrap/domain";
 import type {
   FrontDeskBrowserProvider,
+  FrontDeskFirecrawlProvider,
   InstanceCredentialsService,
   ProxyRoute,
 } from "@scwrap/domain";
@@ -29,6 +30,9 @@ const frontDeskHeld: ReadonlySet<string> = new Set([
   "APIFY_PROXY_PORT",
   "BROWSER_USE_API_KEY",
   "CLOUDFLARE_AI_TOKEN",
+  "FIRECRAWL_API_KEY",
+  "FIRECRAWL_SELF_HOSTED_TOKEN",
+  "FIRECRAWL_SELF_HOSTED_URL",
   "SCWRAP_PROXY_GROUPS",
 ]);
 
@@ -66,6 +70,8 @@ const Capability = Schema.Literals([
   "browser:browser-run",
   "browser:browser-use",
   "ai:workers-ai",
+  "firecrawl:cloud",
+  "firecrawl:self-hosted",
 ]);
 
 export const Grants = Schema.Record(Schema.String, Schema.Array(Capability));
@@ -374,3 +380,86 @@ export const aiFetch = Effect.fn("Credentials.aiFetch")(function* aiFetch(
       ),
   });
 });
+
+const firecrawlPaths: ReadonlySet<string> = new Set(["/v2/map", "/v2/scrape"]);
+
+const firecrawlTarget = (
+  provider: FrontDeskFirecrawlProvider,
+  settings: Readonly<Record<string, string>>
+) => {
+  if (provider === "cloud") {
+    const token = settings.FIRECRAWL_API_KEY;
+
+    return token === undefined
+      ? undefined
+      : { origin: "https://api.firecrawl.dev", token };
+  }
+
+  const base = URL.parse(settings.FIRECRAWL_SELF_HOSTED_URL ?? "");
+
+  return base === null || !/^https?:$/u.test(base.protocol)
+    ? undefined
+    : {
+        origin: base.href.replace(/\/+$/u, ""),
+        token: settings.FIRECRAWL_SELF_HOSTED_TOKEN,
+      };
+};
+
+export const firecrawlFetch = Effect.fn("Credentials.firecrawlFetch")(
+  function* firecrawlFetch(
+    env: FrontDeskEnvironment,
+    identity: CredentialsIdentity,
+    provider: FrontDeskFirecrawlProvider,
+    request: Request,
+    send: (request: Request) => Promise<Response>
+  ): Effect.fn.Return<Response, CredentialsRefused> {
+    const capability = yield* Schema.decodeUnknownEffect(Capability)(
+      `firecrawl:${provider}`
+    ).pipe(Effect.mapError(refused(`Unknown Firecrawl provider ${provider}`)));
+
+    yield* Effect.annotateCurrentSpan({
+      "scwrap.capability": capability,
+      "scwrap.scraper": identity.scraperId,
+    });
+    yield* granted(env, identity.scraperId, capability);
+
+    const target = firecrawlTarget(provider, yield* releaseSettings(env));
+
+    if (target === undefined) {
+      return yield* new CredentialsRefused({
+        reason: `${capability} is not configured on the instance`,
+      });
+    }
+
+    const { pathname } = new URL(request.url);
+
+    if (request.method !== "POST" || !firecrawlPaths.has(pathname)) {
+      return yield* new CredentialsRefused({
+        reason: `${capability} reaches only POST /v2/scrape and POST /v2/map, not ${request.method} ${pathname}`,
+      });
+    }
+
+    const headers = new Headers(request.headers);
+    headers.delete("authorization");
+
+    if (target.token !== undefined) {
+      headers.set("authorization", `Bearer ${target.token}`);
+    }
+
+    // oxlint-disable-next-line typescript/promise-function-async -- arrayBuffer is the Request body's Promise boundary.
+    const body = yield* Effect.promise(() => request.arrayBuffer());
+
+    return yield* Effect.tryPromise({
+      catch: refused(`Firecrawl is unreachable for ${capability}`),
+      // oxlint-disable-next-line typescript/promise-function-async -- send is the Worker's fetch, a Promise boundary.
+      try: () =>
+        send(
+          new Request(`${target.origin}${pathname}`, {
+            body,
+            headers,
+            method: "POST",
+          })
+        ),
+    });
+  }
+);

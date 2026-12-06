@@ -5,11 +5,12 @@ description: The instance's front desk holds vendor credentials and hands Releas
 
 An instance's vendor credentials sit with one platform service, the front desk: the `Credentials` entrypoint of the release Worker. A Release never gets a credential. It gets a capability, such as sending a request through a proxy, and the front desk checks on every call that the Release's Scraper holds a grant for it.
 
-Today it hands out four capabilities, all to Worker releases:
+Today it hands out six capabilities, all to Worker releases:
 
 - `proxy:apify`, for `apifyProxy` from `@scwrap/platform-apify`
 - `browser:browser-use` and `browser:browser-run`, for `browserUse` and `browserRun` from `@scwrap/browser`
 - `ai:workers-ai`, for `AiGateway.layerConfig` from `@scwrap/ai-cloudflare`
+- `firecrawl:cloud` and `firecrawl:self-hosted`, for `firecrawlCloud` and `firecrawlSelfHosted` from `@scwrap/firecrawl`
 
 ## How a Run reaches it
 
@@ -28,7 +29,9 @@ A refusal fails the open with `BrowserError`. The Release never sees the Browser
 
 Workers AI goes through the stub's `aiFetch(request)`. The front desk checks the grant, refuses any URL outside `https://api.cloudflare.com/client/v4/accounts/{account}/ai/` for the instance's `CLOUDFLARE_ACCOUNT_ID`, replaces the request's `Authorization` header with the instance's `CLOUDFLARE_AI_TOKEN`, and sends it. A refusal fails the request as an `AiError`.
 
-The front desk reads `APIFY_PROXY_PASSWORD`, `APIFY_PROXY_HOSTNAME`, `APIFY_PROXY_PORT`, `SCWRAP_PROXY_GROUPS`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_AI_TOKEN` from the release Worker's `RELEASE_ENV` secret. No Release reads `RELEASE_ENV`; each reads its own [settings](#settings).
+Firecrawl goes through the stub's `firecrawlFetch(provider, request)`. The front desk checks the provider's own grant, refuses anything but `POST /v2/scrape` and `POST /v2/map`, and sends the request to `https://api.firecrawl.dev` with the instance's `FIRECRAWL_API_KEY` for `cloud`, or to `FIRECRAWL_SELF_HOSTED_URL` with `FIRECRAWL_SELF_HOSTED_TOKEN`, if set, for `self-hosted`, in place of any `Authorization` header the Release sent ([Firecrawl](../providers/firecrawl.md#on-an-instance)). A refusal fails the request as a transport failure, which `@scwrap/firecrawl` reports as `UpstreamDown`.
+
+The front desk reads `APIFY_PROXY_PASSWORD`, `APIFY_PROXY_HOSTNAME`, `APIFY_PROXY_PORT`, `SCWRAP_PROXY_GROUPS`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_AI_TOKEN`, `FIRECRAWL_API_KEY`, `FIRECRAWL_SELF_HOSTED_URL` and `FIRECRAWL_SELF_HOSTED_TOKEN` from the release Worker's `RELEASE_ENV` secret. No Release reads `RELEASE_ENV`; each reads its own [settings](#settings).
 
 ### Browser Use sessions end with their Run
 
@@ -63,7 +66,7 @@ SCWRAP_INSTANCE_GRANTS='{"cbf-bid-publications": ["proxy:apify"], "fff-schedule"
 
 Applying the Stack binds it as the release Worker's `GRANTS` ([Bindings](infrastructure.md#bindings)). The Stack refuses an unknown capability and a table that is not such an object. A Scraper missing from the table holds no grants. To revoke a grant, remove it and apply the Stack.
 
-A call without its grant is refused with `Scraper <id> holds no grant for <capability>`, as a transport failure of that request: an `HttpClientError` for `apifyProxy` and Workers AI, a `BrowserError` for a browser. The Scraper maps it like any other transport failure, usually to `UpstreamDown`, so the Run's `failure` cannot tell a missing grant from a site that is down. A [build](deployment-service.md#builds) catches it earlier: when the Release's bundle calls the front desk for a capability its Scraper holds no grant for, the build still passes and deploys, and its `diagnostics` warn, which `scwrap deploy` prints:
+A call without its grant is refused with `Scraper <id> holds no grant for <capability>`, as a transport failure of that request: an `HttpClientError` for `apifyProxy`, Workers AI and Firecrawl, a `BrowserError` for a browser. The Scraper maps it like any other transport failure, usually to `UpstreamDown`, so the Run's `failure` cannot tell a missing grant from a site that is down. A [build](deployment-service.md#builds) catches it earlier: when the Release's bundle calls the front desk for a capability its Scraper holds no grant for, the build still passes and deploys, and its `diagnostics` warn, which `scwrap deploy` prints:
 
 ```text
 Warning: quotes uses proxy:apify, which the instance's grants table does not give it. The front desk refuses those calls with "Scraper quotes holds no grant for …", which the Release sees as a transport failure, until the instance owner adds the grant to SCWRAP_INSTANCE_GRANTS and applies the Stack.
@@ -77,6 +80,8 @@ The build finds the calls in the bundle's code, so a Release that bundles a prov
 | `browser:browser-use` | Open pages in Browser Use sessions with `browserUse` or `browserUseWith`. |
 | `browser:browser-run` | Open pages in Cloudflare Browser Run with `browserRun`. |
 | `ai:workers-ai` | Ask Workers AI models, such as Clef, through `AiGateway.layerConfig`. |
+| `firecrawl:cloud` | Scrape pages and map sites through Firecrawl Cloud with `firecrawlCloud`. Billed per page. |
+| `firecrawl:self-hosted` | Scrape pages and map sites through the instance owner's Firecrawl server with `firecrawlSelfHosted`. |
 
 ## Settings
 

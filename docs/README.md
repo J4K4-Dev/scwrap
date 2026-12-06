@@ -42,7 +42,7 @@ After that, each package has its own section in the sidebar:
 | [Deploy](deploy/releases.md) | `@scwrap/deploy` | Releases, the `scwrap` CLI and how releases are built. |
 | [Client](client/client.md) | `@scwrap/client` | The typed client for an instance. |
 | [Instance](instance/overview.md) | `@scwrap/platform-cloudflare` | The instance's HTTP API, MCP server, tracing, deployment service, credentials, infrastructure and known gaps. |
-| [Capability providers](providers/apify-proxy.md) | `@scwrap/platform-apify`, `@scwrap/captcha-templates`, `@scwrap/ai-cloudflare` | Proxies, captcha solving and Workers AI. |
+| [Capability providers](providers/apify-proxy.md) | `@scwrap/platform-apify`, `@scwrap/captcha-templates`, `@scwrap/ai-cloudflare`, `@scwrap/firecrawl` | Proxies, captcha solving, Workers AI and Firecrawl. |
 | [Example Scraper](catalog/scrapers.md) | `@scwrap/earthquakes` | The example Scraper in the Scwrap repository and what it returns. |
 
 New to Effect? Read [Effect essentials](getting-started/effect-essentials.md) first. It covers the few ideas these docs rely on.

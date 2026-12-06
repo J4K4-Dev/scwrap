@@ -9,12 +9,18 @@ export const CheckName = Schema.Literals([
   "workers-ai",
   "browser-run",
   "browser-use",
+  "firecrawl",
 ]);
 
 export type CheckNameType = typeof CheckName.Type;
 
+const billed: ReadonlySet<CheckNameType> = new Set([
+  "browser-use",
+  "firecrawl",
+]);
+
 export const defaultChecks: readonly CheckNameType[] =
-  CheckName.literals.filter((check) => check !== "browser-use");
+  CheckName.literals.filter((check) => !billed.has(check));
 
 export const KitchenSinkInput = Schema.Struct({
   checks: Schema.Array(CheckName).pipe(

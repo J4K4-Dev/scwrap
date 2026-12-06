@@ -145,6 +145,7 @@ export default defineConfig({
           "apify-proxy",
           "captcha-templates",
           "workers-ai",
+          "firecrawl",
         ]),
         text: "Capability providers",
       },

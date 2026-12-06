@@ -26,7 +26,7 @@
     "lint": "oxlint && oxfmt --check . && pnpm run slop",
     "prepare": "effect-tsgo patch && lefthook install ${AMP_ORB:+--force}",
     "scwrap": "SCWRAP_CATALOG=\"${SCWRAP_CATALOG:-apps/infra/src/instance-scrapers.ts}\" node packages/deploy/bin/scwrap.mjs",
-    "sdk:pack": "pnpm --filter \"./packages/{domain,browser,deploy,client,platform-apify,captcha-templates,ai-cloudflare}\" pack --pack-destination",
+    "sdk:pack": "pnpm --filter \"./packages/{domain,browser,deploy,client,platform-apify,captcha-templates,ai-cloudflare,firecrawl}\" pack --pack-destination",
     "slop": "knip && jscpd --silent && sherif",
     "test": "turbo run test ${AMP_ORB:+--concurrency=1}",
     "typecheck": "turbo run typecheck",

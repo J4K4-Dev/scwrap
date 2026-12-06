@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Browser, BrowserError, ProxiedHttpClient } from "@scwrap/domain";
 import { FakeSite, ScraperTest } from "@scwrap/domain/testing";
+import { Firecrawl } from "@scwrap/firecrawl";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { DecisionModel } from "effect/ai";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -26,6 +27,10 @@ const kitchenSink = (proxiedIp: string) =>
     browserRun: browserDown,
     browserUse: browserDown,
     decisionModel: modelDown,
+    firecrawl: Layer.succeed(Firecrawl, {
+      map: () => Effect.die("Unexpected Firecrawl map"),
+      scrape: () => Effect.die("Unexpected Firecrawl scrape"),
+    }),
   }).pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -70,6 +75,7 @@ describe("KitchenSink", () => {
           "browser-run": "failed",
           "browser-use": "skipped",
           "captcha-templates": "passed",
+          firecrawl: "skipped",
           http: "passed",
           proxy: "passed",
           settings: "passed",

@@ -2,6 +2,7 @@ import { AiGateway, CloudflareDecisionModel } from "@scwrap/ai-cloudflare";
 import { browserRun } from "@scwrap/browser/browser-run";
 import { browserUseWith } from "@scwrap/browser/browser-use";
 import { Deployment } from "@scwrap/deploy";
+import { firecrawlCloud } from "@scwrap/firecrawl";
 import { KitchenSink, KitchenSinkLive } from "@scwrap/kitchen-sink";
 import { apifyProxy } from "@scwrap/platform-apify";
 import { Config, Layer } from "effect";
@@ -21,6 +22,7 @@ export default Deployment.worker({
     browserRun,
     browserUse: browserUseWith({ timeoutMinutes: 2 }),
     decisionModel: clef,
+    firecrawl: firecrawlCloud,
   }),
   module: import.meta.url,
   scraper: KitchenSink,

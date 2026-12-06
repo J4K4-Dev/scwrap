@@ -166,6 +166,7 @@ export const buildSdks = [
   "client",
   "deploy",
   "domain",
+  "firecrawl",
   "platform-apify",
 ] as const;
 

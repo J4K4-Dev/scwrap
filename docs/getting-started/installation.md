@@ -34,6 +34,7 @@ The SDKs are published on npm under the `@scwrap` scope, each with a provenance 
 | `@scwrap/platform-apify` | Apify Proxy, for Workers and for Node. |
 | `@scwrap/captcha-templates` | The local template captcha solver. |
 | `@scwrap/ai-cloudflare` | Workers AI through AI Gateway. |
+| `@scwrap/firecrawl` | Firecrawl Cloud and self-hosted Firecrawl. |
 
 All are MIT-licensed. Depend on each with an exact version, the one your instance runs; `pnpm view @scwrap/domain version` shows the newest on npm. The examples in this guide use `0.5.0`.
 

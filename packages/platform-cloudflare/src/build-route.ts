@@ -77,6 +77,8 @@ const frontDeskCalls = {
   "ai:workers-ai": [".aiFetch("],
   "browser:browser-run": [".browserOpen(", '"browser-run"'],
   "browser:browser-use": [".browserOpen(", '"browser-use"'],
+  "firecrawl:cloud": [".firecrawlFetch(", '"cloud"'],
+  "firecrawl:self-hosted": [".firecrawlFetch(", '"self-hosted"'],
   "proxy:apify": [".proxyFetch("],
 } satisfies Readonly<Record<string, readonly string[]>>;
 

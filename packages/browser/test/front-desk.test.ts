@@ -41,6 +41,8 @@ const frontDesk = () => {
         sessionId: provider === "browser-use" ? "session-1" : null,
       });
     },
+    firecrawlFetch: async () =>
+      await Promise.reject(new Error("Unexpected Firecrawl call")),
     proxyFetch: async () =>
       await Promise.reject(new Error("Unexpected proxy call")),
   };

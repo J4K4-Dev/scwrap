@@ -77,7 +77,7 @@ pnpm --filter @scwrap/earthquakes test
 | --- | --- |
 | Package | [`@scwrap/kitchen-sink`](../../packages/kitchen-sink/README.md) |
 | Definition | `KitchenSink` in [definition.ts](../../packages/kitchen-sink/src/definition.ts) |
-| Input (`KitchenSinkInput`) | `checks`: the checks to run, by name. Optional; without it every check but `browser-use` runs. |
+| Input (`KitchenSinkInput`) | `checks`: the checks to run, by name. Optional; without it every check but `browser-use` and `firecrawl` runs. |
 | Output (`CheckReport`) | One item per check, in the order below: `check`, `capability`, `status` (`passed`, `failed` or `skipped`), `detail`, `durationMs` |
 | Errors | `RunTimeout` |
 | Implementation | `KitchenSinkLive(providers)` in [kitchen-sink.ts](../../packages/kitchen-sink/src/kitchen-sink.ts). Requires `HttpClient` and `ProxiedHttpClient`; the browsers and the decision model are passed as Layers. |
@@ -92,6 +92,7 @@ pnpm --filter @scwrap/earthquakes test
 | `workers-ai` | `DecisionModel` Clef through `AiGateway`, grant `ai:workers-ai` | Clef answers for the sample captcha. Its reading is in `detail`; a wrong reading still passes, because the check is whether Workers AI answers. |
 | `browser-run` | `Browser` through `browserRun`, grant `browser:browser-run` | `https://scwrap.dev/` opens with a 2xx status. |
 | `browser-use` | `Browser` through `browserUse`, grant `browser:browser-use` | The same, in one Browser Use session with a 2-minute timeout. Browser Use bills each session, so it runs only when `checks` names it. |
+| `firecrawl` | `Firecrawl` through `firecrawlCloud`, grant `firecrawl:cloud` | Firecrawl Cloud scrapes `https://scwrap.dev/` with a 2xx status. It costs a credit, so it runs only when `checks` names it, and it needs `FIRECRAWL_API_KEY` in `RELEASE_ENV`. |
 
 Each check runs on its own with a 90-second limit and becomes one item whatever happens, so a missing grant or a vendor outage shows as a `failed` item with the error in `detail`, and the Run still completes. Every check is also a `KitchenSink.<check>` span with `kitchen_sink.status`.
 
@@ -113,6 +114,7 @@ export default Deployment.worker({
     browserRun,
     browserUse: browserUseWith({ timeoutMinutes: 2 }),
     decisionModel: clef,
+    firecrawl: firecrawlCloud,
   }),
   module: import.meta.url,
   scraper: KitchenSink,
@@ -120,7 +122,7 @@ export default Deployment.worker({
 });
 ```
 
-Run every check but `browser-use`, or name the checks you want:
+Run every check but `browser-use` and `firecrawl`, or name the checks you want:
 
 ```sh
 curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/kitchen-sink/run" \

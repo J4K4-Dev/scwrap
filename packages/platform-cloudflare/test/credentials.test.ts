@@ -8,6 +8,7 @@ import {
   aiFetch,
   browserClose,
   browserOpen,
+  firecrawlFetch,
   proxyFetch,
   scraperSettings,
 } from "../src/credentials.js";
@@ -375,6 +376,161 @@ describe("front desk AI capability", () => {
           );
         }
 
+        expect(sent).toEqual([]);
+      })
+  );
+});
+
+const firecrawlSettings = {
+  FIRECRAWL_API_KEY: "fc-cloud-key",
+  FIRECRAWL_SELF_HOSTED_TOKEN: "self-token",
+  FIRECRAWL_SELF_HOSTED_URL: "https://firecrawl.example.test/api/",
+};
+
+const firecrawlDesk = (
+  grants: Record<string, readonly string[]>,
+  settings: Record<string, string> = firecrawlSettings
+) => ({
+  ...frontDesk(grants).env,
+  RELEASE_ENV: JSON.stringify(settings),
+});
+
+const firecrawlRequest = (path: string) =>
+  new Request(`https://firecrawl.front-desk${path}`, {
+    body: '{"url":"https://scwrap.dev/"}',
+    headers: {
+      authorization: "Bearer chosen-by-the-release",
+      "content-type": "application/json",
+    },
+    method: "POST",
+  });
+
+describe("front desk Firecrawl capability", () => {
+  it.effect(
+    "sends a granted Scraper's scrape and map to its provider's address with that provider's credential in place of the Release's",
+    () =>
+      Effect.gen(function* granted() {
+        const sent: Request[] = [];
+
+        const send = async (request: Request) => {
+          sent.push(request);
+
+          return await Promise.resolve(Response.json({ success: true }));
+        };
+
+        const desk = firecrawlDesk({
+          "cbf-bid-publications": ["firecrawl:cloud", "firecrawl:self-hosted"],
+        });
+
+        yield* firecrawlFetch(
+          desk,
+          identity,
+          "cloud",
+          firecrawlRequest("/v2/scrape?leak=1"),
+          send
+        );
+        yield* firecrawlFetch(
+          desk,
+          identity,
+          "self-hosted",
+          firecrawlRequest("/v2/map"),
+          send
+        );
+
+        const forwarded = [];
+
+        for (const request of sent) {
+          forwarded.push({
+            authorization: request.headers.get("authorization"),
+            body: yield* Effect.promise(async () => await request.text()),
+            method: request.method,
+            url: request.url,
+          });
+        }
+
+        expect(forwarded).toEqual([
+          {
+            authorization: "Bearer fc-cloud-key",
+            body: '{"url":"https://scwrap.dev/"}',
+            method: "POST",
+            url: "https://api.firecrawl.dev/v2/scrape",
+          },
+          {
+            authorization: "Bearer self-token",
+            body: '{"url":"https://scwrap.dev/"}',
+            method: "POST",
+            url: "https://firecrawl.example.test/api/v2/map",
+          },
+        ]);
+      })
+  );
+
+  it.effect(
+    "refuses without the provider's own grant, outside POST /v2/scrape and /v2/map, and when the provider is not configured, before sending",
+    () =>
+      Effect.gen(function* refused() {
+        const sent: Request[] = [];
+
+        const send = async (request: Request) => {
+          sent.push(request);
+
+          return await Promise.resolve(new Response());
+        };
+
+        const refusal = (
+          desk: ReturnType<typeof firecrawlDesk>,
+          provider: "cloud" | "self-hosted",
+          request: Request
+        ) =>
+          Effect.flip(
+            firecrawlFetch(desk, identity, provider, request, send)
+          ).pipe(Effect.map(({ message }) => message));
+
+        const both = firecrawlDesk({
+          "cbf-bid-publications": ["firecrawl:cloud", "firecrawl:self-hosted"],
+        });
+
+        expect([
+          yield* refusal(
+            firecrawlDesk({ "cbf-bid-publications": ["firecrawl:cloud"] }),
+            "self-hosted",
+            firecrawlRequest("/v2/scrape")
+          ),
+          yield* refusal(both, "cloud", firecrawlRequest("/v2/crawl")),
+          yield* refusal(
+            both,
+            "cloud",
+            new Request("https://firecrawl.front-desk/v2/scrape")
+          ),
+          yield* refusal(
+            both,
+            "self-hosted",
+            firecrawlRequest("/v2/x/../../v1/scrape")
+          ),
+          yield* refusal(
+            firecrawlDesk(
+              { "cbf-bid-publications": ["firecrawl:self-hosted"] },
+              { FIRECRAWL_SELF_HOSTED_URL: "file:///etc/passwd" }
+            ),
+            "self-hosted",
+            firecrawlRequest("/v2/scrape")
+          ),
+          yield* refusal(
+            firecrawlDesk(
+              { "cbf-bid-publications": ["firecrawl:cloud"] },
+              { FIRECRAWL_SELF_HOSTED_URL: "https://firecrawl.example.test" }
+            ),
+            "cloud",
+            firecrawlRequest("/v2/scrape")
+          ),
+        ]).toEqual([
+          "Scraper cbf-bid-publications holds no grant for firecrawl:self-hosted",
+          "firecrawl:cloud reaches only POST /v2/scrape and POST /v2/map, not POST /v2/crawl",
+          "firecrawl:cloud reaches only POST /v2/scrape and POST /v2/map, not GET /v2/scrape",
+          "firecrawl:self-hosted reaches only POST /v2/scrape and POST /v2/map, not POST /v1/scrape",
+          "firecrawl:self-hosted is not configured on the instance",
+          "firecrawl:cloud is not configured on the instance",
+        ]);
         expect(sent).toEqual([]);
       })
   );

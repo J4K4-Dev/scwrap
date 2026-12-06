@@ -31,7 +31,7 @@ The bundler resolves packages with the `workerd`, `worker` and `browser` export 
 
 A Release runs with `SecureRandom` and `Digest` already provided.
 
-Every Capability provider in the SDKs builds as a Worker release on that set: `browserRun`, `browserUse`, `apifyProxy`, `AiGateway` with `CloudflareDecisionModel`, both from `@scwrap/ai-cloudflare`, and `@scwrap/captcha-templates` with `TextCaptchaSolver.fromDecisionModel` and `firstConfident`. [`probes.test.ts`](../../apps/infra/fresh-instance/probes.test.ts) builds one Release for each, and the [fresh-instance check](../instance/infrastructure.md#testing-a-fresh-install) runs them on a new instance.
+Every Capability provider in the SDKs builds as a Worker release on that set: `browserRun`, `browserUse`, `apifyProxy`, `AiGateway` with `CloudflareDecisionModel`, both from `@scwrap/ai-cloudflare`, and `@scwrap/captcha-templates` with `TextCaptchaSolver.fromDecisionModel` and `firstConfident`. [`probes.test.ts`](../../apps/infra/fresh-instance/probes.test.ts) builds one Release for each, and the [fresh-instance check](../instance/infrastructure.md#testing-a-fresh-install) runs them on a new instance. `firecrawlCloud` and `firecrawlSelfHosted` from `@scwrap/firecrawl` use only `effect/http` and the front desk; the `kitchen-sink` Release bundles `firecrawlCloud`.
 
 Other Effect subpaths, such as `effect/cli`, `effect/sql`, `effect/cluster`, `effect/workflow` or `effect/process`, are not shared. Most need a process, a socket or a database driver that a Worker release does not have.
 

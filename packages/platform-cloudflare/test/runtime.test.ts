@@ -462,6 +462,8 @@ describe("runtime", () => {
               await Promise.reject(new Error("Unexpected AI call")),
             browserOpen: async () =>
               await Promise.reject(new Error("Unexpected browser")),
+            firecrawlFetch: async () =>
+              await Promise.reject(new Error("No Firecrawl")),
             proxyFetch: async (forwarded, route) => {
               calls.push({ identity, route, url: forwarded.url });
 
@@ -1450,6 +1452,8 @@ const sandboxOf = Effect.fnUntraced(function* sandboxOf(
                   aiFetch: async () => await Promise.reject(new Error("No AI")),
                   browserOpen: async () =>
                     await Promise.reject(new Error("No browser")),
+                  firecrawlFetch: async () =>
+                    await Promise.reject(new Error("No Firecrawl")),
                   proxyFetch: async () =>
                     await Promise.reject(new Error("No proxy")),
                 },
@@ -1729,6 +1733,8 @@ describe("isolated Releases", () => {
                         await Promise.reject(new Error("No AI")),
                       browserOpen: async () =>
                         await Promise.reject(new Error("No browser")),
+                      firecrawlFetch: async () =>
+                        await Promise.reject(new Error("No Firecrawl")),
                       proxyFetch: async () =>
                         await Promise.reject(new Error("No proxy")),
                     },
@@ -2178,6 +2184,8 @@ describe("isolated Releases", () => {
               aiFetch: async () => await Promise.reject(new Error("No AI")),
               browserOpen: async () =>
                 await Promise.reject(new Error("No browser")),
+              firecrawlFetch: async () =>
+                await Promise.reject(new Error("No Firecrawl")),
               proxyFetch: async () =>
                 await Promise.reject(new Error("No proxy")),
             },

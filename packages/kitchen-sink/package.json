@@ -24,6 +24,7 @@
   "dependencies": {
     "@scwrap/captcha-templates": "workspace:*",
     "@scwrap/domain": "workspace:*",
+    "@scwrap/firecrawl": "workspace:*",
     "effect": "4.2.0"
   },
   "devDependencies": {

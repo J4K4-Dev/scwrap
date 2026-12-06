@@ -66,6 +66,10 @@ const capabilities = {
     "A browser in Cloudflare's network that cannot choose a country: the Implementation calls Browser.open({ timeout: \"15 seconds\" }) and navigate(page, url, source) from @scwrap/domain inside the Run's scope, and services gets browserRun from @scwrap/browser/browser-run.",
   "browser:browser-use":
     'A Browser Use cloud browser in any country: Browser.openIn({ location: "FR", timeout: "15 seconds" }) or Browser.open, and services gets browserUse from @scwrap/browser/browser-use.',
+  "firecrawl:cloud":
+    "Firecrawl Cloud, which renders a page and returns it as Markdown, HTML or links, or lists a site's URLs, and is billed per page: the Implementation calls Firecrawl.scrape(url) or Firecrawl.map(url), and services gets firecrawlCloud from @scwrap/firecrawl, provided with FetchHttpClient.layer. Its location option is a best-effort hint, not a guaranteed country.",
+  "firecrawl:self-hosted":
+    "The instance owner's own Firecrawl server, with the same Firecrawl.scrape and Firecrawl.map as firecrawl:cloud: services gets firecrawlSelfHosted from @scwrap/firecrawl, provided with FetchHttpClient.layer.",
   "proxy:apify":
     'Requests from a country through Apify Proxy: the Implementation asks for an HttpClient and is provided ProxiedHttpClient.layerHttpClient({ country: "US" }) from @scwrap/domain, or calls ProxiedHttpClient.route({ country: "US" }) itself, and services gets apifyProxy from @scwrap/platform-apify.',
 } satisfies Record<(typeof Grants.Type)[string][number], string>;

@@ -9,7 +9,7 @@ import { serveInstanceMcp } from "./instance-mcp.js";
 import { RunnerFailure } from "./runner-protocol.js";
 import { makeRunner } from "./runner-lifecycle.js";
 import { forwardTraces, traceExport } from "./tracing.js";
-import { aiFetch, browserClose, browserOpen, proxyFetch, scraperGrants } from "./credentials.js";
+import { aiFetch, browserClose, browserOpen, firecrawlFetch, proxyFetch, scraperGrants } from "./credentials.js";
 import { sandboxContract, verifiedArtifact } from "./release-contract.js";
 import { digest as artifactDigest } from "@scwrap/deploy/protocol";
 import { accessTokens } from "./bearer.js";
@@ -145,6 +145,10 @@ export class Credentials extends WorkerEntrypoint {
   async aiFetch(request) {
     const {runId, scraperId} = this.ctx.props;
     return answered(run(aiFetch(deskOf(this.env),{runId,scraperId},request,forwarded=>fetch(forwarded))));
+  }
+  async firecrawlFetch(provider, request) {
+    const {runId, scraperId} = this.ctx.props;
+    return answered(run(firecrawlFetch(deskOf(this.env),{runId,scraperId},provider,request,forwarded=>fetch(forwarded))));
   }
   async browserOpen(provider, options) {
     const {runId, scraperId} = this.ctx.props;

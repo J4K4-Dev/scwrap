@@ -10,6 +10,8 @@ import type { CountryCode, ProxyRoute } from "./proxied-http-client.js";
 
 export type FrontDeskBrowserProvider = "browser-run" | "browser-use";
 
+export type FrontDeskFirecrawlProvider = "cloud" | "self-hosted";
+
 export interface FrontDeskBrowserSession {
   readonly fetch: (
     input: string,
@@ -36,6 +38,10 @@ export interface InstanceCredentialsService {
     }
   ) => Promise<FrontDeskBrowser>;
   readonly aiFetch: (request: Request) => Promise<Response>;
+  readonly firecrawlFetch: (
+    provider: FrontDeskFirecrawlProvider,
+    request: Request
+  ) => Promise<Response>;
 }
 
 export const InstanceCredentials = Context.Reference<

@@ -12,6 +12,7 @@ import {
   TextCaptcha,
   TextCaptchaSolver,
 } from "@scwrap/domain";
+import { Firecrawl } from "@scwrap/firecrawl";
 import {
   Cause,
   Config,
@@ -48,12 +49,14 @@ export interface KitchenSinkProviders<
   readonly browserRun: Layer.Layer<Browser<never>, BrowserRunError>;
   readonly browserUse: Layer.Layer<Browser<never>, BrowserUseError>;
   readonly decisionModel: Layer.Layer<DecisionModel.DecisionModel, AiError>;
+  readonly firecrawl: Layer.Layer<Firecrawl, never, HttpClient.HttpClient>;
 }
 
 const capabilities: Record<CheckNameType, string> = {
   "browser-run": "Browser through browserRun (browser:browser-run)",
   "browser-use": "Browser through browserUse (browser:browser-use)",
   "captcha-templates": "TextCaptchaSolver from @scwrap/captcha-templates",
+  firecrawl: "Firecrawl through firecrawlCloud (firecrawl:cloud)",
   http: "HttpClient, fetching directly",
   proxy: "ProxiedHttpClient through apifyProxy (proxy:apify)",
   settings: "The Scraper's settings and SCWRAP_RUN_ID",
@@ -148,6 +151,13 @@ const pageTitle = Effect.scoped(
   })
 );
 
+const firecrawlPage = Firecrawl.scrape(browserPage).pipe(
+  Effect.map(
+    ({ markdown, status, title }) =>
+      `${browserPage} answered ${status} with the title "${title ?? ""}" and ${markdown?.length ?? 0} characters of Markdown`
+  )
+);
+
 const describe = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause);
 
@@ -206,6 +216,10 @@ export const KitchenSinkLive = <BrowserRunError, BrowserUseError, AiError>(
       pageTitle.pipe(Effect.provide(providers.browserUse))
     ),
     "captcha-templates": report("captcha-templates", captchaTemplates),
+    firecrawl: report(
+      "firecrawl",
+      firecrawlPage.pipe(Effect.provide(providers.firecrawl))
+    ),
     http: report("http", http),
     proxy: report("proxy", proxy),
     settings: report("settings", settings),

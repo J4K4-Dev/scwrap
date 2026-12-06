@@ -59,6 +59,7 @@ export type {
   FrontDeskBrowser,
   FrontDeskBrowserProvider,
   FrontDeskBrowserSession,
+  FrontDeskFirecrawlProvider,
   InstanceCredentialsService,
 } from "./instance-credentials.js";
 
