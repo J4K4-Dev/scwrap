@@ -7,11 +7,11 @@ An instance updates itself. When you deploy a Release, the instance's **deployme
 
 The controller runs in its own Worker, `scwrap-instance-<stage>-controller`, which owns the instance hostname. It answers the routes below itself, hands [builds](#builds) to the build Worker and forwards every other request to the release Worker. Release code shares no isolate with it and has no binding to it, so it cannot reach the controller's Cloudflare token.
 
-This page describes that service: its routes, its guarantees and how it recovers. To deploy, you only need the [`scwrap` CLI](../deploy/cli.md) or the [deployer MCP server](mcp.md#the-deployer-server).
+This page describes that service: its routes, its guarantees and how it recovers. To deploy, you only need the [`scwrap` CLI](../deploy/cli.md) or the [MCP server's deploy tools](mcp.md#deploy-tools).
 
 ## Routes
 
-Every route needs the `default` deployer token or a token from the [access table](infrastructure.md#the-access-table). The `default` run token is refused with 401. A token from the table sees only the Scrapers it has `deploy` on in `GET /deployments` and the history, and may send only commands that deploy, remove or roll back those Scrapers; anything else, including every `/platform-deployments` route and `PUT /secrets`, answers 403, and `/builds` and `/deploy-mcp` refuse a token with no `deploy` rule at all.
+Every route needs the `default` deployer token or a token from the [access table](infrastructure.md#the-access-table). The `default` run token is refused with 401. A token from the table sees only the Scrapers it has `deploy` on in `GET /deployments` and the history, and may send only commands that deploy, remove or roll back those Scrapers; anything else, including every `/platform-deployments` route and `PUT /secrets`, answers 403, and `/builds` refuses a token with no `deploy` rule at all, which sees no deploy tools on [`/mcp`](mcp.md#who-sees-which-tools).
 
 | Request | Does |
 | --- | --- |
@@ -25,7 +25,7 @@ Every route needs the `default` deployer token or a token from the [access table
 | `POST /builds` | Typechecks and bundles a Scraper's source on the instance, and with `deploy: true` deploys it ([Builds](#builds)). Any deployer token with a `deploy` rule may send it. |
 | `GET /builds/<buildId>` | Returns that build's status, and deploys a passed deploying build that is not deployed yet. Unknown IDs answer 404. |
 | `POST /builds/<buildId>/deploy` | Deploys the Release a passed build bundled, whether or not it was sent with `deploy: true`, without building it again. The optional body `{ "force": true }` [stops active Runs](#forcing-a-deploy) first. Answers the build status like `GET /builds/<buildId>`: a running build answers `running` and deploys nothing, so send it again once it passed. Repeating it never deploys the build twice. |
-| `/deploy-mcp` | The [deployer MCP server](mcp.md#the-deployer-server), whose tools call `/builds` and `/deployments`. |
+| `/mcp` | The [MCP server](mcp.md). For a token with deploy access its deploy tools call `/builds`, `/deployments` and `/connections`. `/deploy-mcp` is a [deprecated alias](mcp.md#deploy-mcp). |
 | `GET /connections` | Returns `{ connections, token }`: the [connections](credentials.md#connections) the token's Releases can use, its own and the shared ones (every connection for the `default` token), each with `provider`, `name`, `owner` and `shared`, never the key. |
 | `POST /connections` | Adds or replaces a connection: `provider`, an optional `name`, `secret` (the key and the provider's settings) and an optional `shared: true`, which only the `default` token may send. Without a name it takes `default`, else the first free `default-2`, `default-3`, …. Writes the key as a release Worker secret, under the same lock and guard as `PUT /secrets/<name>`. |
 | `DELETE /connections/<provider>/<name>` | Removes a connection of the token, or with `?owner=<token>` another token's, which only that token or `default` may. |
@@ -93,7 +93,7 @@ The toolchain is built from the instance's own SDKs whenever the Stack applies a
 
 ### Only instance builds deploy
 
-The controller Worker marks every request it forwards from outside the instance, and the controller refuses a `POST /deployments` with an `artifact` that carries that mark with 400 `invalid_request`: an artifact a client built was not typechecked on the instance. The handoff of a [deploying build](#builds) reaches the controller from inside the instance and installs. Removals and rollbacks from outside are accepted. Send the source to `POST /builds` with `deploy: true`, as `scwrap deploy`, the [deployer MCP server](mcp.md#the-deployer-server) and [`createDeployer().build`](../deploy/deploying-from-code.md#deploying-from-source) do.
+The controller Worker marks every request it forwards from outside the instance, and the controller refuses a `POST /deployments` with an `artifact` that carries that mark with 400 `invalid_request`: an artifact a client built was not typechecked on the instance. The handoff of a [deploying build](#builds) reaches the controller from inside the instance and installs. Removals and rollbacks from outside are accepted. Send the source to `POST /builds` with `deploy: true`, as `scwrap deploy`, the [MCP server's deploy tools](mcp.md#deploy-tools) and [`createDeployer().build`](../deploy/deploying-from-code.md#deploying-from-source) do.
 
 ## Guarantees
 

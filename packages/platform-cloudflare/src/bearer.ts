@@ -50,6 +50,12 @@ export const deploysAny = (token: AccessToken) =>
   token.rules === undefined ||
   token.rules.some(({ roles }) => roles.includes("deploy"));
 
+export const readsAny = (token: AccessToken) =>
+  token.rules === undefined ||
+  token.rules.some(
+    ({ roles }) => roles.includes("read") || roles.includes("run")
+  );
+
 export const may = (token: AccessToken, role: AccessRole, scraper: string) =>
   token.rules === undefined ||
   token.rules.some(

@@ -1,3 +1,4 @@
+import { NodeCrypto } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import type { ConnectionEntry } from "@scwrap/deploy/protocol";
 import {
@@ -8,15 +9,16 @@ import {
   RemovalCommand,
   RollbackCommand,
 } from "@scwrap/deploy/protocol";
-import { Effect, Schema } from "effect";
+import { Effect, Ref, Schema } from "effect";
 
 import { serveBuildRequest } from "../src/build-route.js";
 import { serveDeployMcp } from "../src/deploy-mcp.js";
 import { serveDeploymentRequest } from "../src/deployment-http.js";
 import type { DeploymentService } from "../src/deployment-service.js";
-import { McpFailure } from "../src/instance-mcp.js";
+import { McpFailure, serveInstanceMcp } from "../src/instance-mcp.js";
+import type { RuntimeEnvironment } from "../src/runtime.js";
 import { expectDocumented, ListedTools } from "./documented.js";
-import { promising } from "./results.js";
+import { ownersIn, promising, resultsIn } from "./results.js";
 
 const generation = "a".repeat(64);
 
@@ -91,6 +93,17 @@ const instance = Effect.fn("instance")(function* instance(options: {
       ),
   };
 
+  const both = {
+    name: "both",
+    rules: [
+      {
+        roles: ["run" as const, "deploy" as const],
+        scrapers: ["hn-top"] as const,
+      },
+    ],
+    sha256: yield* digest("both-secret"),
+  };
+
   const deployers = [
     { name: "ci", sha256: yield* digest("ci-secret") },
     {
@@ -98,9 +111,20 @@ const instance = Effect.fn("instance")(function* instance(options: {
       rules: [{ roles: ["deploy" as const], scrapers: ["other"] as const }],
       sha256: yield* digest("other-secret"),
     },
+    both,
   ];
 
   const run = yield* promising();
+
+  const results = resultsIn(yield* Ref.make(new Map<string, string>()));
+  const owned = yield* ownersIn(results, {}, { immediate: true });
+
+  const runtime: RuntimeEnvironment = {
+    RESULTS: results,
+    owners: owned.owners,
+    runTokens: [{ name: "default", sha256: yield* digest("run-secret") }, both],
+    sandbox: owned.sandbox,
+  };
 
   const route = {
     // oxlint-disable-next-line typescript/promise-function-async -- the fake builder answers like a service binding.
@@ -127,6 +151,13 @@ const instance = Effect.fn("instance")(function* instance(options: {
         maxRunDuration: null,
         ...(options.identity ?? { id: "hn-top", revision: "v2" }),
       }),
+    // oxlint-disable-next-line typescript/promise-function-async -- the fake release Worker answers like a service binding.
+    release: (request: Request) =>
+      run(
+        serveInstanceMcp({}, "generation-one", request, runtime).pipe(
+          Effect.provide(NodeCrypto.layer)
+        )
+      ),
     toolchain: "c".repeat(64),
   };
 
@@ -149,11 +180,12 @@ const instance = Effect.fn("instance")(function* instance(options: {
   const mcp = (
     token: string,
     method: string,
-    params: { readonly arguments?: Schema.Json; readonly name?: string }
+    params: { readonly arguments?: Schema.Json; readonly name?: string },
+    path = "/mcp"
   ) =>
     serveDeployMcp(
       route,
-      new Request("https://instance.test/deploy-mcp", {
+      new Request(`https://instance.test${path}`, {
         body: JSON.stringify({
           id: 1,
           jsonrpc: "2.0",
@@ -218,6 +250,9 @@ const instance = Effect.fn("instance")(function* instance(options: {
 
   return { built, deployed, failure, mcp, send, tool };
 });
+
+const names = (tools: typeof ListedTools.Type.tools) =>
+  tools.map(({ name }) => name).toSorted();
 
 describe("serveBuildRequest", () => {
   it.effect("names the built Release without deploying it", () =>
@@ -383,8 +418,8 @@ describe("serveBuildRequest", () => {
         const files = { "hn-top.ts": "export default {};" };
 
         expect(
-          (yield* tool("run-secret", "deploy_scraper", { files })).status
-        ).toBe(401);
+          (yield* tool("run-secret", "deploy_scraper", { files })).text
+        ).toContain("Tool 'deploy_scraper' not found");
         expect(built).toEqual([]);
 
         const { status, text } = yield* tool("ci-secret", "deploy_scraper", {
@@ -421,7 +456,7 @@ describe("serveBuildRequest", () => {
     "reads deployment state through the deployer MCP from the controller's routes",
     () =>
       Effect.gen(function* readDeployments() {
-        const { failure, tool } = yield* instance({ deploy: true });
+        const { failure, mcp, tool } = yield* instance({ deploy: true });
 
         const listed = yield* tool("other-secret", "list_deployments", {});
         expect(listed.status).toBe(200);
@@ -451,9 +486,17 @@ describe("serveBuildRequest", () => {
           })
         );
 
-        expect((yield* tool("run-secret", "list_deployments", {})).status).toBe(
-          401
-        );
+        expect(
+          (yield* mcp(
+            "run-secret",
+            "tools/call",
+            { arguments: {}, name: "list_deployments" },
+            "/deploy-mcp"
+          )).status
+        ).toBe(401);
+        expect(
+          (yield* tool("run-secret", "list_deployments", {})).text
+        ).toContain("Tool 'list_deployments' not found");
       })
   );
 
@@ -523,13 +566,35 @@ describe("serveBuildRequest", () => {
   );
 
   it.effect(
-    "serves a deployer MCP tool for every documented route that has one and documents each tool",
+    "shows each token the tools of its roles on one /mcp and serves every documented route's tool",
     () =>
       Effect.gen(function* documentedTools() {
-        const { mcp } = yield* instance({ deploy: false });
+        const { mcp, tool } = yield* instance({ deploy: false });
 
-        const toolsOfRoute = {
-          "/deploy-mcp": ["get_authoring_guide"],
+        const listed = Effect.fnUntraced(function* listed(token: string) {
+          const { text } = yield* mcp(token, "tools/list", {});
+
+          return yield* Schema.decodeUnknownEffect(
+            Schema.fromJsonString(Schema.Struct({ result: ListedTools }))
+          )(
+            text
+              .split("\n")
+              .find((line) => line.startsWith("data: "))
+              ?.slice(6) ?? text
+          ).pipe(Effect.map(({ result }) => result.tools));
+        });
+
+        const runTools = {
+          "GET /results/<resultId>": ["get_run"],
+          "GET /results/<resultId>/items": ["get_run_items"],
+          "GET /scrapers": ["list_scrapers"],
+          "GET /scrapers/<id>": ["get_scraper"],
+          "GET /scrapers/<id>/runs": ["list_runs"],
+          "POST /scrapers/<id>/run": ["run_scraper"],
+        } satisfies Readonly<Record<string, readonly string[]>>;
+
+        const deployTools = {
+          "/mcp": ["get_authoring_guide"],
           "DELETE /connections/<provider>/<name>": ["remove_connection"],
           "DELETE /secrets/<name>": [],
           "GET /builds/<buildId>": ["get_build"],
@@ -550,22 +615,33 @@ describe("serveBuildRequest", () => {
           "PUT /secrets/<name>": [],
         } satisfies Readonly<Record<string, readonly string[]>>;
 
-        const { text } = yield* mcp("ci-secret", "tools/list", {});
+        expect(names(yield* listed("run-secret"))).toEqual(
+          Object.values(runTools).flat().toSorted()
+        );
+        expect(names(yield* listed("ci-secret"))).toEqual(
+          Object.values(deployTools).flat().toSorted()
+        );
 
-        const { tools } = yield* Schema.decodeUnknownEffect(
-          Schema.fromJsonString(Schema.Struct({ result: ListedTools }))
-        )(
-          text
-            .split("\n")
-            .find((line) => line.startsWith("data: "))
-            ?.slice(6) ?? text
-        ).pipe(Effect.map(({ result }) => result));
+        const all = yield* listed("both-secret");
+
+        expect(
+          all.find(({ name }) => name === "run_scraper")?.annotations
+            .readOnlyHint
+        ).toBe(false);
+        expect(
+          (yield* tool("both-secret", "list_scrapers", {})).text
+        ).toContain('\\"generation\\":\\"generation-one\\"');
+        expect(
+          (yield* tool("both-secret", "run_scraper", {
+            input: {},
+            scraperId: "hn-top",
+          })).text
+        ).toContain("unknown_scraper");
 
         yield* expectDocumented(
-          "deployment-service.md",
-          "## The deployer server",
-          toolsOfRoute,
-          tools
+          ["http-api.md", "deployment-service.md"],
+          { ...runTools, ...deployTools },
+          all
         );
       })
   );

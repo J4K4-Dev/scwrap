@@ -1,9 +1,9 @@
 ---
 title: MCP server
-description: Every instance serves an MCP server at /mcp, so an agent can list Scrapers, read their schemas, run them and read the items, and a second one at /deploy-mcp, so an agent with the deployer token can check, deploy, remove and roll back Scrapers, read deployment state and manage provider connections.
+description: Every instance serves one MCP server at /mcp. A token with run access lists Scrapers, reads their schemas, runs them and reads the items; a token with deploy access checks, deploys, removes and rolls back Scrapers, reads deployment state and manages provider connections; a token with both gets every tool.
 ---
 
-An instance serves a [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`. It gives an AI agent the same abilities as the HTTP API, as tools.
+An instance serves a [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`. It gives an AI agent the same abilities as the HTTP API and the deployment service, as tools. Which tools an agent sees, and may call, follows the roles of its token ([Who sees which tools](#who-sees-which-tools)).
 
 ## Connect
 
@@ -12,21 +12,45 @@ Add a remote MCP server to your agent:
 | Setting | Value |
 | --- | --- |
 | URL | `https://<instance>/mcp`, for production `https://scwrap.j4k4.dev/mcp` |
-| Header | `Authorization: Bearer <run token>` |
+| Header | `Authorization: Bearer <token>`: a run token, a deployer token, or an [access table](infrastructure.md#the-access-table) token |
 | Transport | Streamable HTTP, MCP protocol `2026-07-28` or `2025-11-25` |
 
 A client on `2026-07-28` sends every request on its own, with no session. A client on `2025-11-25`, such as one built on `@modelcontextprotocol/sdk` 1.x, starts with `initialize` and gets an `Mcp-Session-Id`, which it sends with every later request. A client that offers an older revision in `initialize` is answered with `2025-11-25`. Give each instance its own server name, so an agent connected to two instances can tell them apart.
 
+### Who sees which tools
+
+| Token | Tools |
+| --- | --- |
+| The `default` run token, or an access table token with a `read` or `run` rule | The run tools. |
+| The `default` deployer token, or an access table token with a `deploy` rule | The deploy tools. |
+| An access table token with both | Every tool. |
+
+`tools/list` lists only the tools the token may call, and calling another answers that the tool is not found. Within a tool the token's rules still apply per Scraper, as on HTTP.
+
 ## Tools
 
-| Tool | Does | Read-only |
-| --- | --- | --- |
-| `list_scrapers` | Lists the installed Release identities and the generation. | Yes |
-| `get_scraper` | Returns what [`GET /scrapers/<id>`](http-api.md#get-scrapers-lt-id-gt) does: one Release's identity, when it was deployed, the input, output and error JSON Schemas of its Definition and its maximum Run duration. | Yes |
-| `run_scraper` | Runs a Scraper and returns its result record with the first page of items. | No |
-| `get_run` | Returns a result record by `resultId`. | Yes |
-| `list_runs` | Lists one Scraper's result records, newest first, up to 50 per page. | Yes |
-| `get_run_items` | Returns one page of a finished result's items. | Yes |
+| Tool | Does | Read-only | Shown to |
+| --- | --- | --- | --- |
+| `list_scrapers` | Lists the installed Release identities and the generation. | Yes | Run |
+| `get_scraper` | Returns what [`GET /scrapers/<id>`](http-api.md#get-scrapers-lt-id-gt) does: one Release's identity, when it was deployed, the input, output and error JSON Schemas of its Definition and its maximum Run duration. | Yes | Run |
+| `run_scraper` | Runs a Scraper and returns its result record with the first page of items. | No | Run |
+| `get_run` | Returns a result record by `resultId`. | Yes | Run |
+| `list_runs` | Lists one Scraper's result records, newest first, up to 50 per page. | Yes | Run |
+| `get_run_items` | Returns one page of a finished result's items. | Yes | Run |
+| `get_authoring_guide` | Returns how to write a Scraper this instance builds: `Scraper.make`, `Scraper.layer`, `Download`, `Deployment.worker` with its `revision` and `maxRunDuration`, the Capabilities with the [connection](credentials.md#connections) each needs, the imports a file may use, how long builds take, and the [`hn-top.ts`](../deploy/one-file.md) example. | Yes | Deploy |
+| `check_scraper` | Typechecks and bundles a Scraper on the instance, without deploying it. | Yes | Deploy |
+| `deploy_build` | Deploys a passed build by its `buildId`, through [`POST /builds/<buildId>/deploy`](deployment-service.md#routes), without building it again. | No, idempotent | Deploy |
+| `deploy_scraper` | Builds a Scraper like `check_scraper` and deploys the Release it built. | No, idempotent | Deploy |
+| `get_build` | Reads a build by `buildId`. | Yes | Deploy |
+| `remove_scraper` | Removes an installed Release, as `scwrap remove` does. | No | Deploy |
+| `rollback_scraper` | Reinstalls a replaced Release, the latest or the latest with a `revision` ([Rolling back](deployment-service.md#rolling-back)). | No | Deploy |
+| `list_deployments` | Returns what [`GET /deployments?include=deployed,runs`](deployment-service.md#routes) does: the generation, the installed Releases with when and by whom each was deployed, the pending deployment and the active Runs. | Yes | Deploy |
+| `get_deployment` | Returns what [`GET /deployments/<deploymentId>`](deployment-service.md#routes) does: one deployment's status. | Yes | Deploy |
+| `list_connections` | Returns what [`GET /connections`](deployment-service.md#routes) does: the connections the token's Releases can use. | Yes | Deploy |
+| `create_connection` | Adds or replaces a connection through [`POST /connections/requests`](deployment-service.md#routes): answers a link where a person enters the key, so the key never passes through the agent ([Connecting through a link](credentials.md#connecting-through-a-link)). | No | Deploy |
+| `get_connection_request` | Returns what [`GET /connections/requests/<requestId>`](deployment-service.md#routes) does: whether the key was entered. | Yes | Deploy |
+| `remove_connection` | Removes a connection and its key, as `scwrap disconnect` does. | No | Deploy |
+| `deployment_history` | Returns what [`GET /deployments/history`](deployment-service.md#routes) does: the retained platforms and Releases a rollback chooses from. | Yes | Deploy |
 
 ### A typical session
 
@@ -101,44 +125,7 @@ A page holds at most **100 items and 64 KiB**, whichever is reached first, and a
 
 A cursor is the number of items before the page, as a string. A stored result never changes, so a cursor stays valid, and reading a page twice returns the same items.
 
-## Errors
-
-A tool that fails answers with an MCP error result, `isError: true`, whose content is `{ "_tag": "McpFailure", "code", "reason", "status" }`. `code` and `status` are those of the [HTTP API](http-api.md#errors), plus `result_running` (409) from `get_run_items` on a `running` result, which also carries `location`. `reason` is the message. An input that does not match also carries the Scraper's `inputSchema`.
-
-A request that never reaches a tool, such as one without a valid run token, answers with the HTTP [error body](http-api.md#errors).
-
-## What MCP cannot do
-
-- Deploy on `/mcp`. Deploying needs the deployer token, which `/mcp` does not accept: use the [deployer server](#the-deployer-server) or the [`scwrap` CLI](../deploy/cli.md).
-- Cancel a Run.
-
-The run token can run every installed Scraper and read every result, but it cannot deploy: the deployment routes and `/deploy-mcp` refuse it ([tokens](infrastructure.md#tokens)). A token from the [access table](infrastructure.md#the-access-table) sees only the Scrapers it has `read` or `run` on: `list_scrapers` lists only them, and every tool answers any other Scraper, or a result of one, as unknown. `run_scraper` on a Scraper it may only `read` fails with `out_of_scope` (403).
-
-## The deployer server
-
-`/deploy-mcp` is a second MCP server for an agent that writes Scrapers. It takes the deployer token instead of the run token, and the same transports as `/mcp`:
-
-| Setting | Value |
-| --- | --- |
-| URL | `https://<instance>/deploy-mcp`, for production `https://scwrap.j4k4.dev/deploy-mcp` |
-| Header | `Authorization: Bearer <deployer token>` |
-
-| Tool | Does | Read-only |
-| --- | --- | --- |
-| `get_authoring_guide` | Returns how to write a Scraper this instance builds: `Scraper.make`, `Scraper.layer`, `Download`, `Deployment.worker` with its `revision` and `maxRunDuration`, the Capabilities with the [connection](credentials.md#connections) each needs, the imports a file may use, how long builds take, and the [`hn-top.ts`](../deploy/one-file.md) example. | Yes |
-| `check_scraper` | Typechecks and bundles a Scraper on the instance, without deploying it. | Yes |
-| `deploy_build` | Deploys a passed build by its `buildId`, through [`POST /builds/<buildId>/deploy`](deployment-service.md#routes), without building it again. | No, idempotent |
-| `deploy_scraper` | Builds a Scraper like `check_scraper` and deploys the Release it built. | No, idempotent |
-| `get_build` | Reads a build by `buildId`. | Yes |
-| `remove_scraper` | Removes an installed Release, as `scwrap remove` does. | No |
-| `rollback_scraper` | Reinstalls a replaced Release, the latest or the latest with a `revision` ([Rolling back](deployment-service.md#rolling-back)). | No |
-| `list_deployments` | Returns what [`GET /deployments?include=deployed,runs`](deployment-service.md#routes) does: the generation, the installed Releases with when and by whom each was deployed, the pending deployment and the active Runs. | Yes |
-| `get_deployment` | Returns what [`GET /deployments/<deploymentId>`](deployment-service.md#routes) does: one deployment's status. | Yes |
-| `list_connections` | Returns what [`GET /connections`](deployment-service.md#routes) does: the connections the token's Releases can use. | Yes |
-| `create_connection` | Adds or replaces a connection through [`POST /connections/requests`](deployment-service.md#routes): answers a link where a person enters the key, so the key never passes through the agent ([Connecting through a link](credentials.md#connecting-through-a-link)). | No |
-| `get_connection_request` | Returns what [`GET /connections/requests/<requestId>`](deployment-service.md#routes) does: whether the key was entered. | Yes |
-| `remove_connection` | Removes a connection and its key, as `scwrap disconnect` does. | No |
-| `deployment_history` | Returns what [`GET /deployments/history`](deployment-service.md#routes) does: the retained platforms and Releases a rollback chooses from. | Yes |
+### Deploy tools
 
 Each tool calls the instance's deployer route in process and answers its body, so the answers, the checks and the guarantees are the same as for the CLI. `remove_scraper` and `rollback_scraper` read the generation and send the command to `POST /deployments`. The build tools call [`/builds`](deployment-service.md#builds) and answer its build status:
 
@@ -157,22 +144,47 @@ Each tool calls the instance's deployer route in process and answers its body, s
 
 A build waits up to 20 seconds. A warm build takes about 10 seconds and a cold one up to a minute, so a cold build answers `running`. While its `status` is `running`, or a `deployment` is `pending`, call `get_build` with its `buildId`: a running deploying build deploys on the first `get_build` that sees it pass. A `failed` build carries the TypeScript diagnostics in `diagnostics`. Calling `deploy_scraper` again with the same files returns the same build and deploys it once. To deploy exactly what was checked, call `deploy_build` with the `buildId` of the passed `check_scraper` build.
 
-A token from the [access table](infrastructure.md#the-access-table) needs a `deploy` rule to use `/deploy-mcp` at all. It checks any source but deploys only the Scrapers it has `deploy` on, and sees only those in the deployment state and history; another Scraper's deploy fails with status 403. A tool that fails answers `isError: true` with the same `{ "_tag": "McpFailure", "code", "reason", "status" }` as [`/mcp`](#errors): `status` and `code` are those of the route it called ([Errors](deployment-service.md#errors)), such as `not_found` (404) for removing a Scraper that is not installed, and `reason` is that route's `error`. When the instance itself fails, `code` is `unavailable` (503) or `instance_failure` (502).
+## Errors
+
+A tool that fails answers with an MCP error result, `isError: true`, whose content is `{ "_tag": "McpFailure", "code", "reason", "status" }`. `code` and `status` are those of the [HTTP API](http-api.md#errors), plus `result_running` (409) from `get_run_items` on a `running` result, which also carries `location`. `reason` is the message. An input that does not match also carries the Scraper's `inputSchema`.
+
+A deploy tool's `status` and `code` are those of the route it called ([Errors](deployment-service.md#errors)), such as `not_found` (404) for removing a Scraper that is not installed, and `reason` is that route's `error`. When the instance itself fails, `code` is `unavailable` (503) or `instance_failure` (502).
+
+A request that never reaches a tool, such as one without a valid token, answers with the HTTP [error body](http-api.md#errors).
+
+## What MCP cannot do
+
+- Cancel a Run.
+- Upgrade or roll back the platform, set secrets or change the access table: use the [`scwrap` CLI](../deploy/cli.md) with the `default` deployer token.
+
+A token from the [access table](infrastructure.md#the-access-table) sees only the Scrapers it has `read` or `run` on in the run tools: `list_scrapers` lists only them, and every run tool answers any other Scraper, or a result of one, as unknown. `run_scraper` on a Scraper it may only `read` fails with `out_of_scope` (403). In the deploy tools it checks any source but deploys only the Scrapers it has `deploy` on, and sees only those in the deployment state and history; another Scraper's deploy fails with status 403.
+
+## /deploy-mcp
+
+> [!WARNING]
+> `/deploy-mcp` is deprecated since 0.14.0 and is removed in 0.15.0. Connect to `/mcp` with the same token instead.
+
+`/deploy-mcp` serves the same server as `/mcp` to a token with deploy access, and refuses any other token with 401.
 
 ## Keeping MCP in step with the HTTP API
 
-The tests of both servers read the routes tables of the [HTTP API](http-api.md#routes) and the [deployment service](deployment-service.md#routes) and the tool tables on this page. A documented route that names no tool, or is not explicitly HTTP-only, fails them, and so does a served tool that this page does not list or lists with another read-only flag. The tool descriptions and schemas an MCP client sees come from the instance itself, so a client that discovers tools from `tools/list` needs no change when they change.
+The tests read the routes tables of the [HTTP API](http-api.md#routes) and the [deployment service](deployment-service.md#routes) and the tool table on this page. A documented route that names no tool, or is not explicitly HTTP-only, fails them, and so does a served tool that this page does not list or lists with another read-only flag. The tool descriptions and schemas an MCP client sees come from the instance itself, so a client that discovers tools from `tools/list` needs no change when they change.
 
 ## How it is built
 
-The MCP server runs in the instance's Worker and calls the same handlers as the HTTP API, in process. It has no catalog or state of its own, so the two cannot disagree.
+The controller Worker, which owns the hostname, serves `/mcp`. It checks the bearer against the deployer tokens and the access table:
+
+- A token without deploy access goes on unchanged to the release Worker's run server, which checks it against the run tokens.
+- A token with deploy access gets the deploy tools, which call the controller's deployment and build routes in process. For a token that also has run access, the controller adds the run tools it lists from the release Worker, and forwards each run tool call there with the caller's own bearer, so the release Worker checks that token as it checks any run call.
+
+The release Worker never holds a deployer token or the Cloudflare token, and it has no binding to the controller. Neither server has a catalog or state of its own, so MCP and HTTP cannot disagree.
 
 Authentication is checked on every request, and cross-origin browser requests are rejected.
 
-A `2025-11-25` session keeps no state on the instance. Its `Mcp-Session-Id` holds the client's `initialize` parameters, and each request replays them into a fresh server before it is answered, so any Worker isolate can answer any request of the session. With no stored session, `GET /mcp` and `DELETE /mcp` answer 405: the server sends no notifications outside a request's own answer, a session cannot be ended and its ID never expires, and every request still needs a valid run token.
+A `2025-11-25` session keeps no state on the instance. Its `Mcp-Session-Id` holds the client's `initialize` parameters, and each request replays them into a fresh server before it is answered, so any Worker isolate can answer any request of the session. With no stored session, `GET /mcp` and `DELETE /mcp` answer 405: the server sends no notifications outside a request's own answer, a session cannot be ended and its ID never expires, and every request still needs a valid token.
 
 ## Source
 
-- [instance-mcp.ts](../../packages/platform-cloudflare/src/instance-mcp.ts): `/mcp` and the transport both servers share
-- [deploy-mcp.ts](../../packages/platform-cloudflare/src/deploy-mcp.ts): `/deploy-mcp`
-- [instance-mcp.test.ts](../../packages/platform-cloudflare/test/instance-mcp.test.ts)
+- [deploy-mcp.ts](../../packages/platform-cloudflare/src/deploy-mcp.ts): `/mcp` on the controller Worker, the deploy tools and the forwarding of the run tools
+- [instance-mcp.ts](../../packages/platform-cloudflare/src/instance-mcp.ts): the run tools on the release Worker and the transport both share
+- [instance-mcp.test.ts](../../packages/platform-cloudflare/test/instance-mcp.test.ts), [build-route.test.ts](../../packages/platform-cloudflare/test/build-route.test.ts)

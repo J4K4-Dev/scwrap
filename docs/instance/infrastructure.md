@@ -167,10 +167,10 @@ An instance has two tokens of its own, both named `default`, and an [access tabl
 
 | Token | Variable | Accepted on | Held by |
 | --- | --- | --- | --- |
-| Run token | `SCWRAP_INSTANCE_RUN_TOKEN` | `/scrapers`, `/results`, `/mcp` | `@scwrap/client` callers, MCP clients, raw HTTP, the [dashboard](dashboard.md) |
-| Deployer token | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | `/deployments`, `/platform-deployments`, `/builds`, `/deploy-mcp`, `/secrets` | CI, the `scwrap` CLI and the Stack's installer |
+| Run token | `SCWRAP_INSTANCE_RUN_TOKEN` | `/scrapers`, `/results`, the run tools of `/mcp` | `@scwrap/client` callers, MCP clients, raw HTTP, the [dashboard](dashboard.md) |
+| Deployer token | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | `/deployments`, `/platform-deployments`, `/builds`, the deploy tools of `/mcp`, `/secrets` | CI, the `scwrap` CLI and the Stack's installer |
 
-The two `default` tokens reach every Scraper. Only the `default` deployer token upgrades or rolls back the platform, sets secrets and changes the access table. Each `default` token on the other one's routes answers 401, and so does any bearer the instance does not know. The dashboard page at `/dashboard/` takes no token: it is static and holds no data. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digests it holds, so a leaked digest does not authenticate.
+The two `default` tokens reach every Scraper. Only the `default` deployer token upgrades or rolls back the platform, sets secrets and changes the access table. Each `default` token on the other one's routes answers 401, and on `/mcp` sees only its own tools, and so does any bearer the instance does not know. The dashboard page at `/dashboard/` takes no token: it is static and holds no data. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digests it holds, so a leaked digest does not authenticate.
 
 To rotate a `default` token, store a new random value under its variable and apply the Stack. The platform upgrade binds the new digest and the old value stops working.
 
@@ -198,7 +198,7 @@ Everyone else, such as a colleague, a team, a scheduler or another repository's 
 | --- | --- |
 | `read` | See the Scraper in `GET /scrapers`, MCP and the dashboard, read its Definition, its Runs, their results and items. Starting a Run answers 403. |
 | `run` | Everything `read` does, and start Runs. |
-| `deploy` | Deploy, remove and roll back the Scraper, through the `scwrap` CLI, `/builds` and `/deploy-mcp`, and see it in `GET /deployments` and the deployment history. `deploy` alone does not read or run it. |
+| `deploy` | Deploy, remove and roll back the Scraper, through the `scwrap` CLI, `/builds` and the deploy tools of `/mcp`, and see it in `GET /deployments` and the deployment history. `deploy` alone does not read or run it. |
 
 A pattern in `scrapers` is a Scraper ID, a prefix ending in `*` such as `anna-*`, or `*` for every Scraper. A prefix is a namespace: the holder can deploy and run a new Scraper under it without the table changing. Give a team or organization one prefix, and every entry that should reach it a rule with that prefix.
 

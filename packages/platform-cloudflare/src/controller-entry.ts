@@ -59,11 +59,24 @@ const build = async (request, env, serve) => {
   }, request));
 };
 
+const mcp = async (request, env) => {
+  const deployers = accessTokens(env.DEPLOYER_TOKEN_SHA256, await deploymentsOf(env).access());
+  const noBuilder = async () => Response.json({code:'unavailable',error:'The instance has no builder'},{status:503});
+  return run(serveDeployMcp({
+    builder: env.BUILDER && env.TOOLCHAIN ? forwarded => env.BUILDER.fetch(forwarded) : noBuilder,
+    controller: forwarded => deploymentsOf(env).fetch(forwarded),
+    identify: code => env.RELEASE.identify(code),
+    release: forwarded => env.RELEASE.fetch(forwarded),
+    toolchain: env.TOOLCHAIN ?? '',
+    deployers,
+  }, request));
+};
+
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
     if (pathname === '/builds' || pathname.startsWith('/builds/')) return build(request, env, serveBuildRequest);
-    if (pathname === '/deploy-mcp') return build(request, env, serveDeployMcp);
+    if (pathname === '/mcp' || pathname === '/deploy-mcp') return mcp(request, env);
     if (env.DASHBOARD && pathname === dashboardPath) return Response.redirect(new URL(dashboardPath+'/', request.url).href, 308);
     if (env.DASHBOARD && pathname.startsWith(dashboardPath+'/')) return env.DASHBOARD.fetch(request);
     if (controllerPaths.some(path => pathname === path || pathname.startsWith(path+'/'))) {

@@ -36,8 +36,7 @@ export const rowsIn = (text: string, heading: string, header: string) => {
 
 export const expectDocumented = Effect.fn("expectDocumented")(
   function* expectDocumented(
-    routesPage: string,
-    toolsHeading: string,
+    routesPages: readonly string[],
     toolsOfRoute: Readonly<Record<string, readonly string[]>>,
     tools: typeof ListedTools.Type.tools
   ) {
@@ -56,8 +55,11 @@ export const expectDocumented = Effect.fn("expectDocumented")(
       );
     });
 
-    const routes = rowsIn(yield* page(routesPage), "## Routes", "Request");
-    const documentedTools = rowsIn(yield* page("mcp.md"), toolsHeading, "Tool");
+    const routes = (yield* Effect.all(
+      routesPages.map((name) => page(name))
+    )).flatMap((text) => rowsIn(text, "## Routes", "Request"));
+
+    const documentedTools = rowsIn(yield* page("mcp.md"), "## Tools", "Tool");
 
     expect(new Set(routes.map(([route]) => route))).toEqual(
       new Set(Object.keys(toolsOfRoute))

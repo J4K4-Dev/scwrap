@@ -9,14 +9,14 @@ import {
   DeploymentState,
   DeploymentStatus,
 } from "@scwrap/deploy/protocol";
-import { Effect, Layer, Option, Schema } from "effect";
-import { McpServer, Tool, Toolkit } from "effect/ai";
+import { Cause, Effect, Layer, Option, Schema } from "effect";
+import { McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 
-import { authorizedToken, deploysAny } from "./bearer.js";
+import { authorizedToken, deploysAny, readsAny } from "./bearer.js";
 import { serveBuildRequest } from "./build-route.js";
 import type { BuildRoute } from "./build-route.js";
 import { notInitialized, unauthorized } from "./error-body.js";
-import { McpFailure, serveMcp } from "./instance-mcp.js";
+import { McpFailure, runInstructions, serveMcp } from "./instance-mcp.js";
 import { scraperGuide } from "./scraper-guide.js";
 
 const answers = { failure: McpFailure, failureMode: "return" } as const;
@@ -184,21 +184,157 @@ const tools = Toolkit.make(
 );
 
 const instructions =
-  "Builds, deploys, removes and rolls back Scrapers on this private instance from their TypeScript source. Read get_authoring_guide before writing a Scraper. check_scraper typechecks and bundles, and deploy_build deploys a passed build by its buildId; deploy_scraper does both in one call. Builds answer a buildId to poll with get_build while the status is running. remove_scraper and rollback_scraper change the installed Releases; list_deployments, get_deployment and deployment_history read them, list_connections reads the provider connections a Release can use; create_connection answers a link where the person enters a provider key, get_connection_request tells when they did, and remove_connection removes one. deploy_build, deploy_scraper, remove_scraper and rollback_scraper change production. Running Scrapers is not part of this server: use /mcp with a run token.";
+  "Builds, deploys, removes and rolls back Scrapers on this private instance from their TypeScript source. Read get_authoring_guide before writing a Scraper. check_scraper typechecks and bundles, and deploy_build deploys a passed build by its buildId; deploy_scraper does both in one call. Builds answer a buildId to poll with get_build while the status is running. remove_scraper and rollback_scraper change the installed Releases; list_deployments, get_deployment and deployment_history read them, list_connections reads the provider connections a Release can use; create_connection answers a link where the person enters a provider key, get_connection_request tells when they did, and remove_connection removes one. deploy_build, deploy_scraper, remove_scraper and rollback_scraper change production.";
+
+export interface McpRoute extends BuildRoute {
+  readonly release: (request: Request) => Promise<Response>;
+}
+
+const RpcAnswer = <S extends Schema.Top & { readonly DecodingServices: never }>(
+  result: S
+) =>
+  Schema.fromJsonString(
+    Schema.Union([
+      Schema.Struct({ result }),
+      Schema.Struct({
+        error: Schema.Struct({ code: Schema.Int, message: Schema.String }),
+      }),
+    ])
+  );
+
+const ListedRunTools = RpcAnswer(
+  Schema.Struct({ tools: Schema.Array(McpSchema.Tool) })
+);
+
+const CalledRunTool = RpcAnswer(McpSchema.CallToolResult);
+
+const notCallersTool = () => new Cause.NoSuchElementError();
+
+const refusedCall = (error: {
+  readonly code: number;
+  readonly message: string;
+}) =>
+  error.code === McpSchema.INVALID_PARAMS_ERROR_CODE
+    ? new McpSchema.InvalidParams({ message: error.message })
+    : notCallersTool();
+
+const releaseFailed = () =>
+  new McpSchema.InternalError({ message: "The release Worker did not answer" });
+
+const runTools = (route: McpRoute, request: Request) => {
+  const version = McpProtocol.v2026_07_28.protocolVersion;
+
+  const ask = <S extends Schema.Top & { readonly DecodingServices: never }>(
+    answer: S,
+    method: "tools/call" | "tools/list",
+    params: { readonly arguments?: unknown; readonly name?: string }
+  ) => {
+    const headers = new Headers({
+      accept: "application/json, text/event-stream",
+      authorization: request.headers.get("authorization") ?? "",
+      "content-type": "application/json",
+      "mcp-method": method,
+      "mcp-protocol-version": version,
+    });
+
+    if (params.name !== undefined) {
+      headers.set("mcp-name", params.name);
+    }
+
+    return Effect.tryPromise({
+      catch: releaseFailed,
+      // oxlint-disable-next-line typescript/promise-function-async -- the release Worker is a service binding, a Promise boundary.
+      try: () =>
+        route.release(
+          new Request(new URL("/mcp", request.url), {
+            body: JSON.stringify({
+              id: 1,
+              jsonrpc: "2.0",
+              method,
+              params: {
+                ...params,
+                _meta: {
+                  "io.modelcontextprotocol/clientCapabilities": {},
+                  "io.modelcontextprotocol/clientInfo": {
+                    name: "scwrap-controller",
+                    version: "1",
+                  },
+                  "io.modelcontextprotocol/protocolVersion": version,
+                },
+              },
+            }),
+            headers,
+            method: "POST",
+          })
+        ),
+    }).pipe(
+      Effect.filterOrFail(
+        (response) => response.status === 200,
+        (response) =>
+          response.status === 401 ? notCallersTool() : releaseFailed()
+      ),
+      Effect.flatMap((response) =>
+        Effect.tryPromise({
+          catch: releaseFailed,
+          // oxlint-disable-next-line typescript/promise-function-async -- text reads the response body, a Promise boundary.
+          try: () => response.text(),
+        })
+      ),
+      Effect.flatMap((text) =>
+        Schema.decodeUnknownEffect(answer)(
+          text
+            .split("\n")
+            .find((line) => line.startsWith("data: "))
+            ?.slice(6) ?? text
+        ).pipe(Effect.mapError(releaseFailed))
+      )
+    );
+  };
+
+  return McpServer.toolSource({
+    call: (name, args) =>
+      ask(CalledRunTool, "tools/call", { arguments: args, name }).pipe(
+        Effect.flatMap((answered) =>
+          "result" in answered
+            ? Effect.succeed(answered.result)
+            : Effect.fail(refusedCall(answered.error))
+        )
+      ),
+    list: ask(ListedRunTools, "tools/list", {}).pipe(
+      Effect.map((answered) =>
+        "result" in answered ? answered.result.tools : []
+      ),
+      Effect.orElseSucceed(() => [])
+    ),
+  });
+};
+
+const forwardToRelease = (route: McpRoute, request: Request) =>
+  Effect.tryPromise({
+    catch: () =>
+      new McpFailure({
+        code: "unavailable",
+        reason: "The release Worker did not answer",
+        status: 503,
+      }),
+    // oxlint-disable-next-line typescript/promise-function-async -- the release Worker is a service binding, a Promise boundary.
+    try: () =>
+      route.release(new Request(new URL("/mcp", request.url), request)),
+  });
 
 export const serveDeployMcp = Effect.fn("Instance.deployMcp")(
   function* serveDeployMcp(
-    route: BuildRoute,
+    route: McpRoute,
     request: Request
   ): Effect.fn.Return<Response, Error> {
-    if (route.deployers.length === 0) {
-      return notInitialized();
-    }
-
     const token = yield* authorizedToken(request, route.deployers);
 
     if (Option.isNone(token) || !deploysAny(token.value)) {
-      return unauthorized();
+      if (new URL(request.url).pathname !== "/deploy-mcp") {
+        return yield* forwardToRelease(route, request);
+      }
+
+      return route.deployers.length === 0 ? notInitialized() : unauthorized();
     }
 
     const authorization = request.headers.get("authorization") ?? "";
@@ -357,8 +493,21 @@ export const serveDeployMcp = Effect.fn("Instance.deployMcp")(
 
     return yield* serveMcp(
       request,
-      { instructions, path: "/deploy-mcp" },
-      McpServer.toolkit(tools).pipe(Layer.provide(handlers))
+      {
+        instructions: readsAny(token.value)
+          ? `${instructions} ${runInstructions}`
+          : instructions,
+        path:
+          new URL(request.url).pathname === "/deploy-mcp"
+            ? "/deploy-mcp"
+            : "/mcp",
+      },
+      readsAny(token.value)
+        ? Layer.mergeAll(
+            McpServer.toolkit(tools).pipe(Layer.provide(handlers)),
+            runTools(route, request)
+          )
+        : McpServer.toolkit(tools).pipe(Layer.provide(handlers))
     );
   }
 );

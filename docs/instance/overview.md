@@ -24,8 +24,8 @@ flowchart LR
 
 | Part | What it is | Job |
 | --- | --- | --- |
-| Release Worker | `scwrap-instance-<stage>` | Serves the catalog, runs Worker releases, checks every item, stores results and serves the MCP server. It serves no pages; any other `GET` answers `404` or a redirect ([Other paths](http-api.md#other-paths)). It has no route of its own. |
-| Controller Worker | `scwrap-instance-<stage>-controller`, owner of the hostname | Its Durable Object accepts Releases, serializes deploys and activates new release Worker versions with the instance's Cloudflare token. Every other request goes on to the release Worker. |
+| Release Worker | `scwrap-instance-<stage>` | Serves the catalog, runs Worker releases, checks every item, stores results and serves the MCP run tools. It serves no pages; any other `GET` answers `404` or a redirect ([Other paths](http-api.md#other-paths)). It has no route of its own. |
+| Controller Worker | `scwrap-instance-<stage>-controller`, owner of the hostname | Its Durable Object accepts Releases, serializes deploys and activates new release Worker versions with the instance's Cloudflare token. It serves `/mcp`, forwarding run tools to the release Worker. Every other request goes on to the release Worker. |
 | Run owner | A `Runner` Durable Object named `run-<resultId>`, one per Run | Executes one Run after its caller has gone, stores its items and final record, ends the Run at its maximum duration, marks the Run failed if it dies, and stops the Browser Use sessions the Run left open. |
 | Idempotency keeper | A `Runner` Durable Object named `idempotency-<hash>`, one per run token name, Scraper and `Idempotency-Key` | Holds the first Run's `resultId` and input digest for 24 hours, so a repeat request returns that Run ([Idempotency-Key](http-api.md#idempotency-key)). |
 | Results bucket | A private R2 bucket | Holds every Run's record, items and listing index. A lifecycle rule deletes each object when the instance's result retention runs out, 30 days after it was written by default. |

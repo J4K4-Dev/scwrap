@@ -80,7 +80,7 @@ A build catches that earlier: it typechecks against `scwrap-connections.d.ts` fo
 
 ### Connecting through a link
 
-An agent on the [deployer MCP server](mcp.md#the-deployer-server) adds a connection without seeing its key. `create_connection` takes the provider, name and settings, and answers a link to a form the instance serves:
+An agent with the [MCP server's deploy tools](mcp.md#deploy-tools) adds a connection without seeing its key. `create_connection` takes the provider, name and settings, and answers a link to a form the instance serves:
 
 ```json
 { "requestId": "…", "status": "pending", "url": "https://scwrap.j4k4.dev/connect/…", "expiresAt": 1765100000000 }
