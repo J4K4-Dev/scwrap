@@ -78,6 +78,8 @@ jobs:
             version=$(tar -xzOf "$tarball" package/package.json | jq -r .version)
             if npm view "$name@$version" version > /dev/null 2>&1; then
               echo "$name@$version is already on npm"
+            elif ! npm view "$name" name > /dev/null 2>&1; then
+              echo "::warning::$name is not on npm yet. Trusted publishing needs the package to exist: publish it once by hand and add this workflow as its trusted publisher."
             else
               npm publish "$tarball" --access public --provenance
             fi
