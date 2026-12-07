@@ -23,6 +23,7 @@ import {
   ConnectionName,
   ConnectionProvider,
   connectionKey,
+  connectionKeyCheck,
   connectionsDeclaration,
   connectionsFile,
   DeploymentFailure,
@@ -722,30 +723,16 @@ const verified = Effect.fn("DeploymentCli.verifyKey")(function* verified(
       Effect.orElseSucceed(() => 0)
     );
 
-  const keyCheck = (key: string) => {
-    if (provider === "browser-use") {
-      return HttpClientRequest.get(
-        "https://api.browser-use.com/api/v4/browsers?pageSize=1"
-      ).pipe(HttpClientRequest.setHeader("X-Browser-Use-API-Key", key));
-    }
+  const keyCheck = connectionKeyCheck(provider, secret);
 
-    if (provider === "workers-ai" && secret.account !== undefined) {
-      return HttpClientRequest.get(
-        `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(secret.account)}/ai/models/search?per_page=1`
-      ).pipe(HttpClientRequest.bearerToken(key));
-    }
-
-    if (provider === "firecrawl" && secret.url === undefined) {
-      return HttpClientRequest.get(
-        "https://api.firecrawl.dev/v2/team/credit-usage"
-      ).pipe(HttpClientRequest.bearerToken(key));
-    }
-
-    return null;
-  };
-
-  const request = secret.key === undefined ? null : keyCheck(secret.key);
-  const status = request === null ? null : yield* probe(request);
+  const status =
+    keyCheck === null
+      ? null
+      : yield* probe(
+          HttpClientRequest.get(keyCheck.url).pipe(
+            HttpClientRequest.setHeaders(keyCheck.headers)
+          )
+        );
 
   if (status === 401 || status === 403) {
     return yield* new DeploymentFailure({

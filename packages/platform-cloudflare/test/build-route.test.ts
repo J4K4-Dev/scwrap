@@ -63,7 +63,9 @@ const instance = Effect.fn("instance")(function* instance(options: {
         releases: [],
       }),
     check: () => Effect.die("Unexpected check"),
+    completeConnection: () => Effect.die("Unexpected completion"),
     connect: () => Effect.die("Unexpected connect"),
+    connectionLink: () => Effect.die("Unexpected connection link"),
     connections: Effect.succeed(options.connections ?? []),
     deploy: (body) =>
       Schema.decodeEffect(Schema.fromJsonString(Command))(body).pipe(
@@ -79,6 +81,7 @@ const instance = Effect.fn("instance")(function* instance(options: {
       platforms: ["c".repeat(64)],
       releases: {},
     }),
+    requestConnection: () => Effect.die("Unexpected connection request"),
     rotate: () => Effect.die("Unexpected rotation"),
     status: (id) =>
       Effect.succeed(
@@ -527,10 +530,12 @@ describe("serveBuildRequest", () => {
 
         const toolsOfRoute = {
           "/deploy-mcp": ["get_authoring_guide"],
-          "DELETE /connections/<provider>/<name>": [],
+          "DELETE /connections/<provider>/<name>": ["remove_connection"],
           "DELETE /secrets/<name>": [],
           "GET /builds/<buildId>": ["get_build"],
+          "GET /connect/<requestId>": [],
           "GET /connections": ["list_connections"],
+          "GET /connections/requests/<requestId>": ["get_connection_request"],
           "GET /deployments": ["list_deployments"],
           "GET /deployments/<deploymentId>": ["get_deployment"],
           "GET /deployments/history": ["deployment_history"],
@@ -538,6 +543,7 @@ describe("serveBuildRequest", () => {
           "POST /builds": ["check_scraper", "deploy_scraper"],
           "POST /builds/<buildId>/deploy": ["deploy_build"],
           "POST /connections": [],
+          "POST /connections/requests": ["create_connection"],
           "POST /deployments": ["remove_scraper", "rollback_scraper"],
           "POST /platform-deployments": [],
           "POST /platform-deployments/check": [],

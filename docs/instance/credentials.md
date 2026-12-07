@@ -78,6 +78,16 @@ On every call the front desk uses the personal connection of the token that depl
 
 A build catches that earlier: it typechecks against `scwrap-connections.d.ts` for the deploying token ([Builds](deployment-service.md#builds)), so a name the token cannot reach fails it. `scwrap connections pull` writes the same file for your editor. Outside an instance, `Connection.local` provides every connection from the environment for scripts and tests ([Testing](../getting-started/testing-your-scraper.md)).
 
+### Connecting through a link
+
+An agent on the [deployer MCP server](mcp.md#the-deployer-server) adds a connection without seeing its key. `create_connection` takes the provider, name and settings, and answers a link to a form the instance serves:
+
+```json
+{ "requestId": "…", "status": "pending", "url": "https://scwrap.j4k4.dev/connect/…", "expiresAt": 1765100000000 }
+```
+
+The person who holds the key opens the link and enters it there. The form checks it with the provider like `scwrap connect` and stores it for the token that asked; the agent polls `get_connection_request` until `status` is `connected`. A link works once and for 30 minutes. Asking again for an existing name replaces that connection once the key is entered.
+
 ## Settings
 
 A setting the front desk does not cover, such as the site's own API key or an AI Gateway name, goes in the instance's `SCRAPER_SETTINGS` secret: a JSON object from Scraper IDs to objects of strings.

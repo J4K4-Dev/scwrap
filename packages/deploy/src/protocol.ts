@@ -149,6 +149,45 @@ export const connectionKey: Readonly<
   "workers-ai": "a Cloudflare API token that may run Workers AI",
 };
 
+export const connectionKeyCheck = (
+  provider: typeof ConnectionProvider.Type,
+  secret: Readonly<Record<string, string>>
+): {
+  readonly headers: Readonly<Record<string, string>>;
+  readonly url: string;
+} | null => {
+  const { account, key, url } = secret;
+
+  if (key === undefined || key === "") {
+    return null;
+  }
+
+  if (provider === "browser-use") {
+    return {
+      headers: { "X-Browser-Use-API-Key": key },
+      url: "https://api.browser-use.com/api/v4/browsers?pageSize=1",
+    };
+  }
+
+  const bearer = { authorization: `Bearer ${key}` };
+
+  if (provider === "workers-ai" && account !== undefined) {
+    return {
+      headers: bearer,
+      url: `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}/ai/models/search?per_page=1`,
+    };
+  }
+
+  if (provider === "firecrawl" && url === undefined) {
+    return {
+      headers: bearer,
+      url: "https://api.firecrawl.dev/v2/team/credit-usage",
+    };
+  }
+
+  return null;
+};
+
 export const ConnectionRequest = Schema.Struct({
   name: Schema.optionalKey(ConnectionName),
   provider: ConnectionProvider,

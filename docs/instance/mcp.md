@@ -1,6 +1,6 @@
 ---
 title: MCP server
-description: Every instance serves an MCP server at /mcp, so an agent can list Scrapers, read their schemas, run them and read the items, and a second one at /deploy-mcp, so an agent with the deployer token can check, deploy, remove and roll back Scrapers and read deployment state.
+description: Every instance serves an MCP server at /mcp, so an agent can list Scrapers, read their schemas, run them and read the items, and a second one at /deploy-mcp, so an agent with the deployer token can check, deploy, remove and roll back Scrapers, read deployment state and manage provider connections.
 ---
 
 An instance serves a [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`. It gives an AI agent the same abilities as the HTTP API, as tools.
@@ -135,6 +135,9 @@ The run token can run every installed Scraper and read every result, but it cann
 | `list_deployments` | Returns what [`GET /deployments?include=deployed,runs`](deployment-service.md#routes) does: the generation, the installed Releases with when and by whom each was deployed, the pending deployment and the active Runs. | Yes |
 | `get_deployment` | Returns what [`GET /deployments/<deploymentId>`](deployment-service.md#routes) does: one deployment's status. | Yes |
 | `list_connections` | Returns what [`GET /connections`](deployment-service.md#routes) does: the connections the token's Releases can use. | Yes |
+| `create_connection` | Adds or replaces a connection through [`POST /connections/requests`](deployment-service.md#routes): answers a link where a person enters the key, so the key never passes through the agent ([Connecting through a link](credentials.md#connecting-through-a-link)). | No |
+| `get_connection_request` | Returns what [`GET /connections/requests/<requestId>`](deployment-service.md#routes) does: whether the key was entered. | Yes |
+| `remove_connection` | Removes a connection and its key, as `scwrap disconnect` does. | No |
 | `deployment_history` | Returns what [`GET /deployments/history`](deployment-service.md#routes) does: the retained platforms and Releases a rollback chooses from. | Yes |
 
 Each tool calls the instance's deployer route in process and answers its body, so the answers, the checks and the guarantees are the same as for the CLI. `remove_scraper` and `rollback_scraper` read the generation and send the command to `POST /deployments`. The build tools call [`/builds`](deployment-service.md#builds) and answer its build status:
@@ -146,6 +149,10 @@ Each tool calls the instance's deployer route in process and answers its body, s
 | `force` | `deploy_scraper`, `deploy_build`, `remove_scraper` and `rollback_scraper`. `true` stops the instance's active Runs first ([Forcing a deploy](deployment-service.md#forcing-a-deploy)). |
 | `scraperId` | `remove_scraper` and `rollback_scraper`. The Scraper to remove or roll back. |
 | `revision` | `rollback_scraper` only. Optional. The revision to reinstall. |
+| `provider`, `name` | `create_connection` and `remove_connection`. The connection; `create_connection` takes `default`, then `default-2`, … without a name. |
+| `settings` | `create_connection` only. Optional. The provider's values besides the key, as `--set` takes them: `url` for a self-hosted Firecrawl, `account` for `workers-ai`, `groups`, `hostname` or `port` for `apify-proxy`. A `key` is refused. |
+| `shared` | `create_connection` only. Optional. Shares the connection with every token; needs the `default` deployer token. |
+| `owner` | `remove_connection` only. Optional. Another token's connection, for the `default` deployer token. |
 | `deploymentId` | `remove_scraper` and `rollback_scraper`. Optional. A repeated call with the same ID returns that deployment instead of sending the command again. Without it the tool derives one from the Scraper and the current generation, so a repeat after the command took effect is a new command. |
 
 A build waits up to 20 seconds. A warm build takes about 10 seconds and a cold one up to a minute, so a cold build answers `running`. While its `status` is `running`, or a `deployment` is `pending`, call `get_build` with its `buildId`: a running deploying build deploys on the first `get_build` that sees it pass. A `failed` build carries the TypeScript diagnostics in `diagnostics`. Calling `deploy_scraper` again with the same files returns the same build and deploys it once. To deploy exactly what was checked, call `deploy_build` with the `buildId` of the passed `check_scraper` build.

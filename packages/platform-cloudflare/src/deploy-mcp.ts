@@ -2,7 +2,10 @@ import { ErrorBody } from "@scwrap/client/protocol";
 import {
   BuildRequest,
   BuildStatus,
+  ConnectionEntry,
   ConnectionList,
+  ConnectionName,
+  ConnectionProvider,
   DeploymentState,
   DeploymentStatus,
 } from "@scwrap/deploy/protocol";
@@ -22,6 +25,19 @@ const source = {
   entry: BuildRequest.fields.entry,
   files: BuildRequest.fields.files,
 };
+
+const ConnectionLink = Schema.Struct({
+  connection: Schema.NullOr(ConnectionEntry),
+  expiresAt: Schema.Number,
+  name: Schema.NullOr(Schema.String),
+  owner: Schema.String,
+  provider: ConnectionProvider,
+  requestId: Schema.String,
+  settings: Schema.Record(Schema.String, Schema.String),
+  shared: Schema.Boolean,
+  status: Schema.Literals(["pending", "connected", "expired"]),
+  url: Schema.NullOr(Schema.String),
+});
 
 const buildId = Schema.String.check(Schema.isPattern(/^[\w-]{1,128}$/u));
 
@@ -121,9 +137,44 @@ const tools = Toolkit.make(
   Tool.make("list_connections", {
     ...answers,
     description:
-      'Read the connections this token\'s Releases can use: each provider\'s key the instance holds, with provider, name, owner and shared. A Run uses the personal connection of whoever deployed its Release, else the shared one with the requested name. A Layer such as browserUse({ connection: "name" }) asks for a name, "default" unless given; a name this token cannot reach fails the build\'s typecheck. scwrap connect adds a connection.',
+      'Read the connections this token\'s Releases can use: each provider\'s key the instance holds, with provider, name, owner and shared. A Run uses the personal connection of whoever deployed its Release, else the shared one with the requested name. A Layer such as browserUse({ connection: "name" }) asks for a name, "default" unless given; a name this token cannot reach fails the build\'s typecheck. create_connection adds or changes one.',
     success: ConnectionList,
   }).annotate(Tool.Readonly, true),
+  Tool.make("create_connection", {
+    ...answers,
+    description:
+      "Add a connection, or change one by naming an existing one, which replaces its key and settings. The key never passes through this call: the answer carries a url, valid for 30 minutes and usable once, where the person who holds the key enters it. Give them the url, then call get_connection_request with the requestId until status is connected or expired. A provider without a key, browser-run, connects at once with status connected. settings are the provider's other values: url for a self-hosted Firecrawl, account (required) for workers-ai, groups, hostname or port for apify-proxy. shared: true lets every token's Releases use it and needs the default deployer token.",
+    parameters: Schema.Struct({
+      name: Schema.optionalKey(
+        ConnectionName.annotate({
+          description:
+            "The connection's name; without it default, then default-2, default-3 and so on. Naming an existing connection of this token replaces it once the key is entered.",
+        })
+      ),
+      provider: ConnectionProvider,
+      settings: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+      shared: Schema.optionalKey(Schema.Boolean),
+    }),
+    success: ConnectionLink,
+  }),
+  Tool.make("get_connection_request", {
+    ...answers,
+    description:
+      "Read a create_connection request by requestId: pending with its url while the person has not entered the key, connected with the stored connection, or expired.",
+    parameters: Schema.Struct({ requestId: Schema.NonEmptyString }),
+    success: ConnectionLink,
+  }).annotate(Tool.Readonly, true),
+  Tool.make("remove_connection", {
+    ...answers,
+    description:
+      "Remove a connection and its key by provider and name. Releases that used it switch on their next call, to the shared connection of that name or to none. owner removes another token's connection, which only the default deployer token may.",
+    parameters: Schema.Struct({
+      name: ConnectionName,
+      owner: Schema.optionalKey(Schema.NonEmptyString),
+      provider: ConnectionProvider,
+    }),
+    success: ConnectionEntry,
+  }).annotate(Tool.Destructive, true),
   Tool.make("deployment_history", {
     ...answers,
     description:
@@ -133,7 +184,7 @@ const tools = Toolkit.make(
 );
 
 const instructions =
-  "Builds, deploys, removes and rolls back Scrapers on this private instance from their TypeScript source. Read get_authoring_guide before writing a Scraper. check_scraper typechecks and bundles, and deploy_build deploys a passed build by its buildId; deploy_scraper does both in one call. Builds answer a buildId to poll with get_build while the status is running. remove_scraper and rollback_scraper change the installed Releases; list_deployments, get_deployment and deployment_history read them, and list_connections the provider connections a Release can use. deploy_build, deploy_scraper, remove_scraper and rollback_scraper change production. Running Scrapers is not part of this server: use /mcp with a run token.";
+  "Builds, deploys, removes and rolls back Scrapers on this private instance from their TypeScript source. Read get_authoring_guide before writing a Scraper. check_scraper typechecks and bundles, and deploy_build deploys a passed build by its buildId; deploy_scraper does both in one call. Builds answer a buildId to poll with get_build while the status is running. remove_scraper and rollback_scraper change the installed Releases; list_deployments, get_deployment and deployment_history read them, list_connections reads the provider connections a Release can use; create_connection answers a link where the person enters a provider key, get_connection_request tells when they did, and remove_connection removes one. deploy_build, deploy_scraper, remove_scraper and rollback_scraper change production. Running Scrapers is not part of this server: use /mcp with a run token.";
 
 export const serveDeployMcp = Effect.fn("Instance.deployMcp")(
   function* serveDeployMcp(
@@ -155,13 +206,16 @@ export const serveDeployMcp = Effect.fn("Instance.deployMcp")(
     const send = <S extends Schema.Top & { readonly DecodingServices: never }>(
       path: string,
       body: string | null,
-      success: S
+      success: S,
+      method: "DELETE" | "GET" = "GET"
     ) => {
-      const forwarded = new Request(new URL(path, request.url).href, {
-        body,
-        headers: { authorization, "content-type": "application/json" },
-        method: body === null ? "GET" : "POST",
-      });
+      const headers = { authorization, "content-type": "application/json" };
+      const { href } = new URL(path, request.url);
+
+      const forwarded =
+        body === null
+          ? new Request(href, { headers, method })
+          : new Request(href, { body, headers, method: "POST" });
 
       return (
         path.startsWith("/builds")
@@ -261,6 +315,8 @@ export const serveDeployMcp = Effect.fn("Instance.deployMcp")(
     const handlers = tools.toLayer({
       check_scraper: (files) =>
         send("/builds", JSON.stringify(files), BuildStatus),
+      create_connection: (input) =>
+        send("/connections/requests", JSON.stringify(input), ConnectionLink),
       deploy_build: ({ buildId: id, force }) =>
         send(
           `/builds/${id}/deploy`,
@@ -277,11 +333,24 @@ export const serveDeployMcp = Effect.fn("Instance.deployMcp")(
         send("/deployments/history", null, Schema.JsonObject),
       get_authoring_guide: () => Effect.succeed(scraperGuide),
       get_build: ({ buildId: id }) => send(`/builds/${id}`, null, BuildStatus),
+      get_connection_request: ({ requestId }) =>
+        send(
+          `/connections/requests/${encodeURIComponent(requestId)}`,
+          null,
+          ConnectionLink
+        ),
       get_deployment: ({ deploymentId: id }) =>
         send(`/deployments/${id}`, null, DeploymentStatus),
       list_connections: () => send("/connections", null, ConnectionList),
       list_deployments: () =>
         send("/deployments?include=deployed,runs", null, Schema.JsonObject),
+      remove_connection: ({ name, owner, provider }) =>
+        send(
+          `/connections/${provider}/${name}${owner === undefined ? "" : `?owner=${encodeURIComponent(owner)}`}`,
+          null,
+          ConnectionEntry,
+          "DELETE"
+        ),
       remove_scraper: (input) => submit("remove", input),
       rollback_scraper: (input) => submit("rollback", input),
     });

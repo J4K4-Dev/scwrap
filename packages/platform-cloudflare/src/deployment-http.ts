@@ -1,4 +1,9 @@
-import { Incompatibility, sharedModule } from "@scwrap/deploy/protocol";
+import {
+  connectionKey,
+  connectionKeyCheck,
+  Incompatibility,
+  sharedModule,
+} from "@scwrap/deploy/protocol";
 import type { Redacted } from "effect";
 import { Effect, Option, Predicate, Schedule, Schema } from "effect";
 import {
@@ -387,7 +392,20 @@ const serveConnections = Effect.fn("serveConnections")(
       });
     }
 
-    if (url.pathname === "/connections" && request.method === "POST") {
+    const linked = (view: { readonly status: string }, requestId: string) => ({
+      requestId,
+      url:
+        view.status === "pending"
+          ? new URL(`/connect/${requestId}`, url).href
+          : null,
+      ...view,
+    });
+
+    if (
+      request.method === "POST" &&
+      (url.pathname === "/connections" ||
+        url.pathname === "/connections/requests")
+    ) {
       const body = yield* Effect.tryPromise({
         catch: () =>
           new DeploymentError({
@@ -401,7 +419,26 @@ const serveConnections = Effect.fn("serveConnections")(
         return tooLarge();
       }
 
-      return Response.json(yield* service.connect(caller, body));
+      if (url.pathname === "/connections") {
+        return Response.json(yield* service.connect(caller, body));
+      }
+
+      const { requestId, ...view } = yield* service.requestConnection(
+        caller,
+        body
+      );
+
+      return Response.json(linked(view, requestId));
+    }
+
+    const requestId = /^\/connections\/requests\/(?<id>[\w-]{43})$/u.exec(
+      url.pathname
+    )?.groups?.id;
+
+    if (requestId !== undefined && request.method === "GET") {
+      return Response.json(
+        linked(yield* service.connectionLink(requestId, caller), requestId)
+      );
     }
 
     const target =
@@ -429,6 +466,144 @@ const serveConnections = Effect.fn("serveConnections")(
   Effect.catchTag("DeploymentError", ({ message, status }) =>
     Effect.succeed(statusErrorResponse(status, message))
   )
+);
+
+const escapeHtml = (text: string) =>
+  text.replaceAll(/[&<>"']/gu, (character) => `&#${character.codePointAt(0)};`);
+
+const formPage = (status: number, body: string) =>
+  new Response(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect a provider</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem}input{font:inherit;width:100%;box-sizing:border-box;padding:.5rem;margin:.25rem 0 1rem}button{font:inherit;padding:.5rem 1rem}dt{font-weight:600}dd{margin:0 0 .5rem}</style></head><body>${body}</body></html>`,
+    {
+      headers: {
+        "cache-control": "no-store",
+        "content-security-policy":
+          "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        "content-type": "text/html; charset=utf-8",
+        "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff",
+      },
+      status,
+    }
+  );
+
+export type KeyProbe = (check: {
+  readonly headers: Readonly<Record<string, string>>;
+  readonly url: string;
+}) => Effect.Effect<number>;
+
+const fetchProbe: KeyProbe = (check) =>
+  HttpClient.get(check.url, { headers: check.headers }).pipe(
+    Effect.map((response) => response.status),
+    Effect.scoped,
+    Effect.provide(FetchHttpClient.layer),
+    Effect.orElseSucceed(() => 0)
+  );
+
+const connectFormPath = /^\/connect\/(?<id>[\w-]{43})$/u;
+
+export const serveConnectForm = Effect.fn("serveConnectForm")(
+  function* serveConnectForm<R>(
+    service: DeploymentService<R>,
+    request: Request,
+    probe: KeyProbe = fetchProbe
+  ): Effect.fn.Return<Response, never, R> {
+    const requestId = connectFormPath.exec(new URL(request.url).pathname)
+      ?.groups?.id;
+
+    if (
+      requestId === undefined ||
+      (request.method !== "GET" && request.method !== "POST")
+    ) {
+      return formPage(404, "<h1>Not found</h1>");
+    }
+
+    const answer = yield* Effect.gen(function* answer() {
+      const link = yield* service.connectionLink(requestId, null);
+
+      const describe = (view: typeof link) =>
+        `<dl><dt>Provider</dt><dd>${escapeHtml(view.provider)}</dd><dt>Name</dt><dd>${escapeHtml(view.name ?? "default, or the first free default-2, default-3, …")}</dd><dt>For the token</dt><dd>${escapeHtml(view.owner)}${view.shared ? ", shared with every token" : ""}</dd>${Object.entries(
+          view.settings
+        )
+          .map(
+            ([key, value]) =>
+              `<dt>${escapeHtml(key)}</dt><dd>${escapeHtml(value)}</dd>`
+          )
+          .join("")}</dl>`;
+
+      if (link.status === "connected") {
+        return formPage(
+          200,
+          `<h1>Connected</h1><p>The ${escapeHtml(link.provider)} connection ${escapeHtml(link.connection?.name ?? "")} is stored. You can close this page.</p>`
+        );
+      }
+
+      if (link.status === "expired") {
+        return formPage(
+          410,
+          "<h1>This link expired</h1><p>Ask the agent for a new one.</p>"
+        );
+      }
+
+      const form = (notice: string) =>
+        formPage(
+          notice === "" ? 200 : 400,
+          `<h1>Connect ${escapeHtml(link.provider)}</h1>${describe(link)}${notice}<form method="post" autocomplete="off"><label for="key">Enter ${escapeHtml(connectionKey[link.provider] ?? "the key")}</label><input id="key" name="key" type="password" autofocus><button type="submit">Store the key</button></form><p>The key goes to this instance only and is stored as a Worker secret; it is never shown again.</p>`
+        );
+
+      if (request.method === "GET") {
+        return form("");
+      }
+
+      const fields = yield* Effect.tryPromise({
+        catch: () =>
+          new DeploymentError({ message: "Unreadable form", status: 400 }),
+        try: request.text.bind(request),
+      });
+
+      const key = (new URLSearchParams(fields).get("key") ?? "").trim();
+
+      const check = connectionKeyCheck(link.provider, {
+        ...link.settings,
+        key,
+      });
+
+      const status = check === null ? null : yield* probe(check);
+
+      if (status === 401 || status === 403) {
+        return form(
+          `<p><strong>${escapeHtml(link.provider)} refused this key (HTTP ${status}). Nothing was stored.</strong></p>`
+        );
+      }
+
+      return yield* service.completeConnection(requestId, key).pipe(
+        Effect.map((done) =>
+          formPage(
+            200,
+            `<h1>Connected</h1><p>The ${escapeHtml(done.provider)} connection ${escapeHtml(done.connection?.name ?? "")} is stored${status === null || (status >= 200 && status < 300) ? "" : ` without a check by ${escapeHtml(done.provider)}`}. You can close this page and tell the agent.</p>`
+          )
+        ),
+        Effect.catchIf(
+          (error) => error.status === 400,
+          (error) =>
+            Effect.succeed(
+              form(`<p><strong>${escapeHtml(error.message)}</strong></p>`)
+            )
+        )
+      );
+    }).pipe(
+      Effect.catchTag("DeploymentError", ({ message, status }) =>
+        Effect.succeed(
+          formPage(
+            status,
+            `<h1>This link does not work</h1><p>${escapeHtml(message)}</p>`
+          )
+        )
+      )
+    );
+
+    return answer;
+  }
 );
 
 export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(

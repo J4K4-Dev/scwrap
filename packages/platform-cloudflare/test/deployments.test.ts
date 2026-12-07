@@ -5,10 +5,12 @@ import { Effect, Exit, Fiber, Predicate, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
+import { connectionBinding } from "../src/connection-binding.js";
 import { deploymentCloud } from "../src/deployment-cloud.js";
 import {
   callerHeader,
   installInstance,
+  serveConnectForm,
   serveDeploymentRequest,
 } from "../src/deployment-http.js";
 import {
@@ -2227,6 +2229,232 @@ describe("Durable Object classes", () => {
         expect((yield* h.service.catalog()).generation).toBe(
           back.manifest.generation
         );
+      })
+  );
+});
+
+const asText = Schema.decodeUnknownSync(Schema.String);
+
+const storedSecret = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({ secret: Schema.Struct({ key: Schema.String }) })
+  )
+);
+
+describe("connection links", () => {
+  it.effect(
+    "stores a key entered in the form at the link, never through the deployer routes, once, for the requesting token, until the link expires",
+    () =>
+      Effect.gen(function* connectionLinks() {
+        const h = yield* harness();
+
+        const deployers = yield* Effect.forEach(
+          ["default", "anna", "bob"],
+          (name) =>
+            digest(`${name}-secret`).pipe(
+              Effect.map((sha256) =>
+                name === "default"
+                  ? { name, sha256 }
+                  : {
+                      name,
+                      rules: [
+                        {
+                          roles: ["deploy" as const],
+                          scrapers: [`${name}-*`],
+                        },
+                      ],
+                      sha256,
+                    }
+              )
+            )
+        );
+
+        const api = (
+          token: string,
+          path: string,
+          body?: Readonly<Record<string, Schema.Json>>
+        ) =>
+          serveDeploymentRequest(
+            h.service,
+            new Request(
+              `https://instance.test${path}`,
+              body === undefined
+                ? { headers: { authorization: `Bearer ${token}-secret` } }
+                : {
+                    body: JSON.stringify(body),
+                    headers: { authorization: `Bearer ${token}-secret` },
+                    method: "POST",
+                  }
+            ),
+            deployers
+          ).pipe(
+            Effect.flatMap((response) =>
+              Effect.promise(response.json.bind(response)).pipe(
+                Effect.map((json) => ({
+                  body: Schema.decodeUnknownSync(
+                    Schema.Record(Schema.String, Schema.Json)
+                  )(json),
+                  status: response.status,
+                }))
+              )
+            )
+          );
+
+        const probed: string[] = [];
+        let verdict = 200;
+
+        const form = (url: string, key?: string) =>
+          serveConnectForm(
+            h.service,
+            new Request(
+              url,
+              key === undefined
+                ? {}
+                : { body: new URLSearchParams({ key }), method: "POST" }
+            ),
+            (check) =>
+              Effect.sync(() => {
+                probed.push(check.headers["X-Browser-Use-API-Key"] ?? "");
+
+                return verdict;
+              })
+          ).pipe(
+            Effect.flatMap((response) =>
+              Effect.promise(response.text.bind(response)).pipe(
+                Effect.map((text) => ({ status: response.status, text }))
+              )
+            )
+          );
+
+        const binding = yield* connectionBinding(
+          "browser-use",
+          "anna",
+          "probe"
+        );
+
+        expect(
+          (yield* api("anna", "/connections/requests", {
+            provider: "browser-use",
+            settings: { key: "bu-in-chat" },
+          })).status
+        ).toBe(400);
+        expect(
+          (yield* api("anna", "/connections/requests", {
+            provider: "workers-ai",
+          })).status
+        ).toBe(400);
+        expect(
+          (yield* api("anna", "/connections/requests", {
+            provider: "browser-use",
+            shared: true,
+          })).status
+        ).toBe(403);
+
+        const requested = yield* api("anna", "/connections/requests", {
+          name: "probe",
+          provider: "browser-use",
+        });
+
+        expect(requested.status).toBe(200);
+        expect(requested.body).toMatchObject({
+          connection: null,
+          expiresAt: 30 * 60_000,
+          name: "probe",
+          owner: "anna",
+          status: "pending",
+        });
+
+        const requestId = asText(requested.body.requestId);
+        const url = asText(requested.body.url);
+
+        const storedKey = () =>
+          storedSecret(h.remote.secrets.get(binding)).secret.key;
+
+        expect(url).toBe(`https://instance.test/connect/${requestId}`);
+        expect(
+          (yield* api("bob", `/connections/requests/${requestId}`)).status
+        ).toBe(404);
+        expect(
+          (yield* api("default", `/connections/requests/${requestId}`)).body
+            .status
+        ).toBe("pending");
+
+        const page = yield* form(url);
+
+        expect(page.status).toBe(200);
+        expect(page.text).toContain("Connect browser-use");
+        expect(page.text).toContain('type="password"');
+
+        verdict = 401;
+        const refused = yield* form(url, "bu-wrong");
+
+        expect(refused.status).toBe(400);
+        expect(refused.text).toContain("refused this key");
+        expect(h.remote.secrets.has(binding)).toBe(false);
+
+        verdict = 200;
+        const stored = yield* form(url, " bu-right\n");
+
+        expect(stored.status).toBe(200);
+        expect(stored.text).toContain("connection probe is stored");
+        expect(probed).toEqual(["bu-wrong", "bu-right"]);
+        expect(
+          JSON.parse(h.remote.secrets.get(binding) ?? "null")
+        ).toMatchObject({
+          name: "probe",
+          owner: "anna",
+          secret: { key: "bu-right" },
+          shared: false,
+        });
+
+        const done = yield* api("anna", `/connections/requests/${requestId}`);
+
+        expect(done.body).toMatchObject({
+          connection: {
+            name: "probe",
+            owner: "anna",
+            provider: "browser-use",
+            shared: false,
+          },
+          status: "connected",
+          url: null,
+        });
+        expect(JSON.stringify(done.body)).not.toContain("bu-right");
+
+        yield* form(url, "bu-replayed");
+
+        expect(storedKey()).toBe("bu-right");
+
+        const late = yield* api("anna", "/connections/requests", {
+          name: "late",
+          provider: "browser-use",
+        });
+
+        yield* TestClock.adjust("31 minutes");
+
+        expect((yield* form(asText(late.body.url), "bu-late")).status).toBe(
+          410
+        );
+        expect(
+          (yield* api(
+            "anna",
+            `/connections/requests/${asText(late.body.requestId)}`
+          )).body.status
+        ).toBe("expired");
+        expect(
+          (yield* form(`https://instance.test/connect/${"x".repeat(43)}`))
+            .status
+        ).toBe(404);
+
+        const keyless = yield* api("bob", "/connections/requests", {
+          provider: "browser-run",
+        });
+
+        expect(keyless.body).toMatchObject({
+          connection: { name: "default", owner: "bob" },
+          status: "connected",
+          url: null,
+        });
       })
   );
 });

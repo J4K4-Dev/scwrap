@@ -1,8 +1,11 @@
 import {
   AccessCommand,
   ConnectionEntry,
+  ConnectionName,
+  ConnectionProvider,
   ConnectionRequest,
   ConnectionSecret,
+  connectionKey,
   DeploymentCommand as ScraperDeploymentCommand,
   PlatformRollbackCommand,
   RemovalCommand,
@@ -134,6 +137,46 @@ const retiredSecrets = [
 const ConnectionEntries = Schema.Array(
   Schema.Struct({ ...ConnectionEntry.fields, binding: Schema.String })
 );
+
+const linkLifetimeMillis = 30 * 60_000;
+
+const linkRetentionMillis = 24 * 60 * 60_000;
+
+const ConnectionLinkRequest = Schema.Struct({
+  name: Schema.optionalKey(ConnectionName),
+  provider: ConnectionProvider,
+  settings: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  shared: Schema.optionalKey(Schema.Boolean),
+});
+
+const StoredLink = Schema.Struct({
+  admin: Schema.Boolean,
+  connection: Schema.optionalKey(ConnectionEntry),
+  createdAt: Schema.Number,
+  expiresAt: Schema.Number,
+  hash: Schema.String,
+  name: Schema.optional(ConnectionName),
+  owner: Schema.String,
+  provider: ConnectionProvider,
+  settings: Schema.Record(Schema.String, Schema.String),
+  shared: Schema.Boolean,
+});
+
+const linkStatus = (link: typeof StoredLink.Type, now: number) => {
+  if (link.connection !== undefined) {
+    return "connected" as const;
+  }
+
+  return now > link.expiresAt ? ("expired" as const) : ("pending" as const);
+};
+
+const connectBody = (link: typeof StoredLink.Type, key?: string) =>
+  JSON.stringify({
+    name: link.name,
+    provider: link.provider,
+    secret: { ...link.settings, key },
+    shared: link.shared || undefined,
+  });
 
 const PlatformDeploymentCommand = Schema.Struct({
   deploymentId: Schema.String,
@@ -1293,6 +1336,151 @@ export const deploymentService = Effect.fn("deploymentService")(
       return Struct.omit(entry, ["binding"]);
     });
 
+    const links = read("connection-links", Schema.Array(StoredLink)).pipe(
+      Effect.map((stored) => stored ?? [])
+    );
+
+    const saveLinks = Effect.fnUntraced(function* saveLinks(
+      kept: readonly (typeof StoredLink.Type)[]
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+
+      yield* state.put(
+        "connection-links",
+        JSON.stringify(
+          kept.filter((link) => link.createdAt + linkRetentionMillis > now)
+        )
+      );
+    });
+
+    const linkView = Effect.fnUntraced(function* linkView(
+      link: typeof StoredLink.Type
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+
+      return {
+        connection: link.connection ?? null,
+        expiresAt: link.expiresAt,
+        name: link.connection?.name ?? link.name ?? null,
+        owner: link.owner,
+        provider: link.provider,
+        settings: link.settings,
+        shared: link.shared,
+        status: linkStatus(link, now),
+      };
+    });
+
+    const findLink = Effect.fnUntraced(function* findLink(requestId: string) {
+      const hash = yield* deploymentDigest(requestId);
+      const stored = yield* links;
+      const link = stored.find((other) => other.hash === hash);
+
+      if (link === undefined) {
+        return yield* invalid(
+          "No connection request has this ID: it is mistyped or more than a day old",
+          404
+        );
+      }
+
+      return { link, stored };
+    });
+
+    const requestConnection = Effect.fn("Deployment.requestConnection")(
+      function* requestConnection(
+        token: { readonly name: string; readonly admin: boolean },
+        body: string
+      ) {
+        const request = yield* decode(ConnectionLinkRequest, body);
+        const settings = request.settings ?? {};
+        const keyed = connectionKey[request.provider] !== null;
+
+        if (Object.hasOwn(settings, "key")) {
+          return yield* invalid(
+            "The key is not a setting: the person enters it in the form at the link this answers"
+          );
+        }
+
+        yield* Schema.decodeUnknownEffect(ConnectionSecret[request.provider])(
+          keyed ? { ...settings, key: "entered-in-the-form" } : settings,
+          { onExcessProperty: "error" }
+        ).pipe(
+          Effect.mapError((issue) =>
+            invalid(`Invalid ${request.provider} connection: ${issue.message}`)
+          )
+        );
+
+        if (request.shared === true && !token.admin) {
+          return yield* invalid(
+            "Only the default deployer token shares a connection",
+            403
+          );
+        }
+
+        const bytes = crypto.getRandomValues(new Uint8Array(32));
+
+        const requestId = btoa(String.fromCodePoint(...bytes))
+          .replaceAll("+", "-")
+          .replaceAll("/", "_")
+          .replace(/=+$/u, "");
+
+        const now = yield* Clock.currentTimeMillis;
+
+        const pending = {
+          admin: token.admin,
+          createdAt: now,
+          expiresAt: now + linkLifetimeMillis,
+          hash: yield* deploymentDigest(requestId),
+          name: request.name,
+          owner: token.name,
+          provider: request.provider,
+          settings,
+          shared: request.shared === true,
+        };
+
+        const link = keyed
+          ? pending
+          : {
+              ...pending,
+              connection: yield* connect(token, connectBody(pending)),
+            };
+
+        yield* saveLinks([...(yield* links), link]);
+
+        return { requestId, ...(yield* linkView(link)) };
+      }
+    );
+
+    const completeConnection = Effect.fn("Deployment.completeConnection")(
+      function* completeConnection(requestId: string, key: string) {
+        const { link, stored } = yield* findLink(requestId);
+        const view = yield* linkView(link);
+
+        if (view.status === "connected") {
+          return yield* invalid("This link was already used", 409);
+        }
+
+        if (view.status === "expired") {
+          return yield* invalid(
+            "This link expired: ask for a new one with create_connection",
+            410
+          );
+        }
+
+        const connection = yield* connect(
+          { admin: link.admin, name: link.owner },
+          connectBody(link, key === "" ? undefined : key)
+        );
+
+        const done = { ...link, connection };
+
+        yield* saveLinks(
+          stored.map((other) => (other === link ? done : other))
+        );
+
+        return yield* linkView(done);
+      }
+    );
+
     return {
       access: read("active", Manifest).pipe(
         Effect.map((active) => active?.access ?? null)
@@ -1362,10 +1550,26 @@ export const deploymentService = Effect.fn("deploymentService")(
             );
           })
         ),
+      completeConnection: (requestId: string, key: string) =>
+        lock.withPermit(completeConnection(requestId, key)),
       connect: (
         token: { readonly name: string; readonly admin: boolean },
         body: string
       ) => lock.withPermit(connect(token, body)),
+      connectionLink: (
+        requestId: string,
+        token: { readonly name: string; readonly admin: boolean } | null
+      ) =>
+        lock.withPermit(
+          findLink(requestId).pipe(
+            Effect.filterOrFail(
+              ({ link }) =>
+                token === null || token.admin || link.owner === token.name,
+              () => invalid("This connection request is another token's", 404)
+            ),
+            Effect.flatMap(({ link }) => linkView(link))
+          )
+        ),
       connections: connections.pipe(
         Effect.map((entries) =>
           entries.map((entry) => Struct.omit(entry, ["binding"]))
@@ -1408,6 +1612,10 @@ export const deploymentService = Effect.fn("deploymentService")(
           };
         })
       ),
+      requestConnection: (
+        token: { readonly name: string; readonly admin: boolean },
+        body: string
+      ) => lock.withPermit(requestConnection(token, body)),
       rotate: (name: string, value: string | null) =>
         lock.withPermit(rotate(name, value)),
       status: (id: string) =>
