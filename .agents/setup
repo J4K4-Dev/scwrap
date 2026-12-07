@@ -3,12 +3,34 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-pnpm_version="$(node -p "require('./package.json').packageManager.split('@')[1]")"
+mise_version=2026.12.5
 
-if [[ "$(cd /tmp && pnpm --version 2>/dev/null || true)" != "$pnpm_version" ]]; then
-  echo "setup: installing pnpm ${pnpm_version}"
-  sudo npm install --global --force "pnpm@${pnpm_version}"
-fi
+# mise installs the Node, Bun and pnpm versions the repository declares
+# (.nvmrc, package.json's devEngines and packageManager). Its shims sit next
+# to mise in ~/.local/bin, ahead of the orb image's tools in /usr/local/bin;
+# a repository that declares no version falls through to the image's tool.
+install_toolchain() {
+  if [[ "$("$HOME/.local/bin/mise" --version 2> /dev/null | cut -d' ' -f1)" != "$mise_version" ]]; then
+    curl -fsSL --compressed https://mise.run | MISE_VERSION="v$mise_version" MISE_QUIET=1 sh
+  fi
+  mkdir -p "$HOME/.config/mise"
+  cat > "$HOME/.config/mise/config.toml" << 'TOML'
+[settings]
+idiomatic_version_file_enable_tools = ["node", "bun", "npm", "pnpm", "yarn"]
+trusted_config_paths = ["/home/user/workspace"]
+TOML
+  local tool
+  for tool in node npm npx bun bunx pnpm pnpx; do
+    ln -sfn mise "$HOME/.local/bin/$tool"
+  done
+  export PATH="$HOME/.local/bin:$PATH"
+  hash -r
+  mise install --yes
+  mise ls --current
+}
+
+echo "setup: Node and pnpm from .nvmrc and package.json"
+install_toolchain
 
 if ! command -v /usr/lib/postgresql/18/bin/pg_dump >/dev/null; then
   echo "setup: installing the PostgreSQL 18 client for apps/infra/database/verify.sh"
