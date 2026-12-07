@@ -7,7 +7,7 @@ import { deploymentCloud } from "./deployment-cloud.js";
 import { callerHeader, serveConnectForm, serveDeploymentRequest } from "./deployment-http.js";
 import { accessTokens } from "./bearer.js";
 import { serveBuildRequest } from "./build-route.js";
-import { serveDeployMcp } from "./deploy-mcp.js";
+import { serveControllerMcp } from "./controller-mcp.js";
 
 const run = effect => Effect.runPromise(effect);
 const io = operation => Effect.tryPromise({try: operation, catch: () => new DeploymentError({message:"Deployment storage unavailable",status:503})});
@@ -62,7 +62,7 @@ const build = async (request, env, serve) => {
 const mcp = async (request, env) => {
   const deployers = accessTokens(env.DEPLOYER_TOKEN_SHA256, await deploymentsOf(env).access());
   const noBuilder = async () => Response.json({code:'unavailable',error:'The instance has no builder'},{status:503});
-  return run(serveDeployMcp({
+  return run(serveControllerMcp({
     builder: env.BUILDER && env.TOOLCHAIN ? forwarded => env.BUILDER.fetch(forwarded) : noBuilder,
     controller: forwarded => deploymentsOf(env).fetch(forwarded),
     identify: code => env.RELEASE.identify(code),

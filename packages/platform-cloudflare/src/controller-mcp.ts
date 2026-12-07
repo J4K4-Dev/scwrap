@@ -322,8 +322,8 @@ const forwardToRelease = (route: McpRoute, request: Request) =>
       route.release(new Request(new URL("/mcp", request.url), request)),
   });
 
-export const serveDeployMcp = Effect.fn("Instance.deployMcp")(
-  function* serveDeployMcp(
+export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
+  function* serveControllerMcp(
     route: McpRoute,
     request: Request
   ): Effect.fn.Return<Response, Error> {
@@ -414,7 +414,7 @@ export const serveDeployMcp = Effect.fn("Instance.deployMcp")(
       );
     };
 
-    const submit = Effect.fn("Instance.deployMcp.submit")(function* submit(
+    const submit = Effect.fn("Instance.controllerMcp.submit")(function* submit(
       verb: "remove" | "rollback",
       input: {
         readonly deploymentId?: string;
@@ -496,7 +496,7 @@ export const serveDeployMcp = Effect.fn("Instance.deployMcp")(
       {
         instructions: readsAny(token.value)
           ? `${instructions} ${runInstructions}`
-          : instructions,
+          : `${instructions} This token has no run access; a token with run access sees list_scrapers, run_scraper and the other run tools on this same server.`,
         path:
           new URL(request.url).pathname === "/deploy-mcp"
             ? "/deploy-mcp"

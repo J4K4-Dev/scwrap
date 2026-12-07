@@ -113,7 +113,7 @@ curl -sS "$SCWRAP_INSTANCE_URL/results/<resultId>/items" \
 
 ## With MCP
 
-The instance serves an MCP server at `/mcp`. Connect it in your agent as a remote MCP server with the header `Authorization: Bearer <run token>`.
+The instance serves one MCP server at `/mcp`. Connect it in your agent as a remote MCP server with the header `Authorization: Bearer <run token>`. A token that may also deploy sees the deploy tools on the same server ([Who sees which tools](../instance/mcp.md#who-sees-which-tools)).
 
 An agent then works in a few calls:
 

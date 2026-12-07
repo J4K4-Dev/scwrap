@@ -3,7 +3,7 @@ title: MCP server
 description: Every instance serves one MCP server at /mcp. A token with run access lists Scrapers, reads their schemas, runs them and reads the items; a token with deploy access checks, deploys, removes and rolls back Scrapers, reads deployment state and manages provider connections; a token with both gets every tool.
 ---
 
-An instance serves a [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`. It gives an AI agent the same abilities as the HTTP API and the deployment service, as tools. Which tools an agent sees, and may call, follows the roles of its token ([Who sees which tools](#who-sees-which-tools)).
+An instance serves one [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`. It gives an AI agent the same abilities as the HTTP API and the deployment service, as tools. Every agent connects to the same URL; which tools it sees, and may call, follows the roles of its token ([Who sees which tools](#who-sees-which-tools)).
 
 ## Connect
 
@@ -26,6 +26,8 @@ A client on `2026-07-28` sends every request on its own, with no session. A clie
 | An access table token with both | Every tool. |
 
 `tools/list` lists only the tools the token may call, and calling another answers that the tool is not found. Within a tool the token's rules still apply per Scraper, as on HTTP.
+
+Each `default` token holds one role, so it sees only half the tools. To let one agent run and deploy through a single connection, give it its own [access table](infrastructure.md#the-access-table) entry with both roles, such as `{ "scrapers": ["*"], "roles": ["run", "deploy"] }`.
 
 ## Tools
 
@@ -127,7 +129,7 @@ A cursor is the number of items before the page, as a string. A stored result ne
 
 ### Deploy tools
 
-Each tool calls the instance's deployer route in process and answers its body, so the answers, the checks and the guarantees are the same as for the CLI. `remove_scraper` and `rollback_scraper` read the generation and send the command to `POST /deployments`. The build tools call [`/builds`](deployment-service.md#builds) and answer its build status:
+Each tool calls the instance's deployment route in process and answers its body, so the answers, the checks and the guarantees are the same as for the CLI. `remove_scraper` and `rollback_scraper` read the generation and send the command to `POST /deployments`. The build tools call [`/builds`](deployment-service.md#builds) and answer its build status:
 
 | Parameter | Meaning |
 | --- | --- |
@@ -185,6 +187,6 @@ A `2025-11-25` session keeps no state on the instance. Its `Mcp-Session-Id` hold
 
 ## Source
 
-- [deploy-mcp.ts](../../packages/platform-cloudflare/src/deploy-mcp.ts): `/mcp` on the controller Worker, the deploy tools and the forwarding of the run tools
+- [controller-mcp.ts](../../packages/platform-cloudflare/src/controller-mcp.ts): `/mcp` on the controller Worker, the deploy tools and the forwarding of the run tools
 - [instance-mcp.ts](../../packages/platform-cloudflare/src/instance-mcp.ts): the run tools on the release Worker and the transport both share
 - [instance-mcp.test.ts](../../packages/platform-cloudflare/test/instance-mcp.test.ts), [build-route.test.ts](../../packages/platform-cloudflare/test/build-route.test.ts)

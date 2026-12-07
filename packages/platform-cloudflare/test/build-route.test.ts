@@ -12,7 +12,7 @@ import {
 import { Effect, Ref, Schema } from "effect";
 
 import { serveBuildRequest } from "../src/build-route.js";
-import { serveDeployMcp } from "../src/deploy-mcp.js";
+import { serveControllerMcp } from "../src/controller-mcp.js";
 import { serveDeploymentRequest } from "../src/deployment-http.js";
 import type { DeploymentService } from "../src/deployment-service.js";
 import { McpFailure, serveInstanceMcp } from "../src/instance-mcp.js";
@@ -183,7 +183,7 @@ const instance = Effect.fn("instance")(function* instance(options: {
     params: { readonly arguments?: Schema.Json; readonly name?: string },
     path = "/mcp"
   ) =>
-    serveDeployMcp(
+    serveControllerMcp(
       route,
       new Request(`https://instance.test${path}`, {
         body: JSON.stringify({
@@ -411,9 +411,9 @@ describe("serveBuildRequest", () => {
   );
 
   it.effect(
-    "deploys through the deployer MCP with the same build route and refuses other tokens",
+    "deploys through the deploy tools of /mcp with the same build route and refuses other tokens",
     () =>
-      Effect.gen(function* deployMcp() {
+      Effect.gen(function* deployTools() {
         const { built, deployed, tool } = yield* instance({ deploy: true });
         const files = { "hn-top.ts": "export default {};" };
 
@@ -453,7 +453,7 @@ describe("serveBuildRequest", () => {
   );
 
   it.effect(
-    "reads deployment state through the deployer MCP from the controller's routes",
+    "reads deployment state through the deploy tools of /mcp from the controller's routes",
     () =>
       Effect.gen(function* readDeployments() {
         const { failure, mcp, tool } = yield* instance({ deploy: true });
@@ -523,7 +523,7 @@ describe("serveBuildRequest", () => {
   );
 
   it.effect(
-    "removes a Release through the deployer MCP once per deploymentId and keeps a named token to its own Scrapers",
+    "removes a Release through the deploy tools of /mcp once per deploymentId and keeps a named token to its own Scrapers",
     () =>
       Effect.gen(function* removeScraper() {
         const { deployed, failure, tool } = yield* instance({ deploy: false });
