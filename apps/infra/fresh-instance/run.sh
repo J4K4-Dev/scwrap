@@ -11,6 +11,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 infra=$(cd "$here/.." && pwd)
 repo=$(cd "$infra/../.." && pwd)
 started=$(date +%s)
+# shellcheck source=settle.sh
+. "$here/settle.sh"
 
 for name in CLOUDFLARE_API_TOKEN SCWRAP_INSTANCE_URL SCWRAP_INSTANCE_DEPLOY_TOKEN; do
   if [ -z "${!name:-}" ]; then
@@ -175,10 +177,8 @@ expect_status() {
 
 step "Applying the access table"
 apply_access with-other
-for _ in $(seq 1 45); do
-  [ "$(as_token "$team_token" "$url/scrapers")" = 200 ] && break
-  sleep 2
-done
+settle 45 200 as_token "$team_token" "$url/scrapers" ||
+  { echo "The team token did not answer 200 five times in a row after applying the access table" >&2; exit 1; }
 expect_status 403 "A deploy-only entry reading the access table" "$other_deployer" "$url/platform-deployments/access"
 [ "$(cd "$repo" && pnpm -s scwrap access show </dev/null | jq -r '.team.rules[0].scrapers[0]')" = 'earth*' ] ||
   { echo "scwrap access show does not print the applied table" >&2; exit 1; }
@@ -210,12 +210,7 @@ expect_status 404 "A deploy-only entry listing Scrapers to run" "$other_deployer
 
 step "Revoking the other entry at runtime"
 apply_access without-other
-refused=0
-for _ in $(seq 1 45); do
-  if [ "$(as_token "$other_token" "$url/scrapers")" = 401 ]; then refused=$((refused + 1)); else refused=0; fi
-  [ "$refused" -ge 5 ] && break
-  sleep 2
-done
+settle 45 401 as_token "$other_token" "$url/scrapers" || true
 expect_status 401 "The revoked token" "$other_token" "$url/scrapers"
 expect_status 200 "The team token after revoking another" "$team_token" "$url/results/$scoped_id"
 expect_status 200 "The default run token after revoking another" "$SCWRAP_INSTANCE_RUN_TOKEN" "$url/results/$scoped_id"
