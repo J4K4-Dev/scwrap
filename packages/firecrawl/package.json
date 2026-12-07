@@ -1,6 +1,6 @@
 {
   "name": "@scwrap/firecrawl",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Firecrawl Cloud and self-hosted Firecrawl for Scwrap: scrape a page to Markdown or HTML and map a site, through the instance front desk.",
   "homepage": "https://scwrap.dev",
   "license": "MIT",

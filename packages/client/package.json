@@ -1,6 +1,6 @@
 {
   "name": "@scwrap/client",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Typed client for a Scwrap instance: run Scrapers and read their results.",
   "homepage": "https://scwrap.dev",
   "license": "MIT",
