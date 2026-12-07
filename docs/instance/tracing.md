@@ -207,6 +207,6 @@ The backend's access controls decide who can read the traces; a `traceUrl` is on
 - [tracing.ts](../../packages/platform-cloudflare/src/tracing.ts): the OTLP exporter, the sandbox's exporter and the front desk's forwarding
 - [release-sandbox.ts](../../packages/platform-cloudflare/src/release-sandbox.ts): the sandbox's `Sandbox.run` span
 - [runtime-entry.ts](../../packages/platform-cloudflare/src/runtime-entry.ts): the Worker's per-request tracer, the Run owner's tracer and the `Traces` entrypoint
-- [instance-traces.ts](../../apps/infra/src/instance-traces.ts): the checks on the tracing variables
-- [instance-secret.ts](../../apps/infra/src/instance-secret.ts): the headers' and token's Secrets Store secrets
+- [instance-traces.ts](../../packages/instance/src/instance-traces.ts): the checks on the tracing variables
+- [instance-secret.ts](../../packages/instance/src/instance-secret.ts): the headers' and token's Secrets Store secrets
 - [alchemy.traces-dashboard.ts](../../apps/infra/alchemy.traces-dashboard.ts) and [traces-dashboard.ts](../../apps/infra/src/traces-dashboard.ts): the Axiom Runs dashboard

@@ -6,6 +6,11 @@ export class InstanceInfrastructureError extends Schema.TaggedError<InstanceInfr
   { message: Schema.String }
 ) {}
 
+export const configuredSecret = (
+  value: Redacted.Redacted | undefined,
+  variable: string
+) => (value === undefined ? Config.Redacted(variable) : Config.succeed(value));
+
 export const instanceRequest = Effect.fn("InstanceInfrastructure.request")(
   function* request(
     accountId: string,
@@ -52,3 +57,10 @@ export const instanceResponse = <A, I>(schema: Schema.Codec<A, I>) =>
       schema,
     ])
   );
+
+export const deleteWorker = (accountId: string, workerName: string) =>
+  instanceRequest(
+    accountId,
+    "DELETE",
+    `/workers/scripts/${encodeURIComponent(workerName)}?force=true`
+  ).pipe(Effect.asVoid);

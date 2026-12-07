@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ConfigProvider, Effect, Option, Result } from "effect";
 
-import { instanceTraces } from "./instance-traces.ts";
+import { instanceTraces } from "../src/instance-traces.js";
 
 const settingsOf = (variables: Readonly<Record<string, string>>) =>
   instanceTraces().pipe(

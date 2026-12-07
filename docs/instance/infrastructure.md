@@ -1,59 +1,22 @@
 ---
 title: Infrastructure
-description: Set up your own Scwrap instance in a Cloudflare account with three values, then the reference for what the ScwrapInstance Stack creates and how it is configured.
+description: Set up a Scwrap instance with @scwrap/instance, and the reference for what the Scwrap repository's ScwrapInstance Stack creates and how it is configured.
 ---
 
-An instance is one stage of the Alchemy Stack `ScwrapInstance` in [`apps/infra/alchemy.instance.ts`](../../apps/infra/alchemy.instance.ts): two Workers, a proxy relay Container and two R2 buckets in your Cloudflare account, at a hostname of your own. Each stage has its own state, resources and credentials.
+An instance is one stage of an Alchemy Stack: three Workers, a proxy relay Container and R2 buckets in your Cloudflare account. Each stage has its own state, resources and credentials.
 
 ## Setting up a new instance
 
-You need a Cloudflare account on the Workers Paid plan ($5 a month, [Monthly cost](#monthly-cost)) with R2 enabled, a domain in that account, and Node.js and pnpm ([Requirements](../getting-started/installation.md#requirements)). The whole setup takes about five minutes.
+Declare it in your own repository with [`@scwrap/instance`](../../packages/instance/src/instance.ts), next to your Scrapers, and deploy both with `alchemy deploy` ([Installation](../getting-started/installation.md)). That needs one Cloudflare token; everything else is generated or defaulted.
 
-1. **Get the repository.**
+The rest of this page describes the Scwrap repository's own Stack, `ScwrapInstance` in [`apps/infra/alchemy.instance.ts`](../../apps/infra/alchemy.instance.ts). It composes the same resources from the variables below, with the platform built from the repository's sources instead of the package's prebuilt bundles. It deploys `scwrap.j4k4.dev` and the [fresh-instance test](#testing-a-fresh-install):
 
-   ```sh
-   git clone https://github.com/J4K4-Dev/scwrap.git && cd scwrap && pnpm install
-   ```
+```sh
+pnpm infra:instance:setup --stage acme     # asks for the URL and two tokens, writes .env.acme
+pnpm infra:instance:deploy --stage acme
+```
 
-2. **Run the setup** with a stage name of your choice, such as `acme`. The stage names the Workers, `scwrap-instance-<stage>`.
-
-   ```sh
-   pnpm infra:instance:setup --stage acme
-   ```
-
-   It asks for three values and writes them, with everything it derives or generates, to `.env.acme` in the repository root, which Git ignores:
-
-   | It asks for | What to enter |
-   | --- | --- |
-   | Instance URL | An HTTPS origin on a domain in the account, such as `https://scwrap.example.com`. The hostname must not be in use yet. |
-   | Infrastructure token | Open [Create the infrastructure token](https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22c1fde68c7bcc44588cbb6ddbc16d6480%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%225e33b7d77788455c9fdf18cbd38ee5a0%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22adc8fa2bc6124928a8b3314dc63a1235%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22bdbcd690c763475a985e8641dddc09f7%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22bf7481a1826f439697cb59a20b22293e%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22e086da7e2179491d91ee5f35b3ca210a%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%226c8a3737f07f46369c1ea1f22138daaf%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22c8fed203ed3043cba015a93ad1616f1f%22%2C%22type%22%3A%22edit%22%7D%5D&name=scwrap-instance), choose the account, keep every permission it selects, create the token and paste it. |
-   | Deployment token | Open [Create the deployment token](https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22e086da7e2179491d91ee5f35b3ca210a%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22adc8fa2bc6124928a8b3314dc63a1235%22%2C%22type%22%3A%22edit%22%7D%5D&name=scwrap-instance-deploy), the same way. The instance keeps it to install Releases. |
-
-   It finds the account ID and the zone of your hostname with the infrastructure token, and generates the run token and the deployer token. Run it again at any time: it keeps what the file holds and asks only for what is missing.
-
-3. **Deploy the instance.**
-
-   ```sh
-   pnpm infra:instance:deploy --stage acme
-   ```
-
-   Alchemy shows the plan, every resource as `create`, and asks `Deploy?` before it applies it; it takes about a minute and a half. When the account already holds other Workers or Secrets Store secrets, the command stops and lists them; put the instance in an account of its own, or add `SCWRAP_INSTANCE_SHARED_ACCOUNT=accept` to `.env.acme` ([A dedicated account](#a-dedicated-account)).
-
-4. **Deploy the example Scraper and run it.** The [`scwrap` CLI](../deploy/cli.md) reads the instance URL and deployer token from the environment, so load the file first:
-
-   ```sh
-   set -a; . ./.env.acme; set +a
-   pnpm turbo run build --filter='@scwrap/infra^...'
-   pnpm scwrap deploy earthquakes
-   curl -sS -H "authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN" -H 'content-type: application/json' \
-     -d '{"minMagnitude":"2.5","period":"day"}' "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run"
-   ```
-
-   A new Release takes a few seconds to reach the edge; until then the run answers `unknown_scraper`, so try again. The answer holds a `resultId`. Read the Run with `GET /results/<resultId>` and its items with `GET /results/<resultId>/items` ([HTTP API](http-api.md)), or connect an MCP client to `/mcp` ([MCP](mcp.md)).
-
-Give callers the run token, `SCWRAP_INSTANCE_RUN_TOKEN`, and your Scraper repository's deploys the deployer token, `SCWRAP_INSTANCE_DEPLOYER_TOKEN` ([Tokens](#tokens)). Deploy your own Scrapers from their repository ([Installation](../getting-started/installation.md)). Running `pnpm infra:instance:deploy --stage acme` again upgrades the platform and keeps every installed Release.
-
-Keep `.env.acme` safe: it holds every credential of the instance. To keep them in a secret manager instead, store the same names there and start the commands with them in the environment, such as `op run -- pnpm infra:instance:deploy --stage acme`; values in the environment take precedence over the file.
+`.env.acme` holds every credential of the instance; values in the environment take precedence over the file.
 
 ### Removing an instance
 
@@ -319,7 +282,7 @@ It takes the three required [variables](#variables) from the environment, and it
 
 ## Rules for the URL
 
-The instance URL must be an HTTPS origin without credentials, query, fragment or a path. workers.dev URLs are refused. So are cloud-backed `alchemy dev` and resource adoption.
+The instance URL must be an HTTPS origin without credentials, query, fragment or a path. This Stack refuses workers.dev URLs; `@scwrap/instance` serves on the controller's workers.dev URL when it has no `domain`. So are cloud-backed `alchemy dev` and resource adoption.
 
 ## Rotating secrets
 
@@ -344,7 +307,7 @@ Other changes to the release Worker's secrets, such as Cloudflare's own secret c
 
 ## The Container application
 
-The proxy relay's Container application is declared by a small native-API provider in [`instance-container.ts`](../../apps/infra/src/instance-container.ts), because the pinned Alchemy Container provider can only declare a deprecated scheduling policy.
+The proxy relay's Container application is declared by a small native-API provider in [`instance-container.ts`](../../packages/instance/src/instance-container.ts), because the pinned Alchemy Container provider can only declare a deprecated scheduling policy.
 
 - The provider verifies the application's name, policy and namespace before it accepts an existing application or deletes a recorded one.
 - A lost create response is recovered by the stable generated name, without a second create.
@@ -366,5 +329,5 @@ Both build the docs first. Every page loads the [Amp feedback widget](https://am
 
 - [alchemy.instance.ts](../../apps/infra/alchemy.instance.ts): the Stack
 - [alchemy.docs.ts](../../apps/infra/alchemy.docs.ts): the docs site
-- [instance-worker.ts](../../apps/infra/src/instance-worker.ts), [instance-controller.ts](../../apps/infra/src/instance-controller.ts), [instance-container.ts](../../apps/infra/src/instance-container.ts), [instance-secret.ts](../../apps/infra/src/instance-secret.ts): its resources
-- [instance-metadata.ts](../../apps/infra/src/instance-metadata.ts): the Worker's nonsecret metadata
+- [instance-worker.ts](../../packages/instance/src/instance-worker.ts), [instance-controller.ts](../../packages/instance/src/instance-controller.ts), [instance-container.ts](../../packages/instance/src/instance-container.ts), [instance-secret.ts](../../packages/instance/src/instance-secret.ts): its resources
+- [instance-metadata.ts](../../packages/instance/src/instance-metadata.ts): the Worker's nonsecret metadata

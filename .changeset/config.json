@@ -12,7 +12,8 @@
       "@scwrap/platform-apify",
       "@scwrap/captcha-templates",
       "@scwrap/ai-cloudflare",
-      "@scwrap/firecrawl"
+      "@scwrap/firecrawl",
+      "@scwrap/instance"
     ]
   ],
   "changedFilePatterns": ["src/**", "bin/**", "README.md"],

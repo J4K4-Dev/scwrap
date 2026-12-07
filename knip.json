@@ -29,6 +29,9 @@
     },
     "packages/ui": {
       "entry": ["src/worker.ts", "src/client/main.ts"]
+    },
+    "packages/instance": {
+      "entry": ["scripts/*.ts"]
     }
   },
   "ignoreDependencies": ["@effect/language-service"]

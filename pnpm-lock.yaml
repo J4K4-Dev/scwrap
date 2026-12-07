@@ -282,7 +282,7 @@ importers:
         version: 2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)
       '@alchemy.run/cloudflare':
         specifier: 2.0.0-beta.88
-        version: 2.0.0-beta.88(@cloudflare/workers-types@5.20261129.1)(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(@types/node@24.13.6)(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)(typescript@7.0.2)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+        version: 2.0.0-beta.88(@cloudflare/workers-types@5.20261129.1)(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(@types/node@24.13.6)(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)(typescript@7.0.2)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
       '@alchemy.run/planetscale':
         specifier: 2.0.0-beta.88
         version: 2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)
@@ -310,6 +310,9 @@ importers:
       '@scwrap/firecrawl':
         specifier: workspace:*
         version: link:../../packages/firecrawl
+      '@scwrap/instance':
+        specifier: workspace:*
+        version: link:../../packages/instance
       '@scwrap/kitchen-sink':
         specifier: workspace:*
         version: link:../../packages/kitchen-sink
@@ -319,12 +322,9 @@ importers:
       '@scwrap/platform-cloudflare':
         specifier: workspace:*
         version: link:../../packages/platform-cloudflare
-      '@scwrap/ui':
-        specifier: workspace:*
-        version: link:../../packages/ui
       alchemy:
         specifier: 2.0.0-beta.88
-        version: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
+        version: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
       effect:
         specifier: 4.2.0
         version: 4.2.0
@@ -531,6 +531,46 @@ importers:
       effect:
         specifier: 4.2.0
         version: 4.2.0
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/instance:
+    dependencies:
+      '@effect/platform-node':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)(redis@6.3.0)
+      '@scwrap/deploy':
+        specifier: workspace:^
+        version: link:../deploy
+    devDependencies:
+      '@alchemy.run/cloudflare':
+        specifier: 2.0.0-beta.88
+        version: 2.0.0-beta.88(@cloudflare/workers-types@5.20261129.1)(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(@types/node@24.13.6)(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)(typescript@7.0.2)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
+      '@effect/vitest':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)))
+      '@scwrap/platform-cloudflare':
+        specifier: workspace:*
+        version: link:../platform-cloudflare
+      '@scwrap/ui':
+        specifier: workspace:*
+        version: link:../ui
+      '@types/node':
+        specifier: 24.13.6
+        version: 24.13.6
+      alchemy:
+        specifier: 2.0.0-beta.88
+        version: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      esbuild:
+        specifier: 0.21.5
+        version: 0.21.5
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -4069,20 +4109,20 @@ packages:
 
 snapshots:
 
-  '@alchemy.run/acme@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)':
+  '@alchemy.run/acme@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)':
     dependencies:
       '@distilled.cloud/acme': 1.0.0-rc.23(effect@4.2.0)
-      alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
+      alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
       effect: 4.2.0
 
   '@alchemy.run/axiom@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)':
     dependencies:
       '@distilled.cloud/axiom': 1.0.0-rc.23(effect@4.2.0)
       '@distilled.cloud/core': 1.0.0-rc.23(effect@4.2.0)
-      alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
+      alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
       effect: 4.2.0
 
-  '@alchemy.run/cloudflare-runtime@2.0.0-beta.88(@distilled.cloud/cloudflare@1.0.0-rc.23(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(@types/node@24.13.6)(effect@4.2.0)(rolldown@1.2.16)(typescript@7.0.2)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))':
+  '@alchemy.run/cloudflare-runtime@2.0.0-beta.88(@distilled.cloud/cloudflare@1.0.0-rc.23(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(@types/node@24.13.6)(effect@4.2.0)(rolldown@1.2.16)(typescript@7.0.2)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       '@alchemy.run/node-utils': 2.0.0-beta.88(effect@4.2.0)
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.25)(workerd@1.20261117.1)
@@ -4105,12 +4145,12 @@ snapshots:
       - proxy-agent
       - typescript
 
-  '@alchemy.run/cloudflare@2.0.0-beta.88(@cloudflare/workers-types@5.20261129.1)(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(@types/node@24.13.6)(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)(typescript@7.0.2)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))':
+  '@alchemy.run/cloudflare@2.0.0-beta.88(@cloudflare/workers-types@5.20261129.1)(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(@types/node@24.13.6)(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)(typescript@7.0.2)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
-      '@alchemy.run/acme': 2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)
-      '@alchemy.run/cloudflare-runtime': 2.0.0-beta.88(@distilled.cloud/cloudflare@1.0.0-rc.23(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(@types/node@24.13.6)(effect@4.2.0)(rolldown@1.2.16)(typescript@7.0.2)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
-      '@alchemy.run/docker': 2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)
-      '@alchemy.run/sql': 2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)
+      '@alchemy.run/acme': 2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)
+      '@alchemy.run/cloudflare-runtime': 2.0.0-beta.88(@distilled.cloud/cloudflare@1.0.0-rc.23(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(@types/node@24.13.6)(effect@4.2.0)(rolldown@1.2.16)(typescript@7.0.2)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
+      '@alchemy.run/docker': 2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)
+      '@alchemy.run/sql': 2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)
       '@cloudflare/workers-types': 5.20261129.1
       '@distilled.cloud/aws': 1.0.0-rc.23(effect@4.2.0)
       '@distilled.cloud/aws4signer': 1.0.0-rc.23(effect@4.2.0)
@@ -4118,7 +4158,7 @@ snapshots:
       '@distilled.cloud/core': 1.0.0-rc.23(effect@4.2.0)
       '@distilled.cloud/iceberg': 1.0.0-rc.23(effect@4.2.0)
       '@effect/sql-d1': 4.2.0(effect@4.2.0)
-      alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
+      alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
       effect: 4.2.0
       pathe: 2.0.3
       picomatch: 4.0.7
@@ -4138,9 +4178,9 @@ snapshots:
       - proxy-agent
       - typescript
 
-  '@alchemy.run/docker@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)':
+  '@alchemy.run/docker@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)':
     dependencies:
-      alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
+      alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
       effect: 4.2.0
       rolldown: 1.2.16
 
@@ -4152,10 +4192,10 @@ snapshots:
 
   '@alchemy.run/planetscale@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)':
     dependencies:
-      '@alchemy.run/sql': 2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)
+      '@alchemy.run/sql': 2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)
       '@distilled.cloud/core': 1.0.0-rc.23(effect@4.2.0)
       '@distilled.cloud/planetscale': 1.0.0-rc.23(effect@4.2.0)
-      alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
+      alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
       effect: 4.2.0
     transitivePeerDependencies:
       - '@effect/sql-libsql'
@@ -4165,9 +4205,9 @@ snapshots:
 
   '@alchemy.run/sigil@0.1.0-alpha.5': {}
 
-  '@alchemy.run/sql@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)':
+  '@alchemy.run/sql@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.0)':
     dependencies:
-      alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
+      alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1)
       effect: 4.2.0
 
   '@algolia/abtesting@1.26.0':
@@ -5670,7 +5710,7 @@ snapshots:
     transitivePeerDependencies:
       - typescript
 
-  alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1):
+  alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.23.1):
     dependencies:
       '@alchemy.run/node-utils': 2.0.0-beta.88(effect@4.2.0)
       '@alchemy.run/sigil': 0.1.0-alpha.5

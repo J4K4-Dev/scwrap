@@ -35,7 +35,11 @@ const Named = Schema.Array(Schema.Struct({ id: Schema.String }));
 const SecretNames = Schema.Array(Schema.Struct({ name: Schema.String }));
 
 export const checkDedicatedAccount = Effect.fn("InstanceAccount.check")(
-  function* checkDedicatedAccount(accountId: string, workerName: string) {
+  function* checkDedicatedAccount(
+    accountId: string,
+    workerName: string,
+    shared?: boolean
+  ) {
     const workers = yield* request(accountId, "GET", "/workers/scripts").pipe(
       Effect.flatMap(decode(Named))
     );
@@ -69,19 +73,27 @@ export const checkDedicatedAccount = Effect.fn("InstanceAccount.check")(
 
     const summary = `Account ${accountId} is shared: it holds ${unrelated.workers.length} Workers and ${unrelated.secrets.length} Secrets Store secrets that are not part of ${workerName} (${[...unrelated.workers, ...unrelated.secrets].slice(0, 8).join(", ")}${count > 8 ? ", …" : ""}). The controller's deployment token can replace any of those Workers and bind any of those secrets.`;
 
-    const accepted = yield* Config.Literal(
-      "accept",
-      "SCWRAP_INSTANCE_SHARED_ACCOUNT"
-    ).pipe(Config.option);
+    const accepted =
+      shared ??
+      Option.isSome(
+        yield* Config.Literal("accept", "SCWRAP_INSTANCE_SHARED_ACCOUNT").pipe(
+          Config.option
+        )
+      );
 
-    if (Option.isNone(accepted)) {
+    const setting =
+      shared === undefined
+        ? "SCWRAP_INSTANCE_SHARED_ACCOUNT=accept"
+        : "sharedAccount: true";
+
+    if (!accepted) {
       return yield* new InstanceInfrastructureError({
-        message: `${summary} Use a dedicated Cloudflare account, or set SCWRAP_INSTANCE_SHARED_ACCOUNT=accept to run in this one anyway.`,
+        message: `${summary} Use a dedicated Cloudflare account, or set ${setting} to run in this one anyway.`,
       });
     }
 
     return yield* Effect.logWarning(
-      `${summary} Running anyway because SCWRAP_INSTANCE_SHARED_ACCOUNT=accept.`
+      `${summary} Running anyway because of ${setting}.`
     );
   }
 );

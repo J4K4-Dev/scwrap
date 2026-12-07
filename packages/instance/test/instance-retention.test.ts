@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ConfigProvider, Effect, Result } from "effect";
 
-import { instanceRetentionDays } from "./instance-retention.ts";
+import { instanceRetentionDays } from "../src/instance-retention.js";
 
 const daysOf = (value?: string) =>
   instanceRetentionDays("SCWRAP_INSTANCE_RESULT_RETENTION_DAYS").pipe(

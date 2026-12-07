@@ -14,7 +14,7 @@ import {
 } from "effect";
 import { Digest } from "effect/crypto";
 import { Hex } from "effect/encoding";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
@@ -23,10 +23,13 @@ import {
   instanceResponse as decode,
 } from "./instance-api.js";
 
-interface ToolchainProps {
+export interface ToolchainProps {
   readonly accountId: string;
   readonly bucketName: string;
   readonly digest: string;
+  readonly archive?:
+    | { readonly url: string; readonly sha256: string }
+    | undefined;
 }
 
 type ToolchainResource = Resource<
@@ -285,6 +288,37 @@ const build = Effect.fn("InstanceToolchain.build")(
   Effect.provide(NodeServices.layer)
 );
 
+export const buildToolchainArchive = Effect.fn("InstanceToolchain.archive")(
+  function* buildToolchainArchive() {
+    const digest = yield* instanceToolchainDigest();
+    const archive = yield* build(digest);
+
+    return { archive, digest, sha256: yield* sha256(archive) };
+  },
+  Effect.provide(NodeServices.layer)
+);
+
+const download = Effect.fn("InstanceToolchain.download")(function* download(
+  archive: NonNullable<ToolchainProps["archive"]>
+) {
+  const bytes = yield* HttpClient.get(archive.url).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap((response) => response.arrayBuffer),
+    Effect.map((buffer) => new Uint8Array(buffer)),
+    Effect.mapError(() =>
+      failure(`Downloading the toolchain from ${archive.url} failed`)
+    )
+  );
+
+  if ((yield* sha256(bytes)) !== archive.sha256) {
+    return yield* failure(
+      `The toolchain at ${archive.url} does not match its sha256 ${archive.sha256}`
+    );
+  }
+
+  return bytes;
+}, Effect.provide(Digest.layerWebCrypto));
+
 const upload = Effect.fn("InstanceToolchain.upload")(function* upload(
   props: ToolchainProps
 ) {
@@ -300,7 +334,11 @@ const upload = Effect.fn("InstanceToolchain.upload")(function* upload(
     return yield* Effect.void;
   }
 
-  const archive = yield* build(props.digest);
+  const archive =
+    props.archive === undefined
+      ? yield* build(props.digest)
+      : yield* download(props.archive);
+
   const token = yield* Config.Redacted("CLOUDFLARE_API_TOKEN");
 
   const response = yield* HttpClient.execute(

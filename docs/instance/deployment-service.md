@@ -260,7 +260,7 @@ Nothing else uploads the release Worker. Alchemy uploads the controller Worker i
 - [deployment-http.ts](../../packages/platform-cloudflare/src/deployment-http.ts): the routes
 - [build-check.ts](../../packages/platform-cloudflare/src/build-check.ts): the check a build runs in the Container
 - [build-route.ts](../../packages/platform-cloudflare/src/build-route.ts): the controller's `/builds` route and its handoff to `/deployments`
-- [instance-builder.ts](../../apps/infra/src/instance-builder.ts) and [instance-build-checker.ts](../../apps/infra/src/instance-build-checker.ts): the build Worker, its workflow and its Container
-- [instance-toolchain.ts](../../apps/infra/src/instance-toolchain.ts): the toolchain
+- [instance-builder.ts](../../packages/instance/src/instance-builder.ts) and [instance-build-checker.ts](../../packages/instance/src/instance-build-checker.ts): the build Worker, its workflow and its Container
+- [instance-toolchain.ts](../../packages/instance/src/instance-toolchain.ts): the toolchain
 - [deployments.ts](../../packages/platform-cloudflare/src/deployments.ts): `installInstance`
 - [deployments.test.ts](../../packages/platform-cloudflare/test/deployments.test.ts)

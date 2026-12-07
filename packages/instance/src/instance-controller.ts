@@ -1,18 +1,28 @@
-import { buildController } from "@scwrap/platform-cloudflare/platform-build";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import type { Diff } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { Config, Effect, Option, Redacted, Schedule, Schema } from "effect";
+import {
+  Config,
+  Effect,
+  Option,
+  Redacted,
+  Schedule,
+  Schema,
+  Struct,
+} from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
 import {
+  configuredSecret,
+  deleteWorker,
   InstanceInfrastructureError,
   instanceRequest as request,
   instanceResponse as decode,
 } from "./instance-api.js";
+import type { PlatformSource } from "./platform.js";
 
-interface ControllerProps {
+export interface ControllerProps {
   readonly accountId: string;
   readonly workerName: string;
   readonly releaseWorkerName: string;
@@ -21,10 +31,15 @@ interface ControllerProps {
   readonly toolchainDigest: string;
   readonly bucketName: string;
   readonly instanceUrl: string;
-  readonly zoneId: string;
+  readonly zoneId: string | null;
   readonly deployerTokenDigest: string;
   readonly deployTokenDigest: string;
   readonly sourceDigest: string;
+  readonly removable?: true;
+  readonly secrets?: {
+    readonly deployerToken: Redacted.Redacted;
+    readonly deployToken: Redacted.Redacted;
+  };
 }
 
 type ControllerResource = Resource<
@@ -110,7 +125,11 @@ const uploadController = Effect.fn("InstanceController.upload")(
         `${script(props.workerName)}/settings`
       )).status !== 404;
 
-    const deployToken = yield* Config.Redacted("SCWRAP_INSTANCE_DEPLOY_TOKEN");
+    const deployToken = yield* configuredSecret(
+      props.secrets?.deployToken,
+      "SCWRAP_INSTANCE_DEPLOY_TOKEN"
+    );
+
     const token = yield* Config.Redacted("CLOUDFLARE_API_TOKEN");
     const metadata = controllerMetadata(props);
 
@@ -169,7 +188,7 @@ const uploadController = Effect.fn("InstanceController.upload")(
       props.accountId,
       "POST",
       `${script(props.workerName)}/subdomain`,
-      { enabled: false, previews_enabled: false }
+      { enabled: props.zoneId === null, previews_enabled: false }
     );
 
     return props.workerName;
@@ -177,7 +196,7 @@ const uploadController = Effect.fn("InstanceController.upload")(
 );
 
 const attachHostname = Effect.fn("InstanceController.hostname")(
-  function* hostname(props: ControllerProps) {
+  function* hostname(props: ControllerProps, zoneId: string) {
     const { hostname: name } = new URL(props.instanceUrl);
     const path = `/workers/domains?hostname=${encodeURIComponent(name)}`;
 
@@ -189,7 +208,7 @@ const attachHostname = Effect.fn("InstanceController.hostname")(
       existing.some(
         (entry) =>
           entry.hostname !== name ||
-          entry.zone_id !== props.zoneId ||
+          entry.zone_id !== zoneId ||
           entry.environment !== "production" ||
           entry.service !== props.workerName
       )
@@ -208,7 +227,7 @@ const attachHostname = Effect.fn("InstanceController.hostname")(
       "PUT",
       `${script(props.workerName)}/domains/records`,
       {
-        origins: [{ hostname: name, zone_id: props.zoneId }],
+        origins: [{ hostname: name, zone_id: zoneId }],
         override_existing_dns_record: false,
         override_existing_origin: true,
         override_scope: true,
@@ -231,9 +250,12 @@ const attachHostname = Effect.fn("InstanceController.hostname")(
 
 const confirmController = Effect.fn("InstanceController.confirm")(
   function* confirm(props: ControllerProps) {
-    const token = yield* Config.Redacted("SCWRAP_INSTANCE_DEPLOYER_TOKEN");
+    const token = yield* configuredSecret(
+      props.secrets?.deployerToken,
+      "SCWRAP_INSTANCE_DEPLOYER_TOKEN"
+    );
 
-    yield* HttpClient.execute(
+    const answered = HttpClient.execute(
       HttpClientRequest.get(`${props.instanceUrl}/deployments`).pipe(
         HttpClientRequest.bearerToken(Redacted.value(token))
       )
@@ -247,65 +269,119 @@ const confirmController = Effect.fn("InstanceController.confirm")(
       ),
       Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 30 })
     );
+
+    yield* answered;
+
+    if (props.zoneId === null) {
+      yield* answered.pipe(
+        Effect.delay("2 seconds"),
+        Effect.repeat({ times: 5 })
+      );
+    }
   }
 );
 
-export const instanceControllerProvider = Provider.succeed(InstanceController, {
-  delete: () =>
-    Effect.die(
-      "The controller holds the instance's deployment state. Remove it only through a separately approved teardown."
-    ),
-  diff: Effect.fn("InstanceController.diff")(function* diff({ news, olds }) {
-    if (!isResolved(news)) {
-      return yield* Effect.void;
-    }
+const withoutSecrets = (props: ControllerProps) =>
+  Struct.omit(props, ["secrets"]);
 
-    if (
-      news.accountId !== olds.accountId ||
-      news.workerName !== olds.workerName ||
-      news.releaseWorkerName !== olds.releaseWorkerName ||
-      news.instanceUrl !== olds.instanceUrl ||
-      news.zoneId !== olds.zoneId
-    ) {
-      return yield* Effect.die(
-        "A controller's account, Workers, hostname and zone are immutable. Choose a new stage for a separate instance."
+export const instanceControllerProvider = (source: PlatformSource) =>
+  Provider.succeed(InstanceController, {
+    delete: Effect.fn("InstanceController.delete")(function* remove({
+      output,
+    }) {
+      if (output.removable !== true) {
+        return yield* Effect.die(
+          "The controller holds the instance's deployment state. Remove it only through a separately approved teardown."
+        );
+      }
+
+      if (output.zoneId !== null) {
+        const { hostname: name } = new URL(output.instanceUrl);
+
+        const attached = yield* request(
+          output.accountId,
+          "GET",
+          `/workers/domains?hostname=${encodeURIComponent(name)}`
+        ).pipe(
+          Effect.flatMap(
+            decode(
+              Schema.Array(
+                Schema.Struct({ id: Schema.String, service: Schema.String })
+              )
+            )
+          )
+        );
+
+        for (const domain of attached) {
+          if (domain.service === output.workerName) {
+            yield* request(
+              output.accountId,
+              "DELETE",
+              `/workers/domains/${encodeURIComponent(domain.id)}`
+            );
+          }
+        }
+      }
+
+      return yield* deleteWorker(output.accountId, output.workerName);
+    }),
+    diff: Effect.fn("InstanceController.diff")(function* diff({ news, olds }) {
+      if (!isResolved(news)) {
+        return yield* Effect.void;
+      }
+
+      if (
+        news.accountId !== olds.accountId ||
+        news.workerName !== olds.workerName ||
+        news.releaseWorkerName !== olds.releaseWorkerName ||
+        news.instanceUrl !== olds.instanceUrl ||
+        news.zoneId !== olds.zoneId
+      ) {
+        return yield* Effect.die(
+          "A controller's account, Workers, hostname and zone are immutable. Choose a new stage for a separate instance."
+        );
+      }
+
+      return {
+        action: deepEqual(withoutSecrets(news), withoutSecrets(olds))
+          ? "noop"
+          : "update",
+      } satisfies Diff;
+    }),
+    read: Effect.fn("InstanceController.read")(function* read({ output }) {
+      if (output === undefined) {
+        return output;
+      }
+
+      const response = yield* request(
+        output.accountId,
+        "GET",
+        `${script(output.workerName)}/settings`
       );
-    }
 
-    return {
-      action: deepEqual(news, olds) ? "noop" : "update",
-    } satisfies Diff;
-  }),
-  read: Effect.fn("InstanceController.read")(function* read({ output }) {
-    if (output === undefined) {
-      return output;
-    }
+      return response.status === 404
+        ? Option.getOrUndefined(Option.none<ControllerProps>())
+        : output;
+    }),
+    reconcile: Effect.fn("InstanceController.reconcile")(function* reconcile({
+      news,
+    }) {
+      const controller = yield* source.controller;
 
-    const response = yield* request(
-      output.accountId,
-      "GET",
-      `${script(output.workerName)}/settings`
-    );
+      if (controller.digest !== news.sourceDigest) {
+        return yield* Effect.die(
+          "Controller sources changed after planning. Rebuild and plan the instance again before applying it."
+        );
+      }
 
-    return response.status === 404
-      ? Option.getOrUndefined(Option.none<ControllerProps>())
-      : output;
-  }),
-  reconcile: Effect.fn("InstanceController.reconcile")(function* reconcile({
-    news,
-  }) {
-    const controller = yield* buildController();
+      yield* uploadController(news, controller.content);
 
-    if (controller.digest !== news.sourceDigest) {
-      return yield* Effect.die(
-        "Controller sources changed after planning. Rebuild and plan the instance again before applying it."
-      );
-    }
+      if (news.zoneId !== null) {
+        yield* attachHostname(news, news.zoneId);
+      }
 
-    yield* uploadController(news, controller.content);
-    yield* attachHostname(news);
-    yield* confirmController(news);
+      yield* confirmController(news);
 
-    return news;
-  }),
-});
+      return news;
+    }),
+  });

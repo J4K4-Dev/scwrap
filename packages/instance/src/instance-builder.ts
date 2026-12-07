@@ -5,9 +5,9 @@ import {
   digest,
   maxBuildSourceBytes,
 } from "@scwrap/deploy/protocol";
+import { Stage } from "alchemy/Stage";
 import * as Workflows from "alchemy/Workflows";
 import {
-  Config,
   Effect,
   Exit,
   Layer,
@@ -139,7 +139,7 @@ const decodeRequest = Schema.decodeUnknownExit(
 export default class InstanceBuilder extends Cloudflare.Worker<InstanceBuilder>()(
   "Builder",
   Effect.gen(function* props() {
-    const stage = yield* Config.String("ALCHEMY_STAGE");
+    const stage = yield* Stage;
 
     return {
       main: import.meta.url,

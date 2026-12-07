@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ConfigProvider, Effect, Exit } from "effect";
 
-import { instanceBrowserOrigins } from "./instance-dashboard.ts";
+import { instanceBrowserOrigins } from "../src/instance-dashboard.js";
 
 const originsOf = (value: string) =>
   instanceBrowserOrigins("SCWRAP_INSTANCE_BROWSER_ORIGINS").pipe(

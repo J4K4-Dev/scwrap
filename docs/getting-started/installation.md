@@ -1,25 +1,108 @@
 ---
 title: Installation
-description: Your Scrapers live in a repository of your own. Install the SDKs from npm and set up the workspace.
+description: One repository holds your instance and your Scrapers. Start from scwrap-template and deploy both with alchemy deploy.
 ---
 
-Two repositories work together:
-
-| Repository | Holds | You use it to |
-| --- | --- | --- |
-| The Scwrap repository | The instance's Stack, the SDKs, the `scwrap` CLI and two example Scrapers | Install and upgrade your instance ([Setting up a new instance](../instance/infrastructure.md#setting-up-a-new-instance)) and release the SDKs to npm. |
-| Your Scraper repository | Your Scraper packages and their Releases | Write, test and deploy your Scrapers to the instance. |
-
-This guide sets up the second one. The rest of Getting Started builds the `quotes` Scraper inside it.
+One repository holds your instance and your Scrapers. Its `alchemy.run.ts` declares the instance with [`@scwrap/instance`](https://www.npmjs.com/package/@scwrap/instance) and deploys every Release in `scrapers/` to it, so one `alchemy deploy` brings up both.
 
 ## Requirements
 
-| Tool | Version |
+| You need | |
 | --- | --- |
 | Node.js | `>=24.18.0` |
-| pnpm | `11.3.0` |
+| pnpm | `11.3.0`. Do not install with npm or Bun: the workspace relies on pnpm's settings and exact pins. |
+| A Cloudflare account | On the Workers Paid plan ($5 a month) with R2 enabled. Give the instance an account of its own ([A dedicated account](../instance/infrastructure.md#a-dedicated-account)). |
 
-Do not install with npm or Bun. The workspace relies on pnpm's settings and exact pins.
+## Start from the template
+
+```sh
+git clone https://github.com/J4K4-Dev/scwrap-template.git my-scrapers
+cd my-scrapers && pnpm install
+```
+
+```text
+my-scrapers/
+  package.json      @scwrap/instance, the SDKs, alchemy
+  alchemy.run.ts    the instance and its Releases
+  scrapers/
+    hn-top.ts       one file per Scraper: Definition, Implementation and Release
+```
+
+**Example** (`alchemy.run.ts`)
+
+```ts
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Scwrap from "@scwrap/instance";
+import * as Alchemy from "alchemy";
+import { Effect, Layer } from "effect";
+
+export default Alchemy.Stack(
+  "Scrapers",
+  {
+    providers: Layer.mergeAll(Cloudflare.providers(), Scwrap.providers()),
+    state: Cloudflare.state(),
+  },
+  Effect.gen(function* scrapers() {
+    const scwrap = yield* Scwrap.Instance("Scwrap");
+
+    yield* Scwrap.Releases("Scrapers", {
+      from: new URL("./scrapers/", import.meta.url),
+      instance: scwrap,
+    });
+
+    return { url: scwrap.url };
+  })
+);
+```
+
+`Releases` sends every `.ts` file in `scrapers/` whose default export is a Release ([One-file Scrapers](../deploy/one-file.md)) to the instance's [builds](../instance/deployment-service.md#builds), which typecheck and deploy it. Only files that changed are sent again, and a file you delete is removed from the instance.
+
+## Deploy
+
+[Create the Cloudflare token](https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22c1fde68c7bcc44588cbb6ddbc16d6480%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%225e33b7d77788455c9fdf18cbd38ee5a0%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22adc8fa2bc6124928a8b3314dc63a1235%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22bdbcd690c763475a985e8641dddc09f7%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22bf7481a1826f439697cb59a20b22293e%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22e086da7e2179491d91ee5f35b3ca210a%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%226c8a3737f07f46369c1ea1f22138daaf%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22c8fed203ed3043cba015a93ad1616f1f%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%225bc3f8b21c554832afc660159ab75fa4%22%2C%22type%22%3A%22edit%22%7D%5D&name=scwrap) in the Cloudflare dashboard: choose the account and keep every permission the link selects. The Stack uses its *Account API Tokens Write* to create the narrower token the instance installs Releases with; Cloudflare grants that permission only to tokens created in its dashboard. Then deploy, with a stage name of your choice:
+
+```sh
+export CLOUDFLARE_ACCOUNT_ID=<account id> CLOUDFLARE_API_TOKEN=<token>
+pnpm deploy --stage acme
+```
+
+The first deploy takes about three minutes and prints the instance's URL, `https://scwrap-instance-acme-controller.<your subdomain>.workers.dev`. The run and deployer tokens are generated once and kept in the Stack's state. Read the run token, give it to callers and run the example:
+
+```sh
+URL=https://scwrap-instance-acme-controller.<your subdomain>.workers.dev
+RUN_TOKEN=$(pnpm -s alchemy state read Scrapers/acme/ScwrapTokens --reveal | sed -n '/^{/,$p' | jq -r .attr.runToken.__redacted__)
+curl -sS -H "authorization: Bearer $RUN_TOKEN" -H 'content-type: application/json' \
+  -d '{"limit":3}' "$URL/scrapers/hn-top/run"
+```
+
+A new Release takes a few seconds to reach the edge; until then the run answers `unknown_scraper`, so try again. Read the Run with `GET /results/<resultId>/items` ([HTTP API](../instance/http-api.md)), or connect an MCP client to `/mcp` ([MCP](../instance/mcp.md)). Provider keys are runtime data, not infrastructure: store them with [`scwrap connect`](../deploy/cli.md) and the deployer token (`.attr.deployerToken` of the same state entry).
+
+## Options
+
+`Instance` takes these props; all are optional.
+
+| Prop | Default | Is |
+| --- | --- | --- |
+| `domain` | none | A hostname in a zone of the account, such as `scwrap.example.com`, instead of the workers.dev URL. The token's Zone Read finds the zone. |
+| `dashboard` | `false` | Serve the [dashboard](../instance/dashboard.md) at `/dashboard/`. |
+| `retentionDays` | `30` | Days Run records and items are kept, 1 to 3650. |
+| `browserOrigins` | none | HTTPS origins whose browser pages may read `/scrapers` and `/results` ([Browsers](../instance/http-api.md#browsers)). |
+| `redirectOrigin` | none | An HTTPS origin every `GET` outside the API redirects to. |
+| `sharedAccount` | `false` | Run in an account that holds other Workers or secrets ([A dedicated account](../instance/infrastructure.md#a-dedicated-account)). |
+| `deployToken` | created | A token with Workers Scripts Write and Secrets Store Write on the account, for a `CLOUDFLARE_API_TOKEN` that cannot create tokens. |
+
+A stage holds one instance: its Workers are named `scwrap-instance-<stage>`.
+
+## Upgrading and removing
+
+`@scwrap/instance` pins the platform, the toolchain the instance builds with and the SDK version it accepts. Upgrade every `@scwrap/*` package to the same version, then deploy: the instance is upgraded first, then every Release is built again against the new SDKs.
+
+```sh
+pnpm up @scwrap/instance@<version> @scwrap/deploy@<version> @scwrap/domain@<version>
+pnpm deploy --stage acme
+```
+
+`pnpm destroy --stage acme` deletes the instance with every Release, Run and item in it, and the token the Stack created.
 
 ## Get the SDKs
 
@@ -35,13 +118,18 @@ The SDKs are published on npm under the `@scwrap` scope, each with a provenance 
 | `@scwrap/captcha-templates` | The local template captcha solver. |
 | `@scwrap/ai-cloudflare` | Workers AI through AI Gateway. |
 | `@scwrap/firecrawl` | Firecrawl Cloud and self-hosted Firecrawl. |
+| `@scwrap/instance` | The instance as Alchemy resources: `Instance`, `Releases` and their `providers()`. |
 
 All are MIT-licensed. Depend on each with an exact version, the one your instance runs; `pnpm view @scwrap/domain version` shows the newest on npm. The examples in this guide use `0.5.0`.
 
 > [!IMPORTANT]
 > The SDKs and the instance share exactly one `effect`, `4.2.0`. Every artifact records the SDK version and the Effect version it was built with; the instance accepts only its own Effect version, and its own SDK version or the one before it ([How Releases are built](../deploy/how-releases-are-built.md#versions-an-instance-accepts)). When an upgrade of your instance changes either, move your SDK dependencies to the versions it runs.
 
-## The workspace file
+## A package per Scraper
+
+A Scraper that grows tests and helpers gets a package of its own, and the repository becomes a pnpm workspace. The rest of Getting Started builds the `quotes` Scraper this way. Its Release module goes in `scrapers/`, where `Releases` finds it.
+
+### The workspace file
 
 The workspace file lists the packages and pins two dependencies the SDKs do not pin for you.
 
@@ -71,7 +159,7 @@ Why the less obvious lines are there:
 | `minimumReleaseAgeExclude` | pnpm installs a version only once it is a day old. Excluding the `@scwrap` scope lets you move to an SDK release on the day it is published, whatever its version. |
 | `@effect/platform-node-shared`, `playwright-core` | `@effect/platform-node` asks for `@effect/platform-node-shared` `^4.2.0`, which would otherwise resolve to a version newer than the instance's `effect`. `@cloudflare/playwright` accepts any `playwright-core`; the override keeps the `1.65.2` that `@scwrap/browser` pins. |
 
-## The root package.json
+### The root package.json
 
 The root package holds the tools every package shares and the `scwrap` script.
 
@@ -110,7 +198,7 @@ Then install:
 pnpm install
 ```
 
-## The layout
+### The layout
 
 ```text
 your-scrapers/
@@ -156,7 +244,7 @@ The `releases` package holds one module per Release and the catalog, whose defau
 }
 ```
 
-## Commands you will use
+### Commands you will use
 
 | Command | Purpose |
 | --- | --- |

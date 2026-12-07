@@ -22,7 +22,7 @@ jobs:
     environment: npm
     permissions:
       actions: read
-      contents: read
+      contents: write
       id-token: write
     steps:
       - name: Check out repository
@@ -37,7 +37,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$TAG is not on main"; exit 1; }
-          for package in domain browser deploy client platform-apify captcha-templates ai-cloudflare; do
+          for package in domain browser deploy client platform-apify captcha-templates ai-cloudflare instance; do
             version=$(jq -r .version "packages/$package/package.json")
             [ "v$version" = "$TAG" ] || { echo "@scwrap/$package is $version, not $TAG"; exit 1; }
           done
@@ -65,7 +65,25 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build and test the SDK packages
-        run: pnpm turbo run build test --concurrency=1 --filter="./packages/{domain,browser,deploy,client,platform-apify,captcha-templates,ai-cloudflare}"
+        run: pnpm turbo run build test --concurrency=1 --filter="./packages/{domain,browser,deploy,client,platform-apify,captcha-templates,ai-cloudflare,instance}"
+
+      # @scwrap/instance names the toolchain its instances build with in
+      # dist/toolchain.json; the archive goes to this tag's GitHub Release.
+      - name: Publish the instance toolchain
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(jq -r .version packages/instance/package.json)
+          if npm view "@scwrap/instance@$version" version > /dev/null 2>&1; then
+            echo "@scwrap/instance@$version is already on npm"
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/toolchain"
+          pnpm --filter @scwrap/instance toolchain "$RUNNER_TEMP/toolchain" "$TAG"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes "SDK packages $TAG on npm."
+          gh release upload "$TAG" "$RUNNER_TEMP/toolchain/toolchain.tgz" --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Pack the SDK packages
         run: pnpm sdk:pack "$RUNNER_TEMP/sdk"

@@ -1,65 +1,52 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { checkPlatformCompatibility } from "@scwrap/platform-cloudflare/deployments";
 import {
-  buildController,
-  buildPlatform,
-} from "@scwrap/platform-cloudflare/platform-build";
+  checkDedicatedAccount,
+  InstanceBootstrap,
+  InstanceBuilder,
+  InstanceContainer,
+  InstanceController,
+  InstanceSecret,
+  InstanceToolchain,
+  InstanceWorker,
+  instanceBootstrapProvider,
+  instanceBrowserOrigins,
+  instanceContainerProvider,
+  instanceControllerProvider,
+  instanceDashboard,
+  instanceRedirectOrigin,
+  instanceRequest,
+  instanceRetentionDays,
+  instanceSecretDigest,
+  instanceSecretProvider,
+  instanceSourceDigest,
+  instanceToolchainDigest,
+  instanceToolchainProvider,
+  instanceTraces,
+  instanceWorkerProvider,
+  platformFromSource,
+  Toolchains,
+} from "@scwrap/instance/stack";
+import { checkPlatformCompatibility } from "@scwrap/platform-cloudflare/deployments";
 import * as Alchemy from "alchemy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stage } from "alchemy/Stage";
 import { Config, Effect, Layer, Option, Schema } from "effect";
 
-import { checkDedicatedAccount } from "./src/instance-account.js";
-import { instanceRequest } from "./src/instance-api.js";
-import { Toolchains } from "./src/instance-build-box.js";
-import InstanceBuilder from "./src/instance-builder.js";
-import {
-  InstanceContainer,
-  instanceContainerProvider,
-} from "./src/instance-container.js";
-import {
-  InstanceController,
-  instanceControllerProvider,
-} from "./src/instance-controller.js";
-import {
-  instanceBrowserOrigins,
-  instanceDashboard,
-} from "./src/instance-dashboard.js";
 import { instanceDocsProvider } from "./src/instance-docs.js";
-import { instanceRedirectOrigin } from "./src/instance-redirect.js";
-import { instanceRetentionDays } from "./src/instance-retention.js";
-import {
-  InstanceSecret,
-  instanceSecretDigest,
-  instanceSecretProvider,
-} from "./src/instance-secret.js";
-import {
-  InstanceToolchain,
-  instanceToolchainDigest,
-  instanceToolchainProvider,
-} from "./src/instance-toolchain.js";
-import { instanceTraces } from "./src/instance-traces.js";
-import {
-  InstanceBootstrap,
-  InstanceWorker,
-  instanceBootstrapProvider,
-  instanceSourceDigest,
-  instanceWorkerProvider,
-} from "./src/instance-worker.js";
 
 export default Alchemy.Stack(
   "ScwrapInstance",
   {
     providers: Layer.mergeAll(
       Cloudflare.providers(),
-      instanceBootstrapProvider,
+      instanceBootstrapProvider(platformFromSource),
       instanceContainerProvider,
-      instanceControllerProvider,
+      instanceControllerProvider(platformFromSource),
       instanceDocsProvider,
       instanceSecretProvider,
       instanceToolchainProvider,
-      instanceWorkerProvider
+      instanceWorkerProvider(platformFromSource)
     ),
     state: Cloudflare.state(),
   },
@@ -112,7 +99,7 @@ export default Alchemy.Stack(
 
     yield* checkDedicatedAccount(accountId, workerName).pipe(Effect.orDie);
 
-    const platform = yield* buildPlatform().pipe(Effect.orDie);
+    const platform = yield* platformFromSource.platform.pipe(Effect.orDie);
 
     const sourceDigest = yield* instanceSourceDigest(platform).pipe(
       Effect.orDie
@@ -247,7 +234,8 @@ export default Alchemy.Stack(
       ).pipe(Effect.orDie),
       instanceUrl: address.origin,
       releaseWorkerName: bootstrap.workerName,
-      sourceDigest: (yield* buildController().pipe(Effect.orDie)).digest,
+      sourceDigest: (yield* platformFromSource.controller.pipe(Effect.orDie))
+        .digest,
       toolchainDigest: toolchain.digest,
       workerName: `${workerName}-controller`,
       zoneId,

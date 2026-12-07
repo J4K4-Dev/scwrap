@@ -1,8 +1,7 @@
+import { instanceRequest as request } from "@scwrap/instance/stack";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { Effect, Schema } from "effect";
-
-import { instanceRequest as request } from "./instance-api.js";
 
 interface DocsProps {
   readonly accountId: string;

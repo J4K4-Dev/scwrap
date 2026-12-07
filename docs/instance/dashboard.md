@@ -48,4 +48,4 @@ A page served from another origin than the instance's needs that origin in `SCWR
 - [route.ts](../../packages/ui/src/route.ts): `route`, the page and its headers
 - [worker.ts](../../packages/ui/src/worker.ts): the dashboard Worker
 - [client/](../../packages/ui/src/client/): the page, built with [Effect UI](https://ui.effect.website)
-- [instance-dashboard.ts](../../apps/infra/src/instance-dashboard.ts): the Stack's dashboard Worker
+- [instance-dashboard.ts](../../packages/instance/src/instance-dashboard.ts): the Stack's dashboard Worker

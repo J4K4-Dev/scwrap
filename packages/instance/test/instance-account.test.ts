@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { unrelatedResources } from "./instance-account.ts";
+import { unrelatedResources } from "../src/instance-account.js";
 
 describe("unrelatedResources", () => {
   it("keeps only the stage's own Workers and secrets and the Alchemy state store", () => {

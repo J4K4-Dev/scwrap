@@ -7,7 +7,7 @@ Welcome to the Scwrap documentation.
 
 Scwrap ("scraper wrapper") gives every scraper the same shape. You describe what a Scraper takes, returns and how it can fail. You write the scraping code as an Effect Layer, usually with an AI agent. You deploy it as a Release into your own Scwrap instance in your Cloudflare account, and any program or agent with the instance's run token can run it.
 
-The Scwrap repository is what you deploy: the instance's Stack, the SDKs, the `scwrap` CLI and one example Scraper. You install the instance once from your copy of the repository ([Setting up a new instance](instance/infrastructure.md#setting-up-a-new-instance)). Your own Scrapers live in a separate repository of your own, which installs the SDKs and deploys its Releases to the instance with the `scwrap` CLI ([Installation](getting-started/installation.md)). Several repositories can deploy to one instance, and upgrading the instance keeps every installed Release. Scwrap is not hosted and has no scheduling: a scheduler outside Scwrap starts Runs on a timetable ([Non-goals](project/vision.md#non-goals)), and choosing sources you are allowed to scrape is up to you. [Known gaps](instance/known-gaps.md) lists what an instance does not do yet.
+One repository of your own holds your Scrapers and declares the instance with the `@scwrap/instance` package; `alchemy deploy` brings up both ([Installation](getting-started/installation.md)). Several repositories can deploy to one instance, and upgrading the instance keeps every installed Release. Scwrap is not hosted and has no scheduling: a scheduler outside Scwrap starts Runs on a timetable ([Non-goals](project/vision.md#non-goals)), and choosing sources you are allowed to scrape is up to you. [Known gaps](instance/known-gaps.md) lists what an instance does not do yet.
 
 | Feature | Description |
 | --- | --- |
@@ -23,7 +23,7 @@ The Scwrap repository is what you deploy: the instance's Stack, the SDKs, the `s
 Start with Getting Started. It builds one Scraper from nothing and grows it step by step:
 
 1. [How Scwrap works](getting-started/how-scwrap-works.md) names the parts.
-2. [Installation](getting-started/installation.md) sets up your Scraper repository.
+2. [Installation](getting-started/installation.md) sets up your repository and its instance.
 3. [Your first Scraper](getting-started/your-first-scraper.md) reads a JSON API with a plain HTTP client.
 4. [Testing your Scraper](getting-started/testing-your-scraper.md) proves it without the network.
 5. [Deploying to a Worker](getting-started/deploying-to-a-worker.md) releases it into an instance.

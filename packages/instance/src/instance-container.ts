@@ -10,13 +10,13 @@ import {
   instanceResponse as decode,
 } from "./instance-api.js";
 
-interface ContainerProps {
+export interface ContainerProps {
   readonly accountId: string;
   readonly workerName: string;
   readonly className: string;
 }
 
-interface ContainerAttributes extends ContainerProps {
+export interface ContainerAttributes extends ContainerProps {
   readonly applicationId: string;
   readonly applicationName: string;
   readonly namespaceId: string;
