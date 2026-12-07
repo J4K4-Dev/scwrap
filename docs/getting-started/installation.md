@@ -89,6 +89,7 @@ A new Release takes a few seconds to reach the edge; until then the run answers 
 | `browserOrigins` | none | HTTPS origins whose browser pages may read `/scrapers` and `/results` ([Browsers](../instance/http-api.md#browsers)). |
 | `redirectOrigin` | none | An HTTPS origin every `GET` outside the API redirects to. |
 | `sharedAccount` | `false` | Run in an account that holds other Workers or secrets ([A dedicated account](../instance/infrastructure.md#a-dedicated-account)). |
+| `runToken`, `deployerToken` | generated | The instance's run and deployer tokens, when another tool such as Terraform or Vault owns them. Unset, they are generated once and kept in the Stack's state. |
 | `deployToken` | created | A token with Workers Scripts Write and Secrets Store Write on the account, for a `CLOUDFLARE_API_TOKEN` that cannot create tokens. |
 
 A stage holds one instance: its Workers are named `scwrap-instance-<stage>`.

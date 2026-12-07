@@ -52,6 +52,8 @@ export interface InstanceProps {
   readonly redirectOrigin?: string;
   readonly sharedAccount?: boolean;
   readonly deployToken?: Redacted.Redacted;
+  readonly runToken?: Redacted.Redacted;
+  readonly deployerToken?: Redacted.Redacted;
 }
 
 const dist = new URL("../dist/", import.meta.url);
@@ -175,7 +177,20 @@ export const Instance = Effect.fn("Instance")(function* Instance(
     );
   }
 
-  const tokens = yield* InstanceTokens(`${id}Tokens`, {});
+  const generated = yield* InstanceTokens(`${id}Tokens`, {});
+
+  const tokens = {
+    deployerToken: props.deployerToken ?? generated.deployerToken,
+    deployerTokenDigest:
+      props.deployerToken === undefined
+        ? generated.deployerTokenDigest
+        : yield* digest(Redacted.value(props.deployerToken)),
+    runToken: props.runToken ?? generated.runToken,
+    runTokenDigest:
+      props.runToken === undefined
+        ? generated.runTokenDigest
+        : yield* digest(Redacted.value(props.runToken)),
+  };
 
   const results = yield* Cloudflare.R2.Bucket("Results", {
     forceDestroy: true,
