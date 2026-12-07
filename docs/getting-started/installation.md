@@ -66,16 +66,16 @@ export CLOUDFLARE_ACCOUNT_ID=<account id> CLOUDFLARE_API_TOKEN=<token>
 pnpm deploy --stage acme
 ```
 
-The first deploy takes about three minutes and prints the instance's URL, `https://scwrap-instance-acme-controller.<your subdomain>.workers.dev`. The run and deployer tokens are generated once and kept in the Stack's state. Read the run token, give it to callers and run the example:
+The first deploy takes about three minutes and prints the instance's URL, `https://scwrap-instance-acme-controller.<your subdomain>.workers.dev`. The admin token is generated once and kept in the Stack's state. Read it and run the example; give callers an [access table entry](../instance/infrastructure.md#the-access-table) with `run` instead of this token:
 
 ```sh
 URL=https://scwrap-instance-acme-controller.<your subdomain>.workers.dev
-RUN_TOKEN=$(pnpm -s alchemy state read Scrapers/acme/ScwrapTokens --reveal | sed -n '/^{/,$p' | jq -r .attr.runToken.__redacted__)
-curl -sS -H "authorization: Bearer $RUN_TOKEN" -H 'content-type: application/json' \
+TOKEN=$(pnpm -s alchemy state read Scrapers/acme/ScwrapTokens --reveal | sed -n '/^{/,$p' | jq -r .attr.adminToken.__redacted__)
+curl -sS -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   -d '{"limit":3}' "$URL/scrapers/hn-top/run"
 ```
 
-A new Release takes a few seconds to reach the edge; until then the run answers `unknown_scraper`, so try again. Read the Run with `GET /results/<resultId>/items` ([HTTP API](../instance/http-api.md)), or connect an MCP client to `/mcp` ([MCP](../instance/mcp.md)). Provider keys are runtime data, not infrastructure: store them with [`scwrap connect`](../deploy/cli.md) and the deployer token (`.attr.deployerToken` of the same state entry).
+A new Release takes a few seconds to reach the edge; until then the run answers `unknown_scraper`, so try again. Read the Run with `GET /results/<resultId>/items` ([HTTP API](../instance/http-api.md)), or connect an MCP client to `/mcp` ([MCP](../instance/mcp.md)). Provider keys are runtime data, not infrastructure: store them with [`scwrap connect`](../deploy/cli.md) and the same token.
 
 ## Options
 
@@ -89,7 +89,7 @@ A new Release takes a few seconds to reach the edge; until then the run answers 
 | `browserOrigins` | none | HTTPS origins whose browser pages may read `/scrapers` and `/results` ([Browsers](../instance/http-api.md#browsers)). |
 | `redirectOrigin` | none | An HTTPS origin every `GET` outside the API redirects to. |
 | `sharedAccount` | `false` | Run in an account that holds other Workers or secrets ([A dedicated account](../instance/infrastructure.md#a-dedicated-account)). |
-| `runToken`, `deployerToken` | generated | The instance's run and deployer tokens, when another tool such as Terraform or Vault owns them. Unset, they are generated once and kept in the Stack's state. |
+| `adminToken` | generated | The instance's admin token, when another tool such as Terraform or Vault owns them. Unset, they are generated once and kept in the Stack's state. |
 | `deployToken` | created | A token with Workers Scripts Write and Secrets Store Write on the account, for a `CLOUDFLARE_API_TOKEN` that cannot create tokens. |
 
 A stage holds one instance: its Workers are named `scwrap-instance-<stage>`.

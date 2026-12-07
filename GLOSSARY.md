@@ -32,11 +32,9 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 ## Instances
 
-**Instance**: A private Scwrap installation in one Cloudflare account: a release Worker that runs every Release, a controller Worker that deploys it and two R2 buckets, one for artifacts and docs and one for Run results, with its own run token and deployer token. Scrapers are deployed into it as Releases and called over HTTPS or MCP. _Avoid_: Tenant, environment, stage
+**Instance**: A private Scwrap installation in one Cloudflare account: a release Worker that runs every Release, a controller Worker that deploys it and two R2 buckets, one for artifacts and docs and one for Run results, with its own admin token. Scrapers are deployed into it as Releases and called over HTTPS or MCP. _Avoid_: Tenant, environment, stage
 
-**Run token**: A bearer for callers: it runs Scrapers and reads Results over HTTP, MCP and `@scwrap/client`, and nothing else. An Instance has one, named `default`, that reaches every Scraper; everyone else gets an Access entry. _Avoid_: API key, instance token
-
-**Deployer token**: A bearer for deploys: the only kind of token the Instance's deployment routes and the `scwrap` CLI accept. The `default` one is the only token that upgrades the platform, sets secrets and changes the Access table. Not the Cloudflare token the Instance deploys itself with. _Avoid_: admin token, deploy token
+**Admin token**: The Instance's own bearer, named `default`: every role on every Scraper, over HTTP, MCP, `@scwrap/client` and the `scwrap` CLI, and the only token that upgrades the platform, sets secrets and changes the Access table. Everyone else gets an Access entry. Not the Cloudflare token the Instance deploys itself with. _Avoid_: run token, deployer token, root token
 
 **Access table**: The Instance's list of Access entries, applied at runtime with `scwrap access apply` and kept by the controller, not the Stack. _Avoid_: ACL, user list
 
@@ -62,7 +60,7 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 **Partial Run**: A Run that failed or was interrupted after delivering some items. Delivered items stay delivered. _Avoid_: Degraded Run
 
-**Idempotency key**: A caller-chosen key sent with a Run request. For 24 hours, a repeat with the same key, run token name, Scraper and input returns the first Run instead of starting another. _Avoid_: Request ID, dedup key
+**Idempotency key**: A caller-chosen key sent with a Run request. For 24 hours, a repeat with the same key, token name, Scraper and input returns the first Run instead of starting another. _Avoid_: Request ID, dedup key
 
 **Result**: A Run's stored record on an Instance: its ID, status (`running`, `completed` or `failed`), Release, item count and error, plus its checked items. _Avoid_: Snapshot, output, Dataset
 

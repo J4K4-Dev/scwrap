@@ -9,7 +9,7 @@ The importing application owns a module exporting one or more descriptors. [The 
 - `Deployment.worker({ scraper, implementation, services, module, revision? })` provides the Implementation and its services around schema-checked execution.
 - A descriptor is its module's default export, which is where the bundler imports it from. `revision` defaults to `v1`.
 
-`createDeployer({ instance, token })` from `/client`, with `token` a `Redacted` deployer token, returns:
+`createDeployer({ instance, token })` from `/client`, with `token` a `Redacted` instance token, returns:
 
 - `prepare(descriptor)`: an Effect producing `{ artifact, inputs, deprecated }` without uploading; `deprecated` lists the deprecated `scwrap-sdk.mjs` names the Worker module imports.
 - `readDeployments()`: an Effect requiring `HttpClient`, reading authenticated `GET /deployments` and decoding the instance generation and release identities.
@@ -22,7 +22,7 @@ Keep the same prepared command when retrying an ambiguous submission. The caller
 
 The `scwrap` executable uses **`effect/cli` bundled with Effect 4.2.0**, not the separate Effect 3 `@effect/cli` package. Build it with `pnpm turbo run build --filter=@scwrap/deploy`; inside this workspace use `pnpm scwrap` (or the package's `scwrap` binary from a consuming workspace).
 
-Supply `--instance` and `--token`, or set `SCWRAP_INSTANCE_URL` and `SCWRAP_INSTANCE_DEPLOYER_TOKEN` (the instance's deployer token, which `pnpm infra:instance:setup` writes to `.env.<stage>`; the run token is refused) in the process environment. Flags override environment values. Build the workspace packages the catalog imports first, for the instance catalog `pnpm turbo run build --filter='@scwrap/infra^...'`. Prefer the environment for the token so it does not enter shell history or process arguments. The CLI does not read dotenv, repository configuration, or credential files. Do not put credentials in the catalog. Instance URLs must be HTTPS, without embedded credentials, query strings, or fragments; `createDeployer` refuses other URLs before sending the token and fails on redirects instead of following them.
+Supply `--instance` and `--token`, or set `SCWRAP_INSTANCE_URL` and `SCWRAP_INSTANCE_TOKEN` (the instance's admin token, which `pnpm infra:instance:setup` writes to `.env.<stage>`, or an access table entry's token) in the process environment. Flags override environment values. Build the workspace packages the catalog imports first, for the instance catalog `pnpm turbo run build --filter='@scwrap/infra^...'`. Prefer the environment for the token so it does not enter shell history or process arguments. The CLI does not read dotenv, repository configuration, or credential files. Do not put credentials in the catalog. Instance URLs must be HTTPS, without embedded credentials, query strings, or fragments; `createDeployer` refuses other URLs before sending the token and fails on redirects instead of following them.
 
 ```sh
 pnpm scwrap deployments
@@ -37,7 +37,7 @@ pnpm scwrap platform rollback [platform-digest]
 
 `check` and `deploy` build on the instance: the CLI collects each Release's source, its module plus the relative `.ts` files and workspace packages with `.ts` source it imports, and sends it to the instance's `POST /builds`, which typechecks, bundles and, for `deploy`, deploys it, then polls `GET /builds/<buildId>` until the build ends. The CLI installs no toolchain. `check <file.ts>` and `deploy <file.ts>` take a Release file directly, such as a one-file Scraper ([One-file Scrapers](https://scwrap.dev/deploy/one-file), [What the CLI sends](https://scwrap.dev/deploy/cli#what-the-cli-sends)).
 
-`rollback` reinstalls the most recent identity of a Release that a deploy replaced, or the most recent with the given revision; `platform rollback` reinstalls the platform the last upgrade replaced, or a retained one by digest, and needs the `default` deployer token. Both, like `remove`, take `--deployment-id` to resubmit a pending command.
+`rollback` reinstalls the most recent identity of a Release that a deploy replaced, or the most recent with the given revision; `platform rollback` reinstalls the platform the last upgrade replaced, or a retained one by digest, and needs the admin token. Both, like `remove`, take `--deployment-id` to resubmit a pending command.
 
 `--catalog` imports a trusted project module exporting an explicit descriptor array: its default export, or the export named with `--export`. Without the flag the CLI reads the module path from `SCWRAP_CATALOG`, which the root `pnpm scwrap` script of this repository sets to `apps/infra/src/instance-scrapers.ts` unless it is already set; a Scraper repository's own `scwrap` script points it at that repository's catalog. The array is the one passed to `Deployment.catalog`, not the resulting schema catalog Effect. Each descriptor is the default export of its own `module`; there is no discovery of descriptors beyond the array. Keep releases in separate leaf modules to preserve the current bundler's isolation. Loading a catalog executes local project code; only use trusted modules. TypeScript modules use Node's native type stripping and must use supported syntax and resolvable import extensions, as the instance composition does.
 

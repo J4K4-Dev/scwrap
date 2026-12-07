@@ -36,7 +36,7 @@ export class DeploymentController extends DurableObject {
   }
   async fetch(request) {
     if (new URL(request.url).pathname.startsWith('/connect/')) return run(serveConnectForm(await this.service, request));
-    const deployers = accessTokens(this.env.DEPLOYER_TOKEN_SHA256, await this.access());
+    const deployers = accessTokens(this.env.ADMIN_TOKEN_SHA256, await this.access());
     if (deployers.length === 0 || !this.env.DEPLOY_API_TOKEN) return Response.json({code:'controller_not_initialized',error:'Controller not initialized'},{status:503});
     return run(serveDeploymentRequest(await this.service, request, deployers));
   }
@@ -49,7 +49,7 @@ const deploymentsOf = env => env.DEPLOYMENTS.get(env.DEPLOYMENTS.idFromName('ins
 
 const build = async (request, env, serve) => {
   if (!env.BUILDER || !env.TOOLCHAIN) return Response.json({code:'unavailable',error:'The instance has no builder'},{status:503});
-  const deployers = accessTokens(env.DEPLOYER_TOKEN_SHA256, await deploymentsOf(env).access());
+  const deployers = accessTokens(env.ADMIN_TOKEN_SHA256, await deploymentsOf(env).access());
   return run(serve({
     builder: forwarded => env.BUILDER.fetch(forwarded),
     controller: forwarded => deploymentsOf(env).fetch(forwarded),
@@ -60,7 +60,7 @@ const build = async (request, env, serve) => {
 };
 
 const mcp = async (request, env) => {
-  const deployers = accessTokens(env.DEPLOYER_TOKEN_SHA256, await deploymentsOf(env).access());
+  const deployers = accessTokens(env.ADMIN_TOKEN_SHA256, await deploymentsOf(env).access());
   const noBuilder = async () => Response.json({code:'unavailable',error:'The instance has no builder'},{status:503});
   return run(serveControllerMcp({
     builder: env.BUILDER && env.TOOLCHAIN ? forwarded => env.BUILDER.fetch(forwarded) : noBuilder,

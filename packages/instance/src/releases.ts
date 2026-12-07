@@ -9,11 +9,14 @@ import { Effect, FileSystem, Layer, Path, Schema } from "effect";
 import type { Redacted } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 
-import { InstanceInfrastructureError } from "./instance-api.js";
+import {
+  InstanceInfrastructureError,
+  isLegacyTokenState,
+} from "./instance-api.js";
 
 export interface ReleasesProps {
   readonly url: string;
-  readonly deployerToken: Redacted.Redacted;
+  readonly token: Redacted.Redacted;
   readonly toolchain: string;
   readonly files: Readonly<Record<string, string>>;
 }
@@ -25,7 +28,7 @@ export interface Installed {
 
 export interface ReleasesAttributes {
   readonly url: string;
-  readonly deployerToken: Redacted.Redacted;
+  readonly token: Redacted.Redacted;
   readonly toolchain: string;
   readonly installed: Readonly<Record<string, Installed>>;
 }
@@ -63,7 +66,7 @@ const install = Effect.fn("Releases.install")(function* install(
 ) {
   const deployer = createDeployer({
     instance: props.url,
-    token: props.deployerToken,
+    token: props.token,
   });
 
   const { request } = yield* sourceOf(file);
@@ -87,12 +90,12 @@ const install = Effect.fn("Releases.install")(function* install(
 });
 
 const uninstall = Effect.fn("Releases.uninstall")(function* uninstall(
-  props: Pick<ReleasesProps, "url" | "deployerToken">,
+  props: Pick<ReleasesProps, "url" | "token">,
   scraper: string
 ) {
   const deployer = createDeployer({
     instance: props.url,
-    token: props.deployerToken,
+    token: props.token,
   });
 
   const { generation } = yield* deployer.readDeployments();
@@ -114,8 +117,12 @@ const uninstall = Effect.fn("Releases.uninstall")(function* uninstall(
 
 export const releasesProvider = Provider.succeed(ReleaseSet, {
   delete: Effect.fn("Releases.delete")(function* remove({ output }) {
+    const token = isLegacyTokenState(output)
+      ? output.deployerToken
+      : output.token;
+
     for (const { scraper } of Object.values(output.installed)) {
-      yield* uninstall(output, scraper);
+      yield* uninstall({ token, url: output.url }, scraper);
     }
   }, Effect.provide(services)),
   diff: ({ news, olds, output }) =>
@@ -159,8 +166,8 @@ export const releasesProvider = Provider.succeed(ReleaseSet, {
     }
 
     return {
-      deployerToken: news.deployerToken,
       installed,
+      token: news.token,
       toolchain: news.toolchain,
       url: news.url,
     };
@@ -173,7 +180,7 @@ export const Releases = Effect.fn("Releases")(
     props: {
       readonly instance: {
         readonly url: Input<string>;
-        readonly deployerToken: Input<Redacted.Redacted>;
+        readonly adminToken: Input<Redacted.Redacted>;
         readonly toolchain: Input<string>;
       };
       readonly from: URL;
@@ -195,8 +202,8 @@ export const Releases = Effect.fn("Releases")(
     }
 
     return yield* ReleaseSet(id, {
-      deployerToken: props.instance.deployerToken,
       files,
+      token: props.instance.adminToken,
       toolchain: props.instance.toolchain,
       url: props.instance.url,
     });

@@ -31,9 +31,8 @@ const failed = (step: string) => (cause: unknown) =>
 
 const InstanceFields = Schema.Struct({
   CLOUDFLARE_API_TOKEN: Schema.NonEmptyString,
-  SCWRAP_INSTANCE_DEPLOYER_TOKEN: Schema.NonEmptyString,
   SCWRAP_INSTANCE_DEPLOY_TOKEN: Schema.NonEmptyString,
-  SCWRAP_INSTANCE_RUN_TOKEN: Schema.NonEmptyString,
+  SCWRAP_INSTANCE_TOKEN: Schema.NonEmptyString,
   SCWRAP_INSTANCE_URL: Schema.NonEmptyString,
 });
 

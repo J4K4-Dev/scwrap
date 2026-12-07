@@ -127,15 +127,10 @@ NodeRuntime.runMain(
       `Create the deployment token, which the instance keeps to install Releases, with this link and paste it: ${deployTokenLink(stage.value)}`
     );
 
-    for (const name of [
-      "SCWRAP_INSTANCE_RUN_TOKEN",
-      "SCWRAP_INSTANCE_DEPLOYER_TOKEN",
-    ]) {
-      if ((yield* configured(name)) === undefined) {
-        added[name] = Buffer.from(
-          crypto.getRandomValues(new Uint8Array(32))
-        ).toString("hex");
-      }
+    if ((yield* configured("SCWRAP_INSTANCE_TOKEN")) === undefined) {
+      added.SCWRAP_INSTANCE_TOKEN = Buffer.from(
+        crypto.getRandomValues(new Uint8Array(32))
+      ).toString("hex");
     }
 
     if (existing.CLOUDFLARE_ACCOUNT_ID === undefined) {

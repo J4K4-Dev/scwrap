@@ -16,7 +16,7 @@ import { FetchHttpClient } from "effect/http";
 const program = Effect.gen(function* () {
   const client = yield* createClient({
     instance: "https://your-instance.example",
-    token: Redacted.make(runToken),
+    token: Redacted.make(callerToken),
   });
 
   return yield* client
@@ -40,7 +40,7 @@ createClient({ instance, token })
 | Option | Meaning |
 | --- | --- |
 | `instance` | The instance's HTTPS origin, without path, credentials, query or fragment. |
-| `token` | The instance's run token as a `Redacted` value. |
+| `token` | A token with `run` on the Scrapers it calls, from an [access table entry](../instance/infrastructure.md#the-access-table), as a `Redacted` value. |
 
 `createClient` returns an Effect. It fails with `ClientFailure` when the URL is not an acceptable origin.
 
@@ -122,7 +122,7 @@ class ClientFailure {
 - **No Promise API.** It is Effect-first. Wrap it with `Effect.runPromise` at the edge of your program.
 
 > [!WARNING]
-> The run token runs every installed Scraper and reads every result. Use the client from servers and Workers, never from a browser. Give each caller its own [access table entry](../instance/infrastructure.md#the-access-table), with `run` on the Scrapers it calls.
+> Never give the client the admin token: it can also deploy and change the instance. Use the client from servers and Workers, never from a browser. Give each caller its own [access table entry](../instance/infrastructure.md#the-access-table), with `run` on the Scrapers it calls.
 
 ## The protocol
 

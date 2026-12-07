@@ -20,7 +20,7 @@ The scheduler only starts the Run. To learn how it ended, read its record, or li
 
 ## GitHub Actions
 
-A workflow in your Scraper repository, with the instance URL and run token as secrets of a GitHub environment:
+A workflow in your Scraper repository, with the instance URL and a token as secrets of a GitHub environment:
 
 ```yaml
 name: Nightly earthquakes
@@ -41,11 +41,11 @@ jobs:
       - name: Start the Run
         env:
           SCWRAP_INSTANCE_URL: ${{ secrets.SCWRAP_INSTANCE_URL }}
-          SCWRAP_INSTANCE_RUN_TOKEN: ${{ secrets.SCWRAP_INSTANCE_RUN_TOKEN }}
+          SCWRAP_INSTANCE_TOKEN: ${{ secrets.SCWRAP_INSTANCE_TOKEN }}
         run: |
           curl -sS --fail-with-body --retry 4 --retry-delay 5 \
             -X POST "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run" \
-            -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN" \
+            -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN" \
             -H "Idempotency-Key: earthquakes-$(date -u +%F)" \
             -H "content-type: application/json" \
             -d '{"minMagnitude": "significant", "period": "week"}'
@@ -72,7 +72,7 @@ A small Worker of your own, outside the instance, with a [Cron Trigger](https://
 ```ts
 interface Env {
   readonly SCWRAP_INSTANCE_URL: string;
-  readonly SCWRAP_INSTANCE_RUN_TOKEN: string;
+  readonly SCWRAP_INSTANCE_TOKEN: string;
 }
 
 const input = { minMagnitude: "significant", period: "week" };
@@ -87,7 +87,7 @@ export default {
         {
           body: JSON.stringify(input),
           headers: {
-            authorization: `Bearer ${env.SCWRAP_INSTANCE_RUN_TOKEN}`,
+            authorization: `Bearer ${env.SCWRAP_INSTANCE_TOKEN}`,
             "content-type": "application/json",
             "idempotency-key": `earthquakes-${planned}`,
           },
@@ -109,7 +109,7 @@ export default {
 } satisfies ExportedHandler<Env>;
 ```
 
-Store the token with `wrangler secret put SCWRAP_INSTANCE_RUN_TOKEN` and deploy with `wrangler deploy`.
+Store the token with `wrangler secret put SCWRAP_INSTANCE_TOKEN` and deploy with `wrangler deploy`.
 
 - The key is the trigger's planned time, `controller.scheduledTime`, so a second invocation for the same tick starts no second Run.
 - A thrown error marks the invocation failed in the Worker's metrics and logs; alert on it there.

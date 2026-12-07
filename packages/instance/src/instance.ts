@@ -52,8 +52,7 @@ export interface InstanceProps {
   readonly redirectOrigin?: string;
   readonly sharedAccount?: boolean;
   readonly deployToken?: Redacted.Redacted;
-  readonly runToken?: Redacted.Redacted;
-  readonly deployerToken?: Redacted.Redacted;
+  readonly adminToken?: Redacted.Redacted;
 }
 
 const dist = new URL("../dist/", import.meta.url);
@@ -180,16 +179,11 @@ export const Instance = Effect.fn("Instance")(function* Instance(
   const generated = yield* InstanceTokens(`${id}Tokens`, {});
 
   const tokens = {
-    deployerToken: props.deployerToken ?? generated.deployerToken,
-    deployerTokenDigest:
-      props.deployerToken === undefined
-        ? generated.deployerTokenDigest
-        : yield* digest(Redacted.value(props.deployerToken)),
-    runToken: props.runToken ?? generated.runToken,
-    runTokenDigest:
-      props.runToken === undefined
-        ? generated.runTokenDigest
-        : yield* digest(Redacted.value(props.runToken)),
+    adminToken: props.adminToken ?? generated.adminToken,
+    adminTokenDigest:
+      props.adminToken === undefined
+        ? generated.adminTokenDigest
+        : yield* digest(Redacted.value(props.adminToken)),
   };
 
   const results = yield* Cloudflare.R2.Bucket("Results", {
@@ -210,16 +204,16 @@ export const Instance = Effect.fn("Instance")(function* Instance(
 
   const releaseTarget = {
     accountId,
+    adminToken: tokens.adminToken,
+    adminTokenDigest: tokens.adminTokenDigest,
     browserOrigins:
       props.browserOrigins === undefined ? "" : origins(props.browserOrigins),
     bucketName: results.bucketName,
-    deployerToken: tokens.deployerToken,
     instanceUrl,
     redirectOrigin: props.redirectOrigin ?? "",
     removable: true as const,
     resultRetentionDays: retentionDays,
     resultsBucketName: runResults.bucketName,
-    runTokenDigest: tokens.runTokenDigest,
     sourceDigest: yield* instanceSourceDigest(yield* platform.platform),
     traces: null,
     workerName,
@@ -280,17 +274,17 @@ export const Instance = Effect.fn("Instance")(function* Instance(
 
   const controller = yield* InstanceController("Controller", {
     accountId,
+    adminTokenDigest: tokens.adminTokenDigest,
     bucketName: results.bucketName,
     builderWorkerName: builder.workerName,
     dashboardWorkerName: dashboard === null ? null : dashboard.workerName,
     deployTokenDigest: deployToken.digest,
-    deployerTokenDigest: tokens.deployerTokenDigest,
     instanceUrl,
     releaseWorkerName: bootstrap.workerName,
     removable: true,
     secrets: {
+      adminToken: tokens.adminToken,
       deployToken: deployToken.value,
-      deployerToken: tokens.deployerToken,
     },
     sourceDigest: (yield* platform.controller).digest,
     toolchainDigest: toolchain.digest,
@@ -317,8 +311,7 @@ export const Instance = Effect.fn("Instance")(function* Instance(
   });
 
   return {
-    deployerToken: tokens.deployerToken,
-    runToken: tokens.runToken,
+    adminToken: tokens.adminToken,
     toolchain: toolchain.digest,
     url: worker.instanceUrl,
   };

@@ -3,7 +3,7 @@ title: Calling your Scraper
 description: Run a deployed Scraper and read its items with the typed client, with plain HTTPS or through the instance's MCP server.
 ---
 
-A deployed Scraper has no schedule and no trigger of its own. It runs when someone calls it. Any program or agent with the instance's run token can do that, in three ways.
+A deployed Scraper has no schedule and no trigger of its own. It runs when someone calls it. Any program or agent with a token that may run it can do that, in three ways: an [access table entry](../instance/infrastructure.md#the-access-table) with `run`, or the admin token.
 
 | Way | Use it when |
 | --- | --- |
@@ -28,7 +28,7 @@ import { FetchHttpClient } from "effect/http";
 const program = Effect.gen(function* callQuotes() {
   const client = yield* createClient({
     instance: yield* Config.String("SCWRAP_INSTANCE_URL"),
-    token: yield* Config.Redacted("SCWRAP_INSTANCE_RUN_TOKEN"),
+    token: yield* Config.Redacted("SCWRAP_INSTANCE_TOKEN"),
   });
 
   yield* client.scraper(Quotes).stream({ maxPages: 2 }).pipe(
@@ -62,13 +62,13 @@ The items delivered before the failure are stored, and `items(result.resultId)` 
 
 ## With plain HTTPS
 
-Every request carries the run token as a bearer token.
+Every request carries the token as a bearer token.
 
 **Example** (Running `quotes` with curl)
 
 ```sh
 curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/quotes/run" \
-  -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN" \
+  -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN" \
   -H "content-type: application/json" \
   -d '{"maxPages": 2}'
 ```
@@ -77,7 +77,7 @@ The body is the raw JSON input. The answer, status 202, is the `running` result 
 
 ```sh
 curl -sS "$SCWRAP_INSTANCE_URL/results/<resultId>" \
-  -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN"
+  -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN"
 ```
 
 ```json
@@ -100,7 +100,7 @@ Then read the items as NDJSON, one quote per line:
 
 ```sh
 curl -sS "$SCWRAP_INSTANCE_URL/results/<resultId>/items" \
-  -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN"
+  -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN"
 ```
 
 | Status | Meaning |
@@ -113,7 +113,7 @@ curl -sS "$SCWRAP_INSTANCE_URL/results/<resultId>/items" \
 
 ## With MCP
 
-The instance serves one MCP server at `/mcp`. Connect it in your agent as a remote MCP server with the header `Authorization: Bearer <run token>`. A token that may also deploy sees the deploy tools on the same server ([Who sees which tools](../instance/mcp.md#who-sees-which-tools)).
+The instance serves one MCP server at `/mcp`. Connect it in your agent as a remote MCP server with the header `Authorization: Bearer <token>`. The admin token, or an entry that may also deploy, sees the deploy tools on the same server ([Who sees which tools](../instance/mcp.md#who-sees-which-tools)).
 
 An agent then works in a few calls:
 
@@ -130,7 +130,7 @@ An agent then works in a few calls:
 > **Retry a lost Run only with an idempotency key.** A Run whose response was lost may already have run. Pass `{ idempotencyKey }` to `start`, `run` or `stream` (the `Idempotency-Key` header over HTTP, `idempotencyKey` in MCP) and retry with the same key: the instance returns the original Run for 24 hours. Without a key, retrying can run the Scraper twice.
 
 - **Results expire.** An instance keeps a Run's record and items for 30 days unless its owner sets another [retention](../instance/http-api.md#exporting-results). `GET /scrapers/<id>/runs`, `client.scraper(D).runs()` and MCP `list_runs` list a Scraper's recent Runs, newest first.
-- **The run token runs everything installed.** Whoever holds it can run every Scraper and read every result, but cannot deploy. Use it from servers and agents you trust, never from a browser.
+- **The admin token can do everything.** Whoever holds it can run, deploy and remove every Scraper. Give programs and agents that only run Scrapers an access entry with `run`, and use tokens from servers and agents you trust, never from a browser.
 
 ## Next
 

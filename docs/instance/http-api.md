@@ -1,19 +1,19 @@
 ---
 title: HTTP API
-description: Five routes list and run Scrapers and read results. Every request carries the run token, and a Run answers with its result record.
+description: Five routes list and run Scrapers and read results. Every request carries a token with run access, and a Run answers with its result record.
 ---
 
 Any HTTPS client can use an instance. The [typed client](../client/client.md) and the [MCP server](mcp.md) are built on the routes on this page.
 
 ## Authentication
 
-Every request carries the run token:
+Every request carries a token: the admin token, or an [access table entry](infrastructure.md#the-access-table)'s with `read` or `run`:
 
 ```text
-Authorization: Bearer <run token>
+Authorization: Bearer <token>
 ```
 
-A missing or wrong token answers 401 with the [error body](#errors), and so does the deployer token. The run token can run every installed Scraper and read every result, but it cannot deploy. Keep it on servers or in your own browser tab, as the [dashboard](dashboard.md) does. [Tokens](infrastructure.md#tokens) lists which token each route takes.
+A missing or wrong token answers 401 with the [error body](#errors). The admin token can also deploy and change the instance, so give callers an entry with `run` instead. Keep a token on servers or in your own browser tab, as the [dashboard](dashboard.md) does. [Tokens](infrastructure.md#tokens) lists which token each route takes.
 
 A token from the instance's [access table](infrastructure.md#the-access-table) sees only the Scrapers it has `read` or `run` on: `GET /scrapers` lists only them, and every other Scraper's description, run, runs list, results and items answer 404, as if it were not installed. Starting a Run of a Scraper it may only `read` answers 403 `out_of_scope`.
 
@@ -67,7 +67,7 @@ The body is the raw JSON input of the Scraper.
 
 ```sh
 curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run" \
-  -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN" \
+  -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN" \
   -H "content-type: application/json" \
   -d '{"minMagnitude": "significant", "period": "week"}'
 ```
@@ -90,7 +90,7 @@ Send an `Idempotency-Key` header to make the request safe to retry. The key is 1
 
 ```sh
 curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run" \
-  -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN" \
+  -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN" \
   -H "Idempotency-Key: nightly-2026-11-28" \
   -H "content-type: application/json" \
   -d '{"minMagnitude": "significant", "period": "week"}'
@@ -98,7 +98,7 @@ curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run" \
 
 - **Same key, same input:** one Run. The first request answers 202; every repeat answers 200 with the same `resultId` and an `idempotent-replayed: true` header.
 - **Same key, other input:** 422. Inputs compare as JSON values, so key order and whitespace do not matter.
-- **Scope:** a key belongs to one run token name and one Scraper. Another [access table entry](infrastructure.md#the-access-table), or another Scraper, using the same key starts its own Run.
+- **Scope:** a key belongs to one token name and one Scraper. Another [access table entry](infrastructure.md#the-access-table), or another Scraper, using the same key starts its own Run.
 - **Retention:** a key is kept for 24 hours after its first request. After that, the same key starts a new Run.
 - **Failed hand-off:** when the first request answers 503, the key is released, and a retry with it starts the Run.
 
@@ -111,7 +111,7 @@ The Scraper's stored Runs, newest first by `startedAt`, one page at a time.
 
 ```sh
 curl -sS "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/runs?limit=20" \
-  -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN"
+  -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN"
 ```
 
 | Query | Meaning |
@@ -151,7 +151,7 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
 | `digest` | The digest of the Release's Worker module. |
 | `implementationDigest` | The digest of the code that ran, the same as `digest`. |
 | `startedAt`, `endedAt` | Milliseconds since the epoch. `endedAt` is `null` while running. |
-| `tokenName` | The name of the run token that started the Run: `default` for the instance's run token, or the name of an [access table entry](infrastructure.md#the-access-table). Older records may have none. |
+| `tokenName` | The name of the token that started the Run: `default` for the admin token, or the name of an [access table entry](infrastructure.md#the-access-table). Older records may have none. |
 | `traceId`, `traceUrl` | The Run's trace: its 32-hex OTLP trace ID, and a link to it when the instance has a [trace link](tracing.md#linking-a-record-to-its-trace). Only on records of an instance that exports traces. |
 
 A `running` record belongs to a Run that is still executing. Reading it asks the Run's owner; when the owner has died or never existed, the record is first marked `failed` with the error `Run abandoned: its owner stopped before the Run ended`. Its stored items are kept; the items of its last unstored chunk are lost. A Run that a [forced deploy](deployment-service.md#forcing-a-deploy) stopped is `failed` with an error that starts `Run stopped by deploy <deploymentId>`, and keeps every item it produced. One whose owner Cloudflare reset during a deploy anyway is `failed` with an error that starts `Run cut by a deploy`.
@@ -178,7 +178,7 @@ The items, one JSON document per line (`application/x-ndjson`), in the order the
 
 ```sh
 curl -sS "$SCWRAP_INSTANCE_URL/results/<resultId>/items" \
-  -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN"
+  -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN"
 ```
 
 Every line has passed the Definition's output schema. For a `failed` result, the lines are the items checked before the failure. For a `running` result, they are a snapshot.
@@ -210,7 +210,7 @@ Every error answer from `/scrapers`, `/results` and `/mcp` has `content-type: ap
 | 422 | `idempotency_key_reused` | The `Idempotency-Key` was already used with a different input. Nothing ran. |
 | 500 | `instance_failure` | The instance failed unexpectedly. |
 | 500 | `stored_result_unreadable` | A stored result record does not decode. |
-| 503 | `instance_not_initialized` | The instance has no run token. |
+| 503 | `instance_not_initialized` | The instance has no admin token. |
 | 503 | `release_unavailable` | The Release's sandbox could not check the input. Nothing ran. `reason` says why: `artifact_read_failed` (the bucket read failed three times), `artifact_missing`, `artifact_digest_mismatch`, `sandbox_failed` (the sandbox loaded but failed), or `no_sandbox` (the instance runs no sandboxes). |
 | 503 | `run_owner_unavailable` | The Run could not be handed to its owner, or its owner did not answer. Nothing ran. |
 | 503 | `result_storage_unavailable` | The results bucket did not answer. |
@@ -227,12 +227,12 @@ cursor=""
 mkdir -p "export/$scraper"
 while :; do
   page=$(curl -sSf "$SCWRAP_INSTANCE_URL/scrapers/$scraper/runs?limit=50${cursor:+&cursor=$cursor}" \
-    -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN")
+    -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN")
   for id in $(jq -r '.runs[] | select(.status != "running") | .resultId' <<<"$page"); do
     [ -e "export/$scraper/$id.ndjson" ] && continue
     jq -c --arg id "$id" '.runs[] | select(.resultId == $id)' <<<"$page" >"export/$scraper/$id.json"
     curl -sSf "$SCWRAP_INSTANCE_URL/results/$id/items" \
-      -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN" >"export/$scraper/$id.ndjson"
+      -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN" >"export/$scraper/$id.ndjson"
   done
   cursor=$(jq -r '.nextCursor // empty' <<<"$page")
   [ -z "$cursor" ] && break
@@ -243,7 +243,7 @@ Each Run leaves its record as `<resultId>.json` and its items as `<resultId>.ndj
 
 ## Rate limits
 
-An instance has no rate limiter and no quota of its own. Every request with a valid run token is served, and every accepted Run starts at once in its own Run owner, so a caller that starts a thousand Runs gets a thousand Runs, each costing what its Scraper costs ([Monthly cost](infrastructure.md#monthly-cost)). Give each caller its own [access table entry](infrastructure.md#the-access-table) to tell callers apart, and limit callers on your side.
+An instance has no rate limiter and no quota of its own. Every request with a valid token is served, and every accepted Run starts at once in its own Run owner, so a caller that starts a thousand Runs gets a thousand Runs, each costing what its Scraper costs ([Monthly cost](infrastructure.md#monthly-cost)). Give each caller its own [access table entry](infrastructure.md#the-access-table) to tell callers apart, and limit callers on your side.
 
 What stops a request is a Cloudflare platform limit ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [Durable Objects limits](https://developers.cloudflare.com/durable-objects/platform/limits/)). A caller sees one of these:
 
@@ -259,7 +259,7 @@ A Workers spending limit set on the account ([Spend management](https://develope
 
 ## Browsers
 
-A page on another origin can call `/scrapers` and `/results` only when the instance lists that origin in `SCWRAP_INSTANCE_BROWSER_ORIGINS` ([Variables](infrastructure.md#variables)), a JSON array of HTTPS origins such as `["https://ops.example.com"]`. For a listed origin those routes answer the `OPTIONS` preflight with 204 and add the CORS headers to every answer: the `Authorization`, `Content-Type` and `Idempotency-Key` request headers are allowed, and `Idempotent-Replayed` and `Location` are exposed. Any other origin gets no CORS headers, so its browser refuses the answers. The run token is still required; the list only lets browsers on those origins read the answers. `/mcp` and the deployment routes never answer browsers on other origins. The [dashboard](dashboard.md) on the instance's own origin needs no entry.
+A page on another origin can call `/scrapers` and `/results` only when the instance lists that origin in `SCWRAP_INSTANCE_BROWSER_ORIGINS` ([Variables](infrastructure.md#variables)), a JSON array of HTTPS origins such as `["https://ops.example.com"]`. For a listed origin those routes answer the `OPTIONS` preflight with 204 and add the CORS headers to every answer: the `Authorization`, `Content-Type` and `Idempotency-Key` request headers are allowed, and `Idempotent-Replayed` and `Location` are exposed. Any other origin gets no CORS headers, so its browser refuses the answers. A token is still required; the list only lets browsers on those origins read the answers. `/mcp` and the deployment routes never answer browsers on other origins. The [dashboard](dashboard.md) on the instance's own origin needs no entry.
 
 ## Compatibility
 

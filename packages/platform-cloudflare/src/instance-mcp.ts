@@ -495,7 +495,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
           if (!may(token, "run", id)) {
             return yield* new McpFailure({
               code: "out_of_scope",
-              reason: `This run token may read ${id} but not run it`,
+              reason: `This token may read ${id} but not run it`,
               status: 403,
             });
           }

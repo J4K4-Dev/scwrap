@@ -5,7 +5,7 @@ description: Scwrap is one way to write scrapers with Effect, deploy them into y
 
 Welcome to the Scwrap documentation.
 
-Scwrap ("scraper wrapper") gives every scraper the same shape. You describe what a Scraper takes, returns and how it can fail. You write the scraping code as an Effect Layer, usually with an AI agent. You deploy it as a Release into your own Scwrap instance in your Cloudflare account, and any program or agent with the instance's run token can run it.
+Scwrap ("scraper wrapper") gives every scraper the same shape. You describe what a Scraper takes, returns and how it can fail. You write the scraping code as an Effect Layer, usually with an AI agent. You deploy it as a Release into your own Scwrap instance in your Cloudflare account, and any program or agent with a token of the instance can run it.
 
 One repository of your own holds your Scrapers and declares the instance with the `@scwrap/instance` package; `alchemy deploy` brings up both ([Installation](getting-started/installation.md)). Several repositories can deploy to one instance, and upgrading the instance keeps every installed Release. Scwrap is not hosted and has no scheduling: a scheduler outside Scwrap starts Runs on a timetable ([Non-goals](project/vision.md#non-goals)), and choosing sources you are allowed to scrape is up to you. [Known gaps](instance/known-gaps.md) lists what an instance does not do yet.
 

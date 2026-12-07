@@ -53,7 +53,7 @@ export const instanceMetadata = (options: {
   readonly instanceUrl: string;
   readonly redirectOrigin: string;
   readonly browserOrigins: string;
-  readonly runTokenDigest: string;
+  readonly adminTokenDigest: string;
   readonly traces: InstanceTraceTarget | null;
 }) =>
   ({
@@ -94,8 +94,8 @@ export const instanceMetadata = (options: {
             },
           ]),
       {
-        name: "RUN_TOKEN_SHA256",
-        text: options.runTokenDigest,
+        name: "ADMIN_TOKEN_SHA256",
+        text: options.adminTokenDigest,
         type: "plain_text",
       },
       {

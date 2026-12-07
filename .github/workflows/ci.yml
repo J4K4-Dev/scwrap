@@ -187,8 +187,7 @@ jobs:
             scwrap/data/production/instance CLOUDFLARE_API_TOKEN ;
             scwrap/data/production/instance SCWRAP_INSTANCE_URL ;
             scwrap/data/production/instance SCWRAP_INSTANCE_ZONE_ID ;
-            scwrap/data/production/instance SCWRAP_INSTANCE_RUN_TOKEN ;
-            scwrap/data/production/instance SCWRAP_INSTANCE_DEPLOYER_TOKEN ;
+            scwrap/data/production/instance SCWRAP_INSTANCE_TOKEN ;
             scwrap/data/production/instance SCWRAP_INSTANCE_DEPLOY_TOKEN ;
             scwrap/data/production/instance SCWRAP_INSTANCE_REDIRECT_ORIGIN ;
             scwrap/data/production/instance SCWRAP_INSTANCE_DASHBOARD ;
@@ -252,7 +251,7 @@ jobs:
       - name: Check every Capability with the kitchen-sink Scraper
         run: |
           url=${SCWRAP_INSTANCE_URL%/}
-          instance() { curl -fsS -K <(printf 'header = "Authorization: Bearer %s"\n' "$SCWRAP_INSTANCE_RUN_TOKEN") "$@"; }
+          instance() { curl -fsS -K <(printf 'header = "Authorization: Bearer %s"\n' "$SCWRAP_INSTANCE_TOKEN") "$@"; }
           record=
           for attempt in $(seq 1 12); do
             record=$(instance -X POST -H 'content-type: application/json' -d '{}' "$url/scrapers/kitchen-sink/run") && break

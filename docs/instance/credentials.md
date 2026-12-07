@@ -57,7 +57,7 @@ The controller refuses an artifact a `scwrap` CLI before 0.4.0 built ([Versions 
 
 ## Connections
 
-A connection is one provider's key on the instance, with a `name` (`default`, then `default-2`, …), an `owner`, the deployer token that added it, and `shared`, off unless the `default` token adds it with `--share`. The key is a release Worker secret and never leaves the front desk.
+A connection is one provider's key on the instance, with a `name` (`default`, then `default-2`, …), an `owner`, the token that added it, and `shared`, off unless the admin token adds it with `--share`. The key is a release Worker secret and never leaves the front desk.
 
 ```sh
 scwrap connect browser-use                 # key at a prompt, or piped
@@ -102,7 +102,7 @@ A setting the front desk does not cover, such as the site's own API key or an AI
 }
 ```
 
-Each Run gets its own Scraper's entry plus `SCWRAP_RUN_ID` as `Config`, and nothing of another Scraper's entry. A Scraper missing from the table gets no settings. A value that is not such an object fails every Run, without naming the value. Set it with [`scwrap secrets set SCRAPER_SETTINGS`](../deploy/cli.md#scwrap-secrets-set), which needs the `default` deployer token, and store the same value under `SCWRAP_INSTANCE_SCRAPER_SETTINGS` so a [fresh install](infrastructure.md#testing-a-fresh-install) of the stage gets it.
+Each Run gets its own Scraper's entry plus `SCWRAP_RUN_ID` as `Config`, and nothing of another Scraper's entry. A Scraper missing from the table gets no settings. A value that is not such an object fails every Run, without naming the value. Set it with [`scwrap secrets set SCRAPER_SETTINGS`](../deploy/cli.md#scwrap-secrets-set), which needs the admin token, and store the same value under `SCWRAP_INSTANCE_SCRAPER_SETTINGS` so a [fresh install](infrastructure.md#testing-a-fresh-install) of the stage gets it.
 
 An instance installed before `SCRAPER_SETTINGS` existed may still have `RELEASE_ENV`. Until `SCRAPER_SETTINGS` is set, every Run gets `RELEASE_ENV` without the provider keys in it, and the front desk falls back to those keys for a provider's `default` connection until it has one. Once both are moved, delete it with [`DELETE /secrets/RELEASE_ENV`](deployment-service.md#routes).
 

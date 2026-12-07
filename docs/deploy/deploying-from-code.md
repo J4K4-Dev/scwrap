@@ -21,7 +21,7 @@ import { Redacted } from "effect";
 
 const deployer = createDeployer({
   instance: "https://scwrap.example.com",
-  token: Redacted.make(deployerToken),
+  token: Redacted.make(token),
 });
 ```
 

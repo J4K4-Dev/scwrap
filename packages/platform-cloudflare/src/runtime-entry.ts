@@ -235,7 +235,7 @@ export default class extends WorkerEntrypoint {
     }
     const cors = browserAccess(env.BROWSER_ORIGINS, request);
     if (cors !== undefined && request.method === 'OPTIONS') return new Response(null,{status:204,headers:cors});
-    const runtimeEnv = traces => ({RESULTS:resultsOf(env),resultRetentionDays:Number(env.RESULT_RETENTION_DAYS ?? 30),runTokens:accessTokens(env.RUN_TOKEN_SHA256,env.ACCESS),owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),traces});
+    const runtimeEnv = traces => ({RESULTS:resultsOf(env),resultRetentionDays:Number(env.RESULT_RETENTION_DAYS ?? 30),runTokens:accessTokens(env.ADMIN_TOKEN_SHA256,env.ACCESS),owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),traces});
     if (url.pathname === '/mcp') {
       return traced(env, ctx, traces => serveInstanceMcp(installed,runtimeGeneration,request,runtimeEnv(traces)));
     }

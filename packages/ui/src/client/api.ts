@@ -10,7 +10,7 @@ export const Connection = Schema.Struct({
 
 export const previewItems = 100;
 
-const unauthorizedReason = "The instance does not accept this run token";
+const unauthorizedReason = "The instance does not accept this token";
 
 export const reasonOfResponse = Effect.fnUntraced(function* reasonOf(
   response: HttpClientResponse.HttpClientResponse

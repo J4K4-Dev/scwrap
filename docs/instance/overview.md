@@ -3,12 +3,12 @@ title: Instance overview
 description: An instance is a private Scwrap installation in one Cloudflare account - a release Worker that runs each Release in its own sandbox, a controller Worker and two R2 buckets - built by @scwrap/platform-cloudflare.
 ---
 
-An **instance** is where Releases run. It is private: one Cloudflare account, one hostname, a run token for callers and a deployer token for deploys. `@scwrap/platform-cloudflare` is the package that implements it.
+An **instance** is where Releases run. It is private: one Cloudflare account, one hostname, an admin token for its owner and an access table of tokens for everyone else. `@scwrap/platform-cloudflare` is the package that implements it.
 
 ```mermaid
 flowchart LR
-    C["Client · HTTPS · MCP"]:::infra -->|run token| D["Controller Worker<br/>deployment controller"]:::host
-    CLI["scwrap CLI"]:::infra -->|deployer token| D
+    C["Client · HTTPS · MCP"]:::infra -->|access entry token| D["Controller Worker<br/>deployment controller"]:::host
+    CLI["scwrap CLI"]:::infra -->|admin token| D
     D -->|forwards other requests| W["Release Worker<br/>catalog, runs, results, MCP"]:::host
     D -->|installs Releases| W
     W -->|front desk| B["Browser Use<br/>Chromium"]:::external
@@ -27,7 +27,7 @@ flowchart LR
 | Release Worker | `scwrap-instance-<stage>` | Serves the catalog, runs Worker releases, checks every item, stores results and serves the MCP run tools. It serves no pages; any other `GET` answers `404` or a redirect ([Other paths](http-api.md#other-paths)). It has no route of its own. |
 | Controller Worker | `scwrap-instance-<stage>-controller`, owner of the hostname | Its Durable Object accepts Releases, serializes deploys and activates new release Worker versions with the instance's Cloudflare token. It serves `/mcp`, forwarding run tools to the release Worker. Every other request goes on to the release Worker. |
 | Run owner | A `Runner` Durable Object named `run-<resultId>`, one per Run | Executes one Run after its caller has gone, stores its items and final record, ends the Run at its maximum duration, marks the Run failed if it dies, and stops the Browser Use sessions the Run left open. |
-| Idempotency keeper | A `Runner` Durable Object named `idempotency-<hash>`, one per run token name, Scraper and `Idempotency-Key` | Holds the first Run's `resultId` and input digest for 24 hours, so a repeat request returns that Run ([Idempotency-Key](http-api.md#idempotency-key)). |
+| Idempotency keeper | A `Runner` Durable Object named `idempotency-<hash>`, one per token name, Scraper and `Idempotency-Key` | Holds the first Run's `resultId` and input digest for 24 hours, so a repeat request returns that Run ([Idempotency-Key](http-api.md#idempotency-key)). |
 | Results bucket | A private R2 bucket | Holds every Run's record, items and listing index. A lifecycle rule deletes each object when the instance's result retention runs out, 30 days after it was written by default. |
 | Artifacts bucket | A private R2 bucket | Holds Release artifacts and platform manifests. Nothing expires. |
 
@@ -35,7 +35,7 @@ There is nothing else. An instance has no database, no queue and no scheduling.
 
 ## What happens in a Run
 
-1. A caller sends `POST /scrapers/<id>/run` with the run token and a JSON input.
+1. A caller sends `POST /scrapers/<id>/run` with a token that may run it and a JSON input.
 2. The Worker looks up the installed Release for that ID, hands the Run to a new Run owner, which writes a result record with status `running`, and answers 202 with that record.
 3. The Run owner runs the Release's Stream from its alarm, in the Release's own Dynamic Worker sandbox ([Each Release in its own sandbox](credentials.md#each-release-in-its-own-sandbox)).
 4. The sandbox checks each item against the Definition's output schema, and the Run owner writes it to R2.
@@ -55,7 +55,7 @@ Knowing the limits saves time.
 | Completion webhooks | A finished Run is not pushed to anyone, by design ([Non-goals](../project/vision.md#non-goals)). The caller reads the record by result ID. |
 | Rate limiter | Every authenticated request is served until a Cloudflare limit stops it ([Rate limits](http-api.md#rate-limits)). |
 | Capabilities of its own | A Release provides every Capability itself. |
-| User accounts | Access is by bearer token: the `default` run and deployer tokens reach everything, and the [access table](infrastructure.md#the-access-table) gives each colleague, team or CI its own token with `read`, `run` or `deploy` on some Scrapers or a prefix of them. Every result record names the run token that started it in `tokenName`. |
+| User accounts | Access is by bearer token: the admin token reaches everything, and the [access table](infrastructure.md#the-access-table) gives each colleague, team or CI its own token with `read`, `run` or `deploy` on some Scrapers or a prefix of them. Every result record names the token that started it in `tokenName`. |
 
 [Known gaps](known-gaps.md) lists everything an instance does not do yet.
 

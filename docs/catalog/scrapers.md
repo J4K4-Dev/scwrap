@@ -122,7 +122,7 @@ Run every check but `browser-use` and `firecrawl`, or name the checks you want:
 
 ```sh
 curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/kitchen-sink/run" \
-  -H "Authorization: Bearer $SCWRAP_INSTANCE_RUN_TOKEN" \
+  -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"checks": ["http", "proxy", "browser-use"]}'
 ```

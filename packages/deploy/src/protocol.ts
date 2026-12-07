@@ -84,7 +84,7 @@ export const AccessTable = Schema.Record(
     const digests = Object.values(table).map(({ sha256 }) => sha256);
 
     if (Object.hasOwn(table, "default")) {
-      return "default names the instance's own run and deployer tokens and cannot be an entry";
+      return "default names the instance's admin token and cannot be an entry";
     }
 
     return new Set(digests).size === digests.length

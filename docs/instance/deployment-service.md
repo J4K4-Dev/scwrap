@@ -11,7 +11,7 @@ This page describes that service: its routes, its guarantees and how it recovers
 
 ## Routes
 
-Every route needs the `default` deployer token or a token from the [access table](infrastructure.md#the-access-table). The `default` run token is refused with 401. A token from the table sees only the Scrapers it has `deploy` on in `GET /deployments` and the history, and may send only commands that deploy, remove or roll back those Scrapers; anything else, including every `/platform-deployments` route and `PUT /secrets`, answers 403, and `/builds` refuses a token with no `deploy` rule at all, which sees no deploy tools on [`/mcp`](mcp.md#who-sees-which-tools).
+Every route needs the admin token or a token from the [access table](infrastructure.md#the-access-table). A token from the table sees only the Scrapers it has `deploy` on in `GET /deployments` and the history, and may send only commands that deploy, remove or roll back those Scrapers; anything else, including every `/platform-deployments` route and `PUT /secrets`, answers 403, and `/builds` refuses a token with no `deploy` rule at all, which sees no deploy tools on [`/mcp`](mcp.md#who-sees-which-tools).
 
 | Request | Does |
 | --- | --- |
@@ -22,7 +22,7 @@ Every route needs the `default` deployer token or a token from the [access table
 | `POST /platform-deployments` | Accepts a new version of the instance's own platform code, `platform`, or `rollbackPlatform`, a retained platform's digest or `null` for the one the last upgrade replaced, or `access`, a new [access table](infrastructure.md#the-access-table). Keeps every installed Release. |
 | `GET /platform-deployments/access` | Returns the access table, `{}` before one is applied. |
 | `POST /platform-deployments/check` | Takes a platform's `scwrap-sdk.mjs` as the body and answers `{ "incompatible": [...] }`: each installed Release that imports a name it lacks, with `id`, `revision`, `digest` and the `missing` names. Changes nothing ([Compatibility check](#compatibility-check)). |
-| `POST /builds` | Typechecks and bundles a Scraper's source on the instance, and with `deploy: true` deploys it ([Builds](#builds)). Any deployer token with a `deploy` rule may send it. |
+| `POST /builds` | Typechecks and bundles a Scraper's source on the instance, and with `deploy: true` deploys it ([Builds](#builds)). The admin token and any token with a `deploy` rule may send it. |
 | `GET /builds/<buildId>` | Returns that build's status, and deploys a passed deploying build that is not deployed yet. Unknown IDs answer 404. |
 | `POST /builds/<buildId>/deploy` | Deploys the Release a passed build bundled, whether or not it was sent with `deploy: true`, without building it again. The optional body `{ "force": true }` [stops active Runs](#forcing-a-deploy) first. Answers the build status like `GET /builds/<buildId>`: a running build answers `running` and deploys nothing, so send it again once it passed. Repeating it never deploys the build twice. |
 | `/mcp` | The [MCP server](mcp.md). For a token with deploy access its deploy tools call `/builds`, `/deployments` and `/connections`. `/deploy-mcp` is a [deprecated alias](mcp.md#deploy-mcp). |
@@ -49,7 +49,7 @@ Every error answer has the same JSON body as the [HTTP API](http-api.md#errors),
 | 404 | `not_found` |
 | 409 | `conflict` |
 | 413 | `too_large` |
-| 503 | `unavailable`, or `controller_not_initialized` when the controller has no deployer token or Cloudflare token |
+| 503 | `unavailable`, or `controller_not_initialized` when the controller has no admin token or Cloudflare token |
 
 Any other status has `deployment_failed`. The `scwrap` CLI prints the status and the body in its failure.
 
@@ -85,7 +85,7 @@ A build that cannot end answers 503 `unavailable` with the reason, such as the b
 3. The entry bundles against the instance's `scwrap-sdk.mjs` ([How releases are built](../deploy/how-releases-are-built.md)).
 4. The release Worker loads the bundle in a Dynamic Worker with no network and reads the Release's `id`, `revision` and `maxRunDuration` from it. A passed build whose bundle imports a [deprecated name](../deploy/how-releases-are-built.md#the-shared-module-is-a-versioned-contract) from `scwrap-sdk.mjs`, says so in `diagnostics`.
 
-**How a build deploys.** A passed build with `deploy: true` becomes a deployment with the ID `build-<buildId>`: the controller submits the built artifact to its own [`POST /deployments`](#routes) at the generation it finds, under the same lock, journal and guarantees as any other deploy. It does this when it answers the build, so a build that answered `running` deploys on the `GET /builds/<buildId>` that first sees it pass. Reading the build again answers that deployment's status and never deploys it twice; a build whose Release the instance already runs answers `active` without a new deployment. The caller's deployer token must be allowed to deploy the Release's Scraper ID, otherwise the answer is 403 and nothing is deployed. A deployment the controller refuses with 409, such as while another deploy is pending, records nothing, and the next read of the build submits it again at the then current generation.
+**How a build deploys.** A passed build with `deploy: true` becomes a deployment with the ID `build-<buildId>`: the controller submits the built artifact to its own [`POST /deployments`](#routes) at the generation it finds, under the same lock, journal and guarantees as any other deploy. It does this when it answers the build, so a build that answered `running` deploys on the `GET /builds/<buildId>` that first sees it pass. Reading the build again answers that deployment's status and never deploys it twice; a build whose Release the instance already runs answers `active` without a new deployment. The caller's token must be allowed to deploy the Release's Scraper ID, otherwise the answer is 403 and nothing is deployed. A deployment the controller refuses with 409, such as while another deploy is pending, records nothing, and the next read of the build submits it again at the then current generation.
 
 **Where it runs.** The controller authenticates the request and forwards it, with the digest of the instance's toolchain, to `scwrap-instance-<stage>-builder`, a Worker that holds no secrets and that nothing else can reach. Each build is a run of the `Check` workflow, Effect's `effect/workflow` on Durable Objects: a build that a restart cuts short runs again, and the same request on the same toolchain is the same build, so sending it twice returns the first build unless that build died. The workflow's one step runs in the `BuildBox` Container, `basic` and without internet access. On its first build after a start or an upgrade the Container unpacks the toolchain from the `Toolchains` bucket, which takes up to a minute; a warm Container answers in about 10 seconds. It sleeps 10 minutes after its last build.
 
@@ -138,7 +138,7 @@ A command with `force: true` stops the active Runs instead of letting them finis
 Run stopped by deploy <deploymentId> before it ended; the items it produced until then are stored
 ```
 
-A sandbox that has not ended its stream 30 seconds later is cut off by its owner, which then stops the Browser Use sessions the Run still holds ([Browser Use sessions end with their Run](credentials.md#browser-use-sessions-end-with-their-run)). The controller waits up to 45 seconds per Run owner, then activates the version with the `immediate` strategy, which resets every Run owner that is still running. Forcing needs the `default` deployer token: every version replaces the Run owners of every Scraper, so an [access table entry](infrastructure.md#the-access-table) that sends `force` gets 403.
+A sandbox that has not ended its stream 30 seconds later is cut off by its owner, which then stops the Browser Use sessions the Run still holds ([Browser Use sessions end with their Run](credentials.md#browser-use-sessions-end-with-their-run)). The controller waits up to 45 seconds per Run owner, then activates the version with the `immediate` strategy, which resets every Run owner that is still running. Forcing needs the admin token: every version replaces the Run owners of every Scraper, so an [access table entry](infrastructure.md#the-access-table) that sends `force` gets 403.
 
 ## Generation
 
@@ -200,10 +200,10 @@ The controller checks the target's artifacts against their digests and runs the 
 
 A rollback lasts until the next deploy of the same thing. CI deploys the catalog with `--changed` and upgrades the platform from `main` on every push, so after a rollback, revert or fix the change on `main` too; otherwise the next push installs it again. To roll back a bad platform:
 
-1. Run `pnpm scwrap platform rollback` with the `default` deployer token. The previous platform is active once it prints `"status":"active"`.
+1. Run `pnpm scwrap platform rollback` with the admin token. The previous platform is active once it prints `"status":"active"`.
 2. Revert the platform change on `main` and push. The Stack then installs the platform `main` builds, which is the one already active unless something else changed.
 
-A platform rollback restores that platform's code and its other plain-text bindings, and keeps the Worker's secrets and the current access bindings: `RUN_TOKEN_SHA256` stays as the replaced platform had it, and `ACCESS` stays the table applied last, so a run token rotated since or an entry revoked since stays that way. Connections are Worker secrets, so they stay too. When those bindings differ, the controller retains the restored platform with the current ones as a new platform, so `scwrap deployments` then shows a platform digest of its own. The controller Worker is not part of a platform rollback: the Stack uploads it, so reverting `main` rolls it back on the next apply.
+A platform rollback restores that platform's code and its other plain-text bindings, and keeps the Worker's secrets and the current access bindings: `ADMIN_TOKEN_SHA256` stays as the replaced platform had it, and `ACCESS` stays the table applied last, so an admin token rotated since or an entry revoked since stays that way. Connections are Worker secrets, so they stay too. When those bindings differ, the controller retains the restored platform with the current ones as a new platform, so `scwrap deployments` then shows a platform digest of its own. The controller Worker is not part of a platform rollback: the Stack uploads it, so reverting `main` rolls it back on the next apply.
 
 ## Durable Object classes
 
@@ -248,7 +248,7 @@ Until the outcome is known, the deployment is `pending`. `GET /deployments/<depl
 `installInstance` from `@scwrap/platform-cloudflare/deployments` is the one entry point that installs, upgrades and repairs an instance's platform. The `ScwrapInstance` Stack calls it.
 
 - Only a release Worker that does not exist gets a bootstrap upload, with the initial migration for the `Runner` class and the bootstrap secrets. `bootstrapInstance` makes only that upload; the Stack calls it before it uploads the controller, which binds the release Worker.
-- Then the platform goes through the controller like a Release, authenticated with the deployer token. Before any of this, the Stack runs the [compatibility check](#compatibility-check) with `checkPlatformCompatibility`.
+- Then the platform goes through the controller like a Release, authenticated with the admin token. Before any of this, the Stack runs the [compatibility check](#compatibility-check) with `checkPlatformCompatibility`.
 - An unchanged platform is a no-op. An upgrade keeps every installed Release.
 
 Nothing else uploads the release Worker. Alchemy uploads the controller Worker itself and declares the bucket, the hostname and the proxy relay's Container application around them. See [Infrastructure](infrastructure.md).

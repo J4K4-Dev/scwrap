@@ -385,15 +385,17 @@ const verifiedArtifact = Effect.fn("verifiedArtifact")(
 );
 
 const AccessBinding = Schema.Struct({
-  name: Schema.Literal("RUN_TOKEN_SHA256"),
+  name: Schema.Literals(["ADMIN_TOKEN_SHA256", "RUN_TOKEN_SHA256"]),
 });
 
 const accessBindings = Effect.fnUntraced(function* accessBindings(
   platform: typeof PlatformRelease.Type
 ) {
-  const bindings = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Json))(
-    platform.metadata.bindings ?? []
-  ).pipe(Effect.mapError(() => invalid("Invalid platform bindings")));
+  const bindings = yield* Schema.decodeUnknownEffect(
+    Schema.Array(Schema.Record(Schema.String, Schema.Json))
+  )(platform.metadata.bindings ?? []).pipe(
+    Effect.mapError(() => invalid("Invalid platform bindings"))
+  );
 
   const isAccess = Schema.is(AccessBinding);
 
@@ -798,11 +800,14 @@ export const deploymentService = Effect.fn("deploymentService")(
           return platformKey;
         }
 
+        const { access, other } = yield* accessBindings(restored);
+
         const kept = (yield* accessBindings(
           yield* platformOf(artifacts, current)
-        )).access;
-
-        const { access, other } = yield* accessBindings(restored);
+        )).access.map((binding) => ({
+          ...binding,
+          name: access[0]?.name ?? binding.name,
+        }));
 
         if (JSON.stringify(access) === JSON.stringify(kept)) {
           return platformKey;
@@ -1232,10 +1237,7 @@ export const deploymentService = Effect.fn("deploymentService")(
       const shared = request.shared === true;
 
       if (shared && !token.admin) {
-        return yield* invalid(
-          "Only the default deployer token shares a connection",
-          403
-        );
+        return yield* invalid("Only the admin token shares a connection", 403);
       }
 
       const existing = yield* connections;
@@ -1322,7 +1324,7 @@ export const deploymentService = Effect.fn("deploymentService")(
 
       if (entry.owner !== token.name && !token.admin) {
         return yield* invalid(
-          "Only its owner or the default deployer token removes a connection",
+          "Only its owner or the admin token removes a connection",
           403
         );
       }
@@ -1411,7 +1413,7 @@ export const deploymentService = Effect.fn("deploymentService")(
 
         if (request.shared === true && !token.admin) {
           return yield* invalid(
-            "Only the default deployer token shares a connection",
+            "Only the admin token shares a connection",
             403
           );
         }

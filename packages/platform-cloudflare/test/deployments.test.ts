@@ -944,8 +944,8 @@ describe("deploy service", () => {
 
         const options = {
           accountId: "account",
+          adminToken: token,
           bootstrapSecrets: {},
-          deployerToken: token,
           instanceUrl: "https://instance.example",
           platform,
           token: Redacted.make("cloud-token"),
@@ -1902,65 +1902,76 @@ describe("rollback and platform compatibility", () => {
       })
   );
 
-  it.effect("keeps the current run token when it rolls the platform back", () =>
-    Effect.gen(function* platformRollbackAccess() {
-      const h = yield* harness();
+  it.effect(
+    "keeps the current admin token when it rolls the platform back, under the name the restored platform reads",
+    () =>
+      Effect.gen(function* platformRollbackAccess() {
+        const h = yield* harness();
 
-      const withBindings = (names: readonly string[], version: string) => ({
-        ...sdkPlatform(names),
-        metadata: {
-          ...platform.metadata,
-          bindings: [
-            {
-              name: "INSTANCE_URL",
-              text: `url-${version}`,
-              type: "plain_text",
-            },
-            {
-              name: "RUN_TOKEN_SHA256",
-              text: `sha-${version}`,
-              type: "plain_text",
-            },
-          ],
-        },
-      });
+        const withBindings = (
+          names: readonly string[],
+          version: string,
+          token: string
+        ) => ({
+          ...sdkPlatform(names),
+          metadata: {
+            ...platform.metadata,
+            bindings: [
+              {
+                name: "INSTANCE_URL",
+                text: `url-${version}`,
+                type: "plain_text",
+              },
+              {
+                name: token,
+                text: `sha-${version}`,
+                type: "plain_text",
+              },
+            ],
+          },
+        });
 
-      const old = yield* h.service.deploy(
-        JSON.stringify({
-          deploymentId: "old",
-          expectedGeneration: h.initial.manifest.generation,
-          platform: withBindings(["Effect"], "old"),
-        })
-      );
+        const old = yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "old",
+            expectedGeneration: h.initial.manifest.generation,
+            platform: withBindings(["Effect"], "old", "RUN_TOKEN_SHA256"),
+          })
+        );
 
-      const upgraded = yield* h.service.deploy(
-        JSON.stringify({
-          deploymentId: "new",
-          expectedGeneration: old.manifest.generation,
-          platform: withBindings(["Effect", "Schema"], "new"),
-        })
-      );
+        const upgraded = yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "new",
+            expectedGeneration: old.manifest.generation,
+            platform: withBindings(
+              ["Effect", "Schema"],
+              "new",
+              "ADMIN_TOKEN_SHA256"
+            ),
+          })
+        );
 
-      yield* h.service.deploy(
-        JSON.stringify({
-          deploymentId: "platform-back",
-          expectedGeneration: upgraded.manifest.generation,
-          rollbackPlatform: null,
-        })
-      );
+        yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "platform-back",
+            expectedGeneration: upgraded.manifest.generation,
+            rollbackPlatform: null,
+          })
+        );
 
-      const restored = h.remote.platforms.at(-1);
+        const restored = h.remote.platforms.at(-1);
 
-      expect(restored?.bindings).toEqual([
-        { name: "INSTANCE_URL", text: "url-old", type: "plain_text" },
-        { name: "RUN_TOKEN_SHA256", text: "sha-new", type: "plain_text" },
-      ]);
-      expect(
-        [...h.versions.values()]
-          .at(-1)
-          ?.modules.find((module) => module.name === "scwrap-sdk.mjs")?.content
-      ).toBe(sdkPlatform(["Effect"]).modules[1]?.content);
-    })
+        expect(restored?.bindings).toEqual([
+          { name: "INSTANCE_URL", text: "url-old", type: "plain_text" },
+          { name: "RUN_TOKEN_SHA256", text: "sha-new", type: "plain_text" },
+        ]);
+        expect(
+          [...h.versions.values()]
+            .at(-1)
+            ?.modules.find((module) => module.name === "scwrap-sdk.mjs")
+            ?.content
+        ).toBe(sdkPlatform(["Effect"]).modules[1]?.content);
+      })
   );
 
   it.effect(

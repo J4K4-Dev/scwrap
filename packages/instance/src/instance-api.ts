@@ -11,6 +11,13 @@ export const configuredSecret = (
   variable: string
 ) => (value === undefined ? Config.Redacted(variable) : Config.succeed(value));
 
+const LegacyTokenState = Schema.Struct({
+  deployerToken: Schema.Redacted(Schema.String),
+  deployerTokenDigest: Schema.optionalKey(Schema.String),
+});
+
+export const isLegacyTokenState = Schema.is(LegacyTokenState);
+
 export const instanceRequest = Effect.fn("InstanceInfrastructure.request")(
   function* request(
     accountId: string,

@@ -25,12 +25,12 @@ scwrap secrets set <name>
 
 ## Connecting to an instance
 
-Every command needs the instance's URL and its deployer token.
+Every command needs the instance's URL and a token: the admin token, or an [access table](../instance/infrastructure.md#the-access-table) entry's.
 
 | Flag | Environment variable | Meaning |
 | --- | --- | --- |
 | `--instance` | `SCWRAP_INSTANCE_URL` | The instance's HTTPS origin. |
-| `--token` | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | The deployer token, sent as a bearer token. The `default` run token is refused. A token from the [access table](../instance/infrastructure.md#the-access-table) deploys, removes and rolls back only the Scrapers it has `deploy` on, and cannot upgrade or roll back the platform, set secrets or change the access table. |
+| `--token` | `SCWRAP_INSTANCE_TOKEN` | The token, sent as a bearer token. `SCWRAP_INSTANCE_DEPLOYER_TOKEN` was its name before 0.14.0. A token from the [access table](../instance/infrastructure.md#the-access-table) deploys, removes and rolls back only the Scrapers it has `deploy` on, and cannot upgrade or roll back the platform, set secrets or change the access table. |
 
 Flags override the environment. Prefer the environment for the token, so it does not end up in your shell history or in the process list.
 
@@ -165,7 +165,7 @@ A batch is sequential, not atomic. If the third of five Releases fails, the firs
 3 Runs are active (earthquakes: 2, quotes: 1). They finish on the version they started on, for up to 15 minutes after the deploy. Pass --force to stop them now instead.
 ```
 
-Without `--force` the deploy goes ahead at once and those Runs finish with all their items on the code they started on ([Runs during a deploy](../instance/deployment-service.md#runs-during-a-deploy)). With `--force` the instance stops them first: each keeps the items it produced, ends `failed` and says which deploy stopped it. Every Scraper's Runs are counted and stopped, because every deploy replaces the Run owners of all of them, so `--force` needs the `default` deployer token.
+Without `--force` the deploy goes ahead at once and those Runs finish with all their items on the code they started on ([Runs during a deploy](../instance/deployment-service.md#runs-during-a-deploy)). With `--force` the instance stops them first: each keeps the items it produced, ends `failed` and says which deploy stopped it. Every Scraper's Runs are counted and stopped, because every deploy replaces the Run owners of all of them, so `--force` needs the admin token.
 
 When the instance cannot count its Runs, the CLI warns `the instance could not count its active Runs` and deploys anyway.
 
@@ -227,7 +227,7 @@ Reinstalls the platform an upgrade replaced and keeps every installed Release. W
 pnpm scwrap platform rollback
 ```
 
-It needs the `default` deployer token. The instance refuses, with 409 and nothing changed, a platform whose `scwrap-sdk.mjs` lacks a name an installed Release imports, and a platform from before a [Durable Object class](../instance/deployment-service.md#durable-object-classes) the release Worker has since added. It restores the platform's code but keeps the current run token, access table and grants. [Rolling back the platform](../instance/deployment-service.md#rolling-back) covers what to do afterwards.
+It needs the admin token. The instance refuses, with 409 and nothing changed, a platform whose `scwrap-sdk.mjs` lacks a name an installed Release imports, and a platform from before a [Durable Object class](../instance/deployment-service.md#durable-object-classes) the release Worker has since added. It restores the platform's code but keeps the current admin token, access table and grants. [Rolling back the platform](../instance/deployment-service.md#rolling-back) covers what to do afterwards.
 
 ## scwrap access
 
@@ -243,7 +243,7 @@ pnpm scwrap access show
 - `access apply <file>` replaces the instance's table with the file and prints the deployment status, like a deploy. It changes no Release. A pending apply is finished with `access apply <file> --deployment-id <id>`.
 - `access show` prints the table the instance holds, `{}` before one is applied.
 
-`apply` and `show` need the `default` deployer token; any other token answers 403. The instance refuses a table with an entry named `default` or two entries with the same token (400).
+`apply` and `show` need the admin token; any other token answers 403. The instance refuses a table with an entry named `default` or two entries with the same token (400).
 
 ## scwrap connect
 

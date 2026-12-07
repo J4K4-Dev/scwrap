@@ -32,12 +32,12 @@ export interface ControllerProps {
   readonly bucketName: string;
   readonly instanceUrl: string;
   readonly zoneId: string | null;
-  readonly deployerTokenDigest: string;
+  readonly adminTokenDigest: string;
   readonly deployTokenDigest: string;
   readonly sourceDigest: string;
   readonly removable?: true;
   readonly secrets?: {
-    readonly deployerToken: Redacted.Redacted;
+    readonly adminToken: Redacted.Redacted;
     readonly deployToken: Redacted.Redacted;
   };
 }
@@ -105,8 +105,8 @@ const controllerMetadata = (props: ControllerProps) => ({
       type: "plain_text",
     },
     {
-      name: "DEPLOYER_TOKEN_SHA256",
-      text: props.deployerTokenDigest,
+      name: "ADMIN_TOKEN_SHA256",
+      text: props.adminTokenDigest,
       type: "plain_text",
     },
   ],
@@ -251,8 +251,8 @@ const attachHostname = Effect.fn("InstanceController.hostname")(
 const confirmController = Effect.fn("InstanceController.confirm")(
   function* confirm(props: ControllerProps) {
     const token = yield* configuredSecret(
-      props.secrets?.deployerToken,
-      "SCWRAP_INSTANCE_DEPLOYER_TOKEN"
+      props.secrets?.adminToken,
+      "SCWRAP_INSTANCE_TOKEN"
     );
 
     const answered = HttpClient.execute(

@@ -174,7 +174,7 @@ const uploadedFromOutside = (
 const outOfScope = () =>
   errorResponse(403, {
     code: "out_of_scope",
-    error: "This deployer token may not change this",
+    error: "This token may not change this",
   });
 
 const readBody = Effect.fn("readBody")(function* readBody(request: Request) {
@@ -610,9 +610,9 @@ export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
   function* serveDeploymentRequest<R>(
     service: DeploymentService<R>,
     request: Request,
-    deployerTokens: readonly AccessToken[]
+    tokens: readonly AccessToken[]
   ): Effect.fn.Return<Response, never, R> {
-    const authorized = yield* authorizedToken(request, deployerTokens);
+    const authorized = yield* authorizedToken(request, tokens);
 
     if (Option.isNone(authorized)) {
       return unauthorized();
@@ -640,7 +640,7 @@ export const checkPlatformCompatibility = Effect.fn(
   "checkPlatformCompatibility"
 )(function* checkPlatformCompatibility(options: {
   readonly instanceUrl: string;
-  readonly deployerToken: Redacted.Redacted;
+  readonly adminToken: Redacted.Redacted;
   readonly platform: typeof PlatformRelease.Type;
 }) {
   const sdk = options.platform.modules.find(
@@ -656,7 +656,7 @@ export const checkPlatformCompatibility = Effect.fn(
 
   const response = yield* HttpClient.execute(
     HttpClientRequest.post(`${options.instanceUrl}${platformCheckPath}`).pipe(
-      HttpClientRequest.bearerToken(options.deployerToken),
+      HttpClientRequest.bearerToken(options.adminToken),
       HttpClientRequest.bodyText(sdk.content, "text/javascript")
     )
   ).pipe(
@@ -670,7 +670,7 @@ export const checkPlatformCompatibility = Effect.fn(
 
   if (response.value.status === 401 || response.value.status === 403) {
     return yield* new DeploymentError({
-      message: `The compatibility check returned HTTP ${response.value.status}; use the default deployer token`,
+      message: `The compatibility check returned HTTP ${response.value.status}; use the admin token`,
       status: response.value.status,
     });
   }
@@ -708,7 +708,7 @@ export interface BootstrapInstanceOptions extends DeploymentTarget {
 
 export interface InstallInstanceOptions extends BootstrapInstanceOptions {
   readonly instanceUrl: string;
-  readonly deployerToken: Redacted.Redacted;
+  readonly adminToken: Redacted.Redacted;
 }
 
 const BootstrapClasses = Schema.Struct({
@@ -789,7 +789,7 @@ export const installInstance = Effect.fn("installInstance")(
     const call = (request: HttpClientRequest.HttpClientRequest) =>
       http
         .execute(
-          request.pipe(HttpClientRequest.bearerToken(options.deployerToken))
+          request.pipe(HttpClientRequest.bearerToken(options.adminToken))
         )
         .pipe(
           Effect.provideService(FetchHttpClient.RequestInit, {

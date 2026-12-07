@@ -59,13 +59,10 @@ const status = <E>(response: Effect.Effect<Response, E>) =>
   );
 
 const routes = Effect.fn("routes")(function* routes(bindings: {
-  readonly RUN_TOKEN_SHA256?: string;
-  readonly DEPLOYER_TOKEN_SHA256?: string;
+  readonly ADMIN_TOKEN_SHA256?: string;
+  readonly ACCESS?: string;
 }) {
-  const tokens = {
-    deployer: accessTokens(bindings.DEPLOYER_TOKEN_SHA256),
-    run: accessTokens(bindings.RUN_TOKEN_SHA256),
-  };
+  const tokens = accessTokens(bindings.ADMIN_TOKEN_SHA256, bindings.ACCESS);
 
   const objects = yield* Ref.make(new Map<string, string>());
 
@@ -77,17 +74,13 @@ const routes = Effect.fn("routes")(function* routes(bindings: {
       settle: () => Effect.void,
       start: () => Effect.die("Unexpected run"),
     },
-    runTokens: tokens.run,
+    runTokens: tokens,
   };
 
   return {
     deployments: (token: string) =>
       status(
-        serveDeploymentRequest(
-          service,
-          bearer("/deployments", token),
-          tokens.deployer
-        )
+        serveDeploymentRequest(service, bearer("/deployments", token), tokens)
       ),
     mcp: (token: string) =>
       status(
@@ -106,23 +99,27 @@ const routes = Effect.fn("routes")(function* routes(bindings: {
 });
 
 it.effect(
-  "accepts the run token only on run routes and the deployer token only on deployment routes",
+  "accepts the admin token on run and deployment routes alike, and never its digest",
   () =>
-    Effect.gen(function* separateTokens() {
+    Effect.gen(function* oneAdminToken() {
       const route = yield* routes({
-        DEPLOYER_TOKEN_SHA256: yield* digest("deployer-secret"),
-        RUN_TOKEN_SHA256: yield* digest("run-secret"),
+        ACCESS: JSON.stringify({
+          callers: {
+            rules: [{ roles: ["run"], scrapers: ["*"] }],
+            sha256: yield* digest("caller-secret"),
+          },
+        }),
+        ADMIN_TOKEN_SHA256: yield* digest("admin-secret"),
       });
 
-      expect(yield* route.scrapers("run-secret")).toBe(200);
-      expect(yield* route.scrapers("deployer-secret")).toBe(401);
-      expect(yield* route.mcp("deployer-secret")).toBe(401);
-      expect(yield* route.deployments("deployer-secret")).toBe(200);
-      expect(yield* route.deployments("run-secret")).toBe(401);
-      expect(yield* route.scrapers(yield* digest("run-secret"))).toBe(401);
-      expect(yield* route.deployments(yield* digest("deployer-secret"))).toBe(
-        401
-      );
+      expect(yield* route.scrapers("admin-secret")).toBe(200);
+      expect(yield* route.mcp("admin-secret")).toBe(200);
+      expect(yield* route.deployments("admin-secret")).toBe(200);
+      expect(yield* route.scrapers("caller-secret")).toBe(200);
+      expect(yield* route.scrapers("other-secret")).toBe(401);
+      expect(yield* route.deployments("other-secret")).toBe(401);
+      expect(yield* route.scrapers(yield* digest("admin-secret"))).toBe(401);
+      expect(yield* route.deployments(yield* digest("admin-secret"))).toBe(401);
     })
 );
 
@@ -166,7 +163,7 @@ const namedRuns = Effect.fn("namedRuns")(function* namedRuns(
     RESULTS,
     owners: owned.owners,
     runTokens: accessTokens(
-      yield* digest("run-secret"),
+      yield* digest("admin-secret"),
       JSON.stringify(
         Object.fromEntries(
           yield* Effect.forEach(Object.entries(named), ([name, rules]) =>
@@ -235,7 +232,11 @@ it.effect(
 
       expect(beta).toMatchObject({ scraper: "beta", tokenName: "ops" });
       expect(
-        yield* route.json(RunRecord, "run-secret", `/results/${beta.resultId}`)
+        yield* route.json(
+          RunRecord,
+          "admin-secret",
+          `/results/${beta.resultId}`
+        )
       ).toMatchObject({ tokenName: "ops" });
 
       expect(
@@ -271,7 +272,7 @@ it.effect(
       expect(
         yield* route.status("alpha-team-secret", "/scrapers/alpha/runs")
       ).toBe(200);
-      expect(yield* route.status("run-secret", "/scrapers/beta/runs")).toBe(
+      expect(yield* route.status("admin-secret", "/scrapers/beta/runs")).toBe(
         200
       );
     })
@@ -293,7 +294,7 @@ it.effect("revokes one named run token without affecting the others", () =>
 
     expect(yield* after.status("ci-secret", "/scrapers")).toBe(401);
     expect(yield* after.status("ops-secret", "/scrapers")).toBe(200);
-    expect(yield* after.status("run-secret", "/scrapers")).toBe(200);
+    expect(yield* after.status("admin-secret", "/scrapers")).toBe(200);
   })
 );
 
@@ -324,7 +325,7 @@ it.effect(
       };
 
       const deployers = accessTokens(
-        yield* digest("deployer-secret"),
+        yield* digest("admin-secret"),
         JSON.stringify({
           "alpha-ci": {
             rules: [
@@ -388,17 +389,12 @@ it.effect(
 
       expect(yield* Ref.get(accepted)).toHaveLength(3);
       expect(
-        yield* send("deployer-secret", "/platform-deployments", {
+        yield* send("admin-secret", "/platform-deployments", {
           platform: {},
         })
       ).toBe(200);
       expect(
-        yield* send(
-          "deployer-secret",
-          "/secrets/BROWSER_USE_API_KEY",
-          {},
-          "PUT"
-        )
+        yield* send("admin-secret", "/secrets/BROWSER_USE_API_KEY", {}, "PUT")
       ).toBe(200);
       expect(yield* send("alpha-ci-secret", "/deployments", {}, "GET")).toBe(
         200
@@ -423,7 +419,7 @@ it.effect(
 
       const beta = yield* route.json(
         RunRecord,
-        "run-secret",
+        "admin-secret",
         "/scrapers/beta/run",
         "POST"
       );
@@ -496,7 +492,7 @@ it.effect(
       };
 
       const deployers = accessTokens(
-        yield* digest("deployer-secret"),
+        yield* digest("admin-secret"),
         JSON.stringify({
           al: {
             rules: [
@@ -527,7 +523,7 @@ it.effect(
         releases: { alpha: [], alpine: [] },
       });
       expect(
-        yield* read("deployer-secret", "/deployments?include=runs")
+        yield* read("admin-secret", "/deployments?include=runs")
       ).toMatchObject({ releases: [{}, {}, {}] });
     })
 );

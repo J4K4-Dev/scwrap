@@ -3,7 +3,7 @@ title: One-file Scrapers
 description: A Scraper whose Definition, Implementation and Release fit in one TypeScript file needs no project. scwrap check typechecks it on the instance and scwrap deploy builds and deploys it there.
 ---
 
-A Scraper that only needs `effect` and the `@scwrap` SDKs can live in one `.ts` file: its Definition, its Implementation and its Release as the default export. The instance typechecks and builds that file itself ([Builds](../instance/deployment-service.md#builds)), so the file and a deployer token are all you need. No `package.json`, workspace, `tsconfig.json` or local toolchain.
+A Scraper that only needs `effect` and the `@scwrap` SDKs can live in one `.ts` file: its Definition, its Implementation and its Release as the default export. The instance typechecks and builds that file itself ([Builds](../instance/deployment-service.md#builds)), so the file and a token are all you need. No `package.json`, workspace, `tsconfig.json` or local toolchain.
 
 **Example** (`hn-top.ts`, from [`hn-top.ts`](../../packages/deploy/test/fixtures/hn-top.ts))
 
@@ -60,7 +60,7 @@ export default Deployment.worker({
 
 ```sh
 export SCWRAP_INSTANCE_URL=https://scwrap.example.com
-export SCWRAP_INSTANCE_DEPLOYER_TOKEN=…
+export SCWRAP_INSTANCE_TOKEN=…
 pnpm dlx @scwrap/deploy@<version> check hn-top.ts
 ```
 

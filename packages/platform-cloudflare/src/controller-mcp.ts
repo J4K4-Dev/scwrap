@@ -62,7 +62,7 @@ const command = {
   force: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:
-        "Stop the instance's active Runs first instead of letting them finish. Needs the default deployer token.",
+        "Stop the instance's active Runs first instead of letting them finish. Needs the admin token.",
     })
   ),
   scraperId,
@@ -143,7 +143,7 @@ const tools = Toolkit.make(
   Tool.make("create_connection", {
     ...answers,
     description:
-      "Add a connection, or change one by naming an existing one, which replaces its key and settings. The key never passes through this call: the answer carries a url, valid for 30 minutes and usable once, where the person who holds the key enters it. Give them the url, then call get_connection_request with the requestId until status is connected or expired. A provider without a key, browser-run, connects at once with status connected. settings are the provider's other values: url for a self-hosted Firecrawl, account (required) for workers-ai, groups, hostname or port for apify-proxy. shared: true lets every token's Releases use it and needs the default deployer token.",
+      "Add a connection, or change one by naming an existing one, which replaces its key and settings. The key never passes through this call: the answer carries a url, valid for 30 minutes and usable once, where the person who holds the key enters it. Give them the url, then call get_connection_request with the requestId until status is connected or expired. A provider without a key, browser-run, connects at once with status connected. settings are the provider's other values: url for a self-hosted Firecrawl, account (required) for workers-ai, groups, hostname or port for apify-proxy. shared: true lets every token's Releases use it and needs the admin token.",
     parameters: Schema.Struct({
       name: Schema.optionalKey(
         ConnectionName.annotate({
@@ -167,7 +167,7 @@ const tools = Toolkit.make(
   Tool.make("remove_connection", {
     ...answers,
     description:
-      "Remove a connection and its key by provider and name. Releases that used it switch on their next call, to the shared connection of that name or to none. owner removes another token's connection, which only the default deployer token may.",
+      "Remove a connection and its key by provider and name. Releases that used it switch on their next call, to the shared connection of that name or to none. owner removes another token's connection, which only the admin token may.",
     parameters: Schema.Struct({
       name: ConnectionName,
       owner: Schema.optionalKey(Schema.NonEmptyString),

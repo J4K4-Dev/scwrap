@@ -88,7 +88,7 @@ The `scwrap` CLI sends the selected Releases' source to the instance, which type
 | Variable | Value |
 | --- | --- |
 | `SCWRAP_INSTANCE_URL` | Your instance's HTTPS origin, such as `https://scwrap.example.com`. |
-| `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | The instance's deployer token. Keep it in the environment, never in a command argument. |
+| `SCWRAP_INSTANCE_TOKEN` | The admin token, or an access entry with `deploy`. Keep it in the environment, never in a command argument. |
 
 Build the packages the catalog imports, then deploy `quotes`:
 
@@ -132,7 +132,7 @@ This prints the instance's generation and every installed Release with its `id`,
 
 ## Deploying from CI
 
-Your repository's CI can deploy the same way after its tests pass, with the instance URL and the deployer token as secrets:
+Your repository's CI can deploy the same way after its tests pass, with the instance URL and a token as secrets:
 
 ```sh
 pnpm scwrap deploy --changed --journal "$journal"

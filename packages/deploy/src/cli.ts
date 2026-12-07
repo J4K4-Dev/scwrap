@@ -162,11 +162,9 @@ const connection = {
   ),
   token: Flag.optional(
     Flag.Redacted("token").pipe(
-      Flag.withFallbackConfig(
-        Config.Redacted("SCWRAP_INSTANCE_DEPLOYER_TOKEN")
-      ),
+      Flag.withFallbackConfig(Config.Redacted("SCWRAP_INSTANCE_TOKEN")),
       Flag.withDescription(
-        "Instance deployer token (prefer SCWRAP_INSTANCE_DEPLOYER_TOKEN to avoid shell history)"
+        "Instance token (prefer SCWRAP_INSTANCE_TOKEN to avoid shell history)"
       )
     )
   ),
@@ -183,7 +181,7 @@ const deployer = Effect.fn("DeploymentCli.deployer")(function* deployer() {
   if (Option.isNone(flags.instance) || Option.isNone(flags.token)) {
     return yield* new DeploymentFailure({
       reason:
-        "Name the instance and its deployer token: set SCWRAP_INSTANCE_URL and SCWRAP_INSTANCE_DEPLOYER_TOKEN, or pass --instance and --token",
+        "Name the instance and a token: set SCWRAP_INSTANCE_URL and SCWRAP_INSTANCE_TOKEN, or pass --instance and --token. SCWRAP_INSTANCE_DEPLOYER_TOKEN was renamed to SCWRAP_INSTANCE_TOKEN in 0.14.0.",
     });
   }
 
@@ -645,7 +643,7 @@ const accessShow = Command.make(
   })
 ).pipe(
   Command.withDescription(
-    "Print the instance's access table; needs the default deployer token"
+    "Print the instance's access table; needs the admin token"
   )
 );
 
@@ -672,7 +670,7 @@ const accessApply = Command.make(
   })
 ).pipe(
   Command.withDescription(
-    "Replace the instance's access table with the JSON file, without changing any Release; needs the default deployer token"
+    "Replace the instance's access table with the JSON file, without changing any Release; needs the admin token"
   )
 );
 
@@ -769,7 +767,7 @@ const connect = Command.make(
     ),
     share: Flag.Boolean("share").pipe(
       Flag.withDescription(
-        "Let every token's Releases use it; needs the default deployer token"
+        "Let every token's Releases use it; needs the admin token"
       ),
       Flag.withDefault(false)
     ),
@@ -869,7 +867,7 @@ const disconnect = Command.make(
     owner: Flag.optional(
       Flag.String("owner").pipe(
         Flag.withDescription(
-          "The connection's owner, for the default deployer token removing another token's"
+          "The connection's owner, for the admin token removing another token's"
         )
       )
     ),

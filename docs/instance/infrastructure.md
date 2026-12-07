@@ -12,7 +12,7 @@ Declare it in your own repository with [`@scwrap/instance`](../../packages/insta
 The rest of this page describes the Scwrap repository's own Stack, `ScwrapInstance` in [`apps/infra/alchemy.instance.ts`](../../apps/infra/alchemy.instance.ts). It composes the same resources from the variables below, with the platform built from the repository's sources instead of the package's prebuilt bundles. It deploys `scwrap.j4k4.dev` and the [fresh-instance test](#testing-a-fresh-install):
 
 ```sh
-pnpm infra:instance:setup --stage acme     # asks for the URL and two tokens, writes .env.acme
+pnpm infra:instance:setup --stage acme     # asks for the URL and a Cloudflare token, generates the admin token, writes .env.acme
 pnpm infra:instance:deploy --stage acme
 ```
 
@@ -35,8 +35,7 @@ It asks you to type the stage name, then deletes the stage's Workers with their 
 | `SCWRAP_INSTANCE_URL` | Yes | The instance's HTTPS origin ([Rules for the URL](#rules-for-the-url)). |
 | `CLOUDFLARE_API_TOKEN` | Yes | The infrastructure token Alchemy uses: Account Settings Read, Secrets Store Read and Write, Workers Containers Write, Workers R2 Storage Write, Workers Scripts Write, AI Gateway Write, Zone Read. |
 | `SCWRAP_INSTANCE_DEPLOY_TOKEN` | Yes | The deployment token, Workers Scripts Write and Secrets Store Write. Becomes the controller Worker's `DEPLOY_API_TOKEN`. |
-| `SCWRAP_INSTANCE_RUN_TOKEN` | Generated | The run token, a random value of at least 32 characters. Its digest becomes `RUN_TOKEN_SHA256`. |
-| `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | Generated | The deployer token, the `scwrap` CLI's bearer, a random value. Its digest becomes `DEPLOYER_TOKEN_SHA256`. |
+| `SCWRAP_INSTANCE_TOKEN` | Generated | The admin token ([Tokens](#tokens)), a random value of at least 32 characters. Its digest becomes `ADMIN_TOKEN_SHA256` on both Workers. |
 | `CLOUDFLARE_ACCOUNT_ID` | Derived | The account the instance lives in. When unset, the only account the infrastructure token reaches; a token that reaches several needs it set. |
 | `SCWRAP_INSTANCE_ZONE_ID` | Derived | The zone of the hostname. When unset, the zone of the account whose name the hostname ends in, found with Zone Read. |
 | `SCWRAP_INSTANCE_SHARED_ACCOUNT` | No | `accept` to run in an account that holds other Workers or secrets ([A dedicated account](#a-dedicated-account)). |
@@ -71,8 +70,7 @@ To deploy an instance from GitHub Actions, add the three required values and the
     CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     SCWRAP_INSTANCE_URL: ${{ secrets.SCWRAP_INSTANCE_URL }}
     SCWRAP_INSTANCE_DEPLOY_TOKEN: ${{ secrets.SCWRAP_INSTANCE_DEPLOY_TOKEN }}
-    SCWRAP_INSTANCE_RUN_TOKEN: ${{ secrets.SCWRAP_INSTANCE_RUN_TOKEN }}
-    SCWRAP_INSTANCE_DEPLOYER_TOKEN: ${{ secrets.SCWRAP_INSTANCE_DEPLOYER_TOKEN }}
+    SCWRAP_INSTANCE_TOKEN: ${{ secrets.SCWRAP_INSTANCE_TOKEN }}
   run: pnpm infra:instance:deploy --stage <stage> --no-input --yes < /dev/null
 ```
 
@@ -133,7 +131,7 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 | `INSTANCE_URL` | The instance's public HTTPS origin. |
 | `BROWSER_ORIGINS` | Only while `SCWRAP_INSTANCE_BROWSER_ORIGINS` is set: the origins allowed to read the API from a browser, as JSON. |
 | `REDIRECT_ORIGIN` | Only while `SCWRAP_INSTANCE_REDIRECT_ORIGIN` is set: the origin that other `GET` requests are redirected to. |
-| `RUN_TOKEN_SHA256` | The SHA-256 digest of the run token ([Tokens](#tokens)). Plain text: the Worker stores no copy of the token. |
+| `ADMIN_TOKEN_SHA256` | The SHA-256 digest of the admin token ([Tokens](#tokens)). Plain text: the Worker stores no copy of the token. |
 | `RESULT_RETENTION_DAYS` | The result retention in days, plain text, from `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS`. The MCP `list_runs` tool states it. |
 | `ACCESS` | The [access table](#the-access-table), once one is applied. The controller sets it with every version it uploads; the Stack never does. |
 | `LOADER` | The Worker Loader that runs each [isolated Release](credentials.md#each-release-in-its-own-sandbox) in its own Dynamic Worker. |
@@ -154,25 +152,32 @@ The controller Worker is configured through these bindings.
 | `RELEASE` | A service binding to the release Worker, for every request that is not a deployment request. |
 | `DASHBOARD` | Only while `SCWRAP_INSTANCE_DASHBOARD` is `on`: a service binding to the dashboard Worker, which the controller forwards `/dashboard/*` to. |
 | `DEPLOY_ACCOUNT_ID`, `DEPLOY_WORKER_NAME` | The instance's account and the release Worker's name. |
-| `DEPLOYER_TOKEN_SHA256` | The SHA-256 digest of the deployer token. |
+| `ADMIN_TOKEN_SHA256` | The SHA-256 digest of the admin token. |
 | `DEPLOY_API_TOKEN` | Secret. The instance's own Cloudflare token with Workers Scripts Write and Secrets Store Edit ([why it cannot be narrower](#a-dedicated-account)). The Stack uploads it with every controller upload, so applying the Stack rotates it. |
 
 Both Workers use compatibility date `2026-11-12`, without compatibility flags.
 
-The release Worker's secrets are installed when it is first created, and later uploads keep them, so applying the Stack does not change them. [Rotate them](#rotating-secrets) with `scwrap secrets set`. The `default` run and deployer tokens are not secrets of either Worker, so applying the Stack rotates them.
+The release Worker's secrets are installed when it is first created, and later uploads keep them, so applying the Stack does not change them. [Rotate them](#rotating-secrets) with `scwrap secrets set`. The admin token is not a secret of either Worker, so applying the Stack rotates them.
 
 ## Tokens
 
-An instance has two tokens of its own, both named `default`, and an [access table](#the-access-table) of tokens for everyone else.
+An instance has one token of its own, the **admin token**, named `default`, and an [access table](#the-access-table) of tokens for everyone else.
 
 | Token | Variable | Accepted on | Held by |
 | --- | --- | --- | --- |
-| Run token | `SCWRAP_INSTANCE_RUN_TOKEN` | `/scrapers`, `/results`, the run tools of `/mcp` | `@scwrap/client` callers, MCP clients, raw HTTP, the [dashboard](dashboard.md) |
-| Deployer token | `SCWRAP_INSTANCE_DEPLOYER_TOKEN` | `/deployments`, `/platform-deployments`, `/builds`, the deploy tools of `/mcp`, `/secrets` | CI, the `scwrap` CLI and the Stack's installer |
+| Admin token | `SCWRAP_INSTANCE_TOKEN` | Every route: `/scrapers`, `/results`, `/deployments`, `/platform-deployments`, `/builds`, `/secrets` and every tool of `/mcp` | The instance's owner, CI, the `scwrap` CLI and the Stack's installer |
+| Access table entry | none, it lives only with its holder | The routes and `/mcp` tools of its roles, on its Scrapers | Callers: `@scwrap/client`, MCP clients, raw HTTP, the [dashboard](dashboard.md), schedulers |
 
-The two `default` tokens reach every Scraper. Only the `default` deployer token upgrades or rolls back the platform, sets secrets and changes the access table. Each `default` token on the other one's routes answers 401, and on `/mcp` sees only its own tools, and so does any bearer the instance does not know. The dashboard page at `/dashboard/` takes no token: it is static and holds no data. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digests it holds, so a leaked digest does not authenticate.
+The admin token holds every role on every Scraper, and only it upgrades or rolls back the platform, sets secrets and changes the access table. Whoever gets it is an admin of the instance; give callers that only run Scrapers an access table entry with `run` instead, so a leaked caller token cannot deploy. A bearer the instance does not know answers 401. The dashboard page at `/dashboard/` takes no token: it is static and holds no data. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digests it holds, so a leaked digest does not authenticate.
 
-To rotate a `default` token, store a new random value under its variable and apply the Stack. The platform upgrade binds the new digest and the old value stops working.
+To rotate the admin token, store a new random value under `SCWRAP_INSTANCE_TOKEN` and apply the Stack. The platform upgrade binds the new digest and the old value stops working.
+
+#### Upgrading from 0.13
+
+0.13 had a `default` run token and a `default` deployer token. From 0.14.0 the deployer token is the admin token, and the run token stops working:
+
+- Rename `SCWRAP_INSTANCE_DEPLOYER_TOKEN` to `SCWRAP_INSTANCE_TOKEN` wherever it is set, and drop `SCWRAP_INSTANCE_RUN_TOKEN`. `@scwrap/instance` keeps the deployer token from its state as the admin token; its `runToken` and `deployerToken` props become `adminToken`.
+- Before applying the upgrade, give every caller of the old run token an access table entry with `run` on `*`, or on its Scrapers, and hand it the entry's token.
 
 ### The access table
 
@@ -215,7 +220,7 @@ A name is lowercase letters, digits and hyphens, at most 64, and not `default`. 
    ```
 
 2. Edit the entry's rules, then add it to the table file. The file holds only digests, so it can live in a repository and change through review.
-3. Apply the whole file with the `default` deployer token:
+3. Apply the whole file with the admin token:
 
    ```sh
    pnpm scwrap access apply access.json
@@ -225,7 +230,7 @@ A name is lowercase letters, digits and hyphens, at most 64, and not `default`. 
 
 ## A dedicated account
 
-Put each instance in a Cloudflare account of its own. The controller's `DEPLOY_API_TOKEN` can replace any Worker in its account and bind any Secrets Store secret, and a platform upload chooses the release Worker's bindings, so a holder of the deployer token can reach every other Worker and secret in that account.
+Put each instance in a Cloudflare account of its own. The controller's `DEPLOY_API_TOKEN` can replace any Worker in its account and bind any Secrets Store secret, and a platform upload chooses the release Worker's bindings, so a holder of the admin token can reach every other Worker and secret in that account.
 
 Cloudflare cannot narrow this token today:
 
@@ -262,7 +267,7 @@ A relay kept awake all month by steady proxied traffic adds about $7 for memory 
 
 `pnpm infra:instance:fresh --stage fresh-<name>` runs the whole setup against a stage that must not exist yet, then removes it:
 
-1. It runs `infra:instance:setup` without prompts, which generates the run and deployer tokens and applies the Stack.
+1. It runs `infra:instance:setup` without prompts, which generates the admin token and applies the Stack.
 2. It deploys the earthquakes example as a Worker release, runs it once and reads back its stored items.
 3. It applies an [access table](#the-access-table) with `scwrap access apply` and checks it: an entry with `run` on `earth*` runs earthquakes, an entry limited to another Scraper sees no earthquakes Run, a `deploy`-only entry may not rotate a secret, remove the Release or read the table, and revoking one entry at runtime leaves the others working.
 4. It deploys the Capability probes from [`fresh-instance/catalog.ts`](../../apps/infra/fresh-instance/catalog.ts), one Worker release per documented Capability, and runs each whose credential it has:
@@ -290,10 +295,10 @@ The instance URL must be an HTTPS origin without credentials, query, fragment or
 | --- | --- |
 | `SCRAPER_SETTINGS` | `scwrap secrets set SCRAPER_SETTINGS`, below. |
 | A [connection](credentials.md#connections)'s key | `scwrap connect` with the same provider and name. |
-| Run token, deployer token, `DEPLOY_API_TOKEN` | A new value under its [variable](#variables), then applying the Stack. |
+| Admin token, `DEPLOY_API_TOKEN` | A new value under its [variable](#variables), then applying the Stack. |
 | `TRACES_HEADERS`, `TRACES_TOKEN` | A new value under `SCWRAP_INSTANCE_TRACES_HEADERS` or `SCWRAP_INSTANCE_TRACES_TOKEN`, then applying the Stack, which updates the Secrets Store secret. |
 
-`scwrap secrets set` takes the new value on standard input and the instance and deployer token like every [`scwrap` command](../deploy/cli.md#scwrap-secrets-set):
+`scwrap secrets set` takes the new value on standard input and the instance and admin token like every [`scwrap` command](../deploy/cli.md#scwrap-secrets-set):
 
 ```sh
 pnpm scwrap secrets set SCRAPER_SETTINGS < scraper-settings.json

@@ -1,9 +1,9 @@
 ---
 title: Dashboard
-description: An optional browser view of an instance at /dashboard. It lists the installed Scrapers, shows their Definitions and Runs, starts Runs and reads their items, with the run token.
+description: An optional browser view of an instance at /dashboard. It lists the installed Scrapers, shows their Definitions and Runs, starts Runs and reads their items, with a token that may run them.
 ---
 
-The dashboard is a page that talks to the [HTTP API](http-api.md) with the run token. It has no server state and no login of its own: the page is static, and everything it shows comes from requests it sends with the token you enter.
+The dashboard is a page that talks to the [HTTP API](http-api.md) with a token you enter, best an [access table entry](infrastructure.md#the-access-table) with `run`. It has no server state and no login of its own: the page is static, and everything it shows comes from requests it sends with the token you enter.
 
 ## Turning it on
 
@@ -11,7 +11,7 @@ Set `SCWRAP_INSTANCE_DASHBOARD=on` for the stage ([Variables](infrastructure.md#
 
 ## Connecting
 
-Open `https://<instance>/dashboard/`. The connect screen asks for the instance URL, filled in when the page is served by an instance, and a run token. The dashboard checks both with `GET /scrapers` before it shows anything.
+Open `https://<instance>/dashboard/`. The connect screen asks for the instance URL, filled in when the page is served by an instance, and a token. The dashboard checks both with `GET /scrapers` before it shows anything.
 
 The URL is kept in the browser's local storage. The token is kept in session storage, so it stays in that tab and is gone when the tab closes; **Disconnect** forgets it at once. The token is sent only to the instance, as `Authorization: Bearer`. A token from the [access table](infrastructure.md#the-access-table) sees only the Scrapers it has `read` or `run` on, as it does in the API.
 

@@ -40,7 +40,7 @@ const buildIn = (request: HttpClientRequest.HttpClientRequest) =>
     : Effect.die("Expected JSON body");
 
 const environment = ConfigProvider.fromUnknown({
-  SCWRAP_INSTANCE_DEPLOYER_TOKEN: "test-only-token",
+  SCWRAP_INSTANCE_TOKEN: "test-only-token",
   SCWRAP_INSTANCE_URL: "https://instance.example/base/",
 });
 
@@ -336,7 +336,7 @@ it.effect(
           Effect.provideService(
             ConfigProvider.ConfigProvider,
             ConfigProvider.fromUnknown({
-              SCWRAP_INSTANCE_DEPLOYER_TOKEN: "test-only-token",
+              SCWRAP_INSTANCE_TOKEN: "test-only-token",
               SCWRAP_INSTANCE_URL: "https://instance.example/base/",
               XDG_STATE_HOME: path.join(directory, "state"),
             })

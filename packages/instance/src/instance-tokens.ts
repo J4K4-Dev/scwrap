@@ -4,11 +4,11 @@ import { Effect, Layer, Redacted } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Hex } from "effect/encoding";
 
+import { isLegacyTokenState } from "./instance-api.js";
+
 export interface TokensAttributes {
-  readonly runToken: Redacted.Redacted;
-  readonly runTokenDigest: string;
-  readonly deployerToken: Redacted.Redacted;
-  readonly deployerTokenDigest: string;
+  readonly adminToken: Redacted.Redacted;
+  readonly adminTokenDigest: string;
 }
 
 type TokensResource = Resource<
@@ -34,25 +34,33 @@ const token = Effect.fn("InstanceTokens.token")(function* token() {
   return { digest, value: Redacted.make(value) };
 });
 
+const legacyTokens = (saved: TokensAttributes) =>
+  isLegacyTokenState(saved) && saved.deployerTokenDigest !== undefined
+    ? {
+        adminToken: saved.deployerToken,
+        adminTokenDigest: saved.deployerTokenDigest,
+      }
+    : undefined;
+
 export const instanceTokensProvider = Provider.succeed(InstanceTokens, {
   delete: () => Effect.void,
-  diff: () => Effect.succeed({ action: "noop" as const }),
+  diff: ({ output }) =>
+    Effect.succeed({
+      action:
+        output !== undefined && legacyTokens(output) !== undefined
+          ? ("update" as const)
+          : ("noop" as const),
+    }),
   read: ({ output }) => Effect.succeed(output),
   reconcile: Effect.fn("InstanceTokens.reconcile")(
     function* reconcile({ output }) {
       if (output !== undefined) {
-        return output;
+        return legacyTokens(output) ?? output;
       }
 
-      const run = yield* token();
-      const deployer = yield* token();
+      const admin = yield* token();
 
-      return {
-        deployerToken: deployer.value,
-        deployerTokenDigest: deployer.digest,
-        runToken: run.value,
-        runTokenDigest: run.digest,
-      };
+      return { adminToken: admin.value, adminTokenDigest: admin.digest };
     },
     Effect.provide(
       Layer.mergeAll(SecureRandom.layerWebCrypto, Digest.layerWebCrypto)

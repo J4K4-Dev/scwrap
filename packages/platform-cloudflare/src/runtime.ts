@@ -592,7 +592,7 @@ const trigger = Effect.fnUntraced(function* trigger(
   if (!may(token, "run", run)) {
     return errorResponse(403, {
       code: "out_of_scope",
-      error: `This run token may read ${run} but not run it`,
+      error: `This token may read ${run} but not run it`,
     });
   }
 

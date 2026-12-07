@@ -521,7 +521,7 @@ export const RunPage = Html.component({
                     ` · replaced since by ${installed.revision} ${short(installed.digest)}`
                   )
             ),
-            h.dt.children("Run token"),
+            h.dt.children("Started by"),
             h.dd.children(record.tokenName ?? "unrecorded"),
             h.dt.children("Trace"),
             h.dd.children(

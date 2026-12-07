@@ -114,9 +114,7 @@ export default Alchemy.Stack(
 
     const compatibility = installed
       ? yield* checkPlatformCompatibility({
-          deployerToken: yield* Config.Redacted(
-            "SCWRAP_INSTANCE_DEPLOYER_TOKEN"
-          ),
+          adminToken: yield* Config.Redacted("SCWRAP_INSTANCE_TOKEN"),
           instanceUrl: address.origin,
           platform,
         }).pipe(Effect.catch((error) => Effect.die(error.message)))
@@ -183,6 +181,9 @@ export default Alchemy.Stack(
 
     const releaseTarget = {
       accountId,
+      adminTokenDigest: yield* instanceSecretDigest(
+        "SCWRAP_INSTANCE_TOKEN"
+      ).pipe(Effect.orDie),
       browserOrigins: yield* instanceBrowserOrigins(
         "SCWRAP_INSTANCE_BROWSER_ORIGINS"
       ).pipe(Effect.orDie),
@@ -193,9 +194,6 @@ export default Alchemy.Stack(
       ).pipe(Effect.orDie),
       resultRetentionDays,
       resultsBucketName: runResults.bucketName,
-      runTokenDigest: yield* instanceSecretDigest(
-        "SCWRAP_INSTANCE_RUN_TOKEN"
-      ).pipe(Effect.orDie),
       sourceDigest,
       traces,
       workerName,
@@ -223,14 +221,14 @@ export default Alchemy.Stack(
 
     const controller = yield* InstanceController("Controller", {
       accountId,
+      adminTokenDigest: yield* instanceSecretDigest(
+        "SCWRAP_INSTANCE_TOKEN"
+      ).pipe(Effect.orDie),
       bucketName: results.bucketName,
       builderWorkerName: builder.workerName,
       dashboardWorkerName: dashboard,
       deployTokenDigest: yield* instanceSecretDigest(
         "SCWRAP_INSTANCE_DEPLOY_TOKEN"
-      ).pipe(Effect.orDie),
-      deployerTokenDigest: yield* instanceSecretDigest(
-        "SCWRAP_INSTANCE_DEPLOYER_TOKEN"
       ).pipe(Effect.orDie),
       instanceUrl: address.origin,
       releaseWorkerName: bootstrap.workerName,

@@ -11,7 +11,11 @@ import { Digest } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import { configuredSecret, deleteWorker } from "./instance-api.js";
+import {
+  configuredSecret,
+  deleteWorker,
+  isLegacyTokenState,
+} from "./instance-api.js";
 import { instanceMetadata } from "./instance-metadata.js";
 import type { InstanceTraceTarget } from "./instance-metadata.js";
 import type { PlatformSource } from "./platform.js";
@@ -26,9 +30,9 @@ export interface BootstrapProps {
   readonly redirectOrigin: string;
   readonly browserOrigins: string;
   readonly sourceDigest: string;
-  readonly runTokenDigest: string;
+  readonly adminTokenDigest: string;
   readonly traces: InstanceTraceTarget | null;
-  readonly deployerToken?: Redacted.Redacted;
+  readonly adminToken?: Redacted.Redacted;
   readonly removable?: true;
 }
 
@@ -73,13 +77,13 @@ export const instanceSourceDigest = Effect.fn("InstanceWorker.sourceDigest")(
       new TextEncoder().encode(
         JSON.stringify({
           instance: instanceMetadata({
+            adminTokenDigest: "",
             browserOrigins: "",
             bucketName: "",
             instanceUrl: "",
             redirectOrigin: "",
             resultRetentionDays: 0,
             resultsBucketName: "",
-            runTokenDigest: "",
             traces: null,
           }),
           metadata: platform.metadata,
@@ -123,7 +127,7 @@ const platformFor = Effect.fn("InstanceWorker.platform")(function* platformFor(
 });
 
 const withoutSecret = (props: WorkerProps) =>
-  Struct.omit(props, ["deployerToken"]);
+  Struct.omit(props, ["adminToken"]);
 
 export const instanceBootstrapProvider = (source: PlatformSource) =>
   Provider.succeed(InstanceBootstrap, {
@@ -213,8 +217,8 @@ export const instanceWorkerProvider = (source: PlatformSource) =>
       }
 
       const token = yield* configuredSecret(
-        output.deployerToken,
-        "SCWRAP_INSTANCE_DEPLOYER_TOKEN"
+        isLegacyTokenState(output) ? output.deployerToken : output.adminToken,
+        "SCWRAP_INSTANCE_TOKEN"
       );
 
       const response = yield* HttpClient.execute(
@@ -253,15 +257,15 @@ export const instanceWorkerProvider = (source: PlatformSource) =>
         news
       );
 
-      const deployerToken = yield* configuredSecret(
-        news.deployerToken,
-        "SCWRAP_INSTANCE_DEPLOYER_TOKEN"
+      const adminToken = yield* configuredSecret(
+        news.adminToken,
+        "SCWRAP_INSTANCE_TOKEN"
       );
 
       const installed = yield* installInstance({
         accountId: news.accountId,
+        adminToken,
         bootstrapSecrets,
-        deployerToken,
         instanceUrl: news.instanceUrl,
         platform,
         token,

@@ -21,7 +21,7 @@ It assumes your team has an instance and a Scraper repository set up as in [Inst
 | Retry loops and `sleep` | `Download`'s retries, or `Effect.retry` with a `Schedule`. |
 | `console.log`, log files | Spans: `Effect.fn` names a step, `Effect.annotateCurrentSpan` adds context. |
 | Writing to a file or a database | Nothing. The instance stores each Run's items as its Result, and callers read them with [`@scwrap/client`](calling-your-scraper.md), HTTPS or MCP. |
-| A cron entry | A scheduler outside Scwrap, such as a GitHub Actions cron, that starts each Run with a run token ([Scheduling Runs](../instance/scheduling.md)). |
+| A cron entry | A scheduler outside Scwrap, such as a GitHub Actions cron, that starts each Run with a token ([Scheduling Runs](../instance/scheduling.md)). |
 | The script's `main` | The Release: it picks the Implementation and provides its Capabilities. |
 
 The code that parses the site's answer and maps it to your record is the part you keep.
@@ -409,7 +409,7 @@ const catalog = [TopStoriesRelease];
 export default catalog;
 ```
 
-Then build and deploy it with your instance's URL and a deployer token in the environment:
+Then build and deploy it with your instance's URL and a token that may deploy in the environment:
 
 ```sh
 pnpm --filter '{./releases}^...' build
@@ -466,7 +466,7 @@ A browser Implementation is the biggest rewrite. Playwright's `page.goto`, `wait
 
 ## Other secrets
 
-A credential the front desk does not cover, such as an API key for the site itself, goes under the Scraper's ID in the instance's [`SCRAPER_SETTINGS`](../instance/credentials.md#settings) secret, and the Implementation reads it with `Config.Redacted`. Only that Scraper's Runs get it. Setting it needs the `default` deployer token ([`scwrap secrets set`](../deploy/cli.md#scwrap-secrets-set)).
+A credential the front desk does not cover, such as an API key for the site itself, goes under the Scraper's ID in the instance's [`SCRAPER_SETTINGS`](../instance/credentials.md#settings) secret, and the Implementation reads it with `Config.Redacted`. Only that Scraper's Runs get it. Setting it needs the admin token ([`scwrap secrets set`](../deploy/cli.md#scwrap-secrets-set)).
 
 ## Scrapers written in Python
 

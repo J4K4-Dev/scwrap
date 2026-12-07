@@ -176,7 +176,7 @@ export const App = Html.component({
                   h.p
                     .class("muted")
                     .children(
-                      "The run token stays in this tab and is sent only to the instance."
+                      "Use a token with run access, such as an access table entry's. It stays in this tab and is sent only to the instance."
                     ),
                   h.label.children(
                     "Instance URL",
@@ -191,7 +191,7 @@ export const App = Html.component({
                       )
                   ),
                   h.label.children(
-                    "Run token",
+                    "Token",
                     h.input
                       .attr("type", "password")
                       .attr("name", "token")

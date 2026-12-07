@@ -9,9 +9,8 @@ import { environmentFile } from "./instance-environment.ts";
 const credentials = {
   CLOUDFLARE_ACCOUNT_ID: "account-from-env",
   CLOUDFLARE_API_TOKEN: "cloudflare-token-from-env",
-  SCWRAP_INSTANCE_DEPLOYER_TOKEN: "deployer-token-from-env",
   SCWRAP_INSTANCE_DEPLOY_TOKEN: "deploy-token-from-env",
-  SCWRAP_INSTANCE_RUN_TOKEN: "run-token-from-env",
+  SCWRAP_INSTANCE_TOKEN: "admin-token-from-env",
   SCWRAP_INSTANCE_TRACES_TOKEN: "traces-token-from-env",
   SCWRAP_INSTANCE_URL: "https://scwrap.example.com",
   SCWRAP_INSTANCE_ZONE_ID: "zone-from-env",
@@ -84,17 +83,14 @@ describe("with-credentials --instance", () => {
         const partial = Object.fromEntries(
           Object.entries(credentials).filter(
             ([key]) =>
-              key !== "SCWRAP_INSTANCE_RUN_TOKEN" &&
-              key !== "CLOUDFLARE_API_TOKEN"
+              key !== "SCWRAP_INSTANCE_TOKEN" && key !== "CLOUDFLARE_API_TOKEN"
           )
         );
 
         const { code, output } = yield* withCredentials(partial);
 
         expect(code).not.toBe(0);
-        expect(output).toContain(
-          "CLOUDFLARE_API_TOKEN, SCWRAP_INSTANCE_RUN_TOKEN"
-        );
+        expect(output).toContain("CLOUDFLARE_API_TOKEN, SCWRAP_INSTANCE_TOKEN");
 
         for (const value of Object.values(partial)) {
           expect(output).not.toContain(value);
@@ -122,7 +118,7 @@ describe("with-credentials --instance", () => {
                   data: {
                     data: {
                       ...credentials,
-                      SCWRAP_INSTANCE_RUN_TOKEN: "run-token-from-openbao",
+                      SCWRAP_INSTANCE_TOKEN: "admin-token-from-openbao",
                     },
                   },
                 })
@@ -137,7 +133,7 @@ describe("with-credentials --instance", () => {
         const { code, stdout } = yield* withCredentials({
           BROWSER_USE_API_KEY: "stale-browser-use-key",
           SCWRAP_CREDENTIAL_SOURCE: "openbao",
-          SCWRAP_INSTANCE_RUN_TOKEN: "stale-run-token",
+          SCWRAP_INSTANCE_TOKEN: "stale-admin-token",
           SCWRAP_OPENBAO_ADDR: `http://127.0.0.1:${port}`,
           SCWRAP_OPENBAO_LOGIN: "token",
           SCWRAP_OPENBAO_MOUNT: "team-kv",
@@ -147,7 +143,7 @@ describe("with-credentials --instance", () => {
         expect(code).toBe(0);
         expect(yield* Schema.decodeEffect(Printed)(stdout)).toStrictEqual({
           ...credentials,
-          SCWRAP_INSTANCE_RUN_TOKEN: "run-token-from-openbao",
+          SCWRAP_INSTANCE_TOKEN: "admin-token-from-openbao",
         });
         expect(requests).toStrictEqual([
           {
@@ -179,7 +175,7 @@ describe("with-credentials --instance", () => {
         const { code, stdout } = yield* withCredentials(
           {
             PERSONAL_OPENBAO_ADDR: "https://openbao.invalid",
-            SCWRAP_INSTANCE_RUN_TOKEN: "run-token-set-in-environment",
+            SCWRAP_INSTANCE_TOKEN: "admin-token-set-in-environment",
           },
           stage
         );
@@ -187,7 +183,7 @@ describe("with-credentials --instance", () => {
         expect(code).toBe(0);
         expect(yield* Schema.decodeEffect(Printed)(stdout)).toStrictEqual({
           ...credentials,
-          SCWRAP_INSTANCE_RUN_TOKEN: "run-token-set-in-environment",
+          SCWRAP_INSTANCE_TOKEN: "admin-token-set-in-environment",
         });
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   );

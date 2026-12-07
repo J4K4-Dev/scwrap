@@ -63,7 +63,7 @@ bearer() { printf 'header = "Authorization: Bearer %s"\n' "$1"; }
 
 cloudflare() { curl -sS -K <(bearer "$CLOUDFLARE_API_TOKEN") "$@"; }
 
-instance() { curl -fsS -K <(bearer "$SCWRAP_INSTANCE_RUN_TOKEN") "$@"; }
+instance() { curl -fsS -K <(bearer "$SCWRAP_INSTANCE_TOKEN") "$@"; }
 
 alchemy() { (cd "$infra" && pnpm -s exec alchemy "$@" --config alchemy.instance.ts --no-input); }
 
@@ -213,7 +213,7 @@ apply_access without-other
 settle 45 401 as_token "$other_token" "$url/scrapers" || true
 expect_status 401 "The revoked token" "$other_token" "$url/scrapers"
 expect_status 200 "The team token after revoking another" "$team_token" "$url/results/$scoped_id"
-expect_status 200 "The default run token after revoking another" "$SCWRAP_INSTANCE_RUN_TOKEN" "$url/results/$scoped_id"
+expect_status 200 "The admin token after revoking another" "$SCWRAP_INSTANCE_TOKEN" "$url/results/$scoped_id"
 echo "Access entries see only their Scrapers and roles; revoking one at runtime left the others working" >&2
 
 step "Connecting the providers as shared default connections"
