@@ -1,5 +1,11 @@
 # @scwrap/captcha-templates
 
+## 0.13.0
+
+### Patch Changes
+
+- @scwrap/domain@0.13.0
+
 ## 0.12.0
 
 ### Patch Changes
