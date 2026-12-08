@@ -113,7 +113,7 @@ export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
     if (pathname === '/builds' || pathname.startsWith('/builds/')) return build(request, env, serveBuildRequest);
-    if (pathname === '/mcp' || pathname === '/deploy-mcp') return mcp(request, env);
+    if (pathname === '/mcp') return mcp(request, env);
     if (env.DASHBOARD && pathname === dashboardPath) return Response.redirect(new URL(dashboardPath+'/', request.url).href, 308);
     if (env.DASHBOARD && pathname.startsWith(dashboardPath+'/')) return env.DASHBOARD.fetch(request);
     if (controllerPaths.some(path => pathname === path || pathname.startsWith(path+'/'))) {

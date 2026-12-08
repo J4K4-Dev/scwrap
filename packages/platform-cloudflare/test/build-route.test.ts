@@ -659,7 +659,7 @@ describe("serveBuildRequest", () => {
     "reads deployment state through the deploy tools of /mcp from the controller's routes",
     () =>
       Effect.gen(function* readDeployments() {
-        const { failure, mcp, tool } = yield* instance({ deploy: true });
+        const { failure, tool } = yield* instance({ deploy: true });
 
         const listed = yield* tool("other-secret", "list_deployments", {});
         expect(listed.status).toBe(200);
@@ -689,14 +689,6 @@ describe("serveBuildRequest", () => {
           })
         );
 
-        expect(
-          (yield* mcp(
-            "run-secret",
-            "tools/call",
-            { arguments: {}, name: "list_deployments" },
-            "/deploy-mcp"
-          )).status
-        ).toBe(401);
         expect(
           (yield* tool("run-secret", "list_deployments", {})).text
         ).toContain("Tool 'list_deployments' not found");

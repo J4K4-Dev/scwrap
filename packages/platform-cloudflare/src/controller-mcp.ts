@@ -21,7 +21,6 @@ import { McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { authorizedToken } from "./bearer.js";
 import { serveBuildRequest } from "./build-route.js";
 import type { BuildRoute } from "./build-route.js";
-import { notInitialized, unauthorized } from "./error-body.js";
 import { McpFailure, runInstructions, serveMcp } from "./instance-mcp.js";
 import { scraperGuide } from "./scraper-guide.js";
 
@@ -424,11 +423,7 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
     const token = yield* authorizedToken(request, route.deployers);
 
     if (Option.isNone(token)) {
-      if (new URL(request.url).pathname !== "/deploy-mcp") {
-        return yield* forwardToRelease(route, request);
-      }
-
-      return route.deployers.length === 0 ? notInitialized() : unauthorized();
+      return yield* forwardToRelease(route, request);
     }
 
     const authorization = request.headers.get("authorization") ?? "";
@@ -628,10 +623,7 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
       request,
       {
         instructions: `${instructions} ${runInstructions}`,
-        path:
-          new URL(request.url).pathname === "/deploy-mcp"
-            ? "/deploy-mcp"
-            : "/mcp",
+        path: "/mcp",
       },
       Layer.mergeAll(
         McpServer.toolkit(tools).pipe(Layer.provide(handlers)),

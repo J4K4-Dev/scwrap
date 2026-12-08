@@ -177,13 +177,6 @@ A request that never reaches a tool, such as one without a valid token, answers 
 
 A user who is not an admin sees in the run tools only their own Scrapers, the `scwrap/` ones and those shared as `run` or `edit`: `list_scrapers` lists only them, and every run tool answers any other Scraper, or a result of one, as unknown. In the deploy tools they check any source but deploy, remove and roll back only their own Scrapers and those shared as `edit`; another Scraper's deploy fails with status 403.
 
-## /deploy-mcp
-
-> [!WARNING]
-> `/deploy-mcp` is deprecated since 0.14.0 and is removed in 0.15.0. Connect to `/mcp` with the same token instead.
-
-`/deploy-mcp` serves the same server as `/mcp`.
-
 ## Keeping MCP in step with the HTTP API
 
 The tests read the routes tables of the [HTTP API](http-api.md#routes) and the [deployment service](deployment-service.md#routes) and the tool table on this page. A documented route that names no tool, or is not explicitly HTTP-only, fails them, and so does a served tool that this page does not list or lists with another read-only flag. The tool descriptions and schemas an MCP client sees come from the instance itself, so a client that discovers tools from `tools/list` needs no change when they change.

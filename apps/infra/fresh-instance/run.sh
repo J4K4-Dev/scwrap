@@ -188,7 +188,6 @@ step "Checking that an instance Scraper is runnable by everyone and editable by 
 scoped=$(curl -fsS -K <(bearer "$bob_token") -X POST -H 'content-type: application/json' -d "$quake" "$url/scrapers/scwrap/earthquakes/run")
 scoped_id=$(jq -r .resultId <<<"$scoped")
 [ "$(jq -r .tokenName <<<"$scoped")" = bob/default ] || { echo "The Run record does not name bob/default" >&2; exit 1; }
-expect_status 200 "The old bare ID during the transition" "$bob_token" -X POST -H 'content-type: application/json' -d "$quake" "$url/scrapers/earthquakes/run"
 expect_status 403 "bob removing scwrap/earthquakes" "$bob_token" -X POST -H 'content-type: application/json' \
   -d '{"deploymentId":"bob-removal","expectedGeneration":null,"remove":"scwrap/earthquakes"}' "$url/deployments"
 
