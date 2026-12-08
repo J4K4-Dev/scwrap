@@ -1,6 +1,6 @@
 {
   "name": "@scwrap/domain",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Write a Scwrap Scraper: Definitions, Scraper.layer and Scraper.run, Shared errors, HTTP helpers and the test kit.",
   "homepage": "https://scwrap.dev",
   "license": "MIT",

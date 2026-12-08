@@ -1,6 +1,6 @@
 {
   "name": "@scwrap/browser",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Browser providers for Scwrap's Browser Capability: Cloudflare Browser Run, Browser Use and a local Playwright for tests.",
   "homepage": "https://scwrap.dev",
   "license": "MIT",
