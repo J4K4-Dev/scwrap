@@ -432,6 +432,7 @@ describe("HttpApi definitions against today's handlers", () => {
 
       const env: RuntimeEnvironment = {
         RESULTS: results,
+        aliases: { numbers: "christof/numbers" },
         owners: owned.owners,
         runTokens: yield* admin(),
         sandbox: owned.sandbox,
@@ -536,6 +537,43 @@ describe("HttpApi definitions against today's handlers", () => {
         code: "unauthorized",
         error: "Unauthorized",
         status: 401,
+      });
+
+      const short = (path: string, init: RequestInit = {}) =>
+        serveRuntimeRequest(
+          installed,
+          "generation-v1",
+          new Request(`${baseUrl}${path}`, {
+            ...init,
+            headers: { authorization: "Bearer anna-secret" },
+          }),
+          env
+        ).pipe(
+          Effect.provide(NodeCrypto.layer),
+          Effect.flatMap((response) =>
+            Effect.promise(response.json.bind(response)).pipe(
+              Effect.map((body) => ({ body, status: response.status }))
+            )
+          )
+        );
+
+      expect(yield* short("/scrapers/numbers")).toMatchObject({
+        body: { id: "christof/numbers" },
+        status: 200,
+      });
+      expect(yield* short("/scrapers/christof%2Fnumbers/runs")).toMatchObject({
+        body: { runs: [{ resultId: started.resultId }] },
+        status: 200,
+      });
+      expect(
+        yield* short("/scrapers/numbers/run", {
+          body: JSON.stringify({ limit: 1 }),
+          method: "POST",
+        })
+      ).toMatchObject({ body: { scraper: "christof/numbers" }, status: 202 });
+      expect(yield* short("/scrapers/missing")).toStrictEqual({
+        body: { code: "unknown_scraper", error: "Unknown scraper" },
+        status: 404,
       });
     })
   );

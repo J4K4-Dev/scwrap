@@ -1,3 +1,4 @@
+import type { ErrorBody } from "@scwrap/client/protocol";
 import { Deployer } from "@scwrap/deploy/protocol";
 import { Effect, Layer, Predicate } from "effect";
 import type { Scope } from "effect";
@@ -9,7 +10,7 @@ import {
 import { HttpApiError } from "effect/http-api";
 
 import type { DeploymentError } from "./deployment-service.js";
-import { notFound, statusCode } from "./error-body.js";
+import { errorResponse, notFound, statusCode } from "./error-body.js";
 
 export const deployerCheckedBeforeRouting = Layer.succeed(Deployer, {
   bearer: (effect) => effect,
@@ -18,14 +19,16 @@ export const deployerCheckedBeforeRouting = Layer.succeed(Deployer, {
 export const passThrough = (response: Response) =>
   HttpServerResponse.raw(response, { status: response.status });
 
-const errorFor = <const Status extends number>(declared: readonly Status[]) => {
+export const errorFor = <const Status extends number>(
+  declared: readonly Status[]
+) => {
   const isDeclared = (status: number): status is Status =>
     declared.some((known) => known === status);
 
-  return (status: number, code: string, error: string) =>
+  return (status: number, body: typeof ErrorBody.Type) =>
     isDeclared(status)
-      ? Effect.fail({ code, error, status })
-      : Effect.succeed(passThrough(Response.json({ code, error }, { status })));
+      ? Effect.fail({ ...body, status })
+      : Effect.succeed(passThrough(errorResponse(status, body)));
 };
 
 export const serveApi = <E, R>(
@@ -61,4 +64,4 @@ export const serveApi = <E, R>(
 const deployerError = errorFor([400, 401, 403, 404, 409, 410, 413, 422, 503]);
 
 export const deployerFailure = ({ message, status }: DeploymentError) =>
-  deployerError(status, statusCode(status), message);
+  deployerError(status, { code: statusCode(status), error: message });
