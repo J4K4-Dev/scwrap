@@ -539,7 +539,7 @@ describe("HttpApi definitions against today's handlers", () => {
         status: 401,
       });
 
-      const short = (path: string, init: RequestInit = {}) =>
+      const short = (path: string, init: RequestInit = {}, against = env) =>
         serveRuntimeRequest(
           installed,
           "generation-v1",
@@ -547,7 +547,7 @@ describe("HttpApi definitions against today's handlers", () => {
             ...init,
             headers: { authorization: "Bearer anna-secret" },
           }),
-          env
+          against
         ).pipe(
           Effect.provide(NodeCrypto.layer),
           Effect.flatMap((response) =>
@@ -572,7 +572,21 @@ describe("HttpApi definitions against today's handlers", () => {
         })
       ).toMatchObject({ body: { scraper: "christof/numbers" }, status: 202 });
       expect(yield* short("/scrapers/missing")).toStrictEqual({
-        body: { code: "unknown_scraper", error: "Unknown scraper" },
+        body: {
+          code: "unknown_scraper",
+          error:
+            "Unknown scraper missing: Scraper IDs are <owner>/<name>, such as scwrap/earthquakes",
+        },
+        status: 404,
+      });
+      expect(
+        yield* short("/scrapers/numbers", {}, { ...env, aliases: {} })
+      ).toStrictEqual({
+        body: {
+          code: "unknown_scraper",
+          error:
+            "Unknown scraper numbers: Scraper IDs are <owner>/<name>; did you mean christof/numbers?",
+        },
         status: 404,
       });
     })

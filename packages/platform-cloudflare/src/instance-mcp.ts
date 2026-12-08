@@ -40,6 +40,7 @@ import {
   releaseContract,
   resolvedScraper,
   scraperRole,
+  unknownScraperMessage,
   visibleRelease,
 } from "./runtime.js";
 import type { InstalledRelease, RuntimeEnvironment } from "./runtime.js";
@@ -486,7 +487,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
             if (spec === undefined) {
               return yield* new McpFailure({
                 code: "unknown_scraper",
-                reason: "Unknown scraper",
+                reason: unknownScraperMessage(installed, id, token),
                 status: 404,
               });
             }
@@ -499,7 +500,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
             if (!scraperRole(token, "read", installed, id)) {
               return yield* new McpFailure({
                 code: "unknown_scraper",
-                reason: "Unknown scraper",
+                reason: unknownScraperMessage(installed, id, token),
                 status: 404,
               });
             }
@@ -526,7 +527,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
             : Effect.fail(
                 new McpFailure({
                   code: "unknown_scraper",
-                  reason: "Unknown scraper",
+                  reason: unknownScraperMessage(installed, id, token),
                   status: 404,
                 })
               )
@@ -541,7 +542,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
             if (spec === undefined) {
               return yield* new McpFailure({
                 code: "unknown_scraper",
-                reason: "Unknown scraper",
+                reason: unknownScraperMessage(installed, id, token),
                 status: 404,
               });
             }

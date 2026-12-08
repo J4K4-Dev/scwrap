@@ -701,8 +701,37 @@ const scraperSource = Effect.fnUntraced(function* scraperSource(
       });
 });
 
-const unknownScraper = () =>
-  runError(404, { code: "unknown_scraper", error: "Unknown scraper" });
+export const unknownScraperMessage = (
+  installed: Readonly<Record<string, InstalledRelease>>,
+  id: string,
+  token: AccessToken
+) => {
+  if (id.includes("/")) {
+    return "Unknown scraper";
+  }
+
+  const named = Object.keys(installed).filter(
+    (candidate) =>
+      candidate.endsWith(`/${id}`) &&
+      visibleRelease(installed, candidate, token) !== undefined
+  );
+
+  const [only] = named;
+
+  return named.length === 1 && only !== undefined
+    ? `Unknown scraper ${id}: Scraper IDs are <owner>/<name>; did you mean ${only}?`
+    : `Unknown scraper ${id}: Scraper IDs are <owner>/<name>, such as scwrap/earthquakes`;
+};
+
+const unknownScraper = (
+  installed: Readonly<Record<string, InstalledRelease>>,
+  id: string,
+  token: AccessToken
+) =>
+  runError(404, {
+    code: "unknown_scraper",
+    error: unknownScraperMessage(installed, id, token),
+  });
 
 const notFoundHere = () =>
   runError(404, { code: "not_found", error: "Not found" });
@@ -716,7 +745,7 @@ const describeScraper = Effect.fnUntraced(function* describeScraper(
   const spec = visibleRelease(installed, id, token);
 
   if (spec === undefined) {
-    return yield* unknownScraper();
+    return yield* unknownScraper(installed, id, token);
   }
 
   return yield* scraperDetails(spec, env).pipe(
@@ -740,7 +769,7 @@ const trigger = Effect.fnUntraced(function* trigger(
   const spec = visibleRelease(installed, run, token);
 
   if (spec === undefined) {
-    return yield* unknownScraper();
+    return yield* unknownScraper(installed, run, token);
   }
 
   if (!scraperRole(token, "run", installed, run)) {
@@ -896,7 +925,7 @@ const RunHandlers = HttpApiBuilder.group(RunsApi, "runs", (handlers) =>
 
           return scraperRole(token, "read", installed, id)
             ? yield* scraperSource(installed, id, query.digest, env)
-            : yield* unknownScraper();
+            : yield* unknownScraper(installed, id, token);
         })
       )
     )
