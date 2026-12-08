@@ -1,6 +1,6 @@
 {
   "name": "@scwrap/instance",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "A Scwrap instance as Alchemy resources: declare it next to your Scrapers and deploy both with alchemy deploy.",
   "homepage": "https://scwrap.dev",
   "license": "MIT",

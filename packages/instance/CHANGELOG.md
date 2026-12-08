@@ -1,5 +1,42 @@
 # @scwrap/instance
 
+## 0.14.0
+
+### Minor Changes
+
+- 278830d: Builds can be read after the fact. `GET /builds` lists a token's recent builds (the admin token sees every token's), and `GET /builds/<buildId>/log` returns a build's log: each step with its seconds, the bundle's size, the bundler's warnings, and for a build the build service broke, the step it stopped in and why. The deploy tools of `/mcp` add `list_builds` and `get_build_log`, the CLI adds `scwrap builds` and `scwrap builds log <buildId>`, and `createDeployer` adds `listBuilds` and `readBuildLog`. `@scwrap/deploy/protocol` exports `BuildSummary`, `BuildList` and `BuildLog`. A build whose step crashes now ends with its cause recorded instead of an opaque "Expected never".
+- 471fdf8: An instance keeps the source of every Release a build deploys, next to its artifact, and returns it to any token that may `read` the Scraper, so an agent or a person can fix a deployed Scraper instead of rewriting it:
+
+  - `GET /scrapers/<id>/source` answers the `files` and `entry` the build was sent, the Release's identity, who deployed it, and `releases`, every Release of the Scraper whose source is kept. `?digest=` reads an earlier Release, such as a rollback target.
+  - The `/mcp` tool `get_scraper_source` does the same for tokens with run tools, and the authoring guide tells agents to start a fix from it.
+  - `scwrap source <scraper-id> [--digest <digest>] [--out <dir>]` prints the source or writes its files into a new directory. `createDeployer(...).readSource` and the `ScraperSource` schema in `@scwrap/deploy/protocol` back it.
+
+  A Release deployed before this version has no kept source until it is deployed again; `scwrap deploy --changed` keeps the source of every catalog Release the instance already runs.
+
+- 6d8c239: An instance has one token of its own, the admin token, instead of a run token and a deployer token. It holds every role, so one `/mcp` connection with it gives every tool. Callers that only run Scrapers, such as the dashboard and `@scwrap/client`, get an access table entry with `run` instead.
+
+  Breaking:
+
+  - `Instance` takes `adminToken` instead of `runToken` and `deployerToken`, and returns `adminToken` instead of both. Its saved state keeps the old deployer token as the admin token.
+  - `SCWRAP_INSTANCE_DEPLOYER_TOKEN` is now `SCWRAP_INSTANCE_TOKEN`, for the `scwrap` CLI and the Stack. `SCWRAP_INSTANCE_RUN_TOKEN` is gone.
+  - The old run token stops working once the platform is upgraded. Before upgrading, add an access table entry with `run` on `*` for its callers; an entry may use the old run token's SHA-256 digest, so they keep the same token.
+  - The release Worker and the controller read the admin token's digest from `ADMIN_TOKEN_SHA256`, instead of `RUN_TOKEN_SHA256` and `DEPLOYER_TOKEN_SHA256`. A platform rollback past this release keeps the current admin token.
+
+- 7b8b3e3: The instance serves one MCP server at `/mcp`. The tools a client sees follow its token's roles: the run tools for run access, the deploy and connection tools for deploy access, every tool for a token with both. The server's instructions name the tools the token lacks only when it lacks them. Each `default` token holds one role; to run and deploy through one connection, give the agent an access table entry with both roles. `/deploy-mcp` still works as a deprecated alias and is removed in 0.15.0; point MCP clients at `/mcp` with the same token.
+
+### Patch Changes
+
+- 6136bb6: A deploy answers `active` only once the release Worker serves the new Releases, so a Run started right after it runs the new code instead of answering `unknown_scraper` or failing with "replaced before the Run started". The controller checks the release Worker's generation every second until it answers the new one five times in a row; after 30 seconds without that, the deploy or status read answers 503 `not_served_yet`, and reading it again answers `active` once it is served.
+- 91de6aa: Parallel builds queue instead of failing. Every build used to typecheck in one shared build Container, where ten at once ran out of memory and a timed-out check destroyed the Container with every other build in it; builds now spread over four Containers that each run one build at a time. A build the service cannot finish answers `unavailable` with its real reason, such as the Container's crash, in place of `Expected never`, and says it is the build service's failure and to submit the same files again.
+- f4a9017: A failed Run's `error` is the error's tag and reason on one line, such as `CityNotFound: Open-Meteo knows no place named "Zzz"`, without the stack trace that followed it; the stack stays on the Run's trace. The MCP authoring guide says to route a site that refuses Cloudflare's network, with 403, 419, 429 or a challenge page, through Apify Proxy.
+- 5b5f34b: The MCP authoring guide and tool descriptions answer what agents guessed at in a playtest: where `Firecrawl` comes from, `Layer.empty` for a Scraper without services, how to construct and map errors, how to send headers such as a User-Agent, the strict typecheck settings, that an `unavailable` build error is a build-service failure to retry, and that `deployment_history` lists only replaced Releases. `get_run_items` and `list_runs` accept `cursor: null` for the first page.
+- Updated dependencies [278830d]
+- Updated dependencies [b86284e]
+- Updated dependencies [471fdf8]
+- Updated dependencies [12b0665]
+- Updated dependencies [6d8c239]
+  - @scwrap/deploy@0.14.0
+
 ## 0.13.0
 
 ### Minor Changes

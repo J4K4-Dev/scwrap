@@ -1,5 +1,11 @@
 # @scwrap/ai-cloudflare
 
+## 0.14.0
+
+### Patch Changes
+
+- @scwrap/domain@0.14.0
+
 ## 0.13.0
 
 ### Patch Changes
