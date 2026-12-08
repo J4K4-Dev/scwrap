@@ -12,6 +12,8 @@ import {
   ConnectionProvider,
   ControllerApi,
   connectionsFile,
+  DeploymentHistory,
+  DeploymentState,
   DeploymentStatus,
   Sharing,
   TokenLink,
@@ -171,7 +173,7 @@ const tools = Toolkit.make(
     ...answers,
     description:
       "Read the instance's deployment state: the generation, the platformDigest, a pendingDeploymentId, every installed Release with its id, revision, digest, deployedAt (epoch milliseconds), deploymentId and deployedBy (null when unrecorded), and activeRuns, the active Runs per Scraper (null when the release Worker does not answer).",
-    success: Schema.JsonObject,
+    success: DeploymentState,
   }).annotate(Tool.Readonly, true),
   Tool.make("get_deployment", {
     ...answers,
@@ -280,7 +282,7 @@ const tools = Toolkit.make(
     ...answers,
     description:
       "Read the retained deployments, newest first: platforms, the platform digests, and releases, from each Scraper id to the Releases a later deploy replaced, with revision, digest, deployedAt, deploymentId and deployedBy. The installed Release is not among them; list_deployments shows it. These are the targets rollback_scraper chooses from.",
-    success: Schema.JsonObject,
+    success: DeploymentHistory,
   }).annotate(Tool.Readonly, true)
 );
 
@@ -495,17 +497,6 @@ const refused = (
       );
 };
 
-const instanceAnswerUnchanged = <E>(
-  call: Effect.Effect<
-    readonly [unknown, HttpClientResponse.HttpClientResponse],
-    E
-  >
-) =>
-  call.pipe(
-    Effect.flatMap(([, response]) => response.json),
-    Effect.flatMap(Schema.decodeUnknownEffect(Schema.JsonObject))
-  );
-
 const withoutSubmittedDeclaration = <
   Submitted extends { readonly files: Readonly<Record<string, string>> },
 >({
@@ -695,13 +686,7 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
         return send((api) => api.builds.builds.submit({ payload }));
       },
       deployment_history: () =>
-        send((api) =>
-          instanceAnswerUnchanged(
-            api.controller.deployments.history({
-              responseMode: "decoded-and-response",
-            })
-          )
-        ),
+        send((api) => api.controller.deployments.history()),
       fork_scraper: ({ deploymentId: chosen, scraperId: id }) =>
         Effect.gen(function* fork() {
           const expectedGeneration = yield* generation;
@@ -734,12 +719,9 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
       list_connections: () => send((api) => api.controller.connections.list()),
       list_deployments: () =>
         send((api) =>
-          instanceAnswerUnchanged(
-            api.controller.deployments.list({
-              query: { include: "deployed,runs" },
-              responseMode: "decoded-and-response",
-            })
-          )
+          api.controller.deployments.list({
+            query: { include: "deployed,runs" },
+          })
         ),
       list_users: () => send((api) => api.controller.accounts.listUsers()),
       remove_connection: ({ name, owner, provider }) =>
