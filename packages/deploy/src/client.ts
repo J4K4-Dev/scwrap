@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import nodePath from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { RunsApi } from "@scwrap/client/protocol";
 import {
   Duration,
   Effect,
@@ -46,6 +47,8 @@ import {
   ScraperSource,
   digest,
   effectVersion,
+  ownerOf,
+  qualifiedId,
   maxRunDurationMillis,
   sdkVersion,
   sharedImportsOf,
@@ -593,6 +596,15 @@ const resultOf = (record: Schema.Json) =>
     Effect.map((state) => ({ ...state, record }))
   );
 
+const scraperParams = (id: string) => {
+  const qualified = qualifiedId(id);
+
+  return {
+    name: qualified.slice(qualified.indexOf("/") + 1),
+    owner: ownerOf(qualified),
+  };
+};
+
 export const createDeployer = (options: {
   readonly instance: string;
   readonly token: Redacted.Redacted;
@@ -921,65 +933,83 @@ export const createDeployer = (options: {
     }
   );
 
-  const readOutsideDefinitions = Effect.fn("Deployment.read")(function* read(
-    what: string,
-    route: string
-  ) {
-    const response = yield* send(HttpClientRequest.get, route);
+  const runs = instance.pipe(
+    Effect.flatMap((baseUrl) =>
+      HttpApiClient.make(RunsApi, { baseUrl, transformClient })
+    )
+  );
 
-    if (response.status < 200 || response.status >= 300) {
-      return yield* rejected(what, response);
-    }
-
-    return response;
-  });
-
-  const readSource = (id: string, releaseDigest?: string) =>
-    readOutsideDefinitions(
-      `Reading the source of ${id}`,
-      `/scrapers/${encodeURIComponent(id)}/source${releaseDigest === undefined ? "" : `?digest=${encodeURIComponent(releaseDigest)}`}`
-    ).pipe(
-      Effect.flatMap((response) => response.json),
-      Effect.flatMap(Schema.decodeUnknownEffect(ScraperSource))
+  const answeredRecord = <E>(
+    call: Effect.Effect<
+      readonly [unknown, HttpClientResponse.HttpClientResponse],
+      E
+    >
+  ) =>
+    call.pipe(
+      Effect.flatMap(([, response]) => response.json),
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
+      Effect.flatMap(resultOf)
     );
+
+  const readSource = Effect.fn("Deployment.readSource")(function* readSource(
+    id: string,
+    releaseDigest?: string
+  ) {
+    const api = yield* runs;
+
+    const source = yield* api.runs
+      .source({
+        params: scraperParams(id),
+        query: releaseDigest === undefined ? {} : { digest: releaseDigest },
+      })
+      .pipe(Effect.catch(refused(`Reading the source of ${id}`)));
+
+    return yield* Schema.decodeUnknownEffect(ScraperSource)(source);
+  });
 
   const startRun = Effect.fn("Deployment.startRun")(function* startRun(
     id: string,
     input: Schema.Json
   ) {
+    const api = yield* runs;
+
+    return yield* api.runs
+      .run({
+        headers: {},
+        params: scraperParams(id),
+        payload: input,
+        responseMode: "decoded-and-response",
+      })
+      .pipe(Effect.catch(refused(`Running ${id}`)), answeredRecord);
+  });
+
+  const readResult = Effect.fn("Deployment.readResult")(function* readResult(
+    resultId: string
+  ) {
+    const api = yield* runs;
+
+    return yield* api.runs
+      .result({ params: { resultId }, responseMode: "decoded-and-response" })
+      .pipe(
+        Effect.catch(refused(`Reading result ${resultId}`)),
+        answeredRecord
+      );
+  });
+
+  const readItems = Effect.fn("Deployment.readItems")(function* readItems(
+    resultId: string
+  ) {
     const response = yield* send(
-      (url) =>
-        HttpClientRequest.post(url).pipe(
-          HttpClientRequest.bodyText(JSON.stringify(input), "application/json")
-        ),
-      `/scrapers/${encodeURIComponent(id)}/run`
+      HttpClientRequest.get,
+      `/results/${encodeURIComponent(resultId)}/items`
     );
 
     if (response.status < 200 || response.status >= 300) {
-      return yield* rejected(`Running ${id}`, response);
+      return yield* rejected(`Reading the items of ${resultId}`, response);
     }
 
-    return yield* response.json.pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
-      Effect.flatMap(resultOf)
-    );
+    return yield* response.text;
   });
-
-  const readResult = (resultId: string) =>
-    readOutsideDefinitions(
-      `Reading result ${resultId}`,
-      `/results/${encodeURIComponent(resultId)}`
-    ).pipe(
-      Effect.flatMap((response) => response.json),
-      Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
-      Effect.flatMap(resultOf)
-    );
-
-  const readItems = (resultId: string) =>
-    readOutsideDefinitions(
-      `Reading the items of ${resultId}`,
-      `/results/${encodeURIComponent(resultId)}/items`
-    ).pipe(Effect.flatMap((response) => response.text));
 
   return {
     addUser,

@@ -8,7 +8,9 @@ import {
 
 import { Deployer } from "./deployer.js";
 
-export { Deployer, errorStatus } from "./deployer.js";
+export { errorStatus } from "@scwrap/client/protocol";
+
+export { Deployer } from "./deployer.js";
 
 export const sdkVersion = "0.5.0";
 

@@ -1010,7 +1010,7 @@ it.effect(
       const kept = "d".repeat(64);
 
       const http = HttpClient.make((request) => {
-        urls.push(request.url);
+        urls.push(sentUrl(request));
 
         return answer(request, {
           buildId: "b1",
@@ -1048,7 +1048,7 @@ it.effect(
       yield* execute(["source", "hn-top", "--digest", kept, "--out", out]);
 
       expect(urls).toEqual([
-        `https://instance.example/base/scrapers/hn-top/source?digest=${kept}`,
+        `https://instance.example/base/scrapers/scwrap/hn-top/source?digest=${kept}`,
       ]);
       expect(yield* fs.readFileString(`${out}/releases/hn-top.ts`)).toBe(
         'import { parse } from "../lib/parse.ts";\n'
@@ -1073,9 +1073,15 @@ it.effect(
 
 const runRecord = (resultId: string, status: string) => ({
   count: 2,
+  digest: "d".repeat(64),
+  endedAt: status === "running" ? null : 2,
   error: status === "failed" ? "Blocked: no" : null,
+  implementationDigest: "d".repeat(64),
+  input: { limit: 2 },
   resultId,
+  revision: "v1",
   scraper: "anna/hn-top",
+  startedAt: 1,
   status,
 });
 
@@ -1093,7 +1099,9 @@ it.effect(
           ? new TextDecoder().decode(request.body.body)
           : "";
 
-        requests.push(`${request.method} ${request.url} ${body}`.trimEnd());
+        requests.push(
+          `${request.method} ${sentUrl(request)} ${body}`.trimEnd()
+        );
 
         if (request.url.endsWith("/run")) {
           return answer(
@@ -1141,7 +1149,7 @@ it.effect(
       );
 
       expect(requests).toEqual([
-        'POST https://instance.example/base/scrapers/anna%2Fhn-top/run {"limit":2}',
+        'POST https://instance.example/base/scrapers/anna/hn-top/run {"limit":2}',
         "GET https://instance.example/base/results/r1",
         "GET https://instance.example/base/results/r1",
         "GET https://instance.example/base/results/r1",

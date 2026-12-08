@@ -1,27 +1,5 @@
-import { Schema, SchemaTransformation } from "effect";
-import {
-  HttpApiMiddleware,
-  HttpApiSchema,
-  HttpApiSecurity,
-} from "effect/http-api";
-
-const ErrorBody = Schema.Struct({
-  code: Schema.String,
-  error: Schema.String,
-  reason: Schema.optionalKey(Schema.String),
-});
-
-export const errorStatus = <const Status extends number>(status: Status) =>
-  ErrorBody.pipe(
-    Schema.decodeTo(
-      Schema.Struct({ ...ErrorBody.fields, status: Schema.Literal(status) }),
-      SchemaTransformation.transform({
-        decode: (body) => ({ ...body, status }),
-        encode: ({ status: _status, ...body }) => body,
-      })
-    ),
-    HttpApiSchema.status(status)
-  );
+import { errorStatus } from "@scwrap/client/protocol";
+import { HttpApiMiddleware, HttpApiSecurity } from "effect/http-api";
 
 export class Deployer extends HttpApiMiddleware.Service<Deployer>()(
   "@scwrap/deploy/Deployer",
