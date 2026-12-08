@@ -123,7 +123,7 @@ const toolsFor = (retentionDays: number) =>
       ...answers,
       description: `List the stored runs of one scraper, newest first: each run's result record with status, row count, startedAt and endedAt. Up to limit runs per page (default and maximum 50); pass the nextCursor of the previous page as cursor; nextCursor is null on the last page. Results are deleted ${retentionDays} days after they were written; copy a run's rows with get_run_items before then.`,
       parameters: Schema.Struct({
-        cursor: Schema.optionalKey(Schema.String),
+        cursor: Schema.optionalKey(Schema.NullOr(Schema.String)),
         limit: Schema.optionalKey(
           Schema.Int.check(Schema.isBetween({ maximum: 50, minimum: 1 }))
         ),
@@ -134,10 +134,10 @@ const toolsFor = (retentionDays: number) =>
     Tool.make("get_run_items", {
       ...answers,
       description:
-        "Read one page of the stored rows of a completed or failed result by resultId: up to limit rows (default and maximum 100) and 64 KiB, always at least one row. Pass the nextCursor of the previous page as cursor; nextCursor is null on the last page. A running result returns an error with an authenticated HTTP location.",
+        "Read one page of the stored rows of a completed or failed result by resultId: up to limit rows (default and maximum 100) and 64 KiB, always at least one row. Pass the nextCursor of the previous page as cursor, or omit it or pass null for the first page; nextCursor is null on the last page. A running result returns an error with an authenticated HTTP location.",
       parameters: Schema.Struct({
         cursor: Schema.optionalKey(
-          Schema.String.check(Schema.isPattern(/^\d{1,15}$/u))
+          Schema.NullOr(Schema.String.check(Schema.isPattern(/^\d{1,15}$/u)))
         ),
         limit,
         resultId,
@@ -452,7 +452,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
     const handlers = tools.toLayer({
       get_run: ({ resultId: id }) => record(id),
       get_run_items: ({ cursor, limit: rows, resultId: id }) =>
-        page(id, cursor === undefined ? 0 : Number(cursor), rows).pipe(answer),
+        page(id, Number(cursor ?? 0), rows).pipe(answer),
       get_scraper: ({ scraperId: id }) =>
         Effect.gen(function* scraper() {
           const spec = visibleRelease(installed, id, token);
@@ -469,7 +469,10 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
         }).pipe(answer),
       list_runs: ({ cursor, limit: runs, scraperId: id }) =>
         (may(token, "read", id)
-          ? listRunPage(env, id, { cursor, limit: runs ?? 50 })
+          ? listRunPage(env, id, {
+              cursor: cursor ?? undefined,
+              limit: runs ?? 50,
+            })
           : Effect.fail(
               new McpFailure({
                 code: "unknown_scraper",

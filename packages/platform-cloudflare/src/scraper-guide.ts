@@ -66,7 +66,7 @@ const capabilities = {
   "browser-use":
     'A Browser Use cloud browser in any country: Browser.openIn({ location: "FR", timeout: "15 seconds" }) or Browser.open, and services gets browserUse() from @scwrap/browser/browser-use.',
   firecrawl:
-    "Firecrawl, Cloud or self-hosted, which renders a page and returns it as Markdown, HTML or links, or lists a site's URLs: the Implementation calls Firecrawl.scrape(url) or Firecrawl.map(url), and services gets firecrawl() from @scwrap/firecrawl. Its location option is a best-effort hint, not a guaranteed country.",
+    "Firecrawl, Cloud or self-hosted, which renders a page and returns it as Markdown, HTML or links, or lists a site's URLs: the Implementation calls Firecrawl.scrape(url) or Firecrawl.map(url), and services gets firecrawl(); both come from @scwrap/firecrawl, and its errors include QuotaExhausted from @scwrap/domain, which the union must declare. Its location option is a best-effort hint, not a guaranteed country.",
   "workers-ai":
     'An AI model, such as a DecisionModel for TextCaptchaSolver.fromDecisionModel: services gets CloudflareDecisionModel.layer({ model: "clef" }) from @scwrap/ai-cloudflare, provided with AiGateway.layerConfig({ gatewayId: Config.NonEmptyString("SCWRAP_CAPTCHA_GATEWAY_ID") }). The Release reads the gateway ID from its Scraper\'s settings on the instance.',
 } satisfies Record<typeof ConnectionProvider.Type, string>;
@@ -75,10 +75,14 @@ export const scraperGuide = `# Writing a Scraper for this instance
 
 A Scraper is a Definition plus an Implementation, deployed as a Release. One .ts file can hold all three:
 
-- Scraper.make(id, { input, output, error }) from @scwrap/domain is the Definition: the input schema, the schema of one output item, and the error union. The union lists the Shared errors the Scraper can fail with, such as Blocked, RateLimited, SchemaDrift and UpstreamDown, plus its own Schema.TaggedErrors. An Implementation that can fail with an undeclared error does not compile.
-- Scraper.layer(definition, (input) => ...) is the Implementation: it answers the items as an Effect of an array or as a Stream. Download.json(url, schema) and the other Download helpers from @scwrap/domain fetch and decode over the HttpClient.
-- export default Deployment.worker({ scraper, implementation, services, module: import.meta.url }) from @scwrap/deploy is the Release. services provides every Capability the Implementation needs, such as FetchHttpClient.layer from effect/http; the instance provides none, so a missing one fails the typecheck. Merge several with Layer.mergeAll.
+- Scraper.make(id, { input, output, error }) from @scwrap/domain is the Definition: the input schema, the schema of one output item, and the error union. The union lists the Shared errors the Scraper can fail with, such as Blocked, RateLimited, SchemaDrift and UpstreamDown, plus its own errors, declared as class NotFound extends Schema.TaggedError<NotFound>()("NotFound", { reason: Schema.String }) {}. An Implementation that can fail with an undeclared error does not compile, so map other errors, such as an HttpClientError, into declared ones with Effect.mapError: new UpstreamDown({ reason }) or new SchemaDrift({ reason, sample }), where sample is the data that did not match.
+- Scraper.layer(definition, (input) => ...) is the Implementation: it answers the items as an Effect of an array or as a Stream. Download.json(url, schema), Download.text(url) and Download.bytes(url) from @scwrap/domain fetch and decode over the HttpClient; their only option is statuses, so they cannot set headers. To send headers, such as the descriptive User-Agent that sites like Wikimedia require (they answer 403 without one), take yield* HttpClient.HttpClient and execute HttpClientRequest.get(url).pipe(HttpClientRequest.setHeaders({ ... })), both from effect/http.
+- export default Deployment.worker({ scraper, implementation, services, module: import.meta.url }) from @scwrap/deploy is the Release. services provides every Capability the Implementation needs, such as FetchHttpClient.layer from effect/http; the instance provides none, so a missing one fails the typecheck. Merge several with Layer.mergeAll; a Scraper that needs none passes Layer.empty from effect.
 - Deployment.worker also takes revision, a label for people that defaults to "v1" (the digest of the built code tells builds apart), and maxRunDuration, a Duration.Input such as "3 minutes": how long the Release may work before its Run ends failed with RunTimeout. It defaults to ${defaultRunDurationMillis / 60_000} minutes and may be at most ${maxRunDurationMillis / 60_000}. A Run's endedAt minus startedAt is a few seconds longer, for handing it over and storing its result.
+
+## Typechecking
+
+The build uses Effect 4 with strict TypeScript and exactOptionalPropertyTypes, so an output field declared Schema.optionalKey must be left out rather than set to undefined; declare a value that may be missing as Schema.NullOr(...) and set it to null. Schema.Literals(["a", "b"]) is a union of literals (Schema.Literal takes one), and the current time is yield* DateTime.now, not new Date(). Lines marked suggestion in diagnostics do not fail a build; lines marked error do.
 
 ## Capabilities that need a connection
 
@@ -92,7 +96,7 @@ ${Object.entries(capabilities)
 
 A file may import effect and its subpaths, ${buildSdks.map((sdk) => `@scwrap/${sdk}`).join(", ")} and their subpaths, the curated packages (${curated}), and its own .ts files by relative path. Any other import fails the build.
 
-Check the source with check_scraper. A warm build takes about 10 seconds and a cold one up to a minute, so a cold build still answers running after the 20-second wait: call get_build with its buildId about every 10 seconds until it passed or failed. Fix the diagnostics of a failed build and check again. Deploy a passed build with deploy_build and its buildId, which installs exactly the checked bundle without building again.
+Check the source with check_scraper. A warm build takes about 10 seconds and a cold one up to a minute, so a cold build still answers running after the 20-second wait: call get_build with its buildId about every 10 seconds until it passed or failed. Fix the diagnostics of a failed build and check again. An error with code unavailable means the build service failed, not the source: call check_scraper again with the same files, which starts a new build. Deploy a passed build with deploy_build and its buildId, which installs exactly the checked bundle without building again. A new Scraper can answer unknown_scraper for a few seconds after its deployment is active; run it again after about 10 seconds.
 
 Example, hn-top.ts:
 

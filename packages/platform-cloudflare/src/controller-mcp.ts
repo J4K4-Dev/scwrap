@@ -50,13 +50,13 @@ const scraperId = Schema.String.check(
 );
 
 const buildTimes =
-  "A warm build takes about 10 seconds and a cold one up to a minute, so a cold build still answers status running after the 20-second wait: call get_build with its buildId about every 10 seconds.";
+  "A warm build takes about 10 seconds and a cold one up to a minute, so a cold build still answers status running after the 20-second wait: call get_build with its buildId about every 10 seconds. An error with code unavailable means the build service failed, not the source; submit the same files again to start a new build.";
 
 const command = {
   deploymentId: Schema.optionalKey(
     deploymentId.annotate({
       description:
-        "Optional. Your own ID for this command: calling again with the same deploymentId returns that deployment instead of submitting the command again. Without it, a repeated call after a lost answer may run the command twice.",
+        "Optional. Your own idempotency key for this command, not a build or deployment to act on: calling again with the same deploymentId returns that deployment instead of submitting the command again. Without it, a repeated call after a lost answer may run the command twice.",
     })
   ),
   force: Schema.optionalKey(
@@ -178,7 +178,7 @@ const tools = Toolkit.make(
   Tool.make("deployment_history", {
     ...answers,
     description:
-      "Read the retained deployments, newest first: platforms, the platform digests, and releases, from each Scraper id to its retained Releases with revision, digest, deployedAt, deploymentId and deployedBy. These are the targets rollback_scraper chooses from.",
+      "Read the retained deployments, newest first: platforms, the platform digests, and releases, from each Scraper id to the Releases a later deploy replaced, with revision, digest, deployedAt, deploymentId and deployedBy. The installed Release is not among them; list_deployments shows it. These are the targets rollback_scraper chooses from.",
     success: Schema.JsonObject,
   }).annotate(Tool.Readonly, true)
 );

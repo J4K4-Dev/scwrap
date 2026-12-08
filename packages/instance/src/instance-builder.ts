@@ -111,7 +111,10 @@ const answer = (
                 onSome: ({ message }) => message,
               })
             )
-            .slice(0, 4000)}`
+            .slice(
+              0,
+              4000
+            )}. The build service failed, not the source; submit the same files again to start a new build.`
         ),
       Failed: () =>
         failure(503, "unavailable", `Build ${buildId} ended without a result`),

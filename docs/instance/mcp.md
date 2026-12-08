@@ -109,7 +109,7 @@ Returns `{ runs, nextCursor }`: the result records with status, `count`, `starte
 | Parameter | Meaning |
 | --- | --- |
 | `resultId` | The result to read. |
-| `cursor` | Optional. The `nextCursor` of the previous page. Without it the first page is returned. |
+| `cursor` | Optional. The `nextCursor` of the previous page. Without it, or with `null`, the first page is returned. |
 | `limit` | Optional. The most items in the page, 1 to 100. Defaults to 100. |
 
 Returns one [page](#pages), `{ items, nextCursor, result }`, of a `completed` or `failed` result. A `running` result answers with an error that names the HTTP location of its item stream, [`GET /results/<resultId>/items`](http-api.md#get-results-lt-resultid-gt-items).
@@ -145,7 +145,7 @@ Each tool calls the instance's deployment route in process and answers its body,
 | `owner` | `remove_connection` only. Optional. Another token's connection, for the admin token. |
 | `deploymentId` | `remove_scraper` and `rollback_scraper`. Optional. A repeated call with the same ID returns that deployment instead of sending the command again. Without it the tool derives one from the Scraper and the current generation, so a repeat after the command took effect is a new command. |
 
-A build waits up to 20 seconds. A warm build takes about 10 seconds and a cold one up to a minute, so a cold build answers `running`. While its `status` is `running`, or a `deployment` is `pending`, call `get_build` with its `buildId`: a running deploying build deploys on the first `get_build` that sees it pass. A `failed` build carries the TypeScript diagnostics in `diagnostics`. Calling `deploy_scraper` again with the same files returns the same build and deploys it once. To deploy exactly what was checked, call `deploy_build` with the `buildId` of the passed `check_scraper` build.
+A build waits up to 20 seconds. A warm build takes about 10 seconds and a cold one up to a minute, so a cold build answers `running`. While its `status` is `running`, or a `deployment` is `pending`, call `get_build` with its `buildId`: a running deploying build deploys on the first `get_build` that sees it pass. A `failed` build carries the TypeScript diagnostics in `diagnostics`. An error with code `unavailable` means the build service failed, not the source; submit the same files again to start a new build. A new Scraper can answer `unknown_scraper` for a few seconds after its deployment is `active`. Calling `deploy_scraper` again with the same files returns the same build and deploys it once. To deploy exactly what was checked, call `deploy_build` with the `buildId` of the passed `check_scraper` build.
 
 ## Errors
 
