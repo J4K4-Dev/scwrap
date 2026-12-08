@@ -1048,7 +1048,7 @@ it.effect(
       yield* execute(["source", "hn-top", "--digest", kept, "--out", out]);
 
       expect(urls).toEqual([
-        `https://instance.example/base/scrapers/scwrap/hn-top/source?digest=${kept}`,
+        `https://instance.example/base/scrapers/hn-top/source?digest=${kept}`,
       ]);
       expect(yield* fs.readFileString(`${out}/releases/hn-top.ts`)).toBe(
         'import { parse } from "../lib/parse.ts";\n'

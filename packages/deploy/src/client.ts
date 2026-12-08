@@ -47,8 +47,6 @@ import {
   ScraperSource,
   digest,
   effectVersion,
-  ownerOf,
-  qualifiedId,
   maxRunDurationMillis,
   sdkVersion,
   sharedImportsOf,
@@ -596,14 +594,10 @@ const resultOf = (record: Schema.Json) =>
     Effect.map((state) => ({ ...state, record }))
   );
 
-const scraperParams = (id: string) => {
-  const qualified = qualifiedId(id);
-
-  return {
-    name: qualified.slice(qualified.indexOf("/") + 1),
-    owner: ownerOf(qualified),
-  };
-};
+const scraperParams = (id: string) => ({
+  name: id.slice(id.indexOf("/") + 1),
+  owner: id.slice(0, id.indexOf("/")),
+});
 
 export const createDeployer = (options: {
   readonly instance: string;
@@ -951,10 +945,34 @@ export const createDeployer = (options: {
       Effect.flatMap(resultOf)
     );
 
+  const bareIdAnswer = Effect.fn("Deployment.bareIdAnswer")(
+    function* bareIdAnswer(
+      what: string,
+      request: (url: string) => HttpClientRequest.HttpClientRequest,
+      route: string
+    ) {
+      const response = yield* send(request, route);
+
+      if (response.status < 200 || response.status >= 300) {
+        return yield* rejected(what, response);
+      }
+
+      return yield* response.json;
+    }
+  );
+
   const readSource = Effect.fn("Deployment.readSource")(function* readSource(
     id: string,
     releaseDigest?: string
   ) {
+    if (!id.includes("/")) {
+      return yield* bareIdAnswer(
+        `Reading the source of ${id}`,
+        HttpClientRequest.get,
+        `/scrapers/${encodeURIComponent(id)}/source${releaseDigest === undefined ? "" : `?digest=${encodeURIComponent(releaseDigest)}`}`
+      ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(ScraperSource)));
+    }
+
     const api = yield* runs;
 
     const source = yield* api.runs
@@ -971,6 +989,23 @@ export const createDeployer = (options: {
     id: string,
     input: Schema.Json
   ) {
+    if (!id.includes("/")) {
+      return yield* bareIdAnswer(
+        `Running ${id}`,
+        (url) =>
+          HttpClientRequest.post(url).pipe(
+            HttpClientRequest.bodyText(
+              JSON.stringify(input),
+              "application/json"
+            )
+          ),
+        `/scrapers/${encodeURIComponent(id)}/run`
+      ).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
+        Effect.flatMap(resultOf)
+      );
+    }
+
     const api = yield* runs;
 
     return yield* api.runs
