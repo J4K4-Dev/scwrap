@@ -49,9 +49,9 @@ So one connection with the admin token gives an agent every tool. An agent that 
 | `rollback_scraper` | Reinstalls a replaced Release, the latest or the latest with a `revision` ([Rolling back](deployment-service.md#rolling-back)). | No | Deploy |
 | `list_deployments` | Returns what [`GET /deployments?include=deployed,runs`](deployment-service.md#routes) does: the generation, the installed Releases with when and by whom each was deployed, the pending deployment and the active Runs. | Yes | Deploy |
 | `get_deployment` | Returns what [`GET /deployments/<deploymentId>`](deployment-service.md#routes) does: one deployment's status. | Yes | Deploy |
-| `list_connections` | Returns what [`GET /connections`](deployment-service.md#routes) does: the connections the token's Releases can use. | Yes | Deploy |
+| `list_connections` | Returns what [`GET /connections`](deployment-service.md#routes) does: the connections the token's Releases can use, each with whether it holds a key (`keySet`) and since when (`keySetAt`), never the key. | Yes | Deploy |
 | `create_connection` | Adds or replaces a connection through [`POST /connections/requests`](deployment-service.md#routes): answers a link where a person enters the key, so the key never passes through the agent ([Connecting through a link](credentials.md#connecting-through-a-link)). | No | Deploy |
-| `get_connection_request` | Returns what [`GET /connections/requests/<requestId>`](deployment-service.md#routes) does: whether the key was entered. | Yes | Deploy |
+| `get_connection_request` | Returns what [`GET /connections/requests/<requestId>`](deployment-service.md#routes) does: whether the key was entered, and once it was, the connection with `keySet` and `keySetAt`. | Yes | Deploy |
 | `remove_connection` | Removes a connection and its key, as `scwrap disconnect` does. | No | Deploy |
 | `deployment_history` | Returns what [`GET /deployments/history`](deployment-service.md#routes) does: the retained platforms and Releases a rollback chooses from. | Yes | Deploy |
 

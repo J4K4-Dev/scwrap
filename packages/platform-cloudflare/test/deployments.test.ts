@@ -2252,6 +2252,89 @@ const storedSecret = Schema.decodeUnknownSync(
   )
 );
 
+const legacyConnection = (provider: string, name: string) => ({
+  binding: `CONNECTION_${provider}_${name}`.toUpperCase(),
+  name,
+  owner: "default",
+  provider,
+  shared: true,
+});
+
+describe("connection key state", () => {
+  it.effect(
+    "asks the release Worker whether a connection stored before keySet was recorded holds a key, and answers null when it cannot tell",
+    () =>
+      Effect.gen(function* legacyKeyState() {
+        const h = yield* harness();
+
+        h.records.set(
+          "connections",
+          JSON.stringify([
+            legacyConnection("browser-run", "default"),
+            {
+              ...legacyConnection("browser-use", "default"),
+              keySet: true,
+              keySetAt: 5,
+            },
+            legacyConnection("firecrawl", "default"),
+          ])
+        );
+
+        const asked: string[][] = [];
+
+        const listed = (
+          heldKeys?: (bindings: readonly string[]) => boolean[]
+        ) =>
+          deploymentService(h.state, h.store, h.cloud, {
+            active: Effect.succeed([]),
+            heldKeys:
+              heldKeys === undefined
+                ? () =>
+                    Effect.fail(
+                      new DeploymentError({
+                        message: "Connection keys unknown",
+                        status: 503,
+                      })
+                    )
+                : (bindings) =>
+                    Effect.sync(() => {
+                      asked.push([...bindings]);
+
+                      return heldKeys(bindings);
+                    }),
+            stop: () => Effect.void,
+          }).pipe(
+            Effect.flatMap((service) => service.connections),
+            Effect.map((entries) =>
+              entries.map(({ keySet, keySetAt, provider }) => ({
+                keySet,
+                keySetAt,
+                provider,
+              }))
+            )
+          );
+
+        expect(
+          yield* listed((bindings) =>
+            bindings.map((binding) => binding.includes("FIRECRAWL"))
+          )
+        ).toEqual([
+          { keySet: false, keySetAt: null, provider: "browser-run" },
+          { keySet: true, keySetAt: 5, provider: "browser-use" },
+          { keySet: true, keySetAt: null, provider: "firecrawl" },
+        ]);
+        expect(asked).toEqual([
+          ["CONNECTION_BROWSER-RUN_DEFAULT", "CONNECTION_FIRECRAWL_DEFAULT"],
+        ]);
+        expect((yield* listed()).map(({ keySet }) => keySet)).toEqual([
+          null,
+          true,
+          null,
+        ]);
+      })
+  );
+});
+
 describe("connection links", () => {
   it.effect(
     "stores a key entered in the form at the link, never through the deployer routes, once, for the requesting token, until the link expires",
@@ -2431,6 +2514,24 @@ describe("connection links", () => {
           url: null,
         });
         expect(JSON.stringify(done.body)).not.toContain("bu-right");
+        expect(done.body.connection).toMatchObject({
+          keySet: true,
+          keySetAt: 0,
+        });
+
+        const listed = yield* api("anna", "/connections");
+
+        expect(listed.body.connections).toEqual([
+          {
+            keySet: true,
+            keySetAt: 0,
+            name: "probe",
+            owner: "anna",
+            provider: "browser-use",
+            shared: false,
+          },
+        ]);
+        expect(JSON.stringify(listed.body)).not.toContain("bu-right");
 
         yield* form(url, "bu-replayed");
 
@@ -2462,7 +2563,12 @@ describe("connection links", () => {
         });
 
         expect(keyless.body).toMatchObject({
-          connection: { name: "default", owner: "bob" },
+          connection: {
+            keySet: false,
+            keySetAt: null,
+            name: "default",
+            owner: "bob",
+          },
           status: "connected",
           url: null,
         });

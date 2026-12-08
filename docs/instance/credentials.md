@@ -64,7 +64,7 @@ scwrap connect browser-use                 # key at a prompt, or piped
 scwrap connect apify-proxy --share --set groups=RESIDENTIAL
 scwrap connect firecrawl --name self --set url=https://firecrawl.example
 scwrap connect workers-ai --share --set account=0123abcd
-scwrap connections                         # what this token's Releases can use
+scwrap connections                         # what this token's Releases can use, and whether each holds a key
 scwrap disconnect browser-use --name eu
 ```
 

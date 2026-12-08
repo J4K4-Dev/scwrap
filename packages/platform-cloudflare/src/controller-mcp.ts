@@ -137,7 +137,7 @@ const tools = Toolkit.make(
   Tool.make("list_connections", {
     ...answers,
     description:
-      'Read the connections this token\'s Releases can use: each provider\'s key the instance holds, with provider, name, owner and shared. A Run uses the personal connection of whoever deployed its Release, else the shared one with the requested name. A Layer such as browserUse({ connection: "name" }) asks for a name, "default" unless given; a name this token cannot reach fails the build\'s typecheck. create_connection adds or changes one.',
+      'Read the connections this token\'s Releases can use: each provider\'s key the instance holds, with provider, name, owner, shared, keySet and keySetAt, never the key. keySet true means the connection holds a key; false means it has none, as browser-run never needs one and a self-hosted Firecrawl may not; null means the instance cannot tell. keySetAt is when the key was stored, in milliseconds since the epoch, null if stored before the instance recorded it. A Run uses the personal connection of whoever deployed its Release, else the shared one with the requested name. A Layer such as browserUse({ connection: "name" }) asks for a name, "default" unless given; a name this token cannot reach fails the build\'s typecheck. create_connection adds or changes one.',
     success: ConnectionList,
   }).annotate(Tool.Readonly, true),
   Tool.make("create_connection", {
@@ -160,7 +160,7 @@ const tools = Toolkit.make(
   Tool.make("get_connection_request", {
     ...answers,
     description:
-      "Read a create_connection request by requestId: pending with its url while the person has not entered the key, connected with the stored connection, or expired.",
+      "Read a create_connection request by requestId: pending with its url while the person has not entered the key, connected with the stored connection, whose keySet and keySetAt confirm the key is held, or expired.",
     parameters: Schema.Struct({ requestId: Schema.NonEmptyString }),
     success: ConnectionLink,
   }).annotate(Tool.Readonly, true),

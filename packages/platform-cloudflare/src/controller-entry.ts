@@ -28,6 +28,7 @@ export class DeploymentController extends DurableObject {
       }, cloud, {
         active: Effect.tryPromise({try: () => env.RELEASE.activeRuns(), catch: () => new DeploymentError({message:"Active Runs unknown",status:503})}),
         stop: reason => Effect.tryPromise({try: () => env.RELEASE.stopRuns(reason), catch: () => new DeploymentError({message:"Active Runs could not be stopped",status:503})}).pipe(Effect.asVoid),
+        heldKeys: bindings => Effect.tryPromise({try: () => env.RELEASE.heldKeys(bindings), catch: () => new DeploymentError({message:"Connection keys unknown",status:503})}),
       });
     }).pipe(Effect.provide(FetchHttpClient.layer)));
   }

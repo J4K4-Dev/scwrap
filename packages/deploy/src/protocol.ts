@@ -196,6 +196,8 @@ export const ConnectionRequest = Schema.Struct({
 });
 
 export const ConnectionEntry = Schema.Struct({
+  keySet: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  keySetAt: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
   name: ConnectionName,
   owner: TokenName,
   provider: ConnectionProvider,

@@ -10,6 +10,7 @@ import {
   browserClose,
   browserOpen,
   firecrawlFetch,
+  heldKeys,
   proxyFetch,
   resolveConnection,
   scraperSettings,
@@ -146,6 +147,32 @@ describe("front desk connection resolution", () => {
           none,
           "eu",
           none.replace('"default"', '"eu"'),
+        ]);
+      })
+  );
+
+  it.effect(
+    "tells which stored connections hold a key without answering the key",
+    () =>
+      Effect.gen(function* keyState() {
+        const keyless: Stored = {
+          owner: "anna",
+          provider: "firecrawl",
+          secret: { url: "https://firecrawl.test" },
+        };
+
+        const desk = yield* frontDesk([apify("held"), keyless]);
+
+        const bindings = yield* Effect.all([
+          connectionBinding("apify-proxy", "anna", "default"),
+          connectionBinding("firecrawl", "anna", "default"),
+          connectionBinding("browser-use", "anna", "default"),
+        ]);
+
+        expect(heldKeys(desk.env.secret, bindings)).toEqual([
+          true,
+          false,
+          false,
         ]);
       })
   );

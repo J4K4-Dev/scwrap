@@ -120,6 +120,9 @@ export interface ReleaseRuns<R = never> {
     R
   >;
   readonly stop: (reason: string) => Effect.Effect<void, DeploymentError, R>;
+  readonly heldKeys?: (
+    bindings: readonly string[]
+  ) => Effect.Effect<readonly boolean[], DeploymentError, R>;
 }
 
 const rotatableSecrets = ["SCRAPER_SETTINGS"] as const;
@@ -1273,12 +1276,16 @@ export const deploymentService = Effect.fn("deploymentService")(
         );
       }
 
+      const keySet = Object.hasOwn(secret, "key");
+
       const entry = {
         binding: yield* connectionBinding(
           request.provider,
           shared ? sharedOwner : token.name,
           name
         ),
+        keySet,
+        keySetAt: keySet ? yield* Clock.currentTimeMillis : null,
         name,
         owner: token.name,
         provider: request.provider,
@@ -1572,11 +1579,26 @@ export const deploymentService = Effect.fn("deploymentService")(
             Effect.flatMap(({ link }) => linkView(link))
           )
         ),
-      connections: connections.pipe(
-        Effect.map((entries) =>
-          entries.map((entry) => Struct.omit(entry, ["binding"]))
-        )
-      ),
+      connections: Effect.gen(function* listConnections() {
+        const entries = yield* connections;
+
+        const unrecorded = entries.filter(
+          (entry) => entry.keySet === undefined
+        );
+
+        const held =
+          unrecorded.length === 0 || runs?.heldKeys === undefined
+            ? []
+            : yield* runs
+                .heldKeys(unrecorded.map((entry) => entry.binding))
+                .pipe(Effect.orElseSucceed((): readonly boolean[] => []));
+
+        return entries.map((entry) => ({
+          ...Struct.omit(entry, ["binding"]),
+          keySet: entry.keySet ?? held[unrecorded.indexOf(entry)] ?? null,
+          keySetAt: entry.keySetAt ?? null,
+        }));
+      }),
       deploy: (body: string, deployedBy: string | null = null) =>
         lock.withPermit(deploy(body, deployedBy)),
       disconnect: (

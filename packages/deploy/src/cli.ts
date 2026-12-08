@@ -4,6 +4,7 @@ import {
   DateTime,
   Effect,
   FileSystem,
+  Match,
   Option,
   Path,
   Redacted,
@@ -833,12 +834,20 @@ const connectionsCommand = Command.make(
 
     yield* Console.log(
       [
-        ["provider", "name", "owner", "shared"],
+        ["provider", "name", "owner", "shared", "key", "key set at"],
         ...reachable.connections.map((entry) => [
           entry.provider,
           entry.name,
           entry.owner,
           entry.shared ? "yes" : "no",
+          Match.value(entry.keySet).pipe(
+            Match.when(true, () => "set"),
+            Match.when(false, () => "none"),
+            Match.orElse(() => "unknown")
+          ),
+          entry.keySetAt === undefined || entry.keySetAt === null
+            ? "-"
+            : DateTime.formatIso(DateTime.makeUnsafe(entry.keySetAt)),
         ]),
       ]
         .map((row) =>
@@ -852,7 +861,7 @@ const connectionsCommand = Command.make(
   })
 ).pipe(
   Command.withDescription(
-    "List the connections this token's Releases can use, its own and the shared ones"
+    "List the connections this token's Releases can use, its own and the shared ones, with whether each holds a key and since when; never the key itself"
   ),
   Command.withSubcommands([connectionsPull])
 );

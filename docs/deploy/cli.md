@@ -261,7 +261,7 @@ scwrap connect apify-proxy --share --set groups=RESIDENTIAL
 | `--share` | Makes it reach every token's Releases. Only the `default` token may share. |
 | `--set name=value` | A provider setting: `groups`, `hostname` and `port` for `apify-proxy`, `url` for `firecrawl`, `account` for `workers-ai`. |
 
-`scwrap connections` lists the connections the token's Releases can use; `scwrap connections pull` writes them as `scwrap-connections.d.ts`, so your editor refuses a name the instance would. `scwrap disconnect <provider> [--name] [--owner]` removes one; Releases that used it change on their next call.
+`scwrap connections` lists the connections the token's Releases can use, with whether each holds a key and when it was stored, never the key itself; `scwrap connections pull` writes them as `scwrap-connections.d.ts`, so your editor refuses a name the instance would. `scwrap disconnect <provider> [--name] [--owner]` removes one; Releases that used it change on their next call.
 
 ## scwrap secrets set
 

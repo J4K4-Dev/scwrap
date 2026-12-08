@@ -9,7 +9,7 @@ import { serveInstanceMcp } from "./instance-mcp.js";
 import { RunnerFailure } from "./runner-protocol.js";
 import { makeRunner } from "./runner-lifecycle.js";
 import { forwardTraces, traceExport, withinRun } from "./tracing.js";
-import { aiFetch, browserClose, browserOpen, firecrawlFetch, proxyFetch } from "./credentials.js";
+import { aiFetch, browserClose, browserOpen, firecrawlFetch, heldKeys, proxyFetch } from "./credentials.js";
 import { sandboxContract, verifiedArtifact } from "./release-contract.js";
 import { digest as artifactDigest } from "@scwrap/deploy/protocol";
 import { accessTokens } from "./bearer.js";
@@ -220,6 +220,9 @@ export default class extends WorkerEntrypoint {
   }
   async activeRuns() {
     return run(activeRuns(resultsOf(this.env), Object.keys(installed)));
+  }
+  heldKeys(bindings) {
+    return heldKeys(deskOf(this.env).secret, bindings);
   }
   async stopRuns(reason) {
     const runs = await this.activeRuns();

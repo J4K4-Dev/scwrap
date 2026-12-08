@@ -68,7 +68,13 @@ const instance = Effect.fn("instance")(function* instance(options: {
     completeConnection: () => Effect.die("Unexpected completion"),
     connect: () => Effect.die("Unexpected connect"),
     connectionLink: () => Effect.die("Unexpected connection link"),
-    connections: Effect.succeed(options.connections ?? []),
+    connections: Effect.succeed(
+      (options.connections ?? []).map((entry) => ({
+        keySet: null,
+        keySetAt: null,
+        ...entry,
+      }))
+    ),
     deploy: (body) =>
       Schema.decodeEffect(Schema.fromJsonString(Command))(body).pipe(
         Effect.orDie,

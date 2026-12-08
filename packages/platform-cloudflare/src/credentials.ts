@@ -295,6 +295,16 @@ const storedConnection = (env: FrontDeskEnvironment, binding: string) =>
     }))
   );
 
+export const heldKeys = (
+  secret: FrontDeskEnvironment["secret"],
+  bindings: readonly string[]
+) =>
+  bindings.map((binding) =>
+    decodeStored(secret(binding) ?? "").pipe(
+      Option.exists((stored) => (stored.secret.key ?? "") !== "")
+    )
+  );
+
 const relayProxy = Effect.fnUntraced(function* relayProxy(
   env: FrontDeskEnvironment,
   identity: CredentialsIdentity,
