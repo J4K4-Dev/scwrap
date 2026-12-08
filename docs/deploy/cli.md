@@ -315,7 +315,7 @@ pnpm scwrap source christof/flashscore --out flashscore
 pnpm scwrap deploy flashscore/flashscore.ts
 ```
 
-The fork runs the original's Release at once, on your own connections and then the shared ones, and records where it came from as `forkedFrom`. Your deploys land on the fork, never on the original. Forking fails when the fork's ID is taken or the instance keeps no source for the original. A pending fork is finished with `--deployment-id <id>`.
+The fork runs the original's Release at once, on your own connections and then the shared ones, and records where it came from as `forkedFrom`. Your deploys land on the fork, never on the original. Forking again while you have that fork of the same Release succeeds and changes nothing. Forking fails when the fork's ID is taken by another Scraper or Release, or the instance keeps no source for the original. A pending fork is finished with `--deployment-id <id>`.
 
 ## scwrap aliases clear
 

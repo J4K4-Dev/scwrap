@@ -234,7 +234,7 @@ const tools = Toolkit.make(
   }).annotate(Tool.Destructive, true),
   Tool.make("fork_scraper", {
     ...answers,
-    description: `Copy a Scraper you may run, such as scwrap/flashscore, into your own prefix as a private Scraper with the same name, christof/flashscore, to change it for yourself. The fork runs the same Release at once, on your own connections and then the shared ones, and records which Scraper and Release it came from; list_deployments shows it as forkedFrom. Read its source with get_scraper_source on the fork's ID, edit it, and deploy it with deploy_scraper: your build lands on the fork, never on the original. Fails when the fork's ID already exists or no source is kept for the original. ${commandNote}`,
+    description: `Copy a Scraper you may run, such as scwrap/flashscore, into your own prefix as a private Scraper with the same name, christof/flashscore, to change it for yourself. The fork runs the same Release at once, on your own connections and then the shared ones, and records which Scraper and Release it came from; list_deployments shows it as forkedFrom. Read its source with get_scraper_source on the fork's ID, edit it, and deploy it with deploy_scraper: your build lands on the fork, never on the original. Calling it again while you have that fork of the same Release answers success and changes nothing; it fails when the fork's ID is taken by another Scraper or Release, or no source is kept for the original. ${commandNote}`,
     parameters: Schema.Struct({
       deploymentId: command.deploymentId,
       scraperId,

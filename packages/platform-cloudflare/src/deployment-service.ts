@@ -1108,7 +1108,16 @@ export const deploymentService = Effect.fn("deploymentService")(
           );
         }
 
-        if (installed.some((release) => release.id === target)) {
+        const existing = installed.find((release) => release.id === target);
+
+        if (
+          existing?.forkedFrom?.id === id &&
+          existing.forkedFrom.digest === origin.digest
+        ) {
+          return [...installed];
+        }
+
+        if (existing !== undefined) {
           return yield* invalid(
             `${target} exists; deploy your change to it, or remove it before forking ${id} again`,
             409

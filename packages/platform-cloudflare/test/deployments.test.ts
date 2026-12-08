@@ -2631,7 +2631,12 @@ describe("users and sharing", () => {
           forkedFrom: origin,
           id: "bob/quotes",
         });
-        expect(yield* refusal({ fork: "anna/quotes" }, bob, "again")).toBe(409);
+        yield* command({ fork: "anna/quotes" }, bob, "fork-retried");
+
+        expect(yield* forkOf).toMatchObject({
+          forkedFrom: origin,
+          revision: "v1",
+        });
 
         yield* command(
           { artifact: yield* artifact("quotes", "v2") },
@@ -2649,6 +2654,18 @@ describe("users and sharing", () => {
             ({ id }) => id === "anna/quotes"
           )?.revision
         ).toBe("v1");
+
+        yield* command({ fork: "anna/quotes" }, bob, "fork-after-change");
+
+        expect(yield* forkOf).toMatchObject({ revision: "v2" });
+
+        yield* command(
+          { artifact: yield* artifact("quotes", "v3") },
+          anna,
+          "anna-v3"
+        );
+
+        expect(yield* refusal({ fork: "anna/quotes" }, bob, "newer")).toBe(409);
       })
   );
 });
