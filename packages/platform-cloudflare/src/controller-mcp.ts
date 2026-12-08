@@ -232,6 +232,15 @@ const tools = Toolkit.make(
     }),
     success: DeploymentStatus,
   }).annotate(Tool.Destructive, true),
+  Tool.make("fork_scraper", {
+    ...answers,
+    description: `Copy a Scraper you may run, such as scwrap/flashscore, into your own prefix as a private Scraper with the same name, christof/flashscore, to change it for yourself. The fork runs the same Release at once, on your own connections and then the shared ones, and records which Scraper and Release it came from; list_deployments shows it as forkedFrom. Read its source with get_scraper_source on the fork's ID, edit it, and deploy it with deploy_scraper: your build lands on the fork, never on the original. Fails when the fork's ID already exists or no source is kept for the original. ${commandNote}`,
+    parameters: Schema.Struct({
+      deploymentId: command.deploymentId,
+      scraperId,
+    }),
+    success: DeploymentStatus,
+  }),
   Tool.make("list_users", {
     ...answers,
     description:
@@ -277,7 +286,7 @@ const tools = Toolkit.make(
 );
 
 const instructions =
-  "Builds, deploys, removes and rolls back Scrapers on this private instance from their TypeScript source. Read get_authoring_guide before writing a Scraper. check_scraper typechecks and bundles, and deploy_build deploys a passed build by its buildId; deploy_scraper does both in one call. Builds answer a buildId to poll with get_build while the status is running; get_build_log shows a build's steps, compiler and bundler output, and list_builds lists recent builds. remove_scraper and rollback_scraper change the installed Releases; list_deployments, get_deployment and deployment_history read them, list_connections reads the provider connections a Release can use; create_connection answers a link where the person enters a provider key, get_connection_request tells when they did, and remove_connection removes one. deploy_build, deploy_scraper, remove_scraper and rollback_scraper change production. Each person has their own user and tokens: Scraper IDs are <owner>/<name>, a new Scraper is private to its owner, and share_scraper shares it with the instance as run or edit; scwrap/ Scrapers belong to the instance. list_users shows who you are, create_token and revoke_token manage your tokens, and add_user (admins) adds a person.";
+  "Builds, deploys, removes and rolls back Scrapers on this private instance from their TypeScript source. Read get_authoring_guide before writing a Scraper. check_scraper typechecks and bundles, and deploy_build deploys a passed build by its buildId; deploy_scraper does both in one call. Builds answer a buildId to poll with get_build while the status is running; get_build_log shows a build's steps, compiler and bundler output, and list_builds lists recent builds. remove_scraper and rollback_scraper change the installed Releases; list_deployments, get_deployment and deployment_history read them, list_connections reads the provider connections a Release can use; create_connection answers a link where the person enters a provider key, get_connection_request tells when they did, and remove_connection removes one. deploy_build, deploy_scraper, remove_scraper and rollback_scraper change production. Each person has their own user and tokens: Scraper IDs are <owner>/<name>, a new Scraper is private to its owner, and share_scraper shares it with the instance as run or edit; scwrap/ Scrapers belong to the instance. fork_scraper copies a Scraper you may run into your own prefix as a private Scraper to change for yourself. list_users shows who you are, create_token and revoke_token manage your tokens, and add_user (admins) adds a person.";
 
 export interface McpRoute extends BuildRoute {
   readonly release: (request: Request) => Promise<Response>;
@@ -562,6 +571,26 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
         ),
       deployment_history: () =>
         send("/deployments/history", null, Schema.JsonObject),
+      fork_scraper: ({ deploymentId: chosen, scraperId: id }) =>
+        Effect.gen(function* fork() {
+          const { generation } = yield* send(
+            "/deployments",
+            null,
+            DeploymentState
+          );
+
+          return yield* send(
+            "/deployments",
+            JSON.stringify({
+              deploymentId:
+                chosen ??
+                `fork-${id.replace("/", "-").slice(0, 60)}-${(generation ?? "initial").slice(0, 16)}`,
+              expectedGeneration: generation,
+              fork: id,
+            }),
+            DeploymentStatus
+          );
+        }),
       get_authoring_guide: () => Effect.succeed(scraperGuide),
       get_build: ({ buildId: id }) => send(`/builds/${id}`, null, BuildStatus),
       get_build_log: ({ buildId: id }) =>

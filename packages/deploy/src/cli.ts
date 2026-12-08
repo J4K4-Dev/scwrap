@@ -883,6 +883,28 @@ const shareCommand = Command.make(
   )
 );
 
+const forkCommand = Command.make(
+  "fork",
+  { deploymentId: resubmission, id: Argument.String("scraper-id") },
+  Effect.fn(function* fork({ deploymentId, id }) {
+    return yield* submitOnce(
+      deploymentId,
+      (submitted, expectedGeneration) => ({
+        deploymentId: submitted,
+        expectedGeneration,
+        fork: id,
+      }),
+      { fork: id },
+      `scwrap fork ${id}`,
+      false
+    );
+  })
+).pipe(
+  Command.withDescription(
+    "Copy a Scraper you may run into your own prefix as a private Scraper with the same name, such as scwrap/flashscore to christof/flashscore; edit it from `scwrap source <your-id> --out <dir>` and deploy it as your own"
+  )
+);
+
 const aliasesClear = Command.make(
   "clear",
   { deploymentId: resubmission },
@@ -1149,6 +1171,7 @@ export const command = root.pipe(
     usersCommand,
     tokensCommand,
     shareCommand,
+    forkCommand,
     aliasesCommand,
     connect,
     connectionsCommand,

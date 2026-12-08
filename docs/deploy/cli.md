@@ -1,6 +1,6 @@
 ---
 title: The scwrap CLI
-description: scwrap deployments shows what an instance runs, scwrap check builds a Release on the instance without deploying it, scwrap builds lists recent builds and shows a build's log, scwrap deploy has the instance build and deploy Releases through a journal, scwrap source reads the source a Release was built from, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, scwrap users and scwrap tokens manage people and their tokens, scwrap share shares a Scraper, scwrap connect stores a provider's key, and scwrap secrets set rotates a secret.
+description: scwrap deployments shows what an instance runs, scwrap check builds a Release on the instance without deploying it, scwrap builds lists recent builds and shows a build's log, scwrap deploy has the instance build and deploy Releases through a journal, scwrap source reads the source a Release was built from, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, scwrap users and scwrap tokens manage people and their tokens, scwrap share shares a Scraper, scwrap fork copies one into your prefix, scwrap connect stores a provider's key, and scwrap secrets set rotates a secret.
 ---
 
 `scwrap` is the command-line tool for an instance's Releases. It is the bin of `@scwrap/deploy`. A Scraper repository and the Scwrap repository both run it as `pnpm scwrap`, whose script sets the default catalog ([Installation](../getting-started/installation.md#the-root-package-json)).
@@ -19,6 +19,7 @@ scwrap platform rollback [--force] [--deployment-id <id>] [platform-digest]
 scwrap users list | add <name> [--admin] | apply <file>
 scwrap tokens create | revoke <name> [--user <user>]
 scwrap share <scraper-id> private|run|edit
+scwrap fork <scraper-id>
 scwrap aliases clear
 scwrap connect <provider> [--name <name>] [--share] [--set name=value…]
 scwrap connections [pull [--out <file>]]
@@ -27,7 +28,7 @@ scwrap secrets set <name>
 ```
 
 > [!WARNING]
-> `deploy`, `retry`, `remove`, `rollback`, `platform rollback`, `users`, `tokens`, `share`, `aliases clear`, `connect`, `disconnect` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
+> `deploy`, `retry`, `remove`, `rollback`, `platform rollback`, `users`, `tokens`, `share`, `fork`, `aliases clear`, `connect`, `disconnect` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
 
 ## Connecting to an instance
 
@@ -302,6 +303,19 @@ pnpm scwrap share christof/quotes run
 | `edit` | Everything `run` does, and deploy, roll back and remove it. |
 
 A shared Scraper uses only shared [connections](../instance/credentials.md#connections). Sharing fails with `no_shared_connection` when one of its connections has no shared counterpart; an admin adds one with `scwrap connect <provider> --share`. `scwrap/` Scrapers stay shared as `run`. Only the owner or an admin shares a Scraper. A pending share is finished with `--deployment-id <id>`.
+
+## scwrap fork
+
+Copies a Scraper you may run into your own prefix as a private Scraper with the same name, to change it for yourself ([Scraper IDs and sharing](../instance/infrastructure.md#scraper-ids-and-sharing)).
+
+```sh
+pnpm scwrap fork scwrap/flashscore
+pnpm scwrap source christof/flashscore --out flashscore
+# edit flashscore/…, then
+pnpm scwrap deploy flashscore/flashscore.ts
+```
+
+The fork runs the original's Release at once, on your own connections and then the shared ones, and records where it came from as `forkedFrom`. Your deploys land on the fork, never on the original. Forking fails when the fork's ID is taken or the instance keeps no source for the original. A pending fork is finished with `--deployment-id <id>`.
 
 ## scwrap aliases clear
 

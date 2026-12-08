@@ -994,6 +994,7 @@ describe("serveBuildRequest", () => {
           "POST /connections": [],
           "POST /connections/requests": ["create_connection"],
           "POST /deployments": [
+            "fork_scraper",
             "remove_scraper",
             "rollback_scraper",
             "share_scraper",

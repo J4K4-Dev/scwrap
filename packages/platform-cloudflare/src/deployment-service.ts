@@ -8,6 +8,9 @@ import {
   ConnectionSecret,
   connectionKey,
   DeploymentCommand as ScraperDeploymentCommand,
+  ForkCommand,
+  ForkOrigin,
+  KeptSource,
   instanceOwner,
   ownerOf,
   PlatformRollbackCommand,
@@ -95,7 +98,8 @@ export interface DeploymentArtifacts<R = never> {
   readonly get: DeploymentStore<R>["get"];
   readonly put: (
     key: string,
-    value: string | Uint8Array
+    value: string | Uint8Array,
+    metadata?: Readonly<Record<string, string>>
   ) => Effect.Effect<void, DeploymentError, R>;
 }
 
@@ -209,6 +213,7 @@ const DeploymentCommand = Schema.Union([
   RollbackCommand,
   PlatformRollbackCommand,
   ShareCommand,
+  ForkCommand,
   UsersCommand,
   ClearAliasesCommand,
 ]);
@@ -218,6 +223,7 @@ const InstalledIdentity = Schema.Struct({
   deployedAt: Schema.optionalKey(Schema.Finite),
   deployedBy: Schema.optionalKey(Schema.NullOr(Schema.String)),
   deploymentId: Schema.optionalKey(Schema.String),
+  forkedFrom: Schema.optionalKey(ForkOrigin),
   id: Schema.String,
 });
 
@@ -228,13 +234,21 @@ interface DeploymentStamp {
 }
 
 const stamped = (
-  identity: typeof ReleaseIdentity.Type,
+  identity: typeof ReleaseIdentity.Type & {
+    readonly forkedFrom?: typeof ForkOrigin.Type | undefined;
+  },
   stamp: DeploymentStamp
-): typeof InstalledIdentity.Type => ({
-  ...Struct.pick(identity, ["digest", "id", "isolation", "revision"]),
-  ...stamp,
-  sharing: identity.sharing ?? "private",
-});
+): typeof InstalledIdentity.Type => {
+  const installed = {
+    ...Struct.pick(identity, ["digest", "id", "isolation", "revision"]),
+    ...stamp,
+    sharing: identity.sharing ?? "private",
+  };
+
+  return identity.forkedFrom === undefined
+    ? installed
+    : { ...installed, forkedFrom: identity.forkedFrom };
+};
 
 const deployedFields = (release: typeof InstalledIdentity.Type) => ({
   deployedAt: release.deployedAt ?? null,
@@ -1062,6 +1076,94 @@ export const deploymentService = Effect.fn("deploymentService")(
       }
     );
 
+    const forkedReleases = Effect.fn("Deployment.forkedReleases")(
+      function* forkedReleases(
+        command: typeof ForkCommand.Type,
+        installed: readonly (typeof InstalledIdentity.Type)[],
+        aliases: Readonly<Record<string, string>>,
+        caller: Caller | null,
+        stamp: DeploymentStamp
+      ) {
+        const id = resolvedId(command.fork, aliases);
+        const origin = installed.find((release) => release.id === id);
+
+        if (
+          origin === undefined ||
+          (caller !== null && !may(caller, "read", id, origin.sharing))
+        ) {
+          return yield* invalid(`${id} is not installed`, 404);
+        }
+
+        if (caller === null) {
+          return yield* refused("Only a user forks a Scraper");
+        }
+
+        const bare = id.slice(id.indexOf("/") + 1);
+        const target = `${caller.user}/${bare}`;
+
+        if (target === id) {
+          return yield* invalid(
+            `${id} is already yours; deploy your change to it`,
+            409
+          );
+        }
+
+        if (installed.some((release) => release.id === target)) {
+          return yield* invalid(
+            `${target} exists; deploy your change to it, or remove it before forking ${id} again`,
+            409
+          );
+        }
+
+        const kept =
+          (yield* artifacts.get(`sources/${id}/${origin.digest}.json`)) ??
+          (ownerOf(id) === instanceOwner
+            ? yield* artifacts.get(`sources/${bare}/${origin.digest}.json`)
+            : undefined);
+
+        if (kept === undefined) {
+          return yield* invalid(
+            `No source is kept for ${id}'s installed Release, so there is nothing to fork; its owner redeploys it through a build to keep its source`,
+            409
+          );
+        }
+
+        const source = yield* Schema.decodeEffect(
+          Schema.fromJsonString(KeptSource)
+        )(kept).pipe(
+          Effect.mapError(() => invalid("Unreadable kept source", 503))
+        );
+
+        const forkedFrom = {
+          digest: origin.digest,
+          id,
+          revision: origin.revision,
+        };
+
+        yield* artifacts.put(
+          `sources/${target}/${origin.digest}.json`,
+          JSON.stringify(
+            KeptSource.make({
+              ...source,
+              deployedBy: stamp.deployedBy,
+              forkedFrom,
+              id: target,
+              storedAt: stamp.deployedAt,
+            })
+          ),
+          { revision: origin.revision, storedAt: String(stamp.deployedAt) }
+        );
+
+        return [
+          ...installed,
+          stamped(
+            { ...origin, forkedFrom, id: target, sharing: "private" },
+            stamp
+          ),
+        ].toSorted((a, b) => a.id.localeCompare(b.id));
+      }
+    );
+
     const plannedReleases = Effect.fn("Deployment.plannedReleases")(
       function* plannedReleases(
         command: typeof DeploymentCommand.Type,
@@ -1077,12 +1179,18 @@ export const deploymentService = Effect.fn("deploymentService")(
           caller === null ||
           may(caller, "deploy", id, current(id)?.sharing ?? undefined);
 
-        const replacing = (identity: typeof ReleaseIdentity.Type) =>
+        const replacing = (
+          identity: typeof ReleaseIdentity.Type & {
+            readonly forkedFrom?: typeof ForkOrigin.Type | undefined;
+          }
+        ) =>
           [
             ...installed.filter((release) => release.id !== identity.id),
             stamped(
               {
                 ...identity,
+                forkedFrom:
+                  current(identity.id)?.forkedFrom ?? identity.forkedFrom,
                 sharing:
                   ownerOf(identity.id) === instanceOwner
                     ? "run"
@@ -1156,6 +1264,16 @@ export const deploymentService = Effect.fn("deploymentService")(
 
         if ("share" in command) {
           return yield* sharedRelease(command, installed, aliases, caller);
+        }
+
+        if ("fork" in command) {
+          return yield* forkedReleases(
+            command,
+            installed,
+            aliases,
+            caller,
+            stamp
+          );
         }
 
         return [...installed];
@@ -2000,7 +2118,11 @@ export const deploymentService = Effect.fn("deploymentService")(
                     : identity;
 
                 return options.deployed === true
-                  ? { ...listed, ...deployedFields(release) }
+                  ? {
+                      ...listed,
+                      ...deployedFields(release),
+                      forkedFrom: release.forkedFrom ?? null,
+                    }
                   : listed;
               }),
             };

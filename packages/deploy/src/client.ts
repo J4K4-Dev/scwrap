@@ -21,6 +21,7 @@ import type { BuildOptions, Plugin, PluginBuild } from "esbuild";
 import type { ReleaseSource } from "./index.js";
 import {
   ClearAliasesCommand,
+  ForkCommand,
   ShareCommand,
   TokenLink,
   UserList,
@@ -558,6 +559,7 @@ export const createDeployer = (options: {
       | typeof PlatformRollbackCommand.Type
       | typeof UsersCommand.Type
       | typeof ShareCommand.Type
+      | typeof ForkCommand.Type
       | typeof ClearAliasesCommand.Type
   ) {
     const checked = yield* Schema.decodeEffect(
@@ -567,6 +569,7 @@ export const createDeployer = (options: {
         PlatformRollbackCommand,
         UsersCommand,
         ShareCommand,
+        ForkCommand,
         ClearAliasesCommand,
       ]),
       { onExcessProperty: "error" }

@@ -2536,6 +2536,121 @@ describe("users and sharing", () => {
         ).toEqual(["anna/quotes", "scwrap/letters"]);
       })
   );
+
+  it.effect(
+    "forks a Scraper the caller may run into a private copy under their prefix that keeps its origin through later deploys",
+    () =>
+      Effect.gen(function* forking() {
+        const h = yield* harness();
+        const anna = { admin: false, name: "anna/ci", user: "anna" };
+        const bob = { admin: false, name: "bob/ci", user: "bob" };
+
+        const command = Effect.fnUntraced(function* command(
+          body: Readonly<Record<string, Schema.Json>>,
+          caller: typeof anna | null,
+          deploymentId: string
+        ) {
+          return yield* h.service.deploy(
+            JSON.stringify({
+              ...body,
+              deploymentId,
+              expectedGeneration: (yield* h.service.catalog()).generation,
+            }),
+            caller
+          );
+        });
+
+        const refusal = (
+          body: Readonly<Record<string, Schema.Json>>,
+          caller: typeof anna | null,
+          deploymentId: string
+        ) =>
+          Effect.flip(command(body, caller, deploymentId)).pipe(
+            Effect.map(({ status }) => status)
+          );
+
+        const quotes = yield* artifact("quotes", "v1");
+        const letters = yield* artifact("letters", "v1");
+
+        yield* command({ artifact: quotes }, anna, "anna-v1");
+        yield* command({ artifact: letters }, null, "instance");
+
+        const kept = {
+          buildId: "b1",
+          deployedBy: "anna/ci",
+          digest: quotes.digest,
+          entry: "quotes.ts",
+          files: { "quotes.ts": "export default 1;" },
+          id: "anna/quotes",
+          revision: "v1",
+          storedAt: 1,
+        };
+
+        h.artifacts.set(
+          `sources/anna/quotes/${quotes.digest}.json`,
+          JSON.stringify(kept)
+        );
+
+        expect(yield* refusal({ fork: "anna/quotes" }, bob, "private")).toBe(
+          404
+        );
+
+        yield* command({ share: "anna/quotes", sharing: "run" }, anna, "share");
+
+        expect(yield* refusal({ fork: "anna/quotes" }, anna, "own")).toBe(409);
+        expect(yield* refusal({ fork: "scwrap/letters" }, bob, "unkept")).toBe(
+          409
+        );
+
+        yield* command({ fork: "anna/quotes" }, bob, "fork");
+
+        const origin = {
+          digest: quotes.digest,
+          id: "anna/quotes",
+          revision: "v1",
+        };
+
+        const forkOf = Effect.gen(function* forkOf() {
+          return (yield* h.service.catalog({ deployed: true })).releases.find(
+            ({ id }) => id === "bob/quotes"
+          );
+        });
+
+        expect(yield* forkOf).toMatchObject({
+          digest: quotes.digest,
+          forkedFrom: origin,
+          revision: "v1",
+          sharing: "private",
+        });
+        expect(
+          JSON.parse(
+            String(h.artifacts.get(`sources/bob/quotes/${quotes.digest}.json`))
+          )
+        ).toMatchObject({
+          files: kept.files,
+          forkedFrom: origin,
+          id: "bob/quotes",
+        });
+        expect(yield* refusal({ fork: "anna/quotes" }, bob, "again")).toBe(409);
+
+        yield* command(
+          { artifact: yield* artifact("quotes", "v2") },
+          bob,
+          "bob-v2"
+        );
+
+        expect(yield* forkOf).toMatchObject({
+          forkedFrom: origin,
+          revision: "v2",
+          sharing: "private",
+        });
+        expect(
+          (yield* h.service.catalog()).releases.find(
+            ({ id }) => id === "anna/quotes"
+          )?.revision
+        ).toBe("v1");
+      })
+  );
 });
 
 describe("Durable Object classes", () => {

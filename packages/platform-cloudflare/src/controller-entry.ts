@@ -28,7 +28,7 @@ export class DeploymentController extends DurableObject {
         list: prefix => io(async () => Object.fromEntries(await ctx.storage.list({prefix}))),
       }, {
         get: key => io(async () => {const object=await env.DeploymentArtifacts.get(key);return object===null?undefined:object.text()}),
-        put: (key,value) => io(() => env.DeploymentArtifacts.put(key,value)).pipe(Effect.asVoid),
+        put: (key,value,customMetadata) => io(() => env.DeploymentArtifacts.put(key,value,customMetadata===undefined?undefined:{customMetadata})).pipe(Effect.asVoid),
       }, cloud, {
         active: Effect.tryPromise({try: () => env.RELEASE.activeRuns(), catch: () => new DeploymentError({message:"Active Runs unknown",status:503})}),
         stop: reason => Effect.tryPromise({try: () => env.RELEASE.stopRuns(reason), catch: () => new DeploymentError({message:"Active Runs could not be stopped",status:503})}).pipe(Effect.asVoid),

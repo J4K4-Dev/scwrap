@@ -46,6 +46,8 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 **Sharing**: Who besides its Owner and Admins may use a Scraper: `private` (no one, the default), `run` (everyone sees and runs it) or `edit` (everyone may also deploy it). Set with `share_scraper`. A shared Scraper uses only shared Connections. _Avoid_: Visibility, permissions, ACL
 
+**Fork**: A private Scraper copied from one the User may run into their own prefix under the same name, with its source and a `forkedFrom` naming the Scraper and Release it came from. Made with `fork_scraper`. _Avoid_: Clone, copy
+
 **Release**: One immutable build of one Scraper installed on an Instance, identified by scraper ID, a chosen revision label and the digest of its Worker module. Declared with `Deployment.worker`. _Avoid_: Scraper deployment, version, artifact
 
 **Generation**: The Instance's opaque identity of its whole installed set, the platform plus every Release. A deploy names the generation it expects and fails with 409 when another deploy got there first. _Avoid_: Version, revision

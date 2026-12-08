@@ -205,6 +205,8 @@ A new Scraper is private: only its owner and admins see it, and everyone else ge
 
 `scwrap/` Scrapers are always shared as `run`. A private Scraper uses its owner's own [connections](credentials.md#connections) by name, else the shared one. A shared Scraper and every `scwrap/` Scraper use only shared connections, never a person's keys. Sharing a Scraper, or deploying a new Release of a shared one, fails with `no_shared_connection` when one of its connections has no shared counterpart; an admin adds one with `scwrap connect <provider> --share`. A Scraper's entry in [`SCRAPER_SETTINGS`](credentials.md#settings) stays the admins'.
 
+A user who may run a Scraper but not edit it forks it to change it for themselves: `scwrap fork scwrap/flashscore` ([`scwrap fork`](../deploy/cli.md#scwrap-fork)) installs the same Release as `christof/flashscore`, private and on christof's own connections, and copies its source there. Christof then edits that source and deploys it as his own Scraper; the original stays as it was. The fork records the Scraper ID, revision and digest it came from as `forkedFrom`, which `GET /deployments?include=deployed` shows and its kept source carries. Forking fails with 409 when the fork's ID is taken or no source is kept for the original.
+
 Each result record carries the name of the token that started it as `tokenName`, each installed Release the token that deployed it as `deployedBy`, and every request's span carries `scwrap.token.name` and `scwrap.user` ([Tracing](tracing.md)).
 
 #### Adding someone

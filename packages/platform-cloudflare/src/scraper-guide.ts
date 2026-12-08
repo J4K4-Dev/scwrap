@@ -119,7 +119,7 @@ export default Deployment.worker({
 
 A file may import effect and its subpaths, ${buildSdks.map((sdk) => `@scwrap/${sdk}`).join(", ")} and their subpaths, the curated packages (${curated}), and its own .ts files by relative path. Any other import fails the build.
 
-Scraper IDs on the instance are <owner>/<name>: Scraper.make("hn-top", …) deployed by christof becomes christof/hn-top, so name a Scraper for what it scrapes, without a personal prefix. A new Scraper is private to its owner until share_scraper shares it as run or edit; scwrap/ Scrapers belong to the instance.
+Scraper IDs on the instance are <owner>/<name>: Scraper.make("hn-top", …) deployed by christof becomes christof/hn-top, so name a Scraper for what it scrapes, without a personal prefix. A new Scraper is private to its owner until share_scraper shares it as run or edit; scwrap/ Scrapers belong to the instance. To change a Scraper you may run but not edit, such as scwrap/flashscore, fork_scraper copies it to your own prefix, christof/flashscore, as a private Scraper that runs at once; then start from get_scraper_source on the fork and deploy your change with deploy_scraper, which lands on the fork.
 
 To fix or change a Scraper that is already deployed, start from its deployed source: get_scraper_source returns the files and entry its Release was built from, and with a digest an earlier Release's, such as the one a failed run's result record names. Edit those files and check them; do not rewrite the Scraper from its schemas. It needs read access to the Scraper. A Release deployed before the instance kept sources has none; redeploying it keeps it from then on.
 

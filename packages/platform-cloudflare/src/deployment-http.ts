@@ -328,7 +328,7 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
     const fields =
       path === "/platform-deployments"
         ? ["users", "platform", "rollbackPlatform", "clearAliases"]
-        : ["artifact", "remove", "rollback", "share"];
+        : ["artifact", "fork", "remove", "rollback", "share"];
 
     if (!fields.some((field) => Object.hasOwn(command, field))) {
       return errorResponse(400, {

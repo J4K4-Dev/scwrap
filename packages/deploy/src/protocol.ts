@@ -55,6 +55,12 @@ export const ReleaseIdentity = Schema.Struct({
   sharing: Schema.optionalKey(Sharing),
 });
 
+export const ForkOrigin = Schema.Struct({
+  digest: Digest,
+  id: ScraperId,
+  revision: Schema.NonEmptyString,
+});
+
 const commandFields = {
   deploymentId: Id,
   expectedGeneration: Schema.NullOr(Digest),
@@ -87,6 +93,11 @@ export const ShareCommand = Schema.Struct({
   ...commandFields,
   share: ScraperId,
   sharing: Sharing,
+});
+
+export const ForkCommand = Schema.Struct({
+  ...commandFields,
+  fork: ScraperId,
 });
 
 export const PlatformRollbackCommand = Schema.Struct({
@@ -409,6 +420,7 @@ export const KeptSource = Schema.Struct({
   digest: Digest,
   entry: SourcePath,
   files: Schema.Record(SourcePath, Schema.String),
+  forkedFrom: Schema.optionalKey(ForkOrigin),
   id: ScraperId,
   revision: Schema.NonEmptyString,
   storedAt: Schema.Finite,
