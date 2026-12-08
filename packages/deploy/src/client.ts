@@ -818,6 +818,68 @@ export const createDeployer = (options: {
     )
   );
 
+  const deployBuild = Effect.fn("Deployment.deployBuild")(
+    function* deployBuild(
+      buildId: string,
+      target: { readonly force?: true; readonly owner?: string }
+    ) {
+      const deployOnce = buildOnce(
+        `/builds/${encodeURIComponent(buildId)}/deploy`,
+        JSON.stringify(target)
+      ).pipe(untilConflictClears);
+
+      const first = yield* deployOnce;
+
+      if (settled(first)) {
+        return first;
+      }
+
+      const last = yield* deployOnce.pipe(
+        Effect.delay("2 seconds"),
+        Effect.repeat({
+          schedule: Schedule.spaced("2 seconds"),
+          until: settled,
+        }),
+        Effect.timeoutOption(buildWait)
+      );
+
+      if (Option.isNone(last)) {
+        return yield* new DeploymentFailure({
+          reason: `Build ${buildId} did not finish deploying within ${buildWait}. Run the same command again: it never deploys the build twice.`,
+        });
+      }
+
+      return last.value;
+    },
+    Effect.catchTag("BuildConflict", ({ reason }) =>
+      Effect.fail(new DeploymentFailure({ reason }))
+    )
+  );
+
+  const read = Effect.fn("Deployment.read")(function* read<
+    S extends Schema.Top & { readonly DecodingServices: never },
+  >(what: string, route: string, schema: S) {
+    const response = yield* send(HttpClientRequest.get, route);
+
+    if (response.status < 200 || response.status >= 300) {
+      return yield* rejected(what, response);
+    }
+
+    return yield* response.json.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(schema))
+    );
+  });
+
+  const readDeployment = (deploymentId: string) =>
+    read(
+      `Reading deployment ${deploymentId}`,
+      `/deployments/${encodeURIComponent(deploymentId)}`,
+      DeploymentStatus
+    );
+
+  const readHistory = () =>
+    read("Reading the deployment history", "/deployments/history", Schema.Json);
+
   const listBuilds = Effect.fn("Deployment.listBuilds")(function* listBuilds(
     limit = 20
   ) {
@@ -857,12 +919,15 @@ export const createDeployer = (options: {
     build: submitBuild,
     connect,
     createToken,
+    deployBuild,
     disconnect,
     listBuilds,
     prepare,
     readBuildLog,
     readConnections,
+    readDeployment,
     readDeployments,
+    readHistory,
     readSource,
     readUsers,
     revokeToken,

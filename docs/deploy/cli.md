@@ -1,14 +1,15 @@
 ---
 title: The scwrap CLI
-description: scwrap deployments shows what an instance runs, scwrap check builds a Release on the instance without deploying it, scwrap builds lists recent builds and shows a build's log, scwrap deploy has the instance build and deploy Releases through a journal, scwrap source reads the source a Release was built from, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, scwrap users and scwrap tokens manage people and their tokens, scwrap share shares a Scraper, scwrap fork copies one into your prefix, scwrap connect stores a provider's key, and scwrap secrets set rotates a secret.
+description: scwrap deployments shows what an instance runs, one deployment and the rollback history, scwrap check builds a Release on the instance without deploying it, scwrap builds lists recent builds, shows a build's log and deploys a passed build, scwrap deploy has the instance build and deploy Releases through a journal, scwrap source reads the source a Release was built from, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, scwrap users and scwrap tokens manage people and their tokens, scwrap share shares a Scraper, scwrap fork copies one into your prefix, scwrap connect stores a provider's key, and scwrap secrets set rotates a secret.
 ---
 
 `scwrap` is the command-line tool for an instance's Releases. It is the bin of `@scwrap/deploy`. A Scraper repository and the Scwrap repository both run it as `pnpm scwrap`, whose script sets the default catalog ([Installation](../getting-started/installation.md#the-root-package-json)).
 
 ```text
-scwrap deployments
+scwrap deployments [history | get <deploymentId>]
 scwrap check <file.ts>
 scwrap builds [--limit <n>] [log <buildId>]
+scwrap builds deploy [--force] [--owner <user>] <buildId>
 scwrap deploy <file.ts>
 scwrap deploy [--changed] [--force] [--owner <user>] [--catalog <module>] [--export <name>] [--journal <dir>] [scraper-id…]
 scwrap source [--digest <digest>] [--out <dir>] <scraper-id>
@@ -28,7 +29,7 @@ scwrap secrets set <name>
 ```
 
 > [!WARNING]
-> `deploy`, `retry`, `remove`, `rollback`, `platform rollback`, `users`, `tokens`, `share`, `fork`, `aliases clear`, `connect`, `disconnect` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
+> `deploy`, `builds deploy`, `retry`, `remove`, `rollback`, `platform rollback`, `users`, `tokens`, `share`, `fork`, `aliases clear`, `connect`, `disconnect` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
 
 ## Connecting to an instance
 
@@ -96,6 +97,10 @@ pnpm scwrap deployments
 | `pendingDeploymentId` | A deployment that has not finished, or `null`. |
 | `releases` | The installed Release identities. |
 
+`scwrap deployments history` prints what a rollback chooses from, as [`GET /deployments/history`](../instance/deployment-service.md#routes) answers it: the retained platform digests, newest first, and per Scraper the Releases a later deploy replaced, with `revision`, `digest`, `deployedAt`, `deploymentId` and `deployedBy`. The installed Release is not among them.
+
+`scwrap deployments get <deploymentId>` prints one deployment's status, `pending` or `active`, after the instance reconciled it with Cloudflare, such as one an agent started through MCP.
+
 ## scwrap check
 
 Builds a Release file on the instance without deploying it: the instance checks its imports, typechecks it with the Effect diagnostics, bundles it and reads its `id` and `revision`.
@@ -104,7 +109,7 @@ Builds a Release file on the instance without deploying it: the instance checks 
 pnpm scwrap check releases/src/quotes.ts
 ```
 
-It prints `releases/src/quotes.ts typechecks and builds as quotes v1`, or fails with `… failed to build:` and the diagnostics. A [one-file Scraper](one-file.md) is checked the same way.
+It prints `releases/src/quotes.ts typechecks and builds as quotes v1 in build <buildId>`, or fails with `… failed to build:` and the diagnostics. A [one-file Scraper](one-file.md) is checked the same way. [`scwrap builds deploy <buildId>`](#scwrap-builds) deploys exactly what was checked.
 
 ## scwrap builds
 
@@ -114,6 +119,8 @@ Lists the token's recent builds on the instance, newest first, one per line: whe
 pnpm scwrap builds
 pnpm scwrap builds log <buildId>
 ```
+
+`scwrap builds deploy <buildId>` deploys the Release a passed build bundled, such as the one `scwrap check` names, without sending or building the source again ([`POST /builds/<buildId>/deploy`](../instance/deployment-service.md#routes)). `--force` and `--owner` work as for `deploy`. It waits like `deploy` and prints the same line; running it again never deploys the build twice, so it also finishes a `pending` one.
 
 `scwrap builds log <buildId>` prints a build's status, its log, one line per step with its seconds and the bundler's output, and its TypeScript diagnostics. For a build that failed with `unavailable`, the last line says which step stopped and why.
 
@@ -232,7 +239,7 @@ pnpm scwrap rollback christof/quotes v3
 | Argument | Meaning |
 | --- | --- |
 | `scraper-id` | The Release to roll back. |
-| `revision` | Optional. The most recent replaced identity with this revision. Without it, the most recent replaced identity that differs from the installed one. |
+| `revision` | Optional. The most recent replaced identity with this revision, as `scwrap deployments history` lists them. Without it, the most recent replaced identity that differs from the installed one. |
 | `--deployment-id` | Resubmit a pending rollback under its original ID. |
 
 ```json
@@ -250,7 +257,7 @@ After `scwrap deployments` and `GET /scrapers` show the old identity, fix or rev
 
 ## scwrap platform rollback
 
-Reinstalls the platform an upgrade replaced and keeps every installed Release. Without an argument it takes the most recent replaced platform; with a `platform-digest` from an earlier `scwrap deployments`, that retained platform.
+Reinstalls the platform an upgrade replaced and keeps every installed Release. Without an argument it takes the most recent replaced platform; with a `platform-digest` from `scwrap deployments history`, that retained platform.
 
 ```sh
 pnpm scwrap platform rollback

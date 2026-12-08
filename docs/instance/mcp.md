@@ -36,7 +36,7 @@ Give each agent its own token with `create_token`, such as `christof/hermes`, so
 | `get_run_items` | Returns one page of a finished result's items. | Yes | Run |
 | `get_authoring_guide` | Returns how to write a Scraper this instance builds: `Scraper.make`, `Scraper.layer`, `Download`, `Deployment.worker` with its `revision` and `maxRunDuration`, the Capabilities with the [connection](credentials.md#connections) each needs, the imports a file may use, that a fix starts from the deployed source `get_scraper_source` returns, how long builds take, and the [`hn-top.ts`](../deploy/one-file.md) example. | Yes | Deploy |
 | `check_scraper` | Typechecks and bundles a Scraper on the instance, without deploying it. | Yes | Deploy |
-| `deploy_build` | Deploys a passed build by its `buildId`, through [`POST /builds/<buildId>/deploy`](deployment-service.md#routes), without building it again. | No, idempotent | Deploy |
+| `deploy_build` | Deploys a passed build by its `buildId`, through [`POST /builds/<buildId>/deploy`](deployment-service.md#routes), without building it again, as `scwrap builds deploy` does. | No, idempotent | Deploy |
 | `deploy_scraper` | Builds a Scraper like `check_scraper` and deploys the Release it built. | No, idempotent | Deploy |
 | `get_build` | Reads a build by `buildId`. | Yes | Deploy |
 | `get_build_log` | Returns what [`GET /builds/<buildId>/log`](deployment-service.md#reading-builds) does: a build's steps with their seconds, the bundler's output, why a broken build stopped, and its diagnostics. | Yes | Deploy |
@@ -46,12 +46,12 @@ Give each agent its own token with `create_token`, such as `christof/hermes`, so
 | `fork_scraper` | Copies a Scraper the user may run into their own prefix as a private Scraper, as `scwrap fork` does, through [`POST /deployments`](deployment-service.md#routes) ([Scraper IDs and sharing](infrastructure.md#scraper-ids-and-sharing)). | No | Deploy |
 | `rollback_scraper` | Reinstalls a replaced Release, the latest or the latest with a `revision` ([Rolling back](deployment-service.md#rolling-back)). | No | Deploy |
 | `list_deployments` | Returns what [`GET /deployments?include=deployed,runs`](deployment-service.md#routes) does: the generation, the installed Releases with when and by whom each was deployed, the pending deployment and the active Runs. | Yes | Deploy |
-| `get_deployment` | Returns what [`GET /deployments/<deploymentId>`](deployment-service.md#routes) does: one deployment's status. | Yes | Deploy |
+| `get_deployment` | Returns what [`GET /deployments/<deploymentId>`](deployment-service.md#routes) does, as `scwrap deployments get` prints it: one deployment's status. | Yes | Deploy |
 | `list_connections` | Returns what [`GET /connections`](deployment-service.md#routes) does: the connections the token's Releases can use, each with whether it holds a key (`keySet`) and since when (`keySetAt`), never the key. | Yes | Deploy |
 | `create_connection` | Adds or replaces a connection through [`POST /connections/requests`](deployment-service.md#routes): answers a link where a person enters the key, so the key never passes through the agent ([Connecting through a link](credentials.md#connecting-through-a-link)). | No | Deploy |
 | `get_connection_request` | Returns what [`GET /connections/requests/<requestId>`](deployment-service.md#routes) does: whether the key was entered, and once it was, the connection with `keySet` and `keySetAt`. | Yes | Deploy |
 | `remove_connection` | Removes a connection and its key, as `scwrap disconnect` does. | No | Deploy |
-| `deployment_history` | Returns what [`GET /deployments/history`](deployment-service.md#routes) does: the retained platforms and Releases a rollback chooses from. | Yes | Deploy |
+| `deployment_history` | Returns what [`GET /deployments/history`](deployment-service.md#routes) does, as `scwrap deployments history` prints it: the retained platforms and Releases a rollback chooses from. | Yes | Deploy |
 | `list_users` | Returns what [`GET /users`](deployment-service.md#routes) does: who the token is, and the users with their token names, never the tokens. A user who is not an admin sees only themselves. | Yes | Users |
 | `add_user` | Adds a user through [`POST /users`](deployment-service.md#routes), for admins only, and answers a link that shows their first token, `<name>/default`, valid for 24 hours and usable once. | No | Users |
 | `create_token` | Makes another token for the user through [`POST /tokens`](deployment-service.md#routes), named `<user>/<name>`, and answers a link that shows it, valid for 24 hours and usable once. | No | Users |

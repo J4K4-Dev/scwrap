@@ -287,6 +287,7 @@ it.effect(
       );
 
       const posted: (typeof BuildRequest.Type)[] = [];
+      const redeployed: unknown[] = [];
 
       const http = HttpClient.make((request) =>
         Effect.gen(function* serveBuilds() {
@@ -294,6 +295,26 @@ it.effect(
             return yield* answer(request, {
               generation: initialGeneration,
               releases: [],
+            });
+          }
+
+          if (request.url.endsWith("/builds/b1/deploy")) {
+            redeployed.push(
+              Predicate.isTagged(request.body, "Uint8Array")
+                ? JSON.parse(new TextDecoder().decode(request.body.body))
+                : request.body
+            );
+
+            return yield* answer(request, {
+              buildId: "b1",
+              deployment: {
+                deploymentId: "build-b1_anna",
+                generation: alphaGeneration,
+                status: redeployed.length === 1 ? "pending" : "active",
+              },
+              diagnostics: "",
+              scraper: { id: "anna/hn-top", revision: "v1" },
+              status: "passed",
             });
           }
 
@@ -365,6 +386,13 @@ it.effect(
         entry: "hn-top.ts",
         files: { "hn-top.ts": source },
       });
+
+      yield* withPassingTime(
+        execute(["builds", "deploy", "--owner", "anna", "b1"])
+      );
+
+      expect(redeployed).toEqual([{ owner: "anna" }, { owner: "anna" }]);
+      expect(posted).toHaveLength(3);
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))

@@ -32,6 +32,9 @@ const deployer = createDeployer({
 | `submit(command)` | Sends one removal or rollback command and returns its status. | `HttpClient` |
 | `listBuilds(limit?)` | Reads [`GET /builds`](../instance/deployment-service.md#reading-builds): the token's recent builds as a `BuildList`. What `scwrap builds` uses. | `HttpClient` |
 | `readBuildLog(buildId)` | Reads [`GET /builds/<buildId>/log`](../instance/deployment-service.md#reading-builds) as a `BuildLog`. What `scwrap builds log` uses. | `HttpClient` |
+| `deployBuild(buildId, { force?, owner? })` | Sends [`POST /builds/<buildId>/deploy`](../instance/deployment-service.md#routes) every 2 seconds, for up to 10 minutes, until the build ended and any deployment is `active`; returns the last `BuildStatus`. What `scwrap builds deploy` uses. | `HttpClient` |
+| `readDeployment(deploymentId)` | Reads [`GET /deployments/<deploymentId>`](../instance/deployment-service.md#routes) as a `DeploymentStatus`. What `scwrap deployments get` uses. | `HttpClient` |
+| `readHistory()` | Reads [`GET /deployments/history`](../instance/deployment-service.md#routes): the targets of a rollback. What `scwrap deployments history` uses. | `HttpClient` |
 | `build(request)` | Sends a `BuildRequest` to the instance's [`POST /builds`](../instance/deployment-service.md#builds) and reads `GET /builds/<buildId>` every 2 seconds, for up to 10 minutes, until the build ended and any deployment is `active`; returns the last `BuildStatus`. What `scwrap check` and `scwrap deploy` use. | `HttpClient` |
 
 `collectSource(module)`, also from `@scwrap/deploy/client`, reads a Release module and the local `.ts` files it imports into `{ entry, files }` for a `BuildRequest` ([What the CLI sends](cli.md#what-the-cli-sends)).

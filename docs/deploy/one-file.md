@@ -69,7 +69,7 @@ pnpm dlx @scwrap/deploy@<version> check hn-top.ts
 - An Implementation that can fail with an error its Definition does not declare does not compile.
 - A Release whose `services` miss a Capability, or whose provider does not cover a location, does not compile ([The instance supplies nothing](releases.md#the-instance-supplies-nothing)).
 
-It prints `hn-top.ts typechecks and builds as hn-top <revision>`, or fails with each diagnostic on the file's own lines:
+It prints `hn-top.ts typechecks and builds as hn-top <revision> in build <buildId>`, which `scwrap builds deploy <buildId>` deploys without building again, or fails with each diagnostic on the file's own lines:
 
 ```text
 hn-top.ts failed to build:

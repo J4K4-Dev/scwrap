@@ -276,6 +276,36 @@ const resume = Effect.fn("DeploymentCli.resume")(function* resume(
   return yield* Effect.void;
 });
 
+const deploymentHistory = Command.make(
+  "history",
+  {},
+  Effect.fn(function* deploymentHistory() {
+    const { client } = yield* deployer();
+
+    yield* Console.log(JSON.stringify(yield* client.readHistory(), null, 2));
+  })
+).pipe(
+  Command.withDescription(
+    "Show the retained platforms and, per Scraper, the Releases a later deploy replaced: the targets of rollback and platform rollback"
+  )
+);
+
+const deploymentGet = Command.make(
+  "get",
+  { deploymentId: Argument.String("deploymentId") },
+  Effect.fn(function* deploymentGet({ deploymentId }) {
+    const { client } = yield* deployer();
+
+    yield* Console.log(
+      JSON.stringify(yield* client.readDeployment(deploymentId))
+    );
+  })
+).pipe(
+  Command.withDescription(
+    "Show one deployment's status, reconciling a pending one with Cloudflare"
+  )
+);
+
 const list = Command.make(
   "deployments",
   {},
@@ -286,7 +316,8 @@ const list = Command.make(
     yield* Console.log(JSON.stringify(state, null, 2));
   })
 ).pipe(
-  Command.withDescription("Show the instance generation and deployed releases")
+  Command.withDescription("Show the instance generation and deployed releases"),
+  Command.withSubcommands([deploymentHistory, deploymentGet])
 );
 
 const deploy = Command.make(
@@ -425,7 +456,7 @@ const check = Command.make(
 
     yield* reportBuild(status, file);
     yield* Console.log(
-      `${file} typechecks and builds as ${status.scraper?.id ?? "?"} ${status.scraper?.revision ?? "?"}`
+      `${file} typechecks and builds as ${status.scraper?.id ?? "?"} ${status.scraper?.revision ?? "?"} in build ${status.buildId}`
     );
   })
 ).pipe(
@@ -450,6 +481,51 @@ const buildLog = Command.make(
 ).pipe(
   Command.withDescription(
     "Show a build's log: each step with its seconds, the bundler's output, why a broken build stopped, and the TypeScript diagnostics"
+  )
+);
+
+const buildDeploy = Command.make(
+  "deploy",
+  {
+    buildId: Argument.String("buildId"),
+    force: forceFlag,
+    owner: Flag.optional(
+      Flag.String("owner").pipe(
+        Flag.withFallbackConfig(Config.String("SCWRAP_OWNER")),
+        Flag.withSchema(UserName),
+        Flag.withDescription(
+          "Whose prefix the Release goes under (or SCWRAP_OWNER); your own user unless given"
+        )
+      )
+    ),
+  },
+  Effect.fn(function* buildDeploy({ buildId, force, owner }) {
+    const { client } = yield* deployer();
+
+    yield* announceActiveRuns(
+      (yield* client.readDeployments()).activeRuns,
+      force
+    );
+
+    const status = yield* client.deployBuild(buildId, {
+      ...(force ? { force: true as const } : undefined),
+      ...(Option.isSome(owner) ? { owner: owner.value } : undefined),
+    });
+
+    yield* reportBuild(status, `Build ${buildId}`);
+    yield* Console.log(JSON.stringify(Struct.omit(status, ["diagnostics"])));
+
+    if (status.deployment?.status !== "active") {
+      return yield* new DeploymentFailure({
+        reason: `Deployment pending; run \`scwrap builds deploy ${buildId}\` again to reconcile it`,
+      });
+    }
+
+    return yield* Effect.void;
+  })
+).pipe(
+  Command.withDescription(
+    "Deploy the Release a passed build bundled, such as the one scwrap check names, without sending or building the source again"
   )
 );
 
@@ -490,7 +566,7 @@ const builds = Command.make(
   Command.withDescription(
     "List this token's recent builds, newest first; the admin token sees every token's"
   ),
-  Command.withSubcommands([buildLog])
+  Command.withSubcommands([buildLog, buildDeploy])
 );
 
 const source = Command.make(

@@ -25,8 +25,9 @@ The `scwrap` executable uses **`effect/cli` bundled with Effect 4.2.0**, not the
 Supply `--instance` and `--token`, or set `SCWRAP_INSTANCE_URL` and `SCWRAP_INSTANCE_TOKEN` (a user's token, or the instance's admin token, which `pnpm infra:instance:setup` writes to `.env.<stage>`) in the process environment. Flags override environment values. Build the workspace packages the catalog imports first, for the instance catalog `pnpm turbo run build --filter='@scwrap/infra^...'`. Prefer the environment for the token so it does not enter shell history or process arguments. The CLI does not read dotenv, repository configuration, or credential files. Do not put credentials in the catalog. Instance URLs must be HTTPS, without embedded credentials, query strings, or fragments; `createDeployer` refuses other URLs before sending the token and fails on redirects instead of following them.
 
 ```sh
-pnpm scwrap deployments
+pnpm scwrap deployments [history | get <deployment-id>]
 pnpm scwrap check hn-top.ts
+pnpm scwrap builds [log <build-id> | deploy <build-id>]
 pnpm scwrap deploy hn-top.ts
 SCWRAP_OWNER=scwrap pnpm scwrap deploy earthquakes
 pnpm scwrap retry --journal <the journal directory deploy printed>
