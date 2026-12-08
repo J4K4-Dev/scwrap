@@ -62,6 +62,7 @@ const instance = Effect.fn("instance")(function* instance(options: {
     activeRuns: Effect.succeed(null),
     catalog: () =>
       Effect.succeed({
+        aliases: {},
         generation,
         pendingDeploymentId: null,
         platformDigest: null,
@@ -92,7 +93,10 @@ const instance = Effect.fn("instance")(function* instance(options: {
       platforms: ["c".repeat(64)],
       releases: {},
     }),
+    issueToken: () => Effect.die("Unexpected token"),
     requestConnection: () => Effect.die("Unexpected connection request"),
+    revealToken: () => Effect.die("Unexpected token link"),
+    revokeToken: () => Effect.die("Unexpected revocation"),
     rotate: () => Effect.die("Unexpected rotation"),
     status: (id) =>
       Effect.succeed(
@@ -100,33 +104,37 @@ const instance = Effect.fn("instance")(function* instance(options: {
           ? activeIntent(id)
           : undefined
       ),
+    users: Effect.succeed({}),
   };
 
   const both = {
-    name: "both",
-    rules: [
-      {
-        roles: ["run" as const, "deploy" as const],
-        scrapers: ["hn-top"] as const,
-      },
-    ],
+    admin: false,
+    name: "anna/default",
     sha256: yield* digest("both-secret"),
+    user: "anna",
   };
 
   const deployers = [
-    { name: "ci", sha256: yield* digest("ci-secret") },
     {
-      name: "other",
-      rules: [{ roles: ["deploy" as const], scrapers: ["other"] as const }],
+      admin: true,
+      name: "jakob/ci",
+      sha256: yield* digest("ci-secret"),
+      user: "jakob",
+    },
+    {
+      admin: false,
+      name: "other/default",
       sha256: yield* digest("other-secret"),
+      user: "other",
     },
     both,
   ];
 
   const reader = {
-    name: "reader",
-    rules: [{ roles: ["read" as const], scrapers: ["other"] as const }],
+    admin: false,
+    name: "reader/default",
     sha256: yield* digest("reader-secret"),
+    user: "reader",
   };
 
   const run = yield* promising();
@@ -146,7 +154,12 @@ const instance = Effect.fn("instance")(function* instance(options: {
     RESULTS: results,
     owners: owned.owners,
     runTokens: [
-      { name: "default", sha256: yield* digest("run-secret") },
+      {
+        admin: true,
+        name: "admin/default",
+        sha256: yield* digest("run-secret"),
+        user: "admin",
+      },
       both,
       reader,
     ],
@@ -376,7 +389,7 @@ describe("serveBuildRequest", () => {
         body: {
           buildId: "b1",
           diagnostics: "",
-          scraper: { id: "hn-top", revision: "v2" },
+          scraper: { id: "jakob/hn-top", revision: "v2" },
           status: "passed",
         },
         status: 200,
@@ -402,7 +415,7 @@ describe("serveBuildRequest", () => {
               status: "active",
             },
             diagnostics: "",
-            scraper: { id: "hn-top", revision: "v2" },
+            scraper: { id: "jakob/hn-top", revision: "v2" },
             status: "passed",
           },
           status: 200,
@@ -411,7 +424,7 @@ describe("serveBuildRequest", () => {
         expect(
           deployed
             .filter(Schema.is(DeploymentCommand))
-            .map(({ artifact, deploymentId, expectedGeneration }) => ({
+            .map(({ artifact, deploymentId, expectedGeneration, owner }) => ({
               artifact: {
                 code: artifact.code,
                 digest: artifact.digest,
@@ -420,6 +433,7 @@ describe("serveBuildRequest", () => {
               },
               deploymentId,
               expectedGeneration,
+              owner,
             }))
         ).toEqual([
           {
@@ -431,6 +445,7 @@ describe("serveBuildRequest", () => {
             },
             deploymentId: "build-b1",
             expectedGeneration: generation,
+            owner: "jakob",
           },
         ]);
       })
@@ -448,7 +463,12 @@ describe("serveBuildRequest", () => {
               provider: "firecrawl",
               shared: true,
             },
-            { name: "eu", owner: "ci", provider: "browser-use", shared: false },
+            {
+              name: "eu",
+              owner: "jakob",
+              provider: "browser-use",
+              shared: false,
+            },
             {
               name: "default",
               owner: "other",
@@ -494,12 +514,41 @@ describe("serveBuildRequest", () => {
       })
   );
 
-  it.effect("keeps a named deployer token to its own Scrapers", () =>
-    Effect.gen(function* scoped() {
-      const { deployed, send } = yield* instance({ deploy: true });
+  it.effect(
+    "deploys a user's build under their own prefix and refuses them a forced deploy",
+    () =>
+      Effect.gen(function* scoped() {
+        const { deployed, failure, send } = yield* instance({ deploy: false });
 
-      expect((yield* send("other-secret")).status).toBe(403);
-      expect(deployed).toEqual([]);
+        expect(
+          yield* failure("other-secret", "deploy_build", {
+            buildId: "b1",
+            force: true,
+          })
+        ).toMatchObject({ code: "out_of_scope", status: 403 });
+        expect(deployed).toEqual([]);
+
+        expect((yield* send("other-secret")).body).toMatchObject({
+          scraper: { id: "other/hn-top", revision: "v2" },
+        });
+      })
+  );
+
+  it.effect("deploys a build under the owner its deploy names", () =>
+    Effect.gen(function* named() {
+      const { deployed, tool } = yield* instance({ deploy: false });
+
+      const { text } = yield* tool("other-secret", "deploy_build", {
+        buildId: "b1",
+        owner: "anna",
+      });
+
+      expect(text).toContain("anna/hn-top");
+      expect(
+        deployed
+          .filter(Schema.is(DeploymentCommand))
+          .map(({ artifact, owner }) => ({ id: artifact.id, owner }))
+      ).toEqual([{ id: "hn-top", owner: "anna" }]);
     })
   );
 
@@ -554,7 +603,8 @@ describe("serveBuildRequest", () => {
             ...files,
             [connectionsFile]: connectionsDeclaration({
               connections: [],
-              token: "ci",
+              token: "jakob/ci",
+              user: "jakob",
             }),
           },
           force: true,
@@ -628,9 +678,9 @@ describe("serveBuildRequest", () => {
           deploy: false,
           entry: "hn-top.ts",
           files: ["hn-top.ts"],
-          scraper: { id: "hn-top", revision: "v2" },
+          scraper: { id: "anna/hn-top", revision: "v2" },
           status: "passed",
-          token: "both",
+          token: "anna/default",
         };
 
         expect(yield* listed("both-secret")).toEqual([mine]);
@@ -710,7 +760,7 @@ describe("serveBuildRequest", () => {
 
         expect(
           yield* failure("both-secret", "get_scraper_source", {
-            scraperId: "hn-top",
+            scraperId: "anna/hn-top",
           })
         ).toMatchObject({ code: "source_not_found", status: 404 });
 
@@ -718,17 +768,17 @@ describe("serveBuildRequest", () => {
 
         const release = {
           buildId: "b1",
-          deployedBy: "both",
+          deployedBy: "anna/default",
           digest: yield* digest(code),
           entry: "hn-top.ts",
           files,
-          id: "hn-top",
+          id: "anna/hn-top",
           installed: false,
           revision: "v2",
         };
 
         const { text } = yield* tool("both-secret", "get_scraper_source", {
-          scraperId: "hn-top",
+          scraperId: "anna/hn-top",
         });
 
         const read = yield* Schema.decodeUnknownEffect(
@@ -760,12 +810,13 @@ describe("serveBuildRequest", () => {
         const http = (token: string, path: string) =>
           serveRuntimeRequest(
             {
-              "hn-top": {
+              "anna/hn-top": {
                 identity: {
                   digest: release.digest,
-                  id: "hn-top",
+                  id: "anna/hn-top",
                   revision: "v2",
                 },
+                sharing: "private",
               },
             },
             generation,
@@ -787,7 +838,7 @@ describe("serveBuildRequest", () => {
         expect(
           yield* http(
             "run-secret",
-            `/scrapers/hn-top/source?digest=${release.digest}`
+            `/scrapers/anna/hn-top/source?digest=${release.digest}`
           )
         ).toMatchObject({
           body: { ...release, installed: true },
@@ -796,32 +847,36 @@ describe("serveBuildRequest", () => {
         expect(
           yield* http(
             "run-secret",
-            `/scrapers/hn-top/source?digest=${"0".repeat(64)}`
+            `/scrapers/anna/hn-top/source?digest=${"0".repeat(64)}`
           )
         ).toMatchObject({ body: { code: "source_not_found" }, status: 404 });
         expect(
-          yield* http("run-secret", "/scrapers/hn-top/source?digest=latest")
+          yield* http(
+            "run-secret",
+            "/scrapers/anna/hn-top/source?digest=latest"
+          )
         ).toMatchObject({ body: { code: "invalid_digest" }, status: 400 });
         expect(
-          yield* http("reader-secret", "/scrapers/hn-top/source")
+          yield* http("reader-secret", "/scrapers/anna/hn-top/source")
         ).toMatchObject({ body: { code: "unknown_scraper" }, status: 404 });
         expect(
           yield* failure("reader-secret", "get_scraper_source", {
-            scraperId: "hn-top",
+            scraperId: "anna/hn-top",
           })
         ).toMatchObject({ code: "unknown_scraper", status: 404 });
       })
   );
 
   it.effect(
-    "removes a Release through the deploy tools of /mcp once per deploymentId and keeps a named token to its own Scrapers",
+    "removes a Release through the deploy tools of /mcp once per deploymentId and refuses a user a forced removal",
     () =>
       Effect.gen(function* removeScraper() {
         const { deployed, failure, tool } = yield* instance({ deploy: false });
 
         expect(
           yield* failure("other-secret", "remove_scraper", {
-            scraperId: "hn-top",
+            force: true,
+            scraperId: "jakob/hn-top",
           })
         ).toMatchObject({ code: "out_of_scope", status: 403 });
 
@@ -829,7 +884,7 @@ describe("serveBuildRequest", () => {
           expect(
             (yield* tool("ci-secret", "remove_scraper", {
               deploymentId: "remove-once",
-              scraperId: "hn-top",
+              scraperId: "jakob/hn-top",
             })).text,
             String(attempt)
           ).toContain('\\"status\\":\\"active\\"');
@@ -844,7 +899,7 @@ describe("serveBuildRequest", () => {
           {
             deploymentId: "remove-once",
             expectedGeneration: generation,
-            remove: "hn-top",
+            remove: "jakob/hn-top",
           },
           {
             deploymentId: `rollback-hn-top-${generation.slice(0, 16)}`,
@@ -889,6 +944,7 @@ describe("serveBuildRequest", () => {
           "/mcp": ["get_authoring_guide"],
           "DELETE /connections/<provider>/<name>": ["remove_connection"],
           "DELETE /secrets/<name>": [],
+          "DELETE /tokens/<user>/<name>": ["revoke_token"],
           "GET /builds": ["list_builds"],
           "GET /builds/<buildId>": ["get_build"],
           "GET /builds/<buildId>/log": ["get_build_log"],
@@ -899,13 +955,21 @@ describe("serveBuildRequest", () => {
           "GET /deployments/<deploymentId>": ["get_deployment"],
           "GET /deployments/history": ["deployment_history"],
           "GET /platform-deployments/access": [],
+          "GET /t/<requestId>": [],
+          "GET /users": ["list_users"],
           "POST /builds": ["check_scraper", "deploy_scraper"],
           "POST /builds/<buildId>/deploy": ["deploy_build"],
           "POST /connections": [],
           "POST /connections/requests": ["create_connection"],
-          "POST /deployments": ["remove_scraper", "rollback_scraper"],
+          "POST /deployments": [
+            "remove_scraper",
+            "rollback_scraper",
+            "share_scraper",
+          ],
           "POST /platform-deployments": [],
           "POST /platform-deployments/check": [],
+          "POST /tokens": ["create_token"],
+          "POST /users": ["add_user"],
           "PUT /secrets/<name>": [],
         } satisfies Readonly<Record<string, readonly string[]>>;
 

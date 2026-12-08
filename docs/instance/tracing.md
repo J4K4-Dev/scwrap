@@ -90,7 +90,7 @@ The instance's values live in its OpenBao document; the receiver's token, the co
 
 | Span | Service | What it is |
 | --- | --- | --- |
-| `Runtime.fetch` | `scwrap-instance` | The Worker's handling of one request. Carries `scwrap.token.name`, the token that authenticated it ([The access table](infrastructure.md#the-access-table)); MCP's `Instance.mcp` span does too. |
+| `Runtime.fetch` | `scwrap-instance` | The Worker's handling of one request. Carries `scwrap.token.name`, the token that authenticated it, and `scwrap.user`, its user ([Users](infrastructure.md#users)); MCP's `Instance.mcp` span does too. |
 | `Runtime.release` | `scwrap-instance` | Asking a Release for its input check or its schemas, a child of `Runtime.fetch` or `Instance.mcp`, with `scwrap.scraper`, `scwrap.release.revision` and `scwrap.release.digest`. When the Release is unavailable, the span fails and carries `scwrap.release.unavailable`, the reason, such as `Release sandbox failed: Missing artifact sdk/<digest>.mjs`, `Artifact digest mismatch: <key>` or `Artifact read failed: <key>: <R2 error>`; the same reason is logged as a warning, which the Worker's logs show and the span holds as an event. The caller's 503 `release_unavailable` body carries only its code, such as `artifact_missing` ([Errors](http-api.md#errors), [Finding why a Release was unavailable](#finding-why-a-release-was-unavailable)). |
 | `Runtime.trigger` | `scwrap-instance` | Starting a Run: checking the input and handing the Run to its owner. |
 | `Runtime.start` | `scwrap-instance` | The root of the Run's own trace: handing the Run to its owner, with `scwrap.result.id` and `scwrap.scraper`. It links the `Runtime.trigger` span that started it, in the request's trace, instead of being its child ([Each Run has its own trace](#each-run-has-its-own-trace)). |
@@ -124,7 +124,7 @@ Each front-desk span names the call's Run and who is behind it:
 | --- | --- |
 | `scwrap.scraper` | The Scraper whose Release made the call. |
 | `scwrap.result.id` | The Run's `resultId`. |
-| `scwrap.token.name` | The token that started the Run ([The access table](infrastructure.md#the-access-table)). |
+| `scwrap.token.name` | The token that started the Run, `<user>/<label>` ([Users](infrastructure.md#users)). |
 | `scwrap.deployed_by` | The token that deployed the Release; absent for Releases deployed before the instance recorded it. |
 | `scwrap.capability` | The provider, such as `apify-proxy`, `workers-ai`, `firecrawl` or `browser-use`. |
 | `scwrap.connection` | The [connection](credentials.md#connections) the call used, `<provider>/<owner>/<name>` with owner `*` when shared, such as `browser-use/*/default`. |

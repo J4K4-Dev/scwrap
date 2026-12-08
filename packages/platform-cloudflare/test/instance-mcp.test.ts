@@ -109,16 +109,23 @@ const harness = Effect.gen(function* harness() {
     owners: owned.owners,
     resultRetentionDays: 7,
     runTokens: [
-      { name: "default", sha256: yield* digest("test-token") },
       {
-        name: "elsewhere",
-        rules: [{ roles: ["run" as const], scrapers: ["warehouse"] as const }],
-        sha256: yield* digest("elsewhere-token"),
+        admin: true,
+        name: "default",
+        sha256: yield* digest("test-token"),
+        user: "jakob",
       },
       {
-        name: "shop-team",
-        rules: [{ roles: ["run" as const], scrapers: ["shop"] as const }],
+        admin: false,
+        name: "elsewhere/default",
+        sha256: yield* digest("elsewhere-token"),
+        user: "elsewhere",
+      },
+      {
+        admin: false,
+        name: "shop-team/default",
         sha256: yield* digest("shop-team-token"),
+        user: "shop-team",
       },
     ],
     sandbox: owned.sandbox,
@@ -155,14 +162,33 @@ const harness = Effect.gen(function* harness() {
 });
 
 it.effect(
-  "shows a token scoped to other Scrapers none of this Scraper's tools or results",
+  "shows another user none of a private Scraper's tools or results",
   () =>
-    Effect.gen(function* scopedToken() {
-      const { call, callAs } = yield* harness;
+    Effect.gen(function* privateScraper() {
+      const { installed, withRelease } = yield* harness;
+
+      const owned = {
+        "shop-team/shop": {
+          ...installed.shop,
+          identity: { ...installed.shop.identity, id: "shop-team/shop" },
+          sharing: "private" as const,
+        },
+      };
+
+      const { env } = yield* withRelease(owned, true);
+
+      const callAs = (token: string, name: string, args: Schema.Json = {}) => {
+        const request = message("tools/call", { arguments: args, name }, name);
+        request.headers.set("authorization", `Bearer ${token}`);
+
+        return serveInstanceMcp(owned, "generation-one", request, env).pipe(
+          Effect.flatMap(reply)
+        );
+      };
 
       const ran = yield* callAs("shop-team-token", "run_scraper", {
         input: { multiplier: 2 },
-        scraperId: "shop",
+        scraperId: "shop-team/shop",
       }).pipe(
         Effect.flatMap((value) =>
           Schema.decodeUnknownEffect(Page)(value.structuredContent)
@@ -171,7 +197,7 @@ it.effect(
 
       expect(ran.result).toMatchObject({
         status: "completed",
-        tokenName: "shop-team",
+        tokenName: "shop-team/default",
       });
 
       const { resultId } = ran.result;
@@ -181,9 +207,12 @@ it.effect(
       ).toEqual({ generation: "generation-one", scrapers: [] });
 
       for (const [tool, args] of [
-        ["get_scraper", { scraperId: "shop" }],
-        ["run_scraper", { input: { multiplier: 2 }, scraperId: "shop" }],
-        ["list_runs", { scraperId: "shop" }],
+        ["get_scraper", { scraperId: "shop-team/shop" }],
+        [
+          "run_scraper",
+          { input: { multiplier: 2 }, scraperId: "shop-team/shop" },
+        ],
+        ["list_runs", { scraperId: "shop-team/shop" }],
         ["get_run", { resultId }],
         ["get_run_items", { resultId }],
       ] as const) {
@@ -194,8 +223,8 @@ it.effect(
       }
 
       expect(
-        (yield* call("get_run", { resultId })).structuredContent
-      ).toMatchObject({ resultId, tokenName: "shop-team" });
+        (yield* callAs("test-token", "get_run", { resultId })).structuredContent
+      ).toMatchObject({ resultId, tokenName: "shop-team/default" });
     }).pipe(Effect.provide(NodeCrypto.layer))
 );
 

@@ -133,7 +133,7 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 | `REDIRECT_ORIGIN` | Only while `SCWRAP_INSTANCE_REDIRECT_ORIGIN` is set: the origin that other `GET` requests are redirected to. |
 | `ADMIN_TOKEN_SHA256` | The SHA-256 digest of the admin token ([Tokens](#tokens)). Plain text: the Worker stores no copy of the token. |
 | `RESULT_RETENTION_DAYS` | The result retention in days, plain text, from `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS`. The MCP `list_runs` tool states it. |
-| `ACCESS` | The [access table](#the-access-table), once one is applied. The controller sets it with every version it uploads; the Stack never does. |
+| `ACCESS` | The [users table](#users), once the instance has users. The controller sets it with every version it uploads; the Stack never does. |
 | `LOADER` | The Worker Loader that runs each [isolated Release](credentials.md#each-release-in-its-own-sandbox) in its own Dynamic Worker. |
 | `BROWSER` | The account's [Browser Run](https://developers.cloudflare.com/browser-run/), which `browserRun` launches Chromium through in Worker releases ([Providing a Browser](../browser/providing-a-browser.md#browserrun)). |
 | `CONNECTION_<hash>` | Secrets the controller writes, one per [connection](credentials.md#connections): its provider, name, owner and key. Only the front desk reads them. |
@@ -161,14 +161,14 @@ The release Worker's secrets are installed when it is first created, and later u
 
 ## Tokens
 
-An instance has one token of its own, the **admin token**, named `default`, and an [access table](#the-access-table) of tokens for everyone else.
+Each person who uses an instance is a [user](#users) with tokens of their own. The instance also has one token of its own, the **admin token**.
 
 | Token | Variable | Accepted on | Held by |
 | --- | --- | --- | --- |
-| Admin token | `SCWRAP_INSTANCE_TOKEN` | Every route: `/scrapers`, `/results`, `/deployments`, `/platform-deployments`, `/builds`, `/secrets` and every tool of `/mcp` | The instance's owner, CI, the `scwrap` CLI and the Stack's installer |
-| Access table entry | none, it lives only with its holder | The routes and `/mcp` tools of its roles, on its Scrapers | Callers: `@scwrap/client`, MCP clients, raw HTTP, the [dashboard](dashboard.md), schedulers |
+| Admin token | `SCWRAP_INSTANCE_TOKEN` | Every route: `/scrapers`, `/results`, `/deployments`, `/platform-deployments`, `/builds`, `/secrets`, `/users`, `/tokens` and every tool of `/mcp` | The instance's owner, CI, the `scwrap` CLI and the Stack's installer |
+| A user's token | none, it lives only with its holder | Every route and `/mcp` tool, on the Scrapers its user may reach | People and their callers: `@scwrap/client`, MCP clients, raw HTTP, the [dashboard](dashboard.md), schedulers, CI |
 
-The admin token holds every role on every Scraper, and only it upgrades or rolls back the platform, sets secrets and changes the access table. Whoever gets it is an admin of the instance; give callers that only run Scrapers an access table entry with `run` instead, so a leaked caller token cannot deploy. A bearer the instance does not know answers 401. The dashboard page at `/dashboard/` takes no token: it is static and holds no data. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digests it holds, so a leaked digest does not authenticate.
+The admin token is an admin. When no user holds it, it appears as `admin/default`. Only admins add users, upgrade or roll back the platform, set secrets, share connections and force a deploy. Whoever gets an admin's token is an admin of the instance, so give people and programs their own user's token instead. A bearer the instance does not know answers 401. The dashboard page at `/dashboard/` takes no token: it is static and holds no data. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digests it holds, so a leaked digest does not authenticate.
 
 To rotate the admin token, store a new random value under `SCWRAP_INSTANCE_TOKEN` and apply the Stack. The platform upgrade binds the new digest and the old value stops working.
 
@@ -177,60 +177,75 @@ To rotate the admin token, store a new random value under `SCWRAP_INSTANCE_TOKEN
 0.13 had a `default` run token and a `default` deployer token. From 0.14.0 the deployer token is the admin token, and the run token stops working:
 
 - Rename `SCWRAP_INSTANCE_DEPLOYER_TOKEN` to `SCWRAP_INSTANCE_TOKEN` wherever it is set, and drop `SCWRAP_INSTANCE_RUN_TOKEN`. `@scwrap/instance` keeps the deployer token from its state as the admin token; its `runToken` and `deployerToken` props become `adminToken`.
-- Before applying the upgrade, give every caller of the old run token an access table entry with `run` on `*`, or on its Scrapers, and hand it the entry's token.
+- Before applying the upgrade, add every caller of the old run token as a [user](#adding-someone) and hand it the user's token.
 
-### The access table
+### Users
 
-Everyone else, such as a colleague, a team, a scheduler or another repository's CI, gets an entry in the instance's access table. An entry is one token's SHA-256 digest and a list of rules; each rule gives roles on some Scrapers.
+Everyone, such as a colleague, a scheduler or another repository's CI, acts as a user. A user name is lowercase letters, digits and hyphens. `scwrap` and `admin` are reserved. A user has one or more tokens, named `<user>/<label>`, such as `christof/default`, `christof/hermes` and `christof/ci`. Every token acts as its user.
+
+| A user may | On |
+| --- | --- |
+| See, run and read the source, Runs, results and items | Their own Scrapers, every `scwrap/` Scraper and every Scraper shared as `run` or `edit` |
+| Deploy, roll back and remove | Their own Scrapers and every Scraper shared as `edit` |
+| Share | Their own Scrapers |
+
+An admin may do all of this on every Scraper.
+
+#### Scraper IDs and sharing
+
+A Scraper ID is `<owner>/<name>`, such as `christof/sa-transfers`. A deploy goes under the deploying user's prefix. `--owner <user>`, or `SCWRAP_OWNER`, deploys under another prefix. That needs the Scraper there to be shared as `edit`, or an admin. Instance Scrapers live under the fixed prefix `scwrap/` on every instance. Everyone can run them, and only admins deploy, roll back or remove them. The Scwrap repository's CI deploys them with `SCWRAP_OWNER=scwrap`.
+
+A new Scraper is private: only its owner and admins see it, and everyone else gets 404, on HTTP and MCP alike, as if it were not installed. The owner shares it with `scwrap share <id> private|run|edit` ([`scwrap share`](../deploy/cli.md#scwrap-share)):
+
+| Sharing | Lets everyone |
+| --- | --- |
+| `private` | Nothing. Only the owner and admins see it. |
+| `run` | List and run it, and read its source, Runs, results and items. |
+| `edit` | Everything `run` does, and deploy, roll back and remove it. |
+
+`scwrap/` Scrapers are always shared as `run`. A private Scraper uses its owner's own [connections](credentials.md#connections) by name, else the shared one. A shared Scraper and every `scwrap/` Scraper use only shared connections, never a person's keys. Sharing a Scraper, or deploying a new Release of a shared one, fails with `no_shared_connection` when one of its connections has no shared counterpart; an admin adds one with `scwrap connect <provider> --share`. A Scraper's entry in [`SCRAPER_SETTINGS`](credentials.md#settings) stays the admins'.
+
+Each result record carries the name of the token that started it as `tokenName`, each installed Release the token that deployed it as `deployedBy`, and every request's span carries `scwrap.token.name` and `scwrap.user` ([Tracing](tracing.md)).
+
+#### Adding someone
+
+1. An admin adds the person:
+
+   ```sh
+   pnpm scwrap users add anna
+   ```
+
+   `--admin` makes them an admin. The CLI prints a link, `https://<instance>/t/<id>`. It works for 24 hours and opens once, and shows the user's first token, `anna/default`. The instance keeps only its digest.
+2. Hand the link to the person. They open it and keep the token.
+3. They make more tokens for their agents and CI, each with its own link:
+
+   ```sh
+   pnpm scwrap tokens create hermes
+   ```
+
+`scwrap users list` shows who the token is and the user's token names; admins see every user. To revoke a token, its user or an admin runs `scwrap tokens revoke <name>`; it stops working within seconds and the others keep working. On MCP the same tools are `add_user`, `list_users`, `create_token` and `revoke_token`.
+
+For migrations, an admin can replace the whole table with `scwrap users apply <file>`:
 
 ```json
 {
-  "anna": {
-    "sha256": "<digest>",
-    "rules": [
-      { "scrapers": ["anna-*"], "roles": ["run", "deploy"] },
-      { "scrapers": ["fff-schedule"], "roles": ["read"] }
-    ]
+  "christof": {
+    "admin": true,
+    "tokens": { "default": "<sha256>", "ci": "<sha256>" }
   },
-  "reporting-ci": {
-    "sha256": "<digest>",
-    "rules": [{ "scrapers": ["heimspiel-*"], "roles": ["deploy"] }]
-  }
+  "anna": { "tokens": { "default": "<sha256>" } }
 }
 ```
 
-| Role | Lets the token |
-| --- | --- |
-| `read` | See the Scraper in `GET /scrapers`, MCP and the dashboard, read its Definition, the source of its Releases, its Runs, their results and items. Starting a Run answers 403. |
-| `run` | Everything `read` does, and start Runs. |
-| `deploy` | Deploy, remove and roll back the Scraper, through the `scwrap` CLI, `/builds` and the deploy tools of `/mcp`, and see it in `GET /deployments` and the deployment history. `deploy` alone does not read or run it. |
+No two tokens share a digest. The controller changes the users like a deploy, under the same lock: it stores the table in its own storage and uploads a release Worker version with the table as its `ACCESS` binding, then keeps it on every later deploy, platform upgrade, rollback and secret rotation. Applying the Stack does not change it ([`scwrap users`](../deploy/cli.md#scwrap-users)).
 
-A pattern in `scrapers` is a Scraper ID, a prefix ending in `*` such as `anna-*`, or `*` for every Scraper. A prefix is a namespace: the holder can deploy and run a new Scraper under it without the table changing. Give a team or organization one prefix, and every entry that should reach it a rule with that prefix.
+#### Upgrading to users
 
-Every other Scraper is hidden from the token, on HTTP and MCP alike: it is missing from every list, and its run, runs list, results and items answer 404, as if it were not installed. A Scraper's entry in [`SCRAPER_SETTINGS`](credentials.md#settings) stays the owner's. An entry's Releases use its own [connections](credentials.md#connections) and the shared ones, by the name of the entry that deployed them.
-
-A name is lowercase letters, digits and hyphens, at most 64, and not `default`. No two entries share a token. Each result record carries the name of the entry that started it as `tokenName`, each installed Release the name that deployed it as `deployedBy`, and every request's span carries `scwrap.token.name` ([Tracing](tracing.md)).
-
-#### Giving someone access
-
-1. Generate a token and its entry. The token goes to standard error once, for its holder; the entry, which holds only the digest, goes to standard output:
-
-   ```sh
-   pnpm scwrap access token anna > anna.json
-   ```
-
-2. Edit the entry's rules, then add it to the table file. The file holds only digests, so it can live in a repository and change through review.
-3. Apply the whole file with the admin token:
-
-   ```sh
-   pnpm scwrap access apply access.json
-   ```
-
-`scwrap access show` prints the table the instance holds. Applying a table replaces it, so to revoke an entry, delete it from the file and apply it again; the others keep working. The controller applies a table like a deploy, under the same lock and with a `deploymentId`: it stores the table in its own storage and uploads a release Worker version with the table as its `ACCESS` binding, then keeps it on every later deploy, platform upgrade, rollback and secret rotation. Applying the Stack does not change it ([`scwrap access`](../deploy/cli.md#scwrap-access)).
+After the upgrade, every installed Scraper becomes `scwrap/<id>`, shared as `run`. Old bare IDs, such as `earthquakes`, still resolve to `scwrap/<id>` until an admin runs `scwrap aliases clear`, and responses report the new ID. Each entry of the old access table becomes a user of the same name, its token `<name>/default`, and its rules no longer apply. Update callers to the new IDs, then clear the aliases.
 
 ## A dedicated account
 
-Put each instance in a Cloudflare account of its own. The controller's `DEPLOY_API_TOKEN` can replace any Worker in its account and bind any Secrets Store secret, and a platform upload chooses the release Worker's bindings, so a holder of the admin token can reach every other Worker and secret in that account.
+Put each instance in a Cloudflare account of its own. The controller's `DEPLOY_API_TOKEN` can replace any Worker in its account and bind any Secrets Store secret, and a platform upload chooses the release Worker's bindings, so an admin can reach every other Worker and secret in that account.
 
 Cloudflare cannot narrow this token today:
 
@@ -269,7 +284,7 @@ A relay kept awake all month by steady proxied traffic adds about $7 for memory 
 
 1. It runs `infra:instance:setup` without prompts, which generates the admin token and applies the Stack.
 2. It deploys the earthquakes example as a Worker release, runs it once and reads back its stored items.
-3. It applies an [access table](#the-access-table) with `scwrap access apply` and checks it: an entry with `run` on `earth*` runs earthquakes, an entry limited to another Scraper sees no earthquakes Run, a `deploy`-only entry may not rotate a secret, remove the Release or read the table, and revoking one entry at runtime leaves the others working.
+3. It applies [users](#users) with `scwrap users apply` and checks them: a user who is not an admin may not add a user, rotate a secret or share a connection, another user does not see or run that user's private `anna/earthquakes`, sharing it as `run` lets them run it and as `edit` lets them deploy it with `--owner anna`, and revoking one user at runtime leaves the others working.
 4. It deploys the Capability probes from [`fresh-instance/catalog.ts`](../../apps/infra/fresh-instance/catalog.ts), one Worker release per documented Capability, and runs each whose credential it has:
 
    | Probe | Checks | Runs when set |

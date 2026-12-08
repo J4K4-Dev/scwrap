@@ -68,7 +68,15 @@ export const scraperSettings = Effect.fn("Credentials.settings")(
       env.SCRAPER_SETTINGS
     );
 
-    return Object.hasOwn(table, scraperId) ? (table[scraperId] ?? {}) : {};
+    const bare = scraperId.startsWith("scwrap/")
+      ? scraperId.slice("scwrap/".length)
+      : scraperId;
+
+    if (Object.hasOwn(table, scraperId)) {
+      return table[scraperId] ?? {};
+    }
+
+    return Object.hasOwn(table, bare) ? (table[bare] ?? {}) : {};
   }
 );
 
@@ -86,6 +94,7 @@ export interface CredentialsIdentity {
   readonly runId: string;
   readonly tokenName: string;
   readonly deployedBy: string | null;
+  readonly connectionOwner: string | null;
 }
 
 const connectionLabel = (
@@ -251,9 +260,9 @@ export const resolveConnection = Effect.fnUntraced(function* resolveConnection(
   name: string
 ): Effect.fn.Return<ResolvedConnection, CredentialsRefused> {
   const bindings = [
-    ...(identity.deployedBy === null
+    ...(identity.connectionOwner === null
       ? []
-      : [yield* connectionBinding(provider, identity.deployedBy, name)]),
+      : [yield* connectionBinding(provider, identity.connectionOwner, name)]),
     yield* sharedConnectionBinding(provider, name),
   ];
 
@@ -271,7 +280,10 @@ export const resolveConnection = Effect.fnUntraced(function* resolveConnection(
 
   if (Option.isNone(resolved)) {
     return yield* new CredentialsRefused({
-      reason: `No ${provider} connection named "${name}" reaches Scraper ${identity.scraperId}: neither ${identity.deployedBy ?? "its deployer"}'s own nor a shared one. scwrap connect ${provider} adds one.`,
+      reason:
+        identity.connectionOwner === null
+          ? `No shared ${provider} connection named "${name}" reaches Scraper ${identity.scraperId}, which is shared or the instance's and so uses only shared connections; an admin adds one with scwrap connect ${provider} --share.`
+          : `No ${provider} connection named "${name}" reaches Scraper ${identity.scraperId}: neither ${identity.connectionOwner}'s own nor a shared one. scwrap connect ${provider} adds one.`,
     });
   }
 

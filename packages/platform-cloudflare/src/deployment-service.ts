@@ -1,5 +1,6 @@
+import type { Users } from "@scwrap/deploy/protocol";
 import {
-  AccessCommand,
+  ClearAliasesCommand,
   ConnectionEntry,
   ConnectionName,
   ConnectionProvider,
@@ -7,14 +8,21 @@ import {
   ConnectionSecret,
   connectionKey,
   DeploymentCommand as ScraperDeploymentCommand,
+  instanceOwner,
+  ownerOf,
   PlatformRollbackCommand,
+  qualifiedId,
   RemovalCommand,
   ReleaseIdentity,
   RollbackCommand,
+  ShareCommand,
   digest,
   missingSharedImports,
   sharedExportsOf,
   sharedModule,
+  TokenName,
+  UserName,
+  UsersCommand,
 } from "@scwrap/deploy/protocol";
 import {
   Clock,
@@ -26,7 +34,14 @@ import {
   Struct,
 } from "effect";
 
+import { bootstrapAdmin, may, usersOf } from "./bearer.js";
 import { connectionBinding, sharedOwner } from "./connection-binding.js";
+
+export interface Caller {
+  readonly admin: boolean;
+  readonly name: string;
+  readonly user: string;
+}
 
 const Module = Schema.Struct({ content: Schema.String, name: Schema.String });
 
@@ -193,7 +208,9 @@ const DeploymentCommand = Schema.Union([
   RemovalCommand,
   RollbackCommand,
   PlatformRollbackCommand,
-  AccessCommand,
+  ShareCommand,
+  UsersCommand,
+  ClearAliasesCommand,
 ]);
 
 const InstalledIdentity = Schema.Struct({
@@ -201,6 +218,7 @@ const InstalledIdentity = Schema.Struct({
   deployedAt: Schema.optionalKey(Schema.Finite),
   deployedBy: Schema.optionalKey(Schema.NullOr(Schema.String)),
   deploymentId: Schema.optionalKey(Schema.String),
+  id: Schema.String,
 });
 
 interface DeploymentStamp {
@@ -215,6 +233,7 @@ const stamped = (
 ): typeof InstalledIdentity.Type => ({
   ...Struct.pick(identity, ["digest", "id", "isolation", "revision"]),
   ...stamp,
+  sharing: identity.sharing ?? "private",
 });
 
 const deployedFields = (release: typeof InstalledIdentity.Type) => ({
@@ -225,6 +244,7 @@ const deployedFields = (release: typeof InstalledIdentity.Type) => ({
 
 const Manifest = Schema.Struct({
   access: Schema.optionalKey(Schema.String),
+  aliases: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   generation: Schema.NullOr(Schema.String),
   migrationTag: Schema.optionalKey(Schema.NonEmptyString),
   platformKey: Schema.String,
@@ -348,6 +368,7 @@ const retainPlatform = Effect.fn("retainPlatform")(function* retainPlatform<R>(
 
 const retainRelease = Effect.fn("retainRelease")(function* retainRelease<R>(
   artifact: typeof ScraperDeploymentCommand.Type.artifact,
+  id: string,
   artifacts: DeploymentArtifacts<R>
 ) {
   if ((yield* deploymentDigest(artifact.code)) !== artifact.digest) {
@@ -356,7 +377,7 @@ const retainRelease = Effect.fn("retainRelease")(function* retainRelease<R>(
 
   const identity: typeof ReleaseIdentity.Type = {
     digest: artifact.digest,
-    id: artifact.id,
+    id,
     isolation: "dynamic-worker",
     revision: artifact.revision,
   };
@@ -574,7 +595,7 @@ const assembleDeployment = Effect.fn("assembleDeployment")(
           release.digest,
           "Release artifact missing"
         ),
-        `${JSON.stringify(release.id)}:{isolated:true,identity:${JSON.stringify(Struct.pick(release, ["digest", "id", "revision"]))},deployedAt:${JSON.stringify(release.deployedAt ?? null)},deployedBy:${JSON.stringify(release.deployedBy ?? null)}}`
+        `${JSON.stringify(release.id)}:{isolated:true,identity:${JSON.stringify(Struct.pick(release, ["digest", "id", "revision"]))},deployedAt:${JSON.stringify(release.deployedAt ?? null)},deployedBy:${JSON.stringify(release.deployedBy ?? null)},sharing:${JSON.stringify(release.sharing ?? "private")}}`
       )
     );
 
@@ -590,7 +611,7 @@ const assembleDeployment = Effect.fn("assembleDeployment")(
       modules: [
         ...platform.modules,
         {
-          content: `export const installed={${installed.join(",")}};\nexport const runtimeGeneration=${JSON.stringify(manifest.generation)};`,
+          content: `export const installed={${installed.join(",")}};\nexport const aliases=${JSON.stringify(manifest.aliases ?? {})};\nexport const runtimeGeneration=${JSON.stringify(manifest.generation)};`,
           name: "installed-releases.mjs",
         },
       ],
@@ -613,31 +634,124 @@ const assembleDeployment = Effect.fn("assembleDeployment")(
   }
 );
 
-const accessText = (access: typeof AccessCommand.Type.access) =>
+const usersText = (users: typeof Users.Type) =>
   JSON.stringify(
     Object.fromEntries(
-      Object.entries(access).toSorted(([a], [b]) => a.localeCompare(b, "en"))
+      Object.entries(users).toSorted(([a], [b]) => a.localeCompare(b, "en"))
     )
   );
 
 const plannedAccess = (
   command: typeof DeploymentCommand.Type,
   active: typeof Manifest.Type | undefined
-) => ("access" in command ? accessText(command.access) : active?.access);
+) => ("users" in command ? usersText(command.users) : active?.access);
+
+const renamed = (active: typeof Manifest.Type | undefined) => {
+  const releases = active?.releases ?? [];
+  const aliases = { ...active?.aliases };
+
+  for (const release of releases) {
+    if (!release.id.includes("/")) {
+      aliases[release.id] = qualifiedId(release.id);
+    }
+  }
+
+  return {
+    aliases,
+    releases: releases.map((release) =>
+      release.id.includes("/")
+        ? release
+        : {
+            ...release,
+            id: qualifiedId(release.id),
+            sharing: release.sharing ?? ("run" as const),
+          }
+    ),
+  };
+};
+
+const resolvedId = (id: string, aliases: Readonly<Record<string, string>>) =>
+  id.includes("/") ? id : (aliases[id] ?? qualifiedId(id));
+
+const refused = (message: string) => invalid(message, 403);
+
+const keptAliases = (
+  command: typeof DeploymentCommand.Type,
+  aliases: Readonly<Record<string, string>>
+) => ("clearAliases" in command ? {} : aliases);
+
+const adminOnlyAllowed = (
+  command: typeof DeploymentCommand.Type,
+  caller: Caller | null
+) =>
+  caller === null ||
+  caller.admin ||
+  !["users", "platform", "rollbackPlatform", "clearAliases"].some((field) =>
+    Object.hasOwn(command, field)
+  );
+
+const connectionCalls: readonly (readonly [
+  typeof ConnectionProvider.Type,
+  RegExp,
+])[] = [
+  ["apify-proxy", /\bapifyProxy\(/gu],
+  ["browser-run", /\bbrowserRun\(/gu],
+  ["browser-use", /\bbrowserUse\(/gu],
+  ["firecrawl", /\bfirecrawl\(/gu],
+  ["workers-ai", /\bAiGateway\.layerConfig\(/gu],
+];
+
+const connectionsUsed = (files: Readonly<Record<string, string>>) =>
+  Object.values(files).flatMap((code) =>
+    connectionCalls.flatMap(([provider, call]) =>
+      [...code.matchAll(call)].map((match) => {
+        const rest = code.slice((match.index ?? 0) + match[0].length);
+        const options = rest.slice(0, rest.search(/\)\s*(?:[,;.)]|$)/u) + 1);
+
+        return {
+          name:
+            /\bconnection:\s*["'](?<name>[a-z0-9][a-z0-9-]*)["']/u.exec(options)
+              ?.groups?.name ?? "default",
+          provider,
+        };
+      })
+    )
+  );
+
+const urlSafe = (raw: Uint8Array) =>
+  btoa(String.fromCodePoint(...raw))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/u, "");
+
+const StoredTokenLink = Schema.Struct({
+  expiresAt: Schema.Finite,
+  hash: Schema.String,
+  name: Schema.String,
+  token: Schema.String,
+});
+
+const KeptFiles = Schema.Struct({
+  files: Schema.Record(Schema.String, Schema.String),
+});
 
 const plannedManifest = Effect.fnUntraced(function* plannedManifest(
   platformKey: string,
   releases: typeof Manifest.Type.releases,
   text: string | undefined,
-  migrationTag: string
+  migrationTag: string,
+  aliases: Readonly<Record<string, string>>
 ) {
+  const aliased = Object.keys(aliases).length > 0;
+
   let manifest: typeof Manifest.Type = {
     generation: yield* deploymentDigest(
-      JSON.stringify(
-        text === undefined
-          ? [platformKey, releases]
-          : [platformKey, releases, text]
-      )
+      JSON.stringify([
+        platformKey,
+        releases,
+        ...(text === undefined && !aliased ? [] : [text ?? null]),
+        ...(aliased ? [aliases] : []),
+      ])
     ),
     platformKey,
     releases,
@@ -646,6 +760,10 @@ const plannedManifest = Effect.fnUntraced(function* plannedManifest(
 
   if (text !== undefined) {
     manifest = { ...manifest, access: text };
+  }
+
+  if (aliased) {
+    manifest = { ...manifest, aliases: { ...aliases } };
   }
 
   if (migrationTag !== bootstrapMigrationTag) {
@@ -701,7 +819,7 @@ export const deploymentService = Effect.fn("deploymentService")(
           return entries;
         }
 
-        for (const release of previous.releases) {
+        for (const release of renamed(previous).releases) {
           if (next.releases.some((kept) => sameIdentity(kept, release))) {
             continue;
           }
@@ -738,11 +856,19 @@ export const deploymentService = Effect.fn("deploymentService")(
         revision: string | undefined,
         current: typeof ReleaseIdentity.Type | undefined
       ) {
-        const history =
-          (yield* read(
-            releaseHistoryKey(id),
-            Schema.Array(RecordedIdentity)
-          )) ?? [];
+        const recordedAt = (key: string) =>
+          read(releaseHistoryKey(key), Schema.Array(RecordedIdentity)).pipe(
+            Effect.map((entries) =>
+              (entries ?? []).map((entry) => ({ ...entry, id }))
+            )
+          );
+
+        const history = [
+          ...(ownerOf(id) === instanceOwner
+            ? yield* recordedAt(id.slice(instanceOwner.length + 1))
+            : []),
+          ...(yield* recordedAt(id)),
+        ];
 
         const runnable = history.filter(
           (entry) => entry.nodeDigest === undefined
@@ -843,40 +969,191 @@ export const deploymentService = Effect.fn("deploymentService")(
       }
     );
 
+    const connections = read("connections", ConnectionEntries).pipe(
+      Effect.map((entries) => entries ?? [])
+    );
+
+    const sharedConnectionsOnly = Effect.fn("Deployment.sharedConnectionsOnly")(
+      function* sharedConnectionsOnly(
+        id: string,
+        releaseDigest: string,
+        deploymentId?: string
+      ) {
+        const bare = id.slice(id.indexOf("/") + 1);
+
+        const staged =
+          deploymentId?.startsWith("build-") === true
+            ? yield* artifacts.get(
+                `builds/${deploymentId.slice("build-".length)}/source.json`
+              )
+            : undefined;
+
+        const kept =
+          staged ??
+          (yield* artifacts.get(`sources/${id}/${releaseDigest}.json`)) ??
+          (ownerOf(id) === instanceOwner
+            ? yield* artifacts.get(`sources/${bare}/${releaseDigest}.json`)
+            : undefined);
+
+        if (kept === undefined) {
+          return yield* Effect.void;
+        }
+
+        const { files } = yield* Schema.decodeEffect(
+          Schema.fromJsonString(KeptFiles)
+        )(kept).pipe(
+          Effect.mapError(() => invalid("Unreadable kept source", 503))
+        );
+
+        const shared = (yield* connections).filter((entry) => entry.shared);
+
+        const missing = connectionsUsed(files).filter(
+          (used) =>
+            !shared.some(
+              (entry) =>
+                entry.provider === used.provider && entry.name === used.name
+            )
+        );
+
+        if (missing.length > 0) {
+          return yield* invalid(
+            `no_shared_connection: ${missing.map(({ name, provider }) => `${provider} "${name}"`).join(", ")} is not shared on this instance, and a shared Scraper uses only shared connections; an admin shares one with scwrap connect ${missing[0]?.provider ?? ""} --share`,
+            409
+          );
+        }
+
+        return yield* Effect.void;
+      }
+    );
+
+    const sharedRelease = Effect.fn("Deployment.sharedRelease")(
+      function* sharedRelease(
+        command: typeof ShareCommand.Type,
+        installed: readonly (typeof InstalledIdentity.Type)[],
+        aliases: Readonly<Record<string, string>>,
+        caller: Caller | null
+      ) {
+        const id = resolvedId(command.share, aliases);
+        const release = installed.find((other) => other.id === id);
+
+        if (release === undefined) {
+          return yield* invalid(`${id} is not installed`, 404);
+        }
+
+        if (caller !== null && !caller.admin && ownerOf(id) !== caller.user) {
+          return yield* refused(`Only ${ownerOf(id)} or an admin shares ${id}`);
+        }
+
+        if (ownerOf(id) === instanceOwner && command.sharing !== "run") {
+          return yield* invalid(
+            `${instanceOwner}/ Scrapers are runnable by everyone and editable by admins only`
+          );
+        }
+
+        if (command.sharing !== "private") {
+          yield* sharedConnectionsOnly(id, release.digest);
+        }
+
+        return installed.map((other) =>
+          other === release ? { ...other, sharing: command.sharing } : other
+        );
+      }
+    );
+
     const plannedReleases = Effect.fn("Deployment.plannedReleases")(
       function* plannedReleases(
         command: typeof DeploymentCommand.Type,
         installed: readonly (typeof InstalledIdentity.Type)[],
+        aliases: Readonly<Record<string, string>>,
+        caller: Caller | null,
         stamp: DeploymentStamp
       ) {
+        const current = (id: string) =>
+          installed.find((release) => release.id === id);
+
+        const allowed = (id: string) =>
+          caller === null ||
+          may(caller, "deploy", id, current(id)?.sharing ?? undefined);
+
         const replacing = (identity: typeof ReleaseIdentity.Type) =>
           [
             ...installed.filter((release) => release.id !== identity.id),
-            stamped(identity, stamp),
+            stamped(
+              {
+                ...identity,
+                sharing:
+                  ownerOf(identity.id) === instanceOwner
+                    ? "run"
+                    : (current(identity.id)?.sharing ?? "private"),
+              },
+              stamp
+            ),
           ].toSorted((a, b) => a.id.localeCompare(b.id));
 
         if ("artifact" in command) {
-          return replacing(yield* retainRelease(command.artifact, artifacts));
+          const owner = command.owner ?? caller?.user ?? instanceOwner;
+          const id = `${owner}/${command.artifact.id}`;
+
+          if (!allowed(id)) {
+            return yield* refused(
+              current(id) === undefined
+                ? `Only ${owner === instanceOwner ? "an admin" : owner} deploys under ${owner}/`
+                : `${id} belongs to ${owner} and is not shared for editing`
+            );
+          }
+
+          if (
+            current(id)?.sharing !== undefined &&
+            current(id)?.sharing !== "private"
+          ) {
+            yield* sharedConnectionsOnly(
+              id,
+              command.artifact.digest,
+              command.deploymentId
+            );
+          }
+
+          return replacing(
+            yield* retainRelease(command.artifact, id, artifacts)
+          );
         }
 
         if ("remove" in command) {
-          const { remove } = command;
+          const remove = resolvedId(command.remove, aliases);
 
-          if (!installed.some((release) => release.id === remove)) {
+          if (current(remove) === undefined) {
             return yield* invalid(`${remove} is not installed`, 404);
+          }
+
+          if (!allowed(remove)) {
+            return yield* refused(
+              `Only ${ownerOf(remove)} or an admin removes ${remove}`
+            );
           }
 
           return installed.filter((release) => release.id !== remove);
         }
 
         if ("rollback" in command) {
+          const rollback = resolvedId(command.rollback, aliases);
+
+          if (current(rollback) !== undefined && !allowed(rollback)) {
+            return yield* refused(
+              `Only ${ownerOf(rollback)} or an admin rolls back ${rollback}`
+            );
+          }
+
           return replacing(
             yield* rolledBackRelease(
-              command.rollback,
+              rollback,
               command.revision,
-              installed.find((release) => release.id === command.rollback)
+              current(rollback)
             )
           );
+        }
+
+        if ("share" in command) {
+          return yield* sharedRelease(command, installed, aliases, caller);
         }
 
         return [...installed];
@@ -1025,7 +1302,7 @@ export const deploymentService = Effect.fn("deploymentService")(
 
     const deploy = Effect.fn("Deployment.deploy")(function* deploy(
       body: string,
-      deployedBy: string | null
+      caller: Caller | null
     ) {
       const command = yield* decode(DeploymentCommand, body);
 
@@ -1075,11 +1352,27 @@ export const deploymentService = Effect.fn("deploymentService")(
         );
       }
 
-      const releases = yield* plannedReleases(command, active?.releases ?? [], {
-        deployedAt: yield* Clock.currentTimeMillis,
-        deployedBy,
-        deploymentId: command.deploymentId,
-      });
+      if (!adminOnlyAllowed(command, caller)) {
+        return yield* refused(
+          "Only an admin changes the platform, the users or the aliases"
+        );
+      }
+
+      const current = renamed(active);
+
+      const releases = yield* plannedReleases(
+        command,
+        current.releases,
+        current.aliases,
+        caller,
+        {
+          deployedAt: yield* Clock.currentTimeMillis,
+          deployedBy: caller?.name ?? null,
+          deploymentId: command.deploymentId,
+        }
+      );
+
+      const aliases = keptAliases(command, current.aliases);
 
       const target = yield* platformOf(artifacts, platformKey);
 
@@ -1110,7 +1403,8 @@ export const deploymentService = Effect.fn("deploymentService")(
         platformKey,
         releases,
         plannedAccess(command, active),
-        migrationTag
+        migrationTag,
+        aliases
       );
 
       const prepared: typeof Intent.Type = {
@@ -1216,10 +1510,6 @@ export const deploymentService = Effect.fn("deploymentService")(
 
       return yield* writeSecret(name, value);
     });
-
-    const connections = read("connections", ConnectionEntries).pipe(
-      Effect.map((entries) => entries ?? [])
-    );
 
     const connect = Effect.fn("Deployment.connect")(function* connect(
       token: { readonly name: string; readonly admin: boolean },
@@ -1490,6 +1780,168 @@ export const deploymentService = Effect.fn("deploymentService")(
       }
     );
 
+    const tokenLinks = read("token-links", Schema.Array(StoredTokenLink)).pipe(
+      Effect.map((stored) => stored ?? [])
+    );
+
+    const changeUsers = Effect.fn("Deployment.changeUsers")(
+      function* changeUsers(
+        change: (users: typeof Users.Type) => typeof Users.Type,
+        purpose: string
+      ) {
+        const active = yield* read("active", Manifest);
+        const users = change(usersOf(active?.access));
+        const deploymentId = `users-${(yield* deploymentDigest(JSON.stringify([purpose, active?.generation ?? null, yield* Clock.currentTimeMillis]))).slice(0, 32)}`;
+
+        yield* deploy(
+          JSON.stringify({
+            deploymentId,
+            expectedGeneration: active?.generation ?? null,
+            users,
+          }),
+          null
+        );
+
+        return users;
+      }
+    );
+
+    const issueToken = Effect.fn("Deployment.issueToken")(function* issueToken(
+      caller: Caller,
+      user: string,
+      label: string,
+      options: { readonly create?: boolean; readonly admin?: boolean } = {}
+    ) {
+      if (!Schema.is(UserName)(user) || !Schema.is(TokenName)(label)) {
+        return yield* invalid(
+          "A user or token name is lowercase letters, digits and hyphens"
+        );
+      }
+
+      if (user === instanceOwner || user === bootstrapAdmin) {
+        return yield* invalid(`${user} is reserved`);
+      }
+
+      if ((options.create === true || user !== caller.user) && !caller.admin) {
+        return yield* refused(
+          "Only an admin adds users or makes tokens for others"
+        );
+      }
+
+      const users = usersOf((yield* read("active", Manifest))?.access);
+      const existing = users[user];
+
+      if (options.create === true && existing !== undefined) {
+        return yield* invalid(`${user} already exists`, 409);
+      }
+
+      if (options.create !== true && existing === undefined) {
+        return yield* invalid(
+          `${user} is not a user; an admin adds them with add_user`,
+          404
+        );
+      }
+
+      if (existing !== undefined && Object.hasOwn(existing.tokens, label)) {
+        return yield* invalid(`${user}/${label} exists; revoke it first`, 409);
+      }
+
+      const bytes = crypto.getRandomValues(new Uint8Array(32));
+
+      const token = `scw_${urlSafe(bytes)}`;
+      const requestId = urlSafe(crypto.getRandomValues(new Uint8Array(32)));
+      const sha256 = yield* deploymentDigest(token);
+
+      yield* changeUsers(
+        (current) => ({
+          ...current,
+          [user]: {
+            admin: options.admin === true || current[user]?.admin === true,
+            tokens: { ...current[user]?.tokens, [label]: sha256 },
+          },
+        }),
+        `issue ${user}/${label}`
+      );
+
+      const now = yield* Clock.currentTimeMillis;
+      const expiresAt = now + linkRetentionMillis;
+
+      yield* state.put(
+        "token-links",
+        JSON.stringify([
+          ...(yield* tokenLinks).filter((link) => link.expiresAt > now),
+          {
+            expiresAt,
+            hash: yield* deploymentDigest(requestId),
+            name: `${user}/${label}`,
+            token,
+          },
+        ])
+      );
+
+      return { expiresAt, name: `${user}/${label}`, requestId };
+    });
+
+    const revealToken = Effect.fn("Deployment.revealToken")(
+      function* revealToken(requestId: string) {
+        const hash = yield* deploymentDigest(requestId);
+        const now = yield* Clock.currentTimeMillis;
+        const stored = yield* tokenLinks;
+
+        const link = stored.find(
+          (other) => other.hash === hash && other.expiresAt > now
+        );
+
+        if (link === undefined) {
+          return yield* invalid(
+            "This token link was already opened, or it expired; ask for a new token",
+            410
+          );
+        }
+
+        yield* state.put(
+          "token-links",
+          JSON.stringify(
+            stored.filter((other) => other !== link && other.expiresAt > now)
+          )
+        );
+
+        return { name: link.name, token: link.token };
+      }
+    );
+
+    const revokeToken = Effect.fn("Deployment.revokeToken")(
+      function* revokeToken(caller: Caller, user: string, label: string) {
+        if (user !== caller.user && !caller.admin) {
+          return yield* refused("Only an admin revokes another user's token");
+        }
+
+        const users = usersOf((yield* read("active", Manifest))?.access);
+        const existing = users[user];
+
+        if (existing === undefined || !Object.hasOwn(existing.tokens, label)) {
+          return yield* invalid(`${user}/${label} is not a token`, 404);
+        }
+
+        yield* changeUsers(
+          (current) => ({
+            ...current,
+            [user]: {
+              ...current[user],
+              tokens: Object.fromEntries(
+                Object.entries(current[user]?.tokens ?? {}).filter(
+                  ([name]) => name !== label
+                )
+              ),
+            },
+          }),
+          `revoke ${user}/${label}`
+        );
+
+        return { revoked: `${user}/${label}` };
+      }
+    );
+
     return {
       access: read("active", Manifest).pipe(
         Effect.map((active) => active?.access ?? null)
@@ -1525,14 +1977,19 @@ export const deploymentService = Effect.fn("deploymentService")(
             );
 
             return {
+              aliases: renamed(active).aliases,
               generation: active?.generation ?? null,
               pendingDeploymentId: pending ?? null,
               platformDigest: active?.platformKey.slice(9, -5) ?? null,
-              releases: (active?.releases ?? []).map((release) => {
+              releases: renamed(active).releases.map((release) => {
                 const identity = {
                   digest: release.digest,
                   id: release.id,
                   revision: release.revision,
+                  sharing:
+                    ownerOf(release.id) === instanceOwner
+                      ? ("run" as const)
+                      : (release.sharing ?? ("private" as const)),
                 };
 
                 const listed =
@@ -1599,8 +2056,8 @@ export const deploymentService = Effect.fn("deploymentService")(
           keySetAt: entry.keySetAt ?? null,
         }));
       }),
-      deploy: (body: string, deployedBy: string | null = null) =>
-        lock.withPermit(deploy(body, deployedBy)),
+      deploy: (body: string, caller: Caller | null = null) =>
+        lock.withPermit(deploy(body, caller)),
       disconnect: (
         token: { readonly name: string; readonly admin: boolean },
         provider: string,
@@ -1615,15 +2072,20 @@ export const deploymentService = Effect.fn("deploymentService")(
           for (const [key, text] of Object.entries(stored)) {
             const entries = yield* decode(Schema.Array(RecordedIdentity), text);
 
-            releases[key.slice("history/releases/".length)] = entries
-              .filter((entry) => entry.nodeDigest === undefined)
-              .toReversed()
-              .map((entry) => ({
-                digest: entry.digest,
-                id: entry.id,
-                revision: entry.revision,
-                ...deployedFields(entry),
-              }));
+            const id = qualifiedId(key.slice("history/releases/".length));
+
+            releases[id] = [
+              ...(releases[id] ?? []),
+              ...entries
+                .filter((entry) => entry.nodeDigest === undefined)
+                .toReversed()
+                .map((entry) => ({
+                  digest: entry.digest,
+                  id,
+                  revision: entry.revision,
+                  ...deployedFields(entry),
+                })),
+            ];
           }
 
           const platforms =
@@ -1636,10 +2098,20 @@ export const deploymentService = Effect.fn("deploymentService")(
           };
         })
       ),
+      issueToken: (
+        caller: Caller,
+        user: string,
+        label: string,
+        options?: { readonly create?: boolean; readonly admin?: boolean }
+      ) => lock.withPermit(issueToken(caller, user, label, options)),
       requestConnection: (
         token: { readonly name: string; readonly admin: boolean },
         body: string
       ) => lock.withPermit(requestConnection(token, body)),
+      revealToken: (requestId: string) =>
+        lock.withPermit(revealToken(requestId)),
+      revokeToken: (caller: Caller, user: string, label: string) =>
+        lock.withPermit(revokeToken(caller, user, label)),
       rotate: (name: string, value: string | null) =>
         lock.withPermit(rotate(name, value)),
       status: (id: string) =>
@@ -1650,6 +2122,9 @@ export const deploymentService = Effect.fn("deploymentService")(
             return intent === undefined ? undefined : yield* reconcile(intent);
           })
         ),
+      users: read("active", Manifest).pipe(
+        Effect.map((active) => usersOf(active?.access))
+      ),
     };
   }
 );

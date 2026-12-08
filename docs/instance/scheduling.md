@@ -14,7 +14,7 @@ Whatever the scheduler, send an [`Idempotency-Key`](http-api.md#idempotency-key)
 | 409, 503 | Retry after a few seconds with the same key. Nothing ran yet, or the Run for this key is still starting. |
 | 400, 401, 404, 422 | Fail the job and alert. Retrying does not help. |
 
-Give each scheduler its own [access table entry](infrastructure.md#the-access-table) with `run` on the Scrapers it starts. Every Run it starts then carries that token's name as `tokenName`, and a leaked token reaches only those Scrapers.
+Give each scheduler its own token with `scwrap tokens create`, such as `christof/nightly` ([Users](infrastructure.md#users)). Every Run it starts then carries that token's name as `tokenName`, and you can revoke it alone.
 
 The scheduler only starts the Run. To learn how it ended, read its record, or list the Scraper's Runs with [`GET /scrapers/<id>/runs`](http-api.md#get-scrapers-lt-id-gt-runs) and alert on `failed` ones.
 
@@ -44,7 +44,7 @@ jobs:
           SCWRAP_INSTANCE_TOKEN: ${{ secrets.SCWRAP_INSTANCE_TOKEN }}
         run: |
           curl -sS --fail-with-body --retry 4 --retry-delay 5 \
-            -X POST "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run" \
+            -X POST "$SCWRAP_INSTANCE_URL/scrapers/scwrap/earthquakes/run" \
             -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN" \
             -H "Idempotency-Key: earthquakes-$(date -u +%F)" \
             -H "content-type: application/json" \
@@ -83,7 +83,7 @@ export default {
 
     for (let attempt = 1; ; attempt += 1) {
       const response = await fetch(
-        `${env.SCWRAP_INSTANCE_URL}/scrapers/earthquakes/run`,
+        `${env.SCWRAP_INSTANCE_URL}/scrapers/scwrap/earthquakes/run`,
         {
           body: JSON.stringify(input),
           headers: {

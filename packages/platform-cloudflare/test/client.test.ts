@@ -47,7 +47,7 @@ describe("remote typed client", () => {
 
         const identity = {
           digest: "worker-v1",
-          id: "numbers",
+          id: "scwrap/numbers",
           revision: "v1",
         };
 
@@ -76,7 +76,7 @@ describe("remote typed client", () => {
         const ending = outcome === "declared" ? failing : Stream.empty;
 
         const installed = {
-          numbers: {
+          "scwrap/numbers": {
             identity,
             release: {
               definition,
@@ -92,7 +92,12 @@ describe("remote typed client", () => {
           RESULTS: results,
           owners: owned.owners,
           runTokens: [
-            { name: "default", sha256: yield* digest("test-instance") },
+            {
+              admin: true,
+              name: "default",
+              sha256: yield* digest("test-instance"),
+              user: "jakob",
+            },
           ],
           sandbox: owned.sandbox,
         };
@@ -119,7 +124,12 @@ describe("remote typed client", () => {
 
         const program = Effect.gen(function* exerciseClient() {
           expect((yield* client.catalog()).scrapers).toEqual([
-            { ...identity, deployedAt: null },
+            {
+              ...identity,
+              deployedAt: null,
+              owner: "scwrap",
+              sharing: "private",
+            },
           ]);
           const result = yield* scraper.run({ limit: String(limit) });
           expect(result.status).toBe(fail ? "failed" : "completed");

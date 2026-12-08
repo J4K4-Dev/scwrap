@@ -1,5 +1,5 @@
 import { ResultRecord } from "@scwrap/client/protocol";
-import { digest, KeptSource } from "@scwrap/deploy/protocol";
+import { digest, KeptSource, ownerOf } from "@scwrap/deploy/protocol";
 import type { PlatformError } from "effect";
 import { Clock, Effect, Option, Result, Schema, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
@@ -30,7 +30,30 @@ export interface InstalledRelease {
   };
   readonly deployedAt?: number | null | undefined;
   readonly deployedBy?: string | null | undefined;
+  readonly sharing?: "private" | "run" | "edit" | undefined;
 }
+
+export const scraperRole = (
+  token: AccessToken,
+  role: "read" | "run",
+  installed: Readonly<Record<string, InstalledRelease>>,
+  id: string
+) =>
+  may(
+    token,
+    role,
+    id,
+    Object.hasOwn(installed, id) ? installed[id]?.sharing : undefined
+  );
+
+export const resolvedScraper = (
+  id: string,
+  aliases: Readonly<Record<string, string>> | undefined
+) => {
+  const decoded = decodeURIComponent(id);
+
+  return decoded.includes("/") ? decoded : (aliases?.[decoded] ?? decoded);
+};
 
 const noSandboxes = new ReleaseUnavailable({
   reason: "This instance runs no sandboxes",
@@ -138,6 +161,7 @@ interface RunOwners {
 export interface RuntimeEnvironment {
   readonly RESULTS: ResultBucket;
   readonly runTokens: readonly AccessToken[];
+  readonly aliases?: Readonly<Record<string, string>> | undefined;
   readonly owners: RunOwners;
   readonly resultRetentionDays?: number | undefined;
   readonly sandbox?: ((spec: InstalledRelease) => ReleaseContract) | undefined;
@@ -530,10 +554,14 @@ export const scraperCatalog = (
 ) => ({
   generation,
   scrapers: Object.values(installed)
-    .filter(({ identity }) => may(token, "read", identity.id))
-    .map(({ deployedAt, identity }) => ({
+    .filter(({ identity }) =>
+      scraperRole(token, "read", installed, identity.id)
+    )
+    .map(({ deployedAt, identity, sharing }) => ({
       ...identity,
       deployedAt: deployedAt ?? null,
+      owner: ownerOf(identity.id),
+      sharing: sharing ?? "private",
     })),
 });
 
@@ -542,7 +570,7 @@ export const visibleRelease = (
   id: string,
   token: AccessToken
 ) =>
-  Object.hasOwn(installed, id) && may(token, "read", id)
+  Object.hasOwn(installed, id) && scraperRole(token, "read", installed, id)
     ? installed[id]
     : undefined;
 
@@ -555,6 +583,7 @@ export const scraperDetails = Effect.fnUntraced(function* scraperDetails(
   return {
     ...spec.identity,
     deployedAt: spec.deployedAt ?? null,
+    sharing: spec.sharing ?? "private",
     ...(yield* contract.schemas),
     maxRunDuration: yield* contract.maxRunDuration,
   };
@@ -580,13 +609,21 @@ export const readScraperSource = Effect.fn("Runtime.source")(
       return Option.none();
     }
 
-    const prefix = `sources/${id}/`;
+    const bare = id.startsWith("scwrap/") ? id.slice("scwrap/".length) : null;
+    const listed = yield* env.sources.list(`sources/${id}/`);
+
+    const prefix =
+      listed.length === 0 && bare !== null
+        ? `sources/${bare}/`
+        : `sources/${id}/`;
 
     const current = Object.hasOwn(installed, id)
       ? installed[id]?.identity.digest
       : undefined;
 
-    const releases = (yield* env.sources.list(prefix))
+    const releases = (
+      prefix === `sources/${id}/` ? listed : yield* env.sources.list(prefix)
+    )
       .flatMap(({ key, metadata }) =>
         Option.toArray(
           Schema.decodeUnknownOption(KeptSourceMetadata)(metadata)
@@ -622,6 +659,7 @@ export const readScraperSource = Effect.fn("Runtime.source")(
 
     return Option.some({
       ...source,
+      id,
       installed: source.digest === current,
       releases,
     });
@@ -699,7 +737,7 @@ const trigger = Effect.fnUntraced(function* trigger(
     });
   }
 
-  if (!may(token, "run", run)) {
+  if (!scraperRole(token, "run", installed, run)) {
     return errorResponse(403, {
       code: "out_of_scope",
       error: `This token may read ${run} but not run it`,
@@ -755,6 +793,7 @@ const listRuns = Effect.fnUntraced(function* listRuns(
 
 const readResult = Effect.fnUntraced(function* readResult(
   env: RuntimeEnvironment,
+  installed: Readonly<Record<string, InstalledRelease>>,
   token: AccessToken,
   id: string,
   items: boolean
@@ -763,7 +802,7 @@ const readResult = Effect.fnUntraced(function* readResult(
 
   if (
     Option.isNone(stored) ||
-    !may(token, "read", stored.value.record.scraper)
+    !scraperRole(token, "read", installed, stored.value.record.scraper)
   ) {
     return notFound();
   }
@@ -796,20 +835,27 @@ const readScrapers = Effect.fnUntraced(function* readScrapers(
     return Response.json(scraperCatalog(installed, generation, token));
   }
 
-  const listed = /^\/scrapers\/(?<id>[^/]+)\/runs$/u.exec(url.pathname)?.groups
-    ?.id;
+  const path = (suffix: string) => {
+    const id = new RegExp(
+      `^/scrapers/(?<id>[^/]+(?:/[^/]+)?)${suffix}$`,
+      "u"
+    ).exec(url.pathname)?.groups?.id;
+
+    return id === undefined ? undefined : resolvedScraper(id, env.aliases);
+  };
+
+  const listed = path("/runs");
 
   if (listed !== undefined) {
-    return may(token, "read", listed)
+    return scraperRole(token, "read", installed, listed)
       ? yield* listRuns(env, listed, url.searchParams)
       : notFound();
   }
 
-  const sourced = /^\/scrapers\/(?<id>[^/]+)\/source$/u.exec(url.pathname)
-    ?.groups?.id;
+  const sourced = path("/source");
 
   if (sourced !== undefined) {
-    return may(token, "read", sourced)
+    return scraperRole(token, "read", installed, sourced)
       ? yield* scraperSource(installed, sourced, url.searchParams, env)
       : errorResponse(404, {
           code: "unknown_scraper",
@@ -817,8 +863,7 @@ const readScrapers = Effect.fnUntraced(function* readScrapers(
         });
   }
 
-  const described = /^\/scrapers\/(?<id>[^/]+)$/u.exec(url.pathname)?.groups
-    ?.id;
+  const described = path("");
 
   return described === undefined
     ? notFound()
@@ -855,7 +900,12 @@ const route = Effect.fnUntraced(function* route(
     return yield* readScrapers(installed, generation, url, token, env);
   }
 
-  const run = /^\/scrapers\/(?<id>[^/]+)\/run$/u.exec(url.pathname)?.groups?.id;
+  const runPath = /^\/scrapers\/(?<id>[^/]+(?:\/[^/]+)?)\/run$/u.exec(
+    url.pathname
+  )?.groups?.id;
+
+  const run =
+    runPath === undefined ? undefined : resolvedScraper(runPath, env.aliases);
 
   if (request.method === "POST" && run !== undefined) {
     return yield* trigger(installed, run, request, token, env);
@@ -869,7 +919,13 @@ const route = Effect.fnUntraced(function* route(
     return notFound();
   }
 
-  return yield* readResult(env, token, result.id, result.items !== undefined);
+  return yield* readResult(
+    env,
+    installed,
+    token,
+    result.id,
+    result.items !== undefined
+  );
 });
 
 const BrowserOrigins = Schema.fromJsonString(Schema.Array(Schema.String));

@@ -49,13 +49,21 @@ const inProcessSandbox = Effect.fnUntraced(function* inProcessSandbox(
         await Promise.resolve(release.maxRunDuration ?? null),
       run: async (
         input,
-        { deployedBy, runId, settings, stopRequested, tokenName }
+        {
+          connectionOwner,
+          deployedBy,
+          runId,
+          settings,
+          stopRequested,
+          tokenName,
+        }
       ) =>
         await Promise.resolve(
           Stream.toReadableStreamWith(
             Stream.encodeText(
               sandboxFrames(release, input, {
                 credentials: credentialsFor({
+                  connectionOwner,
                   deployedBy,
                   runId,
                   scraperId: identity.id,

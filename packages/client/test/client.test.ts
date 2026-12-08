@@ -25,7 +25,7 @@ const record = {
   input: { limit: "7" },
   resultId: "result-1",
   revision: "v1",
-  scraper: "numbers",
+  scraper: "scwrap/numbers",
   startedAt: 1,
   status: "completed",
 };
@@ -100,7 +100,7 @@ describe("typed client", () => {
         >().toEqualTypeOf<{ readonly price: number }>();
 
         for (const changed of [
-          { scraper: "another" },
+          { scraper: "scwrap/another" },
           { resultId: "different" },
         ]) {
           const result = yield* scraper.items(record.resultId).pipe(

@@ -3,11 +3,11 @@ title: Instance overview
 description: An instance is a private Scwrap installation in one Cloudflare account - a release Worker that runs each Release in its own sandbox, a controller Worker and two R2 buckets - built by @scwrap/platform-cloudflare.
 ---
 
-An **instance** is where Releases run. It is private: one Cloudflare account, one hostname, an admin token for its owner and an access table of tokens for everyone else. `@scwrap/platform-cloudflare` is the package that implements it.
+An **instance** is where Releases run. It is private: one Cloudflare account, one hostname, an admin token for its owner, and [users](infrastructure.md#users) with tokens of their own for everyone else. `@scwrap/platform-cloudflare` is the package that implements it.
 
 ```mermaid
 flowchart LR
-    C["Client · HTTPS · MCP"]:::infra -->|access entry token| D["Controller Worker<br/>deployment controller"]:::host
+    C["Client · HTTPS · MCP"]:::infra -->|user token| D["Controller Worker<br/>deployment controller"]:::host
     CLI["scwrap CLI"]:::infra -->|admin token| D
     D -->|forwards other requests| W["Release Worker<br/>catalog, runs, results, MCP"]:::host
     D -->|installs Releases| W
@@ -55,7 +55,6 @@ Knowing the limits saves time.
 | Completion webhooks | A finished Run is not pushed to anyone, by design ([Non-goals](../project/vision.md#non-goals)). The caller reads the record by result ID. |
 | Rate limiter | Every authenticated request is served until a Cloudflare limit stops it ([Rate limits](http-api.md#rate-limits)). |
 | Capabilities of its own | A Release provides every Capability itself. |
-| User accounts | Access is by bearer token: the admin token reaches everything, and the [access table](infrastructure.md#the-access-table) gives each colleague, team or CI its own token with `read`, `run` or `deploy` on some Scrapers or a prefix of them. Every result record names the token that started it in `tokenName`. |
 
 [Known gaps](known-gaps.md) lists everything an instance does not do yet.
 

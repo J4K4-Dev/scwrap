@@ -19,7 +19,6 @@ import { HttpClient, HttpClientRequest } from "effect/http";
 
 import { collectSource, createDeployer } from "./client.js";
 import {
-  AccessTable,
   BuildRequest,
   ConnectionName,
   ConnectionProvider,
@@ -28,8 +27,10 @@ import {
   connectionsDeclaration,
   connectionsFile,
   DeploymentFailure,
+  Sharing,
   TokenName,
-  digest,
+  UserName,
+  Users,
 } from "./protocol.js";
 import type {
   BuildStatus,
@@ -318,6 +319,15 @@ const deploy = Command.make(
         )
       )
     ),
+    owner: Flag.optional(
+      Flag.String("owner").pipe(
+        Flag.withFallbackConfig(Config.String("SCWRAP_OWNER")),
+        Flag.withSchema(UserName),
+        Flag.withDescription(
+          "Whose prefix the Releases go under, such as scwrap for an instance Scraper (or SCWRAP_OWNER); your own user unless given"
+        )
+      )
+    ),
   },
   Effect.fn(function* deploy({
     catalog,
@@ -326,6 +336,7 @@ const deploy = Command.make(
     force,
     ids: selected,
     journal,
+    owner,
   }) {
     const [only] = selected;
     const oneFile = selected.length === 1 && only?.endsWith(".ts") === true;
@@ -373,6 +384,7 @@ const deploy = Command.make(
               ...source,
               deploy: true,
               ...(force ? { force: true } : undefined),
+              ...(Option.isSome(owner) ? { owner: owner.value } : undefined),
             })
           )
         )
@@ -712,90 +724,190 @@ const setSecret = Command.make(
   )
 );
 
-const accessToken = Command.make(
-  "token",
-  { name: Argument.String("name") },
-  Effect.fn(function* accessToken({ name }) {
-    if (!Schema.is(TokenName)(name) || name === "default") {
-      return yield* new DeploymentFailure({
-        reason:
-          "An entry's name is lowercase letters, digits and hyphens, at most 64, and not default",
-      });
-    }
-
-    const bytes = yield* (yield* SecureRandom.SecureRandom).randomBytes(32);
-
-    const token = [...bytes]
-      .map((byte) => byte.toString(16).padStart(2, "0"))
-      .join("");
-
+const printLink = Effect.fn("DeploymentCli.printLink")(
+  function* printLink(link: {
+    readonly expiresAt: number;
+    readonly token: string;
+    readonly url: string;
+  }) {
     yield* Console.error(
-      `Token for ${name}, shown once; hand it to its holder and keep no copy:`
+      `Open this link once, within 24 hours, to see ${link.token}; the instance keeps only its digest:`
     );
-    yield* Console.error(token);
-    yield* Console.log(
-      JSON.stringify({
-        [name]: {
-          rules: [{ roles: ["read"], scrapers: ["*"] }],
-          sha256: yield* digest(token),
-        },
-      })
-    );
-
-    return yield* Effect.void;
-  })
-).pipe(
-  Command.withDescription(
-    "Generate a token and print its access table entry, which holds only the token's digest; edit its rules, add it to the table and apply it"
-  )
+    yield* Console.log(link.url);
+  }
 );
 
-const accessShow = Command.make(
-  "show",
+const usersList = Command.make(
+  "list",
   {},
-  Effect.fn(function* accessShow() {
+  Effect.fn(function* usersList() {
     const { client } = yield* deployer();
 
-    yield* Console.log(JSON.stringify(yield* client.readAccess(), null, 2));
+    yield* Console.log(JSON.stringify(yield* client.readUsers(), null, 2));
   })
 ).pipe(
   Command.withDescription(
-    "Print the instance's access table; needs the admin token"
+    "Show who this token is and the instance's users with their token names; admins see everyone"
   )
 );
 
-const accessApply = Command.make(
+const usersAdd = Command.make(
+  "add",
+  {
+    admin: Flag.Boolean("admin").pipe(
+      Flag.withDescription("Make the user an admin"),
+      Flag.withDefault(false)
+    ),
+    name: Argument.String("name").pipe(Argument.withSchema(UserName)),
+  },
+  Effect.fn(function* usersAdd({ admin, name }) {
+    const { client } = yield* deployer();
+
+    yield* printLink(yield* client.addUser(name, admin));
+  })
+).pipe(
+  Command.withDescription(
+    "Add a person and print a one-time link to their first token, <name>/default; needs an admin token"
+  )
+);
+
+const usersApply = Command.make(
   "apply",
   {
     deploymentId: resubmission,
     file: Argument.String("file"),
   },
-  Effect.fn(function* accessApply({ deploymentId, file }) {
-    const access = yield* readJson(file, AccessTable);
+  Effect.fn(function* usersApply({ deploymentId, file }) {
+    const users = yield* readJson(file, Users);
 
     return yield* submitOnce(
       deploymentId,
       (submitted, expectedGeneration) => ({
-        access,
         deploymentId: submitted,
         expectedGeneration,
+        users,
       }),
-      { access: file },
-      `scwrap access apply ${file}`,
+      { users: file },
+      `scwrap users apply ${file}`,
       false
     );
   })
 ).pipe(
   Command.withDescription(
-    "Replace the instance's access table with the JSON file, without changing any Release; needs the admin token"
+    "Replace the instance's users with the JSON file of users, admin flags and token digests; needs an admin token. For migrations: add_user and create_token cover everyday changes"
   )
 );
 
-const accessCommand = Command.make("access").pipe(
+const usersCommand = Command.make("users").pipe(
+  Command.withDescription("Manage the people who use the instance"),
+  Command.withSubcommands([usersList, usersAdd, usersApply])
+);
+
+const tokensCreate = Command.make(
+  "create",
+  {
+    name: Argument.String("name").pipe(Argument.withSchema(TokenName)),
+    user: Flag.optional(
+      Flag.String("user").pipe(
+        Flag.withSchema(UserName),
+        Flag.withDescription("Make it for another user; needs an admin token")
+      )
+    ),
+  },
+  Effect.fn(function* tokensCreate({ name, user }) {
+    const { client } = yield* deployer();
+
+    yield* printLink(
+      yield* client.createToken(name, Option.getOrUndefined(user))
+    );
+  })
+).pipe(
   Command.withDescription(
-    "Manage who may read, run and deploy which Scrapers on the instance"
-  ),
-  Command.withSubcommands([accessToken, accessShow, accessApply])
+    "Make another token for yourself, such as ci or hermes, and print a one-time link to it"
+  )
+);
+
+const tokensRevoke = Command.make(
+  "revoke",
+  {
+    name: Argument.String("name").pipe(Argument.withSchema(TokenName)),
+    user: Flag.optional(
+      Flag.String("user").pipe(
+        Flag.withSchema(UserName),
+        Flag.withDescription(
+          "Revoke another user's token; needs an admin token"
+        )
+      )
+    ),
+  },
+  Effect.fn(function* tokensRevoke({ name, user }) {
+    const { client } = yield* deployer();
+
+    const me = Option.isSome(user)
+      ? user.value
+      : (yield* client.readUsers()).user;
+
+    yield* Console.log(JSON.stringify(yield* client.revokeToken(me, name)));
+  })
+).pipe(Command.withDescription("Revoke one of your tokens by name"));
+
+const tokensCommand = Command.make("tokens").pipe(
+  Command.withDescription("Make and revoke your tokens"),
+  Command.withSubcommands([tokensCreate, tokensRevoke])
+);
+
+const shareCommand = Command.make(
+  "share",
+  {
+    deploymentId: resubmission,
+    id: Argument.String("scraper-id"),
+    sharing: Argument.Literals("sharing", Sharing.literals),
+  },
+  Effect.fn(function* share({ deploymentId, id, sharing }) {
+    return yield* submitOnce(
+      deploymentId,
+      (submitted, expectedGeneration) => ({
+        deploymentId: submitted,
+        expectedGeneration,
+        share: id,
+        sharing,
+      }),
+      { scraper: id, sharing },
+      `scwrap share ${id} ${sharing}`,
+      false
+    );
+  })
+).pipe(
+  Command.withDescription(
+    "Share a Scraper you own with the instance: private, run (everyone runs it) or edit (everyone may also deploy it). Shared Scrapers use only shared connections"
+  )
+);
+
+const aliasesClear = Command.make(
+  "clear",
+  { deploymentId: resubmission },
+  Effect.fn(function* aliasesClear({ deploymentId }) {
+    return yield* submitOnce(
+      deploymentId,
+      (submitted, expectedGeneration) => ({
+        clearAliases: true as const,
+        deploymentId: submitted,
+        expectedGeneration,
+      }),
+      { aliases: "cleared" },
+      "scwrap aliases clear",
+      false
+    );
+  })
+).pipe(
+  Command.withDescription(
+    "End the transition after the owner-prefix rename: old bare Scraper IDs stop resolving; needs an admin token"
+  )
+);
+
+const aliasesCommand = Command.make("aliases").pipe(
+  Command.withDescription("Manage the bare Scraper IDs kept during the rename"),
+  Command.withSubcommands([aliasesClear])
 );
 
 const providerArgument = Argument.Literals(
@@ -1034,7 +1146,10 @@ export const command = root.pipe(
     remove,
     rollback,
     platformCommand,
-    accessCommand,
+    usersCommand,
+    tokensCommand,
+    shareCommand,
+    aliasesCommand,
     connect,
     connectionsCommand,
     disconnect,

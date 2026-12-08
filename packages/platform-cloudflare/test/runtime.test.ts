@@ -94,7 +94,14 @@ const environment = Effect.gen(function* environment() {
   const env: RuntimeEnvironment = {
     RESULTS: results,
     owners: (yield* ownersIn(results, {})).owners,
-    runTokens: [{ name: "default", sha256: yield* digest("test-instance") }],
+    runTokens: [
+      {
+        admin: true,
+        name: "default",
+        sha256: yield* digest("test-instance"),
+        user: "jakob",
+      },
+    ],
     sandbox: () => definitionContract(definition),
   };
 
@@ -479,6 +486,7 @@ describe("runtime", () => {
           {
             connection: "default",
             identity: {
+              connectionOwner: null,
               deployedBy: "anna",
               runId: record.resultId,
               scraperId: "catalog",
@@ -1085,9 +1093,14 @@ describe("runtime", () => {
         const { env } = yield* environment;
 
         const specs = {
-          catalog: {
+          "jakob/catalog": {
             deployedAt: 1_765_000_000_000,
-            identity: { digest: "release-v1", id: "catalog", revision: "v1" },
+            identity: {
+              digest: "release-v1",
+              id: "jakob/catalog",
+              revision: "v1",
+            },
+            sharing: "private" as const,
           },
         };
 
@@ -1096,11 +1109,10 @@ describe("runtime", () => {
           runTokens: [
             ...env.runTokens,
             {
-              name: "elsewhere",
-              rules: [
-                { roles: ["run" as const], scrapers: ["other"] as const },
-              ],
+              admin: false,
+              name: "elsewhere/default",
               sha256: yield* digest("elsewhere"),
+              user: "elsewhere",
             },
           ],
         };
@@ -1113,22 +1125,23 @@ describe("runtime", () => {
             scoped
           );
 
-        const described = yield* read("/scrapers/catalog");
+        const described = yield* read("/scrapers/jakob/catalog");
         const body = yield* Effect.tryPromise(described.json.bind(described));
 
         expect(described.status).toBe(200);
         expect(body).toMatchObject({
           deployedAt: 1_765_000_000_000,
           digest: "release-v1",
-          id: "catalog",
+          id: "jakob/catalog",
           maxRunDuration: 10 * 60_000,
           revision: "v1",
+          sharing: "private",
         });
         expect(JSON.stringify(body)).toContain('"inputSchema"');
         expect(JSON.stringify(body)).toContain('"date"');
-        expect((yield* read("/scrapers/catalog", "elsewhere")).status).toBe(
-          404
-        );
+        expect(
+          (yield* read("/scrapers/jakob/catalog", "elsewhere")).status
+        ).toBe(404);
         expect((yield* read("/scrapers/missing")).status).toBe(404);
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
@@ -1185,7 +1198,12 @@ describe("runtime", () => {
           RESULTS: results,
           owners,
           runTokens: [
-            { name: "default", sha256: yield* digest("test-instance") },
+            {
+              admin: true,
+              name: "default",
+              sha256: yield* digest("test-instance"),
+              user: "jakob",
+            },
           ],
           sandbox: () => definitionContract(definition),
         };
@@ -1231,7 +1249,12 @@ describe("runtime", () => {
         RESULTS: results,
         owners,
         runTokens: [
-          { name: "default", sha256: yield* digest("test-instance") },
+          {
+            admin: true,
+            name: "default",
+            sha256: yield* digest("test-instance"),
+            user: "jakob",
+          },
         ],
         sandbox: () => definitionContract(definition),
       };
@@ -1332,7 +1355,12 @@ describe("runtime", () => {
           ...owned.env,
           runTokens: [
             ...owned.env.runTokens,
-            { name: "scheduler", sha256: yield* digest("scheduler-token") },
+            {
+              admin: true,
+              name: "scheduler",
+              sha256: yield* digest("scheduler-token"),
+              user: "jakob",
+            },
           ],
         };
 

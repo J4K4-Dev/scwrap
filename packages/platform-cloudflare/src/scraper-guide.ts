@@ -86,7 +86,7 @@ The build uses Effect 4 with strict TypeScript and exactOptionalPropertyTypes, s
 
 ## Capabilities that need a connection
 
-Plain HTTP needs only FetchHttpClient.layer. The Capabilities below go through a connection, the provider's key held by the instance. Each provider's Layer takes { connection: "name" }, "default" unless given, and requires that Connection; the instance provides it. A Run uses the personal connection of whoever deployed the Release, else the shared one with that name. The build typechecks the names against the connections the deploying token can use, so a missing one fails the typecheck with "This token has no … connection named …"; list_connections shows them.
+Plain HTTP needs only FetchHttpClient.layer. The Capabilities below go through a connection, the provider's key held by the instance. Each provider's Layer takes { connection: "name" }, "default" unless given, and requires that Connection; the instance provides it. A private Scraper's Run uses its owner's own connection, else the shared one with that name; a Scraper shared with the instance, and every scwrap/ Scraper, uses only shared connections. The build typechecks the names against the connections the deploying user can use, so a missing one fails the typecheck with "This token has no … connection named …"; list_connections shows them.
 
 ${Object.entries(capabilities)
   .map(([provider, use]) => `- ${provider}: ${use}`)
@@ -118,6 +118,8 @@ export default Deployment.worker({
 ## Building
 
 A file may import effect and its subpaths, ${buildSdks.map((sdk) => `@scwrap/${sdk}`).join(", ")} and their subpaths, the curated packages (${curated}), and its own .ts files by relative path. Any other import fails the build.
+
+Scraper IDs on the instance are <owner>/<name>: Scraper.make("hn-top", …) deployed by christof becomes christof/hn-top, so name a Scraper for what it scrapes, without a personal prefix. A new Scraper is private to its owner until share_scraper shares it as run or edit; scwrap/ Scrapers belong to the instance.
 
 To fix or change a Scraper that is already deployed, start from its deployed source: get_scraper_source returns the files and entry its Release was built from, and with a digest an earlier Release's, such as the one a failed run's result record names. Edit those files and check them; do not rewrite the Scraper from its schemas. It needs read access to the Scraper. A Release deployed before the instance kept sources has none; redeploying it keeps it from then on.
 

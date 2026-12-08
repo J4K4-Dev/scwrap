@@ -20,8 +20,11 @@ import type { BuildOptions, Plugin, PluginBuild } from "esbuild";
 
 import type { ReleaseSource } from "./index.js";
 import {
-  AccessCommand,
-  AccessTable,
+  ClearAliasesCommand,
+  ShareCommand,
+  TokenLink,
+  UserList,
+  UsersCommand,
   allowedBuildImport,
   BuildList,
   BuildLog,
@@ -553,14 +556,18 @@ export const createDeployer = (options: {
       | typeof RemovalCommand.Type
       | typeof RollbackCommand.Type
       | typeof PlatformRollbackCommand.Type
-      | typeof AccessCommand.Type
+      | typeof UsersCommand.Type
+      | typeof ShareCommand.Type
+      | typeof ClearAliasesCommand.Type
   ) {
     const checked = yield* Schema.decodeEffect(
       Schema.Union([
         RemovalCommand,
         RollbackCommand,
         PlatformRollbackCommand,
-        AccessCommand,
+        UsersCommand,
+        ShareCommand,
+        ClearAliasesCommand,
       ]),
       { onExcessProperty: "error" }
     )(command);
@@ -573,7 +580,9 @@ export const createDeployer = (options: {
             "application/json"
           )
         ),
-      "rollbackPlatform" in checked || "access" in checked
+      "rollbackPlatform" in checked ||
+        "users" in checked ||
+        "clearAliases" in checked
         ? "/platform-deployments"
         : "/deployments"
     );
@@ -591,20 +600,53 @@ export const createDeployer = (options: {
     );
   });
 
-  const readAccess = Effect.fn("Deployment.readAccess")(function* readAccess() {
-    const response = yield* send(
-      HttpClientRequest.get,
-      "/platform-deployments/access"
-    );
+  const readUsers = Effect.fn("Deployment.readUsers")(function* readUsers() {
+    const response = yield* send(HttpClientRequest.get, "/users");
 
     if (response.status < 200 || response.status >= 300) {
-      return yield* rejected("Reading the access table", response);
+      return yield* rejected("Reading the users", response);
     }
 
     return yield* response.json.pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(AccessTable))
+      Effect.flatMap(Schema.decodeUnknownEffect(UserList))
     );
   });
+
+  const account = Effect.fn("Deployment.account")(function* account(
+    what: string,
+    path: string,
+    body: string | null
+  ) {
+    const response = yield* send(
+      (url) =>
+        body === null
+          ? HttpClientRequest.delete(url)
+          : HttpClientRequest.post(url).pipe(
+              HttpClientRequest.bodyText(body, "application/json")
+            ),
+      path
+    );
+
+    if (response.status < 200 || response.status >= 300) {
+      return yield* rejected(what, response);
+    }
+
+    return yield* response.json;
+  });
+
+  const issue = (what: string, path: string, body: string) =>
+    account(what, path, body).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(TokenLink))
+    );
+
+  const addUser = (name: string, admin: boolean) =>
+    issue(`Adding ${name}`, "/users", JSON.stringify({ admin, name }));
+
+  const createToken = (name: string, user?: string) =>
+    issue(`Making token ${name}`, "/tokens", JSON.stringify({ name, user }));
+
+  const revokeToken = (user: string, name: string) =>
+    account(`Revoking ${user}/${name}`, `/tokens/${user}/${name}`, null);
 
   const rotateSecret = Effect.fn("Deployment.rotateSecret")(
     function* rotateSecret(name: string, value: Redacted.Redacted) {
@@ -808,16 +850,19 @@ export const createDeployer = (options: {
   );
 
   return {
+    addUser,
     build: submitBuild,
     connect,
+    createToken,
     disconnect,
     listBuilds,
     prepare,
-    readAccess,
     readBuildLog,
     readConnections,
     readDeployments,
     readSource,
+    readUsers,
+    revokeToken,
     rotateSecret,
     submit,
   };

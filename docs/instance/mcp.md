@@ -1,9 +1,9 @@
 ---
 title: MCP server
-description: Every instance serves one MCP server at /mcp. A token with run access lists Scrapers, reads their schemas and source, runs them and reads the items; a token with deploy access checks, deploys, removes and rolls back Scrapers, reads deployment state and manages provider connections; a token with both gets every tool.
+description: Every instance serves one MCP server at /mcp. Every user's token lists Scrapers, reads their schemas and source, runs them and reads the items, checks, deploys, shares, removes and rolls back Scrapers, reads deployment state, manages provider connections and their own tokens, each on the Scrapers their user may reach.
 ---
 
-An instance serves one [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`. It gives an AI agent the same abilities as the HTTP API and the deployment service, as tools. Every agent connects to the same URL; which tools it sees, and may call, follows the roles of its token ([Who sees which tools](#who-sees-which-tools)).
+An instance serves one [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`. It gives an AI agent the same abilities as the HTTP API and the deployment service, as tools. Every agent connects to the same URL; which Scrapers it reaches follows the user of its token ([Who sees which tools](#who-sees-which-tools)).
 
 ## Connect
 
@@ -12,27 +12,20 @@ Add a remote MCP server to your agent:
 | Setting | Value |
 | --- | --- |
 | URL | `https://<instance>/mcp`, for production `https://scwrap.j4k4.dev/mcp` |
-| Header | `Authorization: Bearer <token>`: the admin token or an [access table](infrastructure.md#the-access-table) token |
+| Header | `Authorization: Bearer <token>`: a [user's](infrastructure.md#users) token, such as `christof/hermes`, or the admin token |
 | Transport | Streamable HTTP, MCP protocol `2026-07-28` or `2025-11-25` |
 
 A client on `2026-07-28` sends every request on its own, with no session. A client on `2025-11-25`, such as one built on `@modelcontextprotocol/sdk` 1.x, starts with `initialize` and gets an `Mcp-Session-Id`, which it sends with every later request. A client that offers an older revision in `initialize` is answered with `2025-11-25`. Give each instance its own server name, so an agent connected to two instances can tell them apart.
 
 ### Who sees which tools
 
-| Token | Tools |
-| --- | --- |
-| The admin token | Every tool. |
-| An access table token with a `read` or `run` rule | The run tools. |
-| An access table token with a `deploy` rule | The deploy tools. |
-| An access table token with both | Every tool. |
+Every token sees every tool. Within a tool, the token acts as its user, as on HTTP: it reaches only the Scrapers its user may ([Users](infrastructure.md#users)). `add_user`, and `create_token` or `revoke_token` with another `user`, need an admin; a user who is not an admin gets status 403.
 
-`tools/list` lists only the tools the token may call, and calling another answers that the tool is not found. Within a tool the token's rules still apply per Scraper, as on HTTP.
-
-So one connection with the admin token gives an agent every tool. An agent that should only run Scrapers gets an access table entry with `run` instead.
+Give each agent its own token with `create_token`, such as `christof/hermes`, so you can revoke it alone.
 
 ## Tools
 
-| Tool | Does | Read-only | Shown to |
+| Tool | Does | Read-only | Group |
 | --- | --- | --- | --- |
 | `list_scrapers` | Lists the installed Release identities and the generation. | Yes | Run |
 | `get_scraper` | Returns what [`GET /scrapers/<id>`](http-api.md#get-scrapers-lt-id-gt) does: one Release's identity, when it was deployed, the input, output and error JSON Schemas of its Definition and its maximum Run duration. | Yes | Run |
@@ -49,6 +42,7 @@ So one connection with the admin token gives an agent every tool. An agent that 
 | `get_build_log` | Returns what [`GET /builds/<buildId>/log`](deployment-service.md#reading-builds) does: a build's steps with their seconds, the bundler's output, why a broken build stopped, and its diagnostics. | Yes | Deploy |
 | `list_builds` | Returns what [`GET /builds`](deployment-service.md#reading-builds) does: the token's recent builds, newest first, with status, entry, files and Scraper. | Yes | Deploy |
 | `remove_scraper` | Removes an installed Release, as `scwrap remove` does. | No | Deploy |
+| `share_scraper` | Sets who may use a Scraper the user owns, `private`, `run` or `edit`, as `scwrap share` does, through [`POST /deployments`](deployment-service.md#routes) ([Scraper IDs and sharing](infrastructure.md#scraper-ids-and-sharing)). | No | Deploy |
 | `rollback_scraper` | Reinstalls a replaced Release, the latest or the latest with a `revision` ([Rolling back](deployment-service.md#rolling-back)). | No | Deploy |
 | `list_deployments` | Returns what [`GET /deployments?include=deployed,runs`](deployment-service.md#routes) does: the generation, the installed Releases with when and by whom each was deployed, the pending deployment and the active Runs. | Yes | Deploy |
 | `get_deployment` | Returns what [`GET /deployments/<deploymentId>`](deployment-service.md#routes) does: one deployment's status. | Yes | Deploy |
@@ -57,6 +51,10 @@ So one connection with the admin token gives an agent every tool. An agent that 
 | `get_connection_request` | Returns what [`GET /connections/requests/<requestId>`](deployment-service.md#routes) does: whether the key was entered, and once it was, the connection with `keySet` and `keySetAt`. | Yes | Deploy |
 | `remove_connection` | Removes a connection and its key, as `scwrap disconnect` does. | No | Deploy |
 | `deployment_history` | Returns what [`GET /deployments/history`](deployment-service.md#routes) does: the retained platforms and Releases a rollback chooses from. | Yes | Deploy |
+| `list_users` | Returns what [`GET /users`](deployment-service.md#routes) does: who the token is, and the users with their token names, never the tokens. A user who is not an admin sees only themselves. | Yes | Users |
+| `add_user` | Adds a user through [`POST /users`](deployment-service.md#routes), for admins only, and answers a link that shows their first token, `<name>/default`, valid for 24 hours and usable once. | No | Users |
+| `create_token` | Makes another token for the user through [`POST /tokens`](deployment-service.md#routes), named `<user>/<name>`, and answers a link that shows it, valid for 24 hours and usable once. | No | Users |
+| `revoke_token` | Revokes one of the user's tokens through [`DELETE /tokens/<user>/<name>`](deployment-service.md#routes). | No | Users |
 
 ### A typical session
 
@@ -92,7 +90,7 @@ A failed Run answers the same way, with `status: "failed"` in the record and the
 
 **Input that does not match.** The input is checked against the Definition before anything runs. A mismatch fails with status 400, the reason and the Scraper's input JSON Schema under `inputSchema`, so the agent can correct the input without calling `get_scraper`. No Run is stored.
 
-**Retrying with an `idempotencyKey`.** A repeat call with the same key and input within 24 hours returns the original Run, waiting and paging as the first call did, instead of starting another. The same key with another input fails with status 422; a key whose Run is still being handed to its owner fails with status 409, and the agent calls again with the same key. A key belongs to one token name and one Scraper.
+**Retrying with an `idempotencyKey`.** A repeat call with the same key and input within 24 hours returns the original Run, waiting and paging as the first call did, instead of starting another. The same key with another input fails with status 422; a key whose Run is still being handed to its owner fails with status 409, and the agent calls again with the same key. A key belongs to one token and one Scraper.
 
 > [!WARNING]
 > There are no automatic retries. If the answer to a call without an `idempotencyKey` is lost, the Scraper may already have run. Do not call `run_scraper` again for the same purpose without checking.
@@ -116,7 +114,7 @@ Returns `{ runs, nextCursor }`: the result records with status, `count`, `starte
 
 Returns the `files` and `entry` exactly as the build that deployed the Release received them, with the Release's identity, who deployed it and `releases`, every Release of the Scraper whose source the instance keeps, newest first. To fix a Scraper, read its source, change the files and pass them to `check_scraper`, then `deploy_build`. A Release deployed before the instance kept sources fails with `source_not_found` (404) until it is deployed again ([`GET /scrapers/<id>/source`](http-api.md#get-scrapers-lt-id-gt-source)).
 
-The tool follows the `read` role, like `get_scraper`: a token with only `deploy` on a Scraper does not see its source.
+The tool reaches the same Scrapers as `get_scraper`: a private Scraper of another user answers as unknown.
 
 ### get_run_items
 
@@ -151,14 +149,16 @@ Each tool calls the instance's deployment route in process and answers its body,
 | `files` | The source, by relative `.ts` path: the Release file, whose default export is `Deployment.worker({ ... })`, and every local file it imports by relative path. Up to 100 files and 1 MiB. |
 | `entry` | The Release file. Optional for one file; needed for several. |
 | `force` | `deploy_scraper`, `deploy_build`, `remove_scraper` and `rollback_scraper`. `true` stops the instance's active Runs first ([Forcing a deploy](deployment-service.md#forcing-a-deploy)). |
-| `scraperId` | `remove_scraper` and `rollback_scraper`. The Scraper to remove or roll back. |
+| `scraperId` | `remove_scraper`, `rollback_scraper` and `share_scraper`. The Scraper, `<owner>/<name>`, such as `scwrap/earthquakes`. |
+| `owner` | `deploy_scraper`, `deploy_build` and `remove_connection`. Optional. In the deploy tools, the user whose prefix the Release goes under; the token's own user unless given. `scwrap` deploys an instance Scraper, which needs an admin; another user's prefix needs that Scraper shared as `edit`. In `remove_connection`, another user's connection, for an admin. |
+| `sharing` | `share_scraper` only. `private`, `run` or `edit`. |
+| `name`, `user` | `add_user`, `create_token` and `revoke_token`. The user or token name. `add_user` also takes `admin: true`. `create_token` and `revoke_token` take `user` for an admin acting on someone else. |
 | `revision` | `rollback_scraper` only. Optional. The revision to reinstall. |
 | `provider`, `name` | `create_connection` and `remove_connection`. The connection; `create_connection` takes `default`, then `default-2`, … without a name. |
 | `settings` | `create_connection` only. Optional. The provider's values besides the key, as `--set` takes them: `url` for a self-hosted Firecrawl, `account` for `workers-ai`, `groups`, `hostname` or `port` for `apify-proxy`. A `key` is refused. |
-| `shared` | `create_connection` only. Optional. Shares the connection with every token; needs the admin token. |
-| `owner` | `remove_connection` only. Optional. Another token's connection, for the admin token. |
+| `shared` | `create_connection` only. Optional. Shares the connection with every user; needs an admin. Shared Scrapers use only shared connections. |
 | `limit` | `list_builds` only. Optional. How many builds, 1 to 100; 20 unless given. |
-| `deploymentId` | `remove_scraper` and `rollback_scraper`. Optional. A repeated call with the same ID returns that deployment instead of sending the command again. Without it the tool derives one from the Scraper and the current generation, so a repeat after the command took effect is a new command. |
+| `deploymentId` | `remove_scraper`, `rollback_scraper` and `share_scraper`. Optional. A repeated call with the same ID returns that deployment instead of sending the command again. Without it the tool derives one from the Scraper and the current generation, so a repeat after the command took effect is a new command. |
 
 A build waits up to 20 seconds. A warm build takes about 10 seconds and a cold one up to a minute, so a cold build answers `running`. While its `status` is `running`, or a `deployment` is `pending`, call `get_build` with its `buildId`: a running deploying build deploys on the first `get_build` that sees it pass. A `failed` build carries the TypeScript diagnostics in `diagnostics`. `get_build_log` shows which step a running build is on and where a broken one stopped, and `list_builds` lists recent builds with their status. An error with code `unavailable` means the build service failed, not the source; submit the same files again to start a new build. A deployment answers `active` once the release Worker serves it, so the Scraper runs right away; an error with code `not_served_yet` means it is installed but not served yet, so call `get_build` again after a few seconds. Calling `deploy_scraper` again with the same files returns the same build and deploys it once. To deploy exactly what was checked, call `deploy_build` with the `buildId` of the passed `check_scraper` build.
 
@@ -173,16 +173,16 @@ A request that never reaches a tool, such as one without a valid token, answers 
 ## What MCP cannot do
 
 - Cancel a Run.
-- Upgrade or roll back the platform, set secrets or change the access table: use the [`scwrap` CLI](../deploy/cli.md) with the admin token.
+- Upgrade or roll back the platform, set secrets, replace the users table or clear the old bare IDs: use the [`scwrap` CLI](../deploy/cli.md) with an admin's token.
 
-A token from the [access table](infrastructure.md#the-access-table) sees only the Scrapers it has `read` or `run` on in the run tools: `list_scrapers` lists only them, and every run tool answers any other Scraper, or a result of one, as unknown. `run_scraper` on a Scraper it may only `read` fails with `out_of_scope` (403). In the deploy tools it checks any source but deploys only the Scrapers it has `deploy` on, and sees only those in the deployment state and history; another Scraper's deploy fails with status 403.
+A user who is not an admin sees in the run tools only their own Scrapers, the `scwrap/` ones and those shared as `run` or `edit`: `list_scrapers` lists only them, and every run tool answers any other Scraper, or a result of one, as unknown. In the deploy tools they check any source but deploy, remove and roll back only their own Scrapers and those shared as `edit`; another Scraper's deploy fails with status 403.
 
 ## /deploy-mcp
 
 > [!WARNING]
 > `/deploy-mcp` is deprecated since 0.14.0 and is removed in 0.15.0. Connect to `/mcp` with the same token instead.
 
-`/deploy-mcp` serves the same server as `/mcp` to a token with deploy access, and refuses any other token with 401.
+`/deploy-mcp` serves the same server as `/mcp`.
 
 ## Keeping MCP in step with the HTTP API
 
@@ -190,10 +190,7 @@ The tests read the routes tables of the [HTTP API](http-api.md#routes) and the [
 
 ## How it is built
 
-The controller Worker, which owns the hostname, serves `/mcp`. It checks the bearer against the admin token and the access table:
-
-- A token without deploy access goes on unchanged to the release Worker's run server, which checks it against the same admin token and access table.
-- A token with deploy access gets the deploy tools, which call the controller's deployment and build routes in process. For a token that also has run access, the controller adds the run tools it lists from the release Worker, and forwards each run tool call there with the caller's own bearer, so the release Worker checks that token as it checks any run call.
+The controller Worker, which owns the hostname, serves `/mcp`. It checks the bearer against the admin token and the users table. Every token gets the deploy and user tools, which call the controller's deployment, build, user and token routes in process. The controller adds the run tools it lists from the release Worker, and forwards each run tool call there with the caller's own bearer, so the release Worker checks that token as it checks any run call.
 
 The release Worker never holds a token, only digests, nor the Cloudflare token, and it has no binding to the controller. Neither server has a catalog or state of its own, so MCP and HTTP cannot disagree.
 

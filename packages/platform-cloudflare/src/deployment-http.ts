@@ -5,7 +5,7 @@ import {
   sharedModule,
 } from "@scwrap/deploy/protocol";
 import type { Redacted } from "effect";
-import { Effect, Option, Predicate, Schedule, Schema } from "effect";
+import { Effect, Option, Schedule, Schema } from "effect";
 import {
   FetchHttpClient,
   HttpClient,
@@ -13,7 +13,7 @@ import {
   HttpClientResponse,
 } from "effect/http";
 
-import { authorizedToken, deploysAny, isAdmin, may } from "./bearer.js";
+import { authorizedToken, isAdmin, may } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
 import { deploymentCloud } from "./deployment-cloud.js";
 import type { DeploymentTarget } from "./deployment-cloud.js";
@@ -102,30 +102,16 @@ const rotateSecret = Effect.fn("rotateSecret")(
   })
 );
 
-const CommandTargets = Schema.Struct({
-  artifact: Schema.optionalKey(Schema.Struct({ id: Schema.String })),
-  platform: Schema.optionalKey(Schema.Never),
-  remove: Schema.optionalKey(Schema.String),
-  rollback: Schema.optionalKey(Schema.String),
-  rollbackPlatform: Schema.optionalKey(Schema.Never),
-});
-
 const withinScope = (
   token: AccessToken,
   command: Readonly<Record<string, Schema.Json>>
-) =>
-  isAdmin(token) ||
-  (command.force !== true &&
-    Schema.decodeOption(CommandTargets)(command).pipe(
-      Option.map(({ artifact, remove, rollback }) =>
-        [artifact?.id, remove, rollback].filter(Predicate.isNotUndefined)
-      ),
-      Option.exists(
-        (targets) =>
-          targets.length > 0 &&
-          targets.every((scraper) => may(token, "deploy", scraper))
-      )
-    ));
+) => isAdmin(token) || command.force !== true;
+
+const callerOf = (token: AccessToken) => ({
+  admin: token.admin,
+  name: token.name,
+  user: token.user,
+});
 
 const catalogResponse = Effect.fn("catalogResponse")(function* catalogResponse<
   R,
@@ -141,7 +127,9 @@ const catalogResponse = Effect.fn("catalogResponse")(function* catalogResponse<
 
   const visible = {
     ...catalog,
-    releases: catalog.releases.filter(({ id }) => may(token, "deploy", id)),
+    releases: catalog.releases.filter(({ id, sharing }) =>
+      may(token, "read", id, sharing)
+    ),
   };
 
   if (!include.has("runs")) {
@@ -153,8 +141,9 @@ const catalogResponse = Effect.fn("catalogResponse")(function* catalogResponse<
   return Response.json({
     ...visible,
     activeRuns:
-      activeRuns?.filter(({ scraper }) => may(token, "deploy", scraper)) ??
-      null,
+      activeRuns?.filter(({ scraper }) =>
+        visible.releases.some(({ id }) => id === scraper)
+      ) ?? null,
   });
 });
 
@@ -252,11 +241,19 @@ const readDeployments = Effect.fn("readDeployments")(function* readDeployments<
 
   if (path === "/deployments/history") {
     const { platforms, releases } = yield* service.history;
+    const { releases: installed } = yield* service.catalog();
 
     return Response.json({
       platforms,
       releases: Object.fromEntries(
-        Object.entries(releases).filter(([id]) => may(token, "deploy", id))
+        Object.entries(releases).filter(([id]) =>
+          may(
+            token,
+            "deploy",
+            id,
+            installed.find((release) => release.id === id)?.sharing
+          )
+        )
       ),
     });
   }
@@ -266,11 +263,7 @@ const readDeployments = Effect.fn("readDeployments")(function* readDeployments<
       return outOfScope();
     }
 
-    const access = yield* service.access;
-
-    return new Response(access ?? "{}", {
-      headers: { "content-type": "application/json" },
-    });
+    return Response.json(yield* service.users);
   }
 
   const id = /^\/deployments\/(?<id>[a-zA-Z0-9_-]{1,100})$/u.exec(path)?.groups
@@ -334,8 +327,8 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
 
     const fields =
       path === "/platform-deployments"
-        ? ["access", "platform", "rollbackPlatform"]
-        : ["artifact", "remove", "rollback"];
+        ? ["users", "platform", "rollbackPlatform", "clearAliases"]
+        : ["artifact", "remove", "rollback", "share"];
 
     if (!fields.some((field) => Object.hasOwn(command, field))) {
       return errorResponse(400, {
@@ -356,7 +349,7 @@ const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
       return outOfScope();
     }
 
-    const intent = yield* service.deploy(body, token.name);
+    const intent = yield* service.deploy(body, callerOf(token));
 
     return Response.json(statusOf(intent));
   },
@@ -374,11 +367,7 @@ const serveConnections = Effect.fn("serveConnections")(
     token: AccessToken
   ) {
     const url = new URL(request.url);
-    const caller = { admin: isAdmin(token), name: token.name };
-
-    if (!deploysAny(token)) {
-      return outOfScope();
-    }
+    const caller = { admin: isAdmin(token), name: token.user };
 
     if (url.pathname === "/connections" && request.method === "GET") {
       const connections = yield* service.connections;
@@ -386,9 +375,10 @@ const serveConnections = Effect.fn("serveConnections")(
       return Response.json({
         connections: connections.filter(
           (connection) =>
-            caller.admin || connection.shared || connection.owner === token.name
+            caller.admin || connection.shared || connection.owner === token.user
         ),
         token: token.name,
+        user: token.user,
       });
     }
 
@@ -459,9 +449,119 @@ const serveConnections = Effect.fn("serveConnections")(
         caller,
         target.provider,
         target.name,
-        url.searchParams.get("owner") ?? token.name
+        url.searchParams.get("owner") ?? token.user
       )
     );
+  },
+  Effect.catchTag("DeploymentError", ({ message, status }) =>
+    Effect.succeed(statusErrorResponse(status, message))
+  )
+);
+
+const NewUser = Schema.fromJsonString(
+  Schema.Struct({
+    admin: Schema.optionalKey(Schema.Boolean),
+    name: Schema.String,
+  })
+);
+
+const NewToken = Schema.fromJsonString(
+  Schema.Struct({
+    name: Schema.String,
+    user: Schema.optionalKey(Schema.String),
+  })
+);
+
+const serveUsers = Effect.fn("serveUsers")(
+  function* serveUsers<R>(
+    service: DeploymentService<R>,
+    request: Request,
+    token: AccessToken
+  ) {
+    const url = new URL(request.url);
+    const caller = callerOf(token);
+
+    const linked = (issued: {
+      readonly expiresAt: number;
+      readonly name: string;
+      readonly requestId: string;
+    }) => ({
+      expiresAt: issued.expiresAt,
+      token: issued.name,
+      url: new URL(`/t/${issued.requestId}`, url).href,
+    });
+
+    const body = <S extends Schema.Top & { readonly DecodingServices: never }>(
+      schema: S
+    ) =>
+      Effect.tryPromise({
+        catch: () =>
+          new DeploymentError({ message: "Unreadable body", status: 400 }),
+        try: request.text.bind(request),
+      }).pipe(
+        Effect.flatMap((text) =>
+          Schema.decodeUnknownEffect(schema)(text).pipe(
+            Effect.mapError(
+              (issue) =>
+                new DeploymentError({ message: issue.message, status: 400 })
+            )
+          )
+        )
+      );
+
+    if (url.pathname === "/users" && request.method === "GET") {
+      const users = yield* service.users;
+
+      return Response.json({
+        token: token.name,
+        user: token.user,
+        users: Object.entries(users)
+          .filter(([name]) => caller.admin || name === token.user)
+          .map(([name, { admin, tokens }]) => ({
+            admin: admin === true,
+            name,
+            tokens: Object.keys(tokens).toSorted(),
+          })),
+      });
+    }
+
+    if (url.pathname === "/users" && request.method === "POST") {
+      const { admin, name } = yield* body(NewUser);
+
+      return Response.json(
+        linked(
+          yield* service.issueToken(caller, name, "default", {
+            admin: admin === true,
+            create: true,
+          })
+        )
+      );
+    }
+
+    if (url.pathname === "/tokens" && request.method === "POST") {
+      const { name, user } = yield* body(NewToken);
+
+      return Response.json(
+        linked(yield* service.issueToken(caller, user ?? token.user, name))
+      );
+    }
+
+    const revoked =
+      /^\/tokens\/(?<user>[a-z0-9-]{1,39})\/(?<label>[a-z0-9-]{1,64})$/u.exec(
+        url.pathname
+      )?.groups;
+
+    if (
+      request.method === "DELETE" &&
+      revoked?.user !== undefined &&
+      revoked.label !== undefined
+    ) {
+      return Response.json(
+        yield* service.revokeToken(caller, revoked.user, revoked.label)
+      );
+    }
+
+    return notFound();
   },
   Effect.catchTag("DeploymentError", ({ message, status }) =>
     Effect.succeed(statusErrorResponse(status, message))
@@ -486,6 +586,50 @@ const formPage = (status: number, body: string) =>
       status,
     }
   );
+
+const tokenLinkPath = /^\/t\/(?<id>[\w-]{43})$/u;
+
+export const serveTokenLink = Effect.fn("serveTokenLink")(
+  function* serveTokenLink<R>(
+    service: DeploymentService<R>,
+    request: Request
+  ): Effect.fn.Return<Response, never, R> {
+    const requestId = tokenLinkPath.exec(new URL(request.url).pathname)?.groups
+      ?.id;
+
+    if (requestId === undefined) {
+      return formPage(404, "<h1>Not found</h1>");
+    }
+
+    if (request.method === "GET") {
+      return formPage(
+        200,
+        '<h1>Your Scwrap token</h1><p>The token shows once. Open it only where you can copy it into your agent, CI secret or password manager.</p><form method="post"><button type="submit">Show the token</button></form>'
+      );
+    }
+
+    if (request.method !== "POST") {
+      return formPage(404, "<h1>Not found</h1>");
+    }
+
+    return yield* service.revealToken(requestId).pipe(
+      Effect.map(({ name, token }) =>
+        formPage(
+          200,
+          `<h1>${escapeHtml(name)}</h1><p>Copy this token now; the instance keeps only its digest and will not show it again. Use it as SCWRAP_INSTANCE_TOKEN, or as the bearer for ${escapeHtml(new URL("/mcp", request.url).href)}.</p><input readonly value="${escapeHtml(token)}">`
+        )
+      ),
+      Effect.catchTag("DeploymentError", ({ message, status }) =>
+        Effect.succeed(
+          formPage(
+            status,
+            `<h1>This link does not work</h1><p>${escapeHtml(message)}</p>`
+          )
+        )
+      )
+    );
+  }
+);
 
 export type KeyProbe = (check: {
   readonly headers: Readonly<Record<string, string>>;
@@ -622,6 +766,14 @@ export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
 
     if (path === "/connections" || path.startsWith("/connections/")) {
       return yield* serveConnections(service, request, authorized.value);
+    }
+
+    if (
+      path === "/users" ||
+      path === "/tokens" ||
+      path.startsWith("/tokens/")
+    ) {
+      return yield* serveUsers(service, request, authorized.value);
     }
 
     if (!path.startsWith("/secrets/")) {

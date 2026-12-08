@@ -1,6 +1,8 @@
 export const runtimeEntry = `
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
-import { installed, runtimeGeneration } from "installed-releases.mjs";
+import * as releases from "installed-releases.mjs";
+const { installed, runtimeGeneration } = releases;
+const aliases = releases.aliases ?? {};
 import { Effect, Exit, FetchHttpClient, Layer, Redacted, Scope, SecureRandom } from "scwrap-sdk.mjs";
 import { browserAccess, serveRuntimeRequest, ResultStorageFailure } from "./runtime.js";
 import { activeRuns, runOwner, RunOwnerFailure } from "./run-owner.js";
@@ -57,7 +59,7 @@ const sandboxOf = (env, exports, spec) => () => {
     checkInput: input => release.checkInput(input),
     schemas: () => release.schemas(),
     maxRunDuration: () => release.maxRunDuration(),
-    run: (input, {tokenName, deployedBy, ...options}) => release.run(input, {...options, credentials:exports.Credentials({props:{runId:options.runId,scraperId,tokenName,deployedBy,trace:options.trace}}), ...(env.TRACES_URL ? {traces:exports.Traces({props:{runId:options.runId,scraperId}}),tracesProtocol:env.TRACES_PROTOCOL||'http/json'} : {})}),
+    run: (input, {tokenName, deployedBy, connectionOwner, ...options}) => release.run(input, {...options, credentials:exports.Credentials({props:{runId:options.runId,scraperId,tokenName,deployedBy,connectionOwner,trace:options.trace}}), ...(env.TRACES_URL ? {traces:exports.Traces({props:{runId:options.runId,scraperId}}),tracesProtocol:env.TRACES_PROTOCOL||'http/json'} : {})}),
   };
 };
 
@@ -141,7 +143,7 @@ const sessionCall = (env, runId, path, body) => env.RUNNER.get(env.RUNNER.idFrom
 });
 const answered = promise => promise.catch(error=>{throw new Error(String(error?.message??error))});
 const fetching = effect => run(effect.pipe(Effect.provide(FetchHttpClient.layer)));
-const identityOf = ({runId, scraperId, tokenName, deployedBy}) => ({runId,scraperId,tokenName:tokenName ?? 'default',deployedBy:deployedBy ?? null});
+const identityOf = ({runId, scraperId, tokenName, deployedBy, connectionOwner}) => ({runId,scraperId,tokenName:tokenName ?? 'default',deployedBy:deployedBy ?? null,connectionOwner:connectionOwner ?? null});
 const atDesk = (entrypoint, effect, settle) => answered(traced(entrypoint.env, entrypoint.ctx, () => withinRun(entrypoint.ctx.props.trace)(effect.pipe(Effect.provide(FetchHttpClient.layer))), settle));
 export class Credentials extends WorkerEntrypoint {
   async proxyFetch(connection, request, route) {
@@ -245,7 +247,7 @@ export default class extends WorkerEntrypoint {
     }
     const cors = browserAccess(env.BROWSER_ORIGINS, request);
     if (cors !== undefined && request.method === 'OPTIONS') return new Response(null,{status:204,headers:cors});
-    const runtimeEnv = traces => ({RESULTS:resultsOf(env),resultRetentionDays:Number(env.RESULT_RETENTION_DAYS ?? 30),runTokens:accessTokens(env.ADMIN_TOKEN_SHA256,env.ACCESS),owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),sources:sourcesOf(env),traces});
+    const runtimeEnv = traces => ({RESULTS:resultsOf(env),resultRetentionDays:Number(env.RESULT_RETENTION_DAYS ?? 30),runTokens:accessTokens(env.ADMIN_TOKEN_SHA256,env.ACCESS),aliases,owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),sources:sourcesOf(env),traces});
     if (url.pathname === '/mcp') {
       return traced(env, ctx, traces => serveInstanceMcp(installed,runtimeGeneration,request,runtimeEnv(traces)));
     }

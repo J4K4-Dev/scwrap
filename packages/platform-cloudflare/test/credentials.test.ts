@@ -90,6 +90,7 @@ const frontDesk = (
   });
 
 const identity = {
+  connectionOwner: "anna",
   deployedBy: "anna",
   runId: "run-7.Ab",
   scraperId: "cbf-bid-publications",
@@ -148,6 +149,44 @@ describe("front desk connection resolution", () => {
           "eu",
           none.replace('"default"', '"eu"'),
         ]);
+      })
+  );
+
+  it.effect(
+    "resolves a shared or scwrap/ Scraper only to shared connections, whoever deployed it, and a private one to its owner's first",
+    () =>
+      Effect.gen(function* connectionOwners() {
+        const desk = yield* frontDesk([apify("own"), apify("shared", true)]);
+
+        const key = (connectionOwner: string | null) =>
+          resolveConnection(
+            desk.env,
+            { ...identity, connectionOwner },
+            "apify-proxy",
+            "default"
+          ).pipe(
+            Effect.map(({ secret }) => secret.key),
+            Effect.catch(({ message }) => Effect.succeed(message))
+          );
+
+        expect([yield* key(null), yield* key("anna")]).toEqual([
+          "shared",
+          "own",
+        ]);
+
+        const ownOnly = yield* frontDesk([apify("own")]);
+
+        expect(
+          yield* resolveConnection(
+            ownOnly.env,
+            { ...identity, connectionOwner: null },
+            "apify-proxy",
+            "default"
+          ).pipe(
+            Effect.map(({ secret }) => secret.key),
+            Effect.catch(({ message }) => Effect.succeed(message))
+          )
+        ).toContain("No shared apify-proxy connection");
       })
   );
 

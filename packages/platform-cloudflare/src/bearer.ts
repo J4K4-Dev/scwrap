@@ -1,68 +1,105 @@
-import { AccessTable, digest } from "@scwrap/deploy/protocol";
+import { digest, instanceOwner, ownerOf, Users } from "@scwrap/deploy/protocol";
+import type { Sharing } from "@scwrap/deploy/protocol";
 import { Effect, Option, Schema } from "effect";
 
-type AccessRole =
-  (typeof AccessTable.Type)[string]["rules"][number]["roles"][number];
-
-interface AccessRule {
-  readonly roles: readonly AccessRole[];
-  readonly scrapers: readonly string[];
-}
-
 export interface AccessToken {
+  readonly admin: boolean;
   readonly name: string;
-  readonly rules?: readonly AccessRule[];
   readonly sha256: string;
+  readonly user: string;
 }
 
-const decodeTable = Schema.decodeUnknownOption(
-  Schema.fromJsonString(AccessTable)
+export const bootstrapAdmin = "admin";
+
+const decodeUsers = Schema.decodeUnknownOption(Schema.fromJsonString(Users));
+
+const decodeLegacy = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Record(Schema.String, Schema.Struct({ sha256: Schema.String }))
+  )
 );
+
+export const usersOf = (
+  table: string | null | undefined
+): typeof Users.Type => {
+  if (table === undefined || table === null || table === "") {
+    return {};
+  }
+
+  return Option.getOrElse(decodeUsers(table), () =>
+    Option.match(decodeLegacy(table), {
+      onNone: () => ({}),
+      onSome: (legacy) =>
+        Object.fromEntries(
+          Object.entries(legacy).map(([name, { sha256 }]) => [
+            name,
+            { tokens: { default: sha256 } },
+          ])
+        ),
+    })
+  );
+};
 
 export const accessTokens = (
   root: string | undefined,
-  access?: string
-): readonly AccessToken[] => [
-  ...(root === undefined || root === ""
-    ? []
-    : [{ name: "default", sha256: root }]),
-  ...(access === undefined || access === ""
-    ? []
-    : Option.match(decodeTable(access), {
-        onNone: () => [],
-        onSome: (table) =>
-          Object.entries(table).map(([name, { rules, sha256 }]) => ({
-            name,
-            rules,
-            sha256,
-          })),
-      })),
-];
-
-export const isAdmin = (token: AccessToken) => token.rules === undefined;
-
-const matches = (pattern: string, scraper: string) =>
-  pattern.endsWith("*")
-    ? scraper.startsWith(pattern.slice(0, -1))
-    : pattern === scraper;
-
-export const deploysAny = (token: AccessToken) =>
-  token.rules === undefined ||
-  token.rules.some(({ roles }) => roles.includes("deploy"));
-
-export const readsAny = (token: AccessToken) =>
-  token.rules === undefined ||
-  token.rules.some(
-    ({ roles }) => roles.includes("read") || roles.includes("run")
+  table?: string | null
+): readonly AccessToken[] => {
+  const listed = Object.entries(usersOf(table)).flatMap(
+    ([user, { admin, tokens }]) =>
+      Object.entries(tokens).map(([label, sha256]) => ({
+        admin: admin === true || sha256 === root,
+        name: `${user}/${label}`,
+        sha256,
+        user,
+      }))
   );
 
-export const may = (token: AccessToken, role: AccessRole, scraper: string) =>
-  token.rules === undefined ||
-  token.rules.some(
-    ({ roles, scrapers }) =>
-      (roles.includes(role) || (role === "read" && roles.includes("run"))) &&
-      scrapers.some((pattern) => matches(pattern, scraper))
-  );
+  return root === undefined ||
+    root === "" ||
+    listed.some(({ sha256 }) => sha256 === root)
+    ? listed
+    : [
+        {
+          admin: true,
+          name: `${bootstrapAdmin}/default`,
+          sha256: root,
+          user: bootstrapAdmin,
+        },
+        ...listed,
+      ];
+};
+
+export const isAdmin = (token: AccessToken) => token.admin;
+
+export const may = (
+  token: Pick<AccessToken, "admin" | "user">,
+  role: "read" | "run" | "deploy",
+  scraper: string,
+  sharing: typeof Sharing.Type | undefined
+) => {
+  const owner = ownerOf(scraper);
+
+  if (token.admin || owner === token.user) {
+    return true;
+  }
+
+  if (role === "deploy") {
+    return owner !== instanceOwner && sharing === "edit";
+  }
+
+  return owner === instanceOwner || (sharing ?? "private") !== "private";
+};
+
+export const connectionOwner = (
+  scraper: string,
+  sharing: typeof Sharing.Type | undefined
+) => {
+  const owner = ownerOf(scraper);
+
+  return owner === instanceOwner || (sharing ?? "private") !== "private"
+    ? null
+    : owner;
+};
 
 const bearerDigest = Effect.fnUntraced(function* bearerDigest(
   authorization: string | null | undefined
@@ -91,6 +128,7 @@ export const authorizedToken = Effect.fnUntraced(function* authorizedToken(
   if (Option.isSome(token)) {
     yield* Effect.annotateCurrentSpan({
       "scwrap.token.name": token.value.name,
+      "scwrap.user": token.value.user,
     });
   }
 

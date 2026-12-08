@@ -46,6 +46,7 @@ const ScraperRow = Html.component({
     digest: Schema.String,
     id: Schema.String,
     revision: Schema.String,
+    sharing: Schema.String,
   }),
   queries: {
     latest: {
@@ -69,6 +70,7 @@ const ScraperRow = Html.component({
       h.td.children(
         h.a.attr("href", scraperHref(h.props.id)).children(h.props.id)
       ),
+      h.td.children(h.span.class("muted").children(h.props.sharing)),
       h.td.children(Release(h, h.props.revision, h.props.digest)),
       h.td.children(time(h.props.deployedAt)),
       h.td.children(
@@ -125,6 +127,7 @@ export const ScrapersPage = Html.component({
                   h.tr.children(
                     [
                       "Scraper",
+                      "Shared",
                       "Release",
                       "Deployed",
                       "Latest Run",
@@ -143,6 +146,7 @@ export const ScrapersPage = Html.component({
                         digest: scraper.digest,
                         id: scraper.id,
                         revision: scraper.revision,
+                        sharing: scraper.sharing ?? "private",
                       },
                     })
                   )

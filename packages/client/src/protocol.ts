@@ -12,6 +12,8 @@ export const ScraperCatalog = Schema.Struct({
     Schema.Struct({
       ...ReleaseIdentity.fields,
       deployedAt: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
+      owner: Schema.optionalKey(Schema.String),
+      sharing: Schema.optionalKey(Schema.Literals(["private", "run", "edit"])),
     })
   ),
 });
@@ -23,6 +25,7 @@ export const ScraperDetails = Schema.Struct({
   inputSchema: Schema.Json,
   maxRunDuration: Schema.Int,
   outputSchema: Schema.Json,
+  sharing: Schema.optionalKey(Schema.Literals(["private", "run", "edit"])),
 });
 
 export const ResultRecord = Schema.Struct({

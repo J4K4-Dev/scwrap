@@ -9,7 +9,7 @@ An instance is young. This page lists what it does not do yet, so nobody finds o
 
 | Gap | What it means |
 | --- | --- |
-| The controller's `DEPLOY_API_TOKEN` has Workers Scripts Write and Secrets Store Edit for the whole account, and Cloudflare's per-Worker token scope does not limit the Workers Scripts API ([A dedicated account](infrastructure.md#a-dedicated-account)). | A holder of the admin token can reach every Worker and Secrets Store secret in the account through a platform upload. Run each instance in a dedicated account, give the admin token only to CI and the owner, and other deployers an [access table entry](infrastructure.md#the-access-table) with `deploy` on their Scrapers. |
+| The controller's `DEPLOY_API_TOKEN` has Workers Scripts Write and Secrets Store Edit for the whole account, and Cloudflare's per-Worker token scope does not limit the Workers Scripts API ([A dedicated account](infrastructure.md#a-dedicated-account)). | An admin can reach every Worker and Secrets Store secret in the account through a platform upload. Run each instance in a dedicated account, make only CI and the owner admins, and add other deployers as [users](infrastructure.md#users) who are not admins. |
 | An instance installed before [`SCRAPER_SETTINGS`](credentials.md#settings) existed gives every Release the same settings, `RELEASE_ENV` without the keys the front desk holds, until its owner sets `SCRAPER_SETTINGS`. | Until then, a key put in `RELEASE_ENV` for one Scraper can be read by every Release on the instance. Set `SCRAPER_SETTINGS` with each Scraper's own entry; from then on `RELEASE_ENV` reaches only the front desk. |
 
 ## Capabilities

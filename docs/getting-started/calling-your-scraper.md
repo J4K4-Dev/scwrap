@@ -3,7 +3,7 @@ title: Calling your Scraper
 description: Run a deployed Scraper and read its items with the typed client, with plain HTTPS or through the instance's MCP server.
 ---
 
-A deployed Scraper has no schedule and no trigger of its own. It runs when someone calls it. Any program or agent with a token that may run it can do that, in three ways: an [access table entry](../instance/infrastructure.md#the-access-table) with `run`, or the admin token.
+A deployed Scraper has no schedule and no trigger of its own. It runs when someone calls it. Any program or agent with a token whose [user](../instance/infrastructure.md#users) may run it can do that, in three ways. The examples call `christof/quotes`: the `quotes` Scraper deployed by the user `christof`. Use your own user name, or share the Scraper as `run` so other users can call it ([Scraper IDs and sharing](../instance/infrastructure.md#scraper-ids-and-sharing)).
 
 | Way | Use it when |
 | --- | --- |
@@ -31,7 +31,7 @@ const program = Effect.gen(function* callQuotes() {
     token: yield* Config.Redacted("SCWRAP_INSTANCE_TOKEN"),
   });
 
-  yield* client.scraper(Quotes).stream({ maxPages: 2 }).pipe(
+  yield* client.scraper(Quotes, { owner: "christof" }).stream({ maxPages: 2 }).pipe(
     Stream.runForEach((quote) => Console.log(quote.author)),
     Effect.catchTag("RateLimited", ({ reason }) => Console.log(reason))
   );
@@ -40,7 +40,7 @@ const program = Effect.gen(function* callQuotes() {
 await Effect.runPromise(program);
 ```
 
-`stream` starts the Run, waits for it to end and streams its items. It accepts only a valid encoded `QuotesQuery`, `quote` is a `Quote`, and a failed Run fails the Stream with one of the Definition's errors. There is no generated client: the types come straight from the Definition.
+`stream` starts the Run, waits for it to end and streams its items. It accepts only a valid encoded `QuotesQuery`, `quote` is a `Quote`, and a failed Run fails the Stream with one of the Definition's errors. `owner` names whose Scraper it is; without it the client calls `scwrap/quotes`, the instance's own. There is no generated client: the types come straight from the Definition.
 
 ### Items are checked against your Definition
 
@@ -51,7 +51,7 @@ The client decodes every item with your `Quote` schema and fails on one that doe
 `stream` hides the result ID. When you want to keep it, `run` starts the Run and returns its result record; `start` returns as soon as the Run has started. A Run that fails on the instance is still a record, with `status: "failed"`, an `error` string and, for a declared error, its encoded `failure`.
 
 ```ts
-const result = yield* client.scraper(Quotes).run({ maxPages: 2 });
+const result = yield* client.scraper(Quotes, { owner: "christof" }).run({ maxPages: 2 });
 
 if (result.status === "failed") {
   yield* Console.log(result.error);
@@ -67,7 +67,7 @@ Every request carries the token as a bearer token.
 **Example** (Running `quotes` with curl)
 
 ```sh
-curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/quotes/run" \
+curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/christof/quotes/run" \
   -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN" \
   -H "content-type: application/json" \
   -d '{"maxPages": 2}'
@@ -90,7 +90,7 @@ curl -sS "$SCWRAP_INSTANCE_URL/results/<resultId>" \
   "input": { "maxPages": 2 },
   "resultId": "…",
   "revision": "v1",
-  "scraper": "quotes",
+  "scraper": "christof/quotes",
   "startedAt": 1795099990000,
   "status": "completed"
 }
@@ -113,12 +113,12 @@ curl -sS "$SCWRAP_INSTANCE_URL/results/<resultId>/items" \
 
 ## With MCP
 
-The instance serves one MCP server at `/mcp`. Connect it in your agent as a remote MCP server with the header `Authorization: Bearer <token>`. The admin token, or an entry that may also deploy, sees the deploy tools on the same server ([Who sees which tools](../instance/mcp.md#who-sees-which-tools)).
+The instance serves one MCP server at `/mcp`. Connect it in your agent as a remote MCP server with the header `Authorization: Bearer <token>`. Every token sees the run and deploy tools on the same server, on the Scrapers its user may reach ([Who sees which tools](../instance/mcp.md#who-sees-which-tools)).
 
 An agent then works in a few calls:
 
 1. `list_scrapers` returns the installed Releases and the instance's generation.
-2. `get_scraper` returns the input, output and error JSON Schemas of `quotes`, derived from the Definition.
+2. `get_scraper` with `scraperId: "christof/quotes"` returns the input, output and error JSON Schemas of `quotes`, derived from the Definition.
 3. `run_scraper` starts it with a JSON input. A Run that ends within 20 seconds returns the result record with the first page of items; a longer one returns its `running` record, and the agent polls `get_run`.
 4. `get_run_items` returns the next page, for a result of more than 100 items or 64 KiB.
 
@@ -130,7 +130,7 @@ An agent then works in a few calls:
 > **Retry a lost Run only with an idempotency key.** A Run whose response was lost may already have run. Pass `{ idempotencyKey }` to `start`, `run` or `stream` (the `Idempotency-Key` header over HTTP, `idempotencyKey` in MCP) and retry with the same key: the instance returns the original Run for 24 hours. Without a key, retrying can run the Scraper twice.
 
 - **Results expire.** An instance keeps a Run's record and items for 30 days unless its owner sets another [retention](../instance/http-api.md#exporting-results). `GET /scrapers/<id>/runs`, `client.scraper(D).runs()` and MCP `list_runs` list a Scraper's recent Runs, newest first.
-- **The admin token can do everything.** Whoever holds it can run, deploy and remove every Scraper. Give programs and agents that only run Scrapers an access entry with `run`, and use tokens from servers and agents you trust, never from a browser.
+- **An admin's token can do everything.** Whoever holds it can run, deploy and remove every Scraper and change the instance. Give each program and agent its own token with `scwrap tokens create`, and use tokens from servers and agents you trust, never from a browser.
 
 ## Next
 

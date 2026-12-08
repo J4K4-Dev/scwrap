@@ -22,6 +22,7 @@ const program = Effect.gen(function* () {
 ## Operations
 
 - `client.catalog()` reads installed identities and generation.
+- `client.scraper(Definition, { owner })` names the Scraper `<owner>/<tag>`; `owner` defaults to `"scwrap"`, the instance's own Scrapers.
 - `client.scraper(Definition).stream(input)` runs, then streams the items decoded with the output schema, then fails with the Run's `failure` decoded against the error schema; an undecodable failure becomes `ClientFailure` with the record's `error` string.
 - `.start(input)` takes the encoded input, sends it as raw JSON, and returns the `running` result record from the instance's 202 answer. `run(input)` starts the same way, then polls the result record every 2 seconds until it is `completed` or `failed`; a failed Run is a result, not an error.
 - `.result(resultId)` reads metadata and checks the result ID and scraper ID.
@@ -35,6 +36,6 @@ Items are checked against your Definition and fail on anything it does not accep
 
 Failed runs can expose valid partial items. Successfully reading those items does not mean the scrape succeeded. Running-result reads are snapshots, not live tails; their count can change between metadata and item requests.
 
-Use a trusted HTTPS origin and a token from an access table entry with `run`, never the admin token or Cloudflare credentials. Fetch redirects are disabled. Supply a plain HttpClient without retry or redirect middleware: retrying a start whose answer was lost can execute it twice. Interrupting `run` stops polling, not the Run. `runs({ cursor, limit })` lists a Scraper's result records newest first. This package adds no retries or cancellation. Server-side applications and Workers are the target; do not expose the token to browsers. There is no Promise facade in this initial API.
+Use a trusted HTTPS origin and a user's own token, never an admin's token or Cloudflare credentials. Fetch redirects are disabled. Supply a plain HttpClient without retry or redirect middleware: retrying a start whose answer was lost can execute it twice. Interrupting `run` stops polling, not the Run. `runs({ cursor, limit })` lists a Scraper's result records newest first. This package adds no retries or cancellation. Server-side applications and Workers are the target; do not expose the token to browsers. There is no Promise facade in this initial API.
 
 `@scwrap/client/protocol` exports the neutral `ResultRecord`, `ReleaseIdentity`, `ScraperCatalog` and `RunList` schemas, depending only on Effect. The Worker and MCP share these contracts without making HTTP calls to themselves. Deployment admission constraints and deployment status stay in `@scwrap/deploy/protocol`.

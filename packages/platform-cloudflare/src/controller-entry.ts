@@ -4,7 +4,7 @@ import { Effect, Redacted } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { deploymentService, DeploymentError } from "./deployment-service.js";
 import { deploymentCloud } from "./deployment-cloud.js";
-import { callerHeader, serveConnectForm, serveDeploymentRequest } from "./deployment-http.js";
+import { callerHeader, serveConnectForm, serveDeploymentRequest, serveTokenLink } from "./deployment-http.js";
 import { accessTokens } from "./bearer.js";
 import { serveBuildRequest } from "./build-route.js";
 import { serveControllerMcp } from "./controller-mcp.js";
@@ -56,13 +56,14 @@ export class DeploymentController extends DurableObject {
   }
   async fetch(request) {
     if (new URL(request.url).pathname.startsWith('/connect/')) return run(serveConnectForm(await this.service, request));
+    if (new URL(request.url).pathname.startsWith('/t/')) return run(serveTokenLink(await this.service, request));
     const deployers = accessTokens(this.env.ADMIN_TOKEN_SHA256, await this.access());
     if (deployers.length === 0 || !this.env.DEPLOY_API_TOKEN) return Response.json({code:'controller_not_initialized',error:'Controller not initialized'},{status:503});
     return run(serveDeploymentRequest(await this.service, request, deployers));
   }
 }
 
-const controllerPaths = ['/connect','/connections','/deployments','/platform-deployments','/secrets'];
+const controllerPaths = ['/connect','/connections','/deployments','/platform-deployments','/secrets','/t','/tokens','/users'];
 const dashboardPath = '/dashboard';
 
 const deploymentsOf = env => env.DEPLOYMENTS.get(env.DEPLOYMENTS.idFromName('instance'));

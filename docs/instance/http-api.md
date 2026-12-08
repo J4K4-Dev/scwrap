@@ -1,21 +1,21 @@
 ---
 title: HTTP API
-description: Seven routes list, describe and run Scrapers, read the source of their Releases, and read results. Every request carries a token with run access, and a Run answers with its result record.
+description: Seven routes list, describe and run Scrapers, read the source of their Releases, and read results. Every request carries a user's token, and a Run answers with its result record.
 ---
 
 Any HTTPS client can use an instance. The [typed client](../client/client.md) and the [MCP server](mcp.md) are built on the routes on this page.
 
 ## Authentication
 
-Every request carries a token: the admin token, or an [access table entry](infrastructure.md#the-access-table)'s with `read` or `run`:
+Every request carries a token: a [user's](infrastructure.md#users) token, or the admin token:
 
 ```text
 Authorization: Bearer <token>
 ```
 
-A missing or wrong token answers 401 with the [error body](#errors). The admin token can also deploy and change the instance, so give callers an entry with `run` instead. Keep a token on servers or in your own browser tab, as the [dashboard](dashboard.md) does. [Tokens](infrastructure.md#tokens) lists which token each route takes.
+A missing or wrong token answers 401 with the [error body](#errors). An admin's token can also change the instance, so give each caller its own user's token, such as `christof/reporting`, instead. Keep a token on servers or in your own browser tab, as the [dashboard](dashboard.md) does. [Tokens](infrastructure.md#tokens) lists which token each route takes.
 
-A token from the instance's [access table](infrastructure.md#the-access-table) sees only the Scrapers it has `read` or `run` on: `GET /scrapers` lists only them, and every other Scraper's description, source, run, runs list, results and items answer 404, as if it were not installed. Starting a Run of a Scraper it may only `read` answers 403 `out_of_scope`.
+A Scraper ID is `<owner>/<name>`, such as `scwrap/earthquakes`, and appears in paths as is: `/scrapers/scwrap/earthquakes/run`. A user's token sees their own Scrapers, the `scwrap/` ones and those [shared](infrastructure.md#scraper-ids-and-sharing) as `run` or `edit`: `GET /scrapers` lists only them, and every other Scraper's description, source, run, runs list, results and items answer 404, as if it were not installed. Until an admin runs `scwrap aliases clear`, an old bare ID such as `earthquakes` still resolves to `scwrap/earthquakes`, and answers name the new ID ([Upgrading to users](infrastructure.md#upgrading-to-users)).
 
 ## Routes
 
@@ -37,13 +37,13 @@ The deployment routes, `/deployments` and `/platform-deployments`, are described
 {
   "generation": "…",
   "scrapers": [
-    { "deployedAt": 1764852000000, "digest": "…", "id": "earthquakes", "revision": "v1" },
-    { "deployedAt": null, "digest": "…", "id": "quotes", "revision": "v1" }
+    { "deployedAt": 1764852000000, "digest": "…", "id": "scwrap/earthquakes", "owner": "scwrap", "revision": "v1", "sharing": "run" },
+    { "deployedAt": null, "digest": "…", "id": "christof/quotes", "owner": "christof", "revision": "v1", "sharing": "private" }
   ]
 }
 ```
 
-`generation` identifies everything installed and changes with every deploy. Every result record carries the `revision` and `digest` of the Release that produced it. `deployedAt` is when that Release was installed, in milliseconds since the epoch, or `null` for a Release installed before the instance recorded it.
+`generation` identifies everything installed and changes with every deploy. Every result record carries the `revision` and `digest` of the Release that produced it. `deployedAt` is when that Release was installed, in milliseconds since the epoch, or `null` for a Release installed before the instance recorded it. `owner` is the ID's prefix, and `sharing` is `private`, `run` or `edit`.
 
 ### GET /scrapers/&lt;id&gt;
 
@@ -52,7 +52,7 @@ The deployment routes, `/deployments` and `/platform-deployments`, are described
   "deployedAt": 1764852000000,
   "digest": "…",
   "errorSchema": { "…": "…" },
-  "id": "earthquakes",
+  "id": "scwrap/earthquakes",
   "inputSchema": { "…": "…" },
   "maxRunDuration": 600000,
   "outputSchema": { "…": "…" },
@@ -67,7 +67,7 @@ The installed Release of one Scraper: its identity and `deployedAt` as in `GET /
 The body is the raw JSON input of the Scraper.
 
 ```sh
-curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run" \
+curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/scwrap/earthquakes/run" \
   -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN" \
   -H "content-type: application/json" \
   -d '{"minMagnitude": "significant", "period": "week"}'
@@ -90,7 +90,7 @@ The answer comes at once: status 202, the `running` result record, and a `locati
 Send an `Idempotency-Key` header to make the request safe to retry. The key is 1 to 255 printable ASCII characters without spaces; a scheduler can use the job name and its planned time, such as `nightly-2026-11-28`.
 
 ```sh
-curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run" \
+curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/scwrap/earthquakes/run" \
   -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN" \
   -H "Idempotency-Key: nightly-2026-11-28" \
   -H "content-type: application/json" \
@@ -99,7 +99,7 @@ curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run" \
 
 - **Same key, same input:** one Run. The first request answers 202; every repeat answers 200 with the same `resultId` and an `idempotent-replayed: true` header.
 - **Same key, other input:** 422. Inputs compare as JSON values, so key order and whitespace do not matter.
-- **Scope:** a key belongs to one token name and one Scraper. Another [access table entry](infrastructure.md#the-access-table), or another Scraper, using the same key starts its own Run.
+- **Scope:** a key belongs to one token and one Scraper. Another token, even of the same user, or another Scraper, using the same key starts its own Run.
 - **Retention:** a key is kept for 24 hours after its first request. After that, the same key starts a new Run.
 - **Failed hand-off:** when the first request answers 503, the key is released, and a retry with it starts the Run.
 
@@ -111,7 +111,7 @@ curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run" \
 The Scraper's stored Runs, newest first by `startedAt`, one page at a time.
 
 ```sh
-curl -sS "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/runs?limit=20" \
+curl -sS "$SCWRAP_INSTANCE_URL/scrapers/scwrap/earthquakes/runs?limit=20" \
   -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN"
 ```
 
@@ -127,7 +127,7 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
 The TypeScript files a Release was built from, exactly as they were sent to the [build](deployment-service.md#builds) that deployed it. Read it to fix or extend a Scraper someone else deployed: edit the files and deploy them again.
 
 ```sh
-curl -sS "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/source" \
+curl -sS "$SCWRAP_INSTANCE_URL/scrapers/scwrap/earthquakes/source" \
   -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN"
 ```
 
@@ -138,11 +138,11 @@ curl -sS "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/source" \
 ```json
 {
   "buildId": "…",
-  "deployedBy": "default",
+  "deployedBy": "admin/default",
   "digest": "…",
   "entry": "earthquakes.ts",
   "files": { "earthquakes.ts": "import { Deployment } from \"@scwrap/deploy\"; …" },
-  "id": "earthquakes",
+  "id": "scwrap/earthquakes",
   "installed": true,
   "releases": [
     { "digest": "…", "installed": true, "revision": "v2", "storedAt": 1764852000000 },
@@ -158,11 +158,11 @@ curl -sS "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/source" \
 | `files`, `entry` | The source by relative path, and the Release file whose default export is the Release. Pass both to `POST /builds` to build it again. A `scwrap-connections.d.ts` the build was sent is left out; the instance writes its own. |
 | `id`, `revision`, `digest` | The Release this source built. |
 | `installed` | Whether this Release is the one installed now. |
-| `buildId`, `deployedBy` | The build that first deployed this Release, and the name of the token that sent it: `default` or an [access table](infrastructure.md#the-access-table) entry. |
+| `buildId`, `deployedBy` | The build that first deployed this Release, and the name of the token that sent it, such as `christof/ci`. |
 | `storedAt` | When the instance kept this source, in milliseconds since the epoch. |
 | `releases` | Every Release of this Scraper whose source the instance keeps, newest first. |
 
-The instance keeps the source of every Release a build deploys, next to its artifact, for as long as it keeps the artifact ([What is stored where](deployment-service.md#what-is-stored-where)), so a Release a later deploy replaced keeps its source too. A Release deployed before `@scwrap/instance` 0.14.0 has none until it is deployed again: reading it answers 404 `source_not_found`, as does a digest whose source is not kept. A Scraper the token may not `read` answers 404 `unknown_scraper`, and a `digest` that is not 64 hexadecimal characters answers 400 `invalid_digest`.
+The instance keeps the source of every Release a build deploys, next to its artifact, for as long as it keeps the artifact ([What is stored where](deployment-service.md#what-is-stored-where)), so a Release a later deploy replaced keeps its source too. A Release deployed before `@scwrap/instance` 0.14.0 has none until it is deployed again: reading it answers 404 `source_not_found`, as does a digest whose source is not kept. A Scraper the token's user may not see answers 404 `unknown_scraper`, and a `digest` that is not 64 hexadecimal characters answers 400 `invalid_digest`.
 
 ### GET /results/&lt;resultId&gt;
 
@@ -176,10 +176,10 @@ The instance keeps the source of every Release a build deploys, next to its arti
   "input": { "minMagnitude": "significant", "period": "week" },
   "resultId": "…",
   "revision": "v1",
-  "scraper": "earthquakes",
+  "scraper": "scwrap/earthquakes",
   "startedAt": 1795099990000,
   "status": "completed",
-  "tokenName": "default",
+  "tokenName": "christof/nightly",
   "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
   "traceUrl": "https://grafana.example.com/explore?panes=…4bf92f3577b34da6a3ce929d0e0e4736…"
 }
@@ -194,7 +194,7 @@ The instance keeps the source of every Release a build deploys, next to its arti
 | `digest` | The digest of the Release's Worker module. |
 | `implementationDigest` | The digest of the code that ran, the same as `digest`. |
 | `startedAt`, `endedAt` | Milliseconds since the epoch. `endedAt` is `null` while running. |
-| `tokenName` | The name of the token that started the Run: `default` for the admin token, or the name of an [access table entry](infrastructure.md#the-access-table). Older records may have none. |
+| `tokenName` | The name of the token that started the Run, `<user>/<label>`, such as `christof/nightly`, or `admin/default` for the admin token when no user holds it. Older records may have `default` or none. |
 | `traceId`, `traceUrl` | The Run's trace: its 32-hex OTLP trace ID, and a link to it when the instance has a [trace link](tracing.md#linking-a-record-to-its-trace). Only on records of an instance that exports traces. |
 
 A `running` record belongs to a Run that is still executing. Reading it asks the Run's owner; when the owner has died or never existed, the record is first marked `failed` with the error `Run abandoned: its owner stopped before the Run ended`. Its stored items are kept; the items of its last unstored chunk are lost. A Run that a [forced deploy](deployment-service.md#forcing-a-deploy) stopped is `failed` with an error that starts `Run stopped by deploy <deploymentId>`, and keeps every item it produced. One whose owner Cloudflare reset during a deploy anyway is `failed` with an error that starts `Run cut by a deploy`.
@@ -267,7 +267,7 @@ The schema is `ErrorBody` in [`@scwrap/client/protocol`](../client/client.md#the
 Run records and items are deleted when the instance's result retention runs out: `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` days after they were written, 30 by default and at most 3650 ([Variables](infrastructure.md#variables)). Changing the setting changes the lifecycle rule for objects already stored too. The instance keeps no archive, so to keep results longer, copy them out before then: page through a Scraper's runs list and save the items of every Run that has ended.
 
 ```sh
-scraper=earthquakes
+scraper=scwrap/earthquakes
 cursor=""
 mkdir -p "export/$scraper"
 while :; do
@@ -288,7 +288,7 @@ Each Run leaves its record as `<resultId>.json` and its items as `<resultId>.ndj
 
 ## Rate limits
 
-An instance has no rate limiter and no quota of its own. Every request with a valid token is served, and every accepted Run starts at once in its own Run owner, so a caller that starts a thousand Runs gets a thousand Runs, each costing what its Scraper costs ([Monthly cost](infrastructure.md#monthly-cost)). Give each caller its own [access table entry](infrastructure.md#the-access-table) to tell callers apart, and limit callers on your side.
+An instance has no rate limiter and no quota of its own. Every request with a valid token is served, and every accepted Run starts at once in its own Run owner, so a caller that starts a thousand Runs gets a thousand Runs, each costing what its Scraper costs ([Monthly cost](infrastructure.md#monthly-cost)). Give each caller its own [token](infrastructure.md#adding-someone) to tell callers apart, and limit callers on your side.
 
 What stops a request is a Cloudflare platform limit ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [Durable Objects limits](https://developers.cloudflare.com/durable-objects/platform/limits/)). A caller sees one of these:
 

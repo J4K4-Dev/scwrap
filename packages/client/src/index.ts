@@ -98,16 +98,21 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
     Output extends Schema.Top,
     Error extends Schema.Top,
   >(
-    definition: ScraperDefinition<Tag, Input, Output, Error>
+    definition: ScraperDefinition<Tag, Input, Output, Error>,
+    placement: { readonly owner?: string } = {}
   ) => {
     const target = Scraper.rpc(definition);
+    const idOf = (tag: string) => `${placement.owner ?? "scwrap"}/${tag}`;
+
+    const pathOf = (tag: string) =>
+      `${url.origin}/scrapers/${idOf(tag).split("/").map(encodeURIComponent).join("/")}`;
 
     const check = Effect.fn("Client.checkResult")(function* check(
       record: typeof ResultRecord.Type
     ) {
       const rpc = yield* target;
 
-      if (record.scraper !== rpc._tag) {
+      if (record.scraper !== idOf(rpc._tag)) {
         return yield* new ClientFailure({ reason: "Result identity mismatch" });
       }
 
@@ -153,7 +158,7 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
       );
 
       const request = yield* HttpClientRequest.post(
-        `${url.origin}/scrapers/${encodeURIComponent(rpc._tag)}/run`
+        `${pathOf(rpc._tag)}/run`
       ).pipe(
         HttpClientRequest.bodyJson(encoded),
         Effect.map(
@@ -272,9 +277,7 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
         }
 
         const response = yield* send(
-          HttpClientRequest.get(
-            `${url.origin}/scrapers/${encodeURIComponent(rpc._tag)}/runs?${query.toString()}`
-          )
+          HttpClientRequest.get(`${pathOf(rpc._tag)}/runs?${query.toString()}`)
         );
 
         const listed = yield* HttpClientResponse.schemaBodyJson(RunList)(
@@ -285,7 +288,7 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
           )
         );
 
-        if (listed.runs.some((record) => record.scraper !== rpc._tag)) {
+        if (listed.runs.some((record) => record.scraper !== idOf(rpc._tag))) {
           return yield* new ClientFailure({
             reason: "Result identity mismatch",
           });

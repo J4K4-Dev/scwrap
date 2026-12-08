@@ -40,7 +40,7 @@ createClient({ instance, token })
 | Option | Meaning |
 | --- | --- |
 | `instance` | The instance's HTTPS origin, without path, credentials, query or fragment. |
-| `token` | A token with `run` on the Scrapers it calls, from an [access table entry](../instance/infrastructure.md#the-access-table), as a `Redacted` value. |
+| `token` | A [user's](../instance/infrastructure.md#users) token whose user may run the Scrapers it calls, as a `Redacted` value. |
 
 `createClient` returns an Effect. It fails with `ClientFailure` when the URL is not an acceptable origin.
 
@@ -51,6 +51,7 @@ The client needs an `HttpClient`. Provide `FetchHttpClient.layer`, plain, withou
 | Call | Does |
 | --- | --- |
 | `client.catalog()` | Reads the installed Release identities and the instance's generation. |
+| `client.scraper(Definition, { owner? })` | Picks the Scraper `<owner>/<tag>`: the Definition's tag under `owner`, `"scwrap"` unless given. Pass your user, such as `{ owner: "christof" }`, for your own Scraper. The calls below act on it. |
 | `client.scraper(Definition).stream(input, { idempotencyKey? })` | Starts a Run, waits for it to end and streams its items; fails with the Scraper's declared error if the Run failed. |
 | `client.scraper(Definition).start(input, { idempotencyKey? })` | Starts a Run and returns its `running` result record at once. A repeat with the same `idempotencyKey` returns the original Run's record as stored now. |
 | `client.scraper(Definition).run(input, { idempotencyKey? })` | Starts a Run, reads its record every 2 seconds until it ends and returns the final record. |
@@ -122,7 +123,7 @@ class ClientFailure {
 - **No Promise API.** It is Effect-first. Wrap it with `Effect.runPromise` at the edge of your program.
 
 > [!WARNING]
-> Never give the client the admin token: it can also deploy and change the instance. Use the client from servers and Workers, never from a browser. Give each caller its own [access table entry](../instance/infrastructure.md#the-access-table), with `run` on the Scrapers it calls.
+> Never give the client an admin's token: it can also change the instance. Use the client from servers and Workers, never from a browser. Give each caller its own token with `scwrap tokens create` ([Users](../instance/infrastructure.md#users)).
 
 ## The protocol
 

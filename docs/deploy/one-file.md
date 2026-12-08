@@ -84,7 +84,7 @@ A cold build takes up to a minute, a warm one about 10 seconds. `check` deploys 
 pnpm dlx @scwrap/deploy@<version> deploy hn-top.ts
 ```
 
-`deploy <file>` sends the same build with `deploy: true`: the instance deploys the Release it built, and the CLI keeps the request in a [journal](cli.md#the-journal) for `retry`. An [access table entry](../instance/infrastructure.md#the-access-table) with `deploy` on the Scraper's ID, or a prefix of it, is enough. Settings are keyed by Scraper ID on the instance, and the Release uses the [connections](../instance/credentials.md#connections) of the token that deployed it, as for any other Release.
+`deploy <file>` sends the same build with `deploy: true`: the instance deploys the Release it built, and the CLI keeps the request in a [journal](cli.md#the-journal) for `retry`. Any [user's](../instance/infrastructure.md#users) token is enough: the Release goes under that user's prefix, such as `christof/hn-top`, and stays private until they share it. Settings are keyed by Scraper ID on the instance, and a private Release uses its owner's [connections](../instance/credentials.md#connections), as for any other Release.
 
 `npx @scwrap/deploy@<version>` works the same way as `pnpm dlx`.
 

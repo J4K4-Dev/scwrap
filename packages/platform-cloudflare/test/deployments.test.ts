@@ -12,6 +12,7 @@ import {
   installInstance,
   serveConnectForm,
   serveDeploymentRequest,
+  serveTokenLink,
 } from "../src/deployment-http.js";
 import {
   DeploymentError,
@@ -218,7 +219,12 @@ describe("deploy service", () => {
         const h = yield* harness();
 
         const tokens = [
-          { name: "default", sha256: yield* digest("owner-token") },
+          {
+            admin: true,
+            name: "default",
+            sha256: yield* digest("owner-token"),
+            user: "jakob",
+          },
         ];
 
         const rotate = (name: string, value: string, bearer = "owner-token") =>
@@ -370,7 +376,12 @@ describe("deploy service", () => {
         const token = Redacted.make("owner-token");
 
         const tokens = [
-          { name: "default", sha256: yield* digest(Redacted.value(token)) },
+          {
+            admin: true,
+            name: "default",
+            sha256: yield* digest(Redacted.value(token)),
+            user: "jakob",
+          },
         ];
 
         const transport = HttpClient.make((request) =>
@@ -396,9 +407,10 @@ describe("deploy service", () => {
         expect(state.releases).toEqual([
           {
             digest: release.digest,
-            id: "source",
+            id: "scwrap/source",
             isolation: "dynamic-worker",
             revision: "v3",
+            sharing: "run",
           },
         ]);
         expect(state).toMatchObject({ pendingDeploymentId: null });
@@ -416,8 +428,18 @@ describe("deploy service", () => {
         const h = yield* harness();
 
         const tokens = [
-          { name: "ci", sha256: yield* digest("ci-secret") },
-          { name: "laptop", sha256: yield* digest("laptop-secret") },
+          {
+            admin: true,
+            name: "ci",
+            sha256: yield* digest("ci-secret"),
+            user: "jakob",
+          },
+          {
+            admin: true,
+            name: "laptop",
+            sha256: yield* digest("laptop-secret"),
+            user: "jakob",
+          },
         ];
 
         const read = (path: string, secret: string) =>
@@ -479,13 +501,13 @@ describe("deploy service", () => {
         expect(yield* read("/deployments/history", "ci-secret")).toEqual({
           platforms: [],
           releases: {
-            source: [
+            "jakob/source": [
               {
                 deployedAt: 0,
                 deployedBy: "laptop",
                 deploymentId: "two",
                 digest: v2.digest,
-                id: "source",
+                id: "jakob/source",
                 revision: "v2",
               },
               {
@@ -493,7 +515,7 @@ describe("deploy service", () => {
                 deployedBy: "ci",
                 deploymentId: "one",
                 digest: v1.digest,
-                id: "source",
+                id: "jakob/source",
                 revision: "v1",
               },
             ],
@@ -507,7 +529,15 @@ describe("deploy service", () => {
     () =>
       Effect.gen(function* outsideUpload() {
         const h = yield* harness();
-        const tokens = [{ name: "default", sha256: yield* digest("owner") }];
+
+        const tokens = [
+          {
+            admin: true,
+            name: "default",
+            sha256: yield* digest("owner"),
+            user: "jakob",
+          },
+        ];
 
         const internal = { authorization: "Bearer owner" };
         const external = { ...internal, [callerHeader]: "external" };
@@ -554,9 +584,12 @@ describe("deploy service", () => {
         ).toBe(400);
         expect(
           (yield* h.service.catalog()).releases.map((release) => release.id)
-        ).toEqual(["built"]);
+        ).toEqual(["jakob/built"]);
         expect(
-          yield* post({ deploymentId: "removal", remove: "built" }, external)
+          yield* post(
+            { deploymentId: "removal", remove: "jakob/built" },
+            external
+          )
         ).toBe(200);
         expect((yield* h.service.catalog()).releases).toEqual([]);
       })
@@ -648,7 +681,12 @@ describe("deploy service", () => {
         const token = Redacted.make("owner-token");
 
         const tokens = [
-          { name: "default", sha256: yield* digest(Redacted.value(token)) },
+          {
+            admin: true,
+            name: "default",
+            sha256: yield* digest(Redacted.value(token)),
+            user: "jakob",
+          },
         ];
 
         const transport = HttpClient.make((request) =>
@@ -681,7 +719,9 @@ describe("deploy service", () => {
 
         const catalog = yield* h.service.catalog();
 
-        expect(catalog.releases.map((release) => release.id)).toEqual(["kept"]);
+        expect(catalog.releases.map((release) => release.id)).toEqual([
+          "scwrap/kept",
+        ]);
 
         const installed = [...h.versions.values()]
           .find((version) => version.id === status.versionId)
@@ -747,7 +787,12 @@ describe("deploy service", () => {
         const token = Redacted.make("owner-token");
 
         const tokens = [
-          { name: "default", sha256: yield* digest(Redacted.value(token)) },
+          {
+            admin: true,
+            name: "default",
+            sha256: yield* digest(Redacted.value(token)),
+            user: "jakob",
+          },
         ];
 
         const request = (value: string) =>
@@ -841,7 +886,12 @@ describe("deploy service", () => {
         const token = Redacted.make("instance-token");
 
         const tokens = [
-          { name: "default", sha256: yield* digest(Redacted.value(token)) },
+          {
+            admin: true,
+            name: "default",
+            sha256: yield* digest(Redacted.value(token)),
+            user: "jakob",
+          },
         ];
 
         const client = HttpClient.make((request, url) =>
@@ -1296,18 +1346,20 @@ describe("deploy service", () => {
             deployedBy: null,
             deploymentId: "c",
             digest: next.digest,
-            id: "earthquakes",
+            id: "scwrap/earthquakes",
             isolation: "dynamic-worker",
             revision: "v2",
+            sharing: "run",
           },
           {
             deployedAt: 0,
             deployedBy: null,
             deploymentId: "b",
             digest: browser.digest,
-            id: "rendered",
+            id: "scwrap/rendered",
             isolation: "dynamic-worker",
             revision: "browser-v1",
+            sharing: "run",
           },
         ]);
         expect(d.manifest.generation).not.toBe(c.manifest.generation);
@@ -1536,7 +1588,14 @@ describe("deploy service", () => {
         const unauthorized = yield* serveDeploymentRequest(
           h.service,
           new Request("https://instance/deployments", { body, method: "POST" }),
-          [{ name: "default", sha256: yield* digest("owner-token") }]
+          [
+            {
+              admin: true,
+              name: "default",
+              sha256: yield* digest("owner-token"),
+              user: "jakob",
+            },
+          ]
         );
 
         expect(unauthorized.status).toBe(401);
@@ -1548,7 +1607,14 @@ describe("deploy service", () => {
             headers: { authorization: "Bearer owner-token" },
             method: "POST",
           }),
-          [{ name: "default", sha256: yield* digest("owner-token") }]
+          [
+            {
+              admin: true,
+              name: "default",
+              sha256: yield* digest("owner-token"),
+              user: "jakob",
+            },
+          ]
         );
 
         expect(rejected.status).toBe(400);
@@ -1564,7 +1630,14 @@ describe("deploy service", () => {
             headers: { authorization: "Bearer owner-token" },
             method: "POST",
           }),
-          [{ name: "default", sha256: yield* digest("owner-token") }]
+          [
+            {
+              admin: true,
+              name: "default",
+              sha256: yield* digest("owner-token"),
+              user: "jakob",
+            },
+          ]
         );
 
         expect(misrouted.status).toBe(400);
@@ -1661,7 +1734,7 @@ describe("Release isolation", () => {
 
         expect(uploaded).not.toContain(`release-${isolated.digest}.mjs`);
         expect(installed).toContain(
-          `"isolated":{isolated:true,identity:{"digest":"${isolated.digest}","id":"isolated","revision":"v2"},deployedAt:0,deployedBy:null}`
+          `"scwrap/isolated":{isolated:true,identity:{"digest":"${isolated.digest}","id":"scwrap/isolated","revision":"v2"},deployedAt:0,deployedBy:null,sharing:"run"}`
         );
         expect(h.artifacts.get(`releases/${isolated.digest}.mjs`)).toBe(
           isolated.code
@@ -1670,16 +1743,22 @@ describe("Release isolation", () => {
           h.artifacts.get(`sdk/${yield* digest("export const sdk=1")}.mjs`)
         ).toBe("export const sdk=1");
         expect((yield* h.service.catalog()).releases).toEqual([
-          { digest: isolated.digest, id: "isolated", revision: "v2" },
+          {
+            digest: isolated.digest,
+            id: "scwrap/isolated",
+            revision: "v2",
+            sharing: "run",
+          },
         ]);
         expect(
           (yield* h.service.catalog({ isolation: true })).releases
         ).toEqual([
           {
             digest: isolated.digest,
-            id: "isolated",
+            id: "scwrap/isolated",
             isolation: "dynamic-worker",
             revision: "v2",
+            sharing: "run",
           },
         ]);
       })
@@ -1756,7 +1835,7 @@ describe("rollback and platform compatibility", () => {
 
         expect(named.status).toBe(404);
         expect(named.message).toBe(
-          "No earlier alpha revision v0 that this instance can run is recorded; recorded revisions: v1; skipped Node releases, which an instance no longer runs: v0"
+          "No earlier scwrap/alpha revision v0 that this instance can run is recorded; recorded revisions: v1; skipped Node releases, which an instance no longer runs: v0"
         );
 
         yield* h.service.deploy(
@@ -1768,7 +1847,12 @@ describe("rollback and platform compatibility", () => {
         );
 
         expect((yield* h.service.catalog()).releases).toEqual([
-          { digest: first.digest, id: "alpha", revision: "v1" },
+          {
+            digest: first.digest,
+            id: "scwrap/alpha",
+            revision: "v1",
+            sharing: "run",
+          },
         ]);
       })
   );
@@ -1804,8 +1888,18 @@ describe("rollback and platform compatibility", () => {
         );
 
         expect((yield* h.service.catalog()).releases).toEqual([
-          { digest: first.digest, id: "alpha", revision: "v1" },
-          { digest: other.digest, id: "beta", revision: "v1" },
+          {
+            digest: first.digest,
+            id: "scwrap/alpha",
+            revision: "v1",
+            sharing: "run",
+          },
+          {
+            digest: other.digest,
+            id: "scwrap/beta",
+            revision: "v1",
+            sharing: "run",
+          },
         ]);
         expect(installedOf(h, back.manifest.versionId)).toContain(
           `"digest":"${first.digest}"`
@@ -1825,8 +1919,9 @@ describe("rollback and platform compatibility", () => {
 
         expect((yield* h.service.catalog()).releases[0]).toEqual({
           digest: second.digest,
-          id: "alpha",
+          id: "scwrap/alpha",
           revision: "v2",
+          sharing: "run",
         });
 
         const unknown = yield* Effect.flip(
@@ -1898,7 +1993,14 @@ describe("rollback and platform compatibility", () => {
         expect(yield* h.service.catalog()).toMatchObject({
           pendingDeploymentId: null,
           platformDigest: before,
-          releases: [{ digest: release.digest, id: "alpha", revision: "v1" }],
+          releases: [
+            {
+              digest: release.digest,
+              id: "scwrap/alpha",
+              revision: "v1",
+              sharing: "run",
+            },
+          ],
         });
       })
   );
@@ -2008,7 +2110,7 @@ describe("rollback and platform compatibility", () => {
         ).toEqual([
           {
             digest: release.digest,
-            id: "alpha",
+            id: "scwrap/alpha",
             missing: ["Stream"],
             revision: "v4",
           },
@@ -2053,16 +2155,74 @@ describe("rollback and platform compatibility", () => {
   );
 });
 
-describe("access table", () => {
+describe("users and sharing", () => {
   it.effect(
-    "binds the applied table to every later version, through deploys, platform upgrades, rollbacks and secret rotations, until another table replaces it",
+    "an admin adds a user whose link shows the token once, and only admins add users",
     () =>
-      Effect.gen(function* accessTable() {
+      Effect.gen(function* tokenLink() {
+        const h = yield* harness();
+        const admin = { admin: true, name: "admin/default", user: "admin" };
+        const anna = { admin: false, name: "anna/default", user: "anna" };
+
+        const issued = yield* h.service.issueToken(admin, "anna", "default", {
+          create: true,
+        });
+
+        expect(issued.name).toBe("anna/default");
+
+        const page = (method: "GET" | "POST") =>
+          serveTokenLink(
+            h.service,
+            new Request(`https://scwrap.test/t/${issued.requestId}`, {
+              method,
+            })
+          ).pipe(
+            Effect.flatMap((response) =>
+              Effect.promise(response.text.bind(response)).pipe(
+                Effect.map((text) => ({ status: response.status, text }))
+              )
+            )
+          );
+
+        const opened = yield* page("GET");
+
+        expect(opened.status).toBe(200);
+        expect(opened.text).not.toContain("scw_");
+
+        const revealed = yield* page("POST");
+
+        const token = /value="(?<token>scw_[\w-]+)"/u.exec(revealed.text)
+          ?.groups?.token;
+
+        expect(revealed.status).toBe(200);
+        expect(token).toBeDefined();
+        expect((yield* page("POST")).status).toBe(410);
+        expect((yield* h.service.users).anna).toEqual({
+          admin: false,
+          tokens: { default: yield* digest(token ?? "") },
+        });
+
+        const refused = yield* Effect.exit(
+          h.service.issueToken(anna, "bob", "default", { create: true })
+        );
+
+        expect(Exit.isFailure(refused)).toBe(true);
+
+        yield* h.service.revokeToken(anna, "anna", "default");
+
+        expect((yield* h.service.users).anna?.tokens).toEqual({});
+      })
+  );
+
+  it.effect(
+    "binds the applied users table to every later version, through deploys, platform upgrades, rollbacks and secret rotations, until another table replaces it",
+    () =>
+      Effect.gen(function* usersTable() {
         const h = yield* harness();
         const sha256 = "a".repeat(64);
 
-        const table = (scrapers: readonly string[]) => ({
-          anna: { rules: [{ roles: ["run"], scrapers }], sha256 },
+        const table = (label: string) => ({
+          anna: { tokens: { [label]: sha256 } },
         });
 
         const accessOf = () =>
@@ -2080,9 +2240,9 @@ describe("access table", () => {
 
         const applied = yield* h.service.deploy(
           JSON.stringify({
-            access: table(["anna-*"]),
-            deploymentId: "access-1",
+            deploymentId: "users-1",
             expectedGeneration: h.initial.manifest.generation,
+            users: table("laptop"),
           })
         );
 
@@ -2090,20 +2250,19 @@ describe("access table", () => {
         expect(applied.manifest.generation).not.toBe(
           h.initial.manifest.generation
         );
-        expect(accessOf()).toEqual([table(["anna-*"])]);
-        expect(JSON.parse((yield* h.service.access) ?? "null")).toEqual(
-          table(["anna-*"])
-        );
+        expect(accessOf()).toEqual([table("laptop")]);
+        expect(yield* h.service.users).toEqual(table("laptop"));
 
         const deployed = yield* h.service.deploy(
           JSON.stringify({
-            artifact: yield* artifact("anna-quotes", "r1"),
+            artifact: yield* artifact("quotes", "r1"),
             deploymentId: "release",
             expectedGeneration: applied.manifest.generation,
-          })
+          }),
+          { admin: false, name: "anna/laptop", user: "anna" }
         );
 
-        expect(accessOf()).toEqual([table(["anna-*"])]);
+        expect(accessOf()).toEqual([table("laptop")]);
 
         const upgraded = yield* h.service.deploy(
           JSON.stringify({
@@ -2122,7 +2281,7 @@ describe("access table", () => {
           })
         );
 
-        expect(accessOf()).toEqual([table(["anna-*"])]);
+        expect(accessOf()).toEqual([table("laptop")]);
 
         const back = yield* h.service.deploy(
           JSON.stringify({
@@ -2132,19 +2291,19 @@ describe("access table", () => {
           })
         );
 
-        expect(accessOf()).toEqual([table(["anna-*"])]);
+        expect(accessOf()).toEqual([table("laptop")]);
 
         const replaced = yield* h.service.deploy(
           JSON.stringify({
-            access: table(["quotes"]),
-            deploymentId: "access-2",
+            deploymentId: "users-2",
             expectedGeneration: back.manifest.generation,
+            users: table("ci"),
           })
         );
 
-        expect(accessOf()).toEqual([table(["quotes"])]);
+        expect(accessOf()).toEqual([table("ci")]);
         expect(replaced.manifest.releases.map(({ id }) => id)).toEqual([
-          "anna-quotes",
+          "anna/quotes",
         ]);
 
         const { uploads } = h.remote;
@@ -2152,9 +2311,229 @@ describe("access table", () => {
         yield* h.service.rotate("SCRAPER_SETTINGS", "{}");
 
         expect(h.remote.uploads).toBe(uploads + 1);
-        expect(JSON.parse((yield* h.service.access) ?? "null")).toEqual(
-          table(["quotes"])
+        expect(yield* h.service.users).toEqual(table("ci"));
+      })
+  );
+
+  it.effect(
+    "keeps a user's Scraper private until they share it, lets others deploy it only once shared for editing, and keeps scwrap/ Scrapers to admins",
+    () =>
+      Effect.gen(function* sharing() {
+        const h = yield* harness();
+        const anna = { admin: false, name: "anna/ci", user: "anna" };
+        const bob = { admin: false, name: "bob/ci", user: "bob" };
+        const admin = { admin: true, name: "admin/default", user: "admin" };
+
+        const tokens = yield* Effect.forEach([anna, bob, admin], (caller) =>
+          digest(`${caller.user}-secret`).pipe(
+            Effect.map((sha256) => ({ ...caller, sha256 }))
+          )
         );
+
+        const command = Effect.fnUntraced(function* command(
+          body: Readonly<Record<string, Schema.Json>>,
+          caller: typeof anna | null,
+          deploymentId: string
+        ) {
+          return yield* h.service.deploy(
+            JSON.stringify({
+              ...body,
+              deploymentId,
+              expectedGeneration: (yield* h.service.catalog()).generation,
+            }),
+            caller
+          );
+        });
+
+        const refusal = (
+          body: Readonly<Record<string, Schema.Json>>,
+          caller: typeof anna | null,
+          deploymentId: string
+        ) =>
+          Effect.flip(command(body, caller, deploymentId)).pipe(
+            Effect.map(({ message, status }) => ({ message, status }))
+          );
+
+        const listedBy = (user: string) =>
+          serveDeploymentRequest(
+            h.service,
+            new Request("https://instance.example/deployments", {
+              headers: { authorization: `Bearer ${user}-secret` },
+            }),
+            tokens
+          ).pipe(
+            Effect.flatMap((response) =>
+              Effect.tryPromise(response.json.bind(response))
+            ),
+            Effect.map((body) =>
+              Schema.decodeUnknownSync(
+                Schema.Struct({
+                  releases: Schema.Array(
+                    Schema.Struct({ id: Schema.String, sharing: Schema.String })
+                  ),
+                })
+              )(body).releases.map(
+                (release) => `${release.id} ${release.sharing}`
+              )
+            )
+          );
+
+        const quotes = yield* artifact("quotes", "v1");
+
+        yield* command({ artifact: quotes }, anna, "anna-v1");
+
+        expect(yield* listedBy("anna")).toEqual(["anna/quotes private"]);
+        expect(yield* listedBy("admin")).toEqual(["anna/quotes private"]);
+        expect(yield* listedBy("bob")).toEqual([]);
+
+        const v2 = yield* artifact("quotes", "v2");
+
+        expect(
+          (yield* refusal({ artifact: v2, owner: "anna" }, bob, "bob-private"))
+            .status
+        ).toBe(403);
+        expect(
+          (yield* refusal(
+            { share: "anna/quotes", sharing: "run" },
+            bob,
+            "bob-share"
+          )).status
+        ).toBe(403);
+
+        h.artifacts.set(
+          `sources/anna/quotes/${quotes.digest}.json`,
+          JSON.stringify({
+            files: {
+              "quotes.ts":
+                'export default browserUse({ connection: "eu" }).pipe(x);',
+            },
+          })
+        );
+
+        const unshared = yield* refusal(
+          { share: "anna/quotes", sharing: "run" },
+          anna,
+          "share-unshared"
+        );
+
+        expect(unshared.status).toBe(409);
+        expect(unshared.message).toContain("no_shared_connection");
+        expect(unshared.message).toContain('browser-use "eu"');
+        expect(yield* listedBy("bob")).toEqual([]);
+
+        h.artifacts.delete(`sources/anna/quotes/${quotes.digest}.json`);
+
+        yield* command(
+          { share: "anna/quotes", sharing: "run" },
+          anna,
+          "share-run"
+        );
+
+        expect(yield* listedBy("bob")).toEqual(["anna/quotes run"]);
+        expect(
+          (yield* refusal({ artifact: v2, owner: "anna" }, bob, "bob-run"))
+            .status
+        ).toBe(403);
+
+        const staged = (buildId: string, code: string) =>
+          h.artifacts.set(
+            `builds/${buildId}/source.json`,
+            JSON.stringify({ entry: "quotes.ts", files: { "quotes.ts": code } })
+          );
+
+        const builtWithEu = yield* artifact("quotes", "v3");
+
+        staged(
+          "b3",
+          'export default browserUse({ connection: "eu" }).pipe(x);'
+        );
+
+        const builtUnshared = yield* refusal(
+          { artifact: builtWithEu },
+          anna,
+          "build-b3"
+        );
+
+        expect(builtUnshared.status).toBe(409);
+        expect(builtUnshared.message).toContain("no_shared_connection");
+        expect(builtUnshared.message).toContain('browser-use "eu"');
+        expect(
+          (yield* h.service.catalog()).releases.map(({ revision }) => revision)
+        ).toEqual(["v1"]);
+
+        const builtPlain = yield* artifact("quotes", "v4");
+
+        staged("b4", "export default Deployment.worker({});");
+        yield* command({ artifact: builtPlain }, anna, "build-b4");
+
+        expect(
+          (yield* h.service.catalog()).releases.map(({ revision }) => revision)
+        ).toEqual(["v4"]);
+
+        yield* h.service.connect(
+          { admin: true, name: "admin" },
+          JSON.stringify({
+            name: "eu",
+            provider: "browser-use",
+            secret: { key: "bu-shared" },
+            shared: true,
+          })
+        );
+        yield* command({ artifact: builtWithEu }, anna, "build-b3");
+
+        expect((yield* h.service.catalog()).releases).toEqual([
+          {
+            digest: builtWithEu.digest,
+            id: "anna/quotes",
+            revision: "v3",
+            sharing: "run",
+          },
+        ]);
+
+        yield* command(
+          { share: "anna/quotes", sharing: "edit" },
+          anna,
+          "share-edit"
+        );
+        yield* command({ artifact: v2, owner: "anna" }, bob, "bob-edit");
+
+        expect((yield* h.service.catalog()).releases).toEqual([
+          {
+            digest: v2.digest,
+            id: "anna/quotes",
+            revision: "v2",
+            sharing: "edit",
+          },
+        ]);
+
+        const letters = yield* artifact("letters", "v1");
+
+        yield* command({ artifact: letters }, null, "instance");
+
+        expect(yield* listedBy("bob")).toEqual([
+          "anna/quotes edit",
+          "scwrap/letters run",
+        ]);
+        expect(
+          (yield* refusal(
+            { artifact: letters, owner: "scwrap" },
+            bob,
+            "bob-scwrap"
+          )).status
+        ).toBe(403);
+        expect(
+          (yield* refusal(
+            { share: "scwrap/letters", sharing: "edit" },
+            null,
+            "scwrap-edit"
+          )).status
+        ).toBe(400);
+
+        yield* command({ artifact: letters, owner: "scwrap" }, admin, "admin");
+
+        expect(
+          (yield* h.service.catalog()).releases.map(({ id }) => id)
+        ).toEqual(["anna/quotes", "scwrap/letters"]);
       })
   );
 });
@@ -2349,16 +2728,17 @@ describe("connection links", () => {
             digest(`${name}-secret`).pipe(
               Effect.map((sha256) =>
                 name === "default"
-                  ? { name, sha256 }
-                  : {
-                      name,
-                      rules: [
-                        {
-                          roles: ["deploy" as const],
-                          scrapers: [`${name}-*`],
-                        },
-                      ],
+                  ? {
+                      admin: true,
+                      name: "admin/default",
                       sha256,
+                      user: "admin",
+                    }
+                  : {
+                      admin: false,
+                      name: `${name}/default`,
+                      sha256,
+                      user: name,
                     }
               )
             )

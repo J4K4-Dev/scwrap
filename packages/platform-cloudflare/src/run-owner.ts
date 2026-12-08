@@ -16,6 +16,7 @@ import {
 } from "effect";
 import { Headers, HttpClient, HttpTraceContext } from "effect/http";
 
+import { connectionOwner } from "./bearer.js";
 import { scraperSettings } from "./credentials.js";
 import type { CredentialsRefused, SettingsEnvironment } from "./credentials.js";
 import {
@@ -351,6 +352,10 @@ const execute = Effect.fn("Runtime.run")(function* execute(
             ),
             Effect.map((settings) =>
               sandboxItems(sandbox, run.input, {
+                connectionOwner: connectionOwner(
+                  spec.identity.id,
+                  spec.sharing
+                ),
                 deployedBy: spec.deployedBy ?? null,
                 runId: resultId,
                 settings,

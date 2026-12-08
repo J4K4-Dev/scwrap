@@ -98,7 +98,7 @@ Rules for the array:
 - **One Release per Scraper ID.** The CLI refuses a catalog with duplicate IDs.
 - **One module per Release.** Each Release is the default export of its own file, so one Release's bundle never pulls in another's code.
 - **No credentials.** The catalog is code. Secrets reach a Release through the instance, never through the catalog.
-- **One catalog per repository, several per instance.** Several repositories can deploy their catalogs to one instance. A deploy replaces only the Releases it names, so Releases from other catalogs stay installed. Scraper IDs must not collide across them: a Release with an installed ID replaces the installed one.
+- **One catalog per repository, several per instance.** Several repositories can deploy their catalogs to one instance. A deploy replaces only the Releases it names, so Releases from other catalogs stay installed. Each Release goes under its deploying user's prefix, `<owner>/<name>`, so names collide only under the same owner: a Release with an installed ID replaces the installed one.
 
 ## Choosing a revision
 

@@ -56,7 +56,7 @@ const sourceOf = Effect.fn("Releases.source")(function* sourceOf(file: string) {
 
   return {
     digest: yield* digest(JSON.stringify(source)).pipe(Effect.orDie),
-    request: BuildRequest.make({ ...source, deploy: true }),
+    request: BuildRequest.make({ ...source, deploy: true, owner: "scwrap" }),
   };
 });
 

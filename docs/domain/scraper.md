@@ -20,7 +20,7 @@ Scraper.make(id, { input, output, error })
 
 | Option | Meaning |
 | --- | --- |
-| `id` | The Scraper's ID. It names the Release on an instance, the route `/scrapers/<id>/run`, the stored result and the `scraper.id` span attribute. |
+| `id` | The Scraper's name. On an instance the Release's ID is `<owner>/<id>`, such as `scwrap/earthquakes`, which names the route `/scrapers/<owner>/<id>/run`, the stored result and the `scraper.id` span attribute. |
 | `input` | A schema for the Run's input. |
 | `output` | A schema for one item. |
 | `error` | A schema for every failure the Scraper can end with, usually a `Schema.Union` of error classes. |

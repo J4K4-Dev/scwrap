@@ -10,11 +10,15 @@ import {
   ConnectionProvider,
   DeploymentState,
   DeploymentStatus,
+  Sharing,
+  TokenLink,
+  UserList,
+  UserName,
 } from "@scwrap/deploy/protocol";
 import { Cause, Effect, Layer, Option, Schema } from "effect";
 import { McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 
-import { authorizedToken, deploysAny, readsAny } from "./bearer.js";
+import { authorizedToken } from "./bearer.js";
 import { serveBuildRequest } from "./build-route.js";
 import type { BuildRoute } from "./build-route.js";
 import { notInitialized, unauthorized } from "./error-body.js";
@@ -48,7 +52,19 @@ const deploymentId = Schema.String.check(
 );
 
 const scraperId = Schema.String.check(
-  Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u)
+  Schema.isPattern(
+    /^(?:[a-z0-9][a-z0-9-]{0,38}\/)?[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u
+  )
+).annotate({
+  description:
+    "The Scraper's ID, <owner>/<name>, such as christof/sa-transfers or scwrap/earthquakes for an instance Scraper",
+});
+
+const ownerParameter = Schema.optionalKey(
+  UserName.annotate({
+    description:
+      "Whose prefix the Scraper goes under; your own user unless given. Admins pass scwrap for an instance Scraper. Deploying under someone else's prefix needs their Scraper shared for editing.",
+  })
 );
 
 const buildTimes =
@@ -88,15 +104,23 @@ const tools = Toolkit.make(
   Tool.make("deploy_build", {
     ...answers,
     description: `Deploy the Release a passed check_scraper or deploy_scraper build bundled, by its buildId, without uploading or building the source again, replacing the installed Release with the same scraper id. A build still running answers status running: call deploy_build again with the same buildId once get_build shows it passed. A failed build deploys nothing. Calling again with the same buildId never deploys it twice. ${commandNote}`,
-    parameters: Schema.Struct({ buildId, force: command.force }),
+    parameters: Schema.Struct({
+      buildId,
+      force: command.force,
+      owner: ownerParameter,
+    }),
     success: BuildStatus,
   })
     .annotate(Tool.Idempotent, true)
     .annotate(Tool.Destructive, true),
   Tool.make("deploy_scraper", {
     ...answers,
-    description: `Build a Scraper like check_scraper and deploy the Release it built, replacing the installed Release with the same scraper id. Status running, or a deployment whose status is pending, means poll get_build with its buildId until the build failed or its deployment is active: a running build deploys on the first get_build that sees it pass. Calling again with the same files returns the same build and never deploys it twice. ${buildTimes}`,
-    parameters: Schema.Struct({ ...source, force: command.force }),
+    description: `Build a Scraper like check_scraper and deploy the Release it built, replacing the installed Release with the same scraper id. The Release file's Scraper name goes under your own prefix, <user>/<name>, unless owner says otherwise; a new Scraper is private until share_scraper shares it. Status running, or a deployment whose status is pending, means poll get_build with its buildId until the build failed or its deployment is active: a running build deploys on the first get_build that sees it pass. Calling again with the same files returns the same build and never deploys it twice. ${buildTimes}`,
+    parameters: Schema.Struct({
+      ...source,
+      force: command.force,
+      owner: ownerParameter,
+    }),
     success: BuildStatus,
   })
     .annotate(Tool.Idempotent, true)
@@ -199,6 +223,52 @@ const tools = Toolkit.make(
     }),
     success: ConnectionEntry,
   }).annotate(Tool.Destructive, true),
+  Tool.make("share_scraper", {
+    ...answers,
+    description: `Set who may use a Scraper you own: private (only you and admins), run (everyone on the instance may see and run it) or edit (everyone may also deploy, roll back and remove it). A shared Scraper runs only on shared connections, never on its owner's own keys, so sharing fails with no_shared_connection when one of its connections has no shared counterpart; an admin shares one with create_connection shared: true. scwrap/ Scrapers stay runnable by everyone and editable by admins. ${commandNote}`,
+    parameters: Schema.Struct({
+      deploymentId: command.deploymentId,
+      scraperId,
+      sharing: Sharing,
+    }),
+    success: DeploymentStatus,
+  }).annotate(Tool.Destructive, true),
+  Tool.make("list_users", {
+    ...answers,
+    description:
+      "Read who you are (user and token) and the instance's users with their token names, never the tokens; a non-admin sees only themselves.",
+    success: UserList,
+  }).annotate(Tool.Readonly, true),
+  Tool.make("add_user", {
+    ...answers,
+    description:
+      "Admin only. Add a person as a user and make their first token, <name>/default. The answer carries a url, valid for 24 hours and usable once, that shows the token; give it to the person. They then make more tokens for their agents and CI with create_token. Their Scrapers go under <name>/ and are private until they share them.",
+    parameters: Schema.Struct({
+      admin: Schema.optionalKey(Schema.Boolean),
+      name: UserName,
+    }),
+    success: TokenLink,
+  }),
+  Tool.make("create_token", {
+    ...answers,
+    description:
+      "Make another token for yourself, such as hermes or ci, named <user>/<name>; it acts as you. The answer carries a url, valid for 24 hours and usable once, that shows the token. Admins may pass user to make one for someone else.",
+    parameters: Schema.Struct({
+      name: Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,63}$/u)),
+      user: Schema.optionalKey(UserName),
+    }),
+    success: TokenLink,
+  }),
+  Tool.make("revoke_token", {
+    ...answers,
+    description:
+      "Revoke one of your tokens by name, such as hermes; it stops working within seconds. Admins may pass user to revoke someone else's.",
+    parameters: Schema.Struct({
+      name: Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,63}$/u)),
+      user: Schema.optionalKey(UserName),
+    }),
+    success: Schema.Struct({ revoked: Schema.String }),
+  }).annotate(Tool.Destructive, true),
   Tool.make("deployment_history", {
     ...answers,
     description:
@@ -208,7 +278,7 @@ const tools = Toolkit.make(
 );
 
 const instructions =
-  "Builds, deploys, removes and rolls back Scrapers on this private instance from their TypeScript source. Read get_authoring_guide before writing a Scraper. check_scraper typechecks and bundles, and deploy_build deploys a passed build by its buildId; deploy_scraper does both in one call. Builds answer a buildId to poll with get_build while the status is running; get_build_log shows a build's steps, compiler and bundler output, and list_builds lists recent builds. remove_scraper and rollback_scraper change the installed Releases; list_deployments, get_deployment and deployment_history read them, list_connections reads the provider connections a Release can use; create_connection answers a link where the person enters a provider key, get_connection_request tells when they did, and remove_connection removes one. deploy_build, deploy_scraper, remove_scraper and rollback_scraper change production.";
+  "Builds, deploys, removes and rolls back Scrapers on this private instance from their TypeScript source. Read get_authoring_guide before writing a Scraper. check_scraper typechecks and bundles, and deploy_build deploys a passed build by its buildId; deploy_scraper does both in one call. Builds answer a buildId to poll with get_build while the status is running; get_build_log shows a build's steps, compiler and bundler output, and list_builds lists recent builds. remove_scraper and rollback_scraper change the installed Releases; list_deployments, get_deployment and deployment_history read them, list_connections reads the provider connections a Release can use; create_connection answers a link where the person enters a provider key, get_connection_request tells when they did, and remove_connection removes one. deploy_build, deploy_scraper, remove_scraper and rollback_scraper change production. Each person has their own user and tokens: Scraper IDs are <owner>/<name>, a new Scraper is private to its owner, and share_scraper shares it with the instance as run or edit; scwrap/ Scrapers belong to the instance. list_users shows who you are, create_token and revoke_token manage your tokens, and add_user (admins) adds a person.";
 
 export interface McpRoute extends BuildRoute {
   readonly release: (request: Request) => Promise<Response>;
@@ -353,7 +423,7 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
   ): Effect.fn.Return<Response, Error> {
     const token = yield* authorizedToken(request, route.deployers);
 
-    if (Option.isNone(token) || !deploysAny(token.value)) {
+    if (Option.isNone(token)) {
       if (new URL(request.url).pathname !== "/deploy-mcp") {
         return yield* forwardToRelease(route, request);
       }
@@ -473,14 +543,20 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
     });
 
     const handlers = tools.toLayer({
+      add_user: (input) => send("/users", JSON.stringify(input), TokenLink),
       check_scraper: (files) =>
         send("/builds", JSON.stringify(files), BuildStatus),
       create_connection: (input) =>
         send("/connections/requests", JSON.stringify(input), ConnectionLink),
-      deploy_build: ({ buildId: id, force }) =>
+      create_token: (input) =>
+        send("/tokens", JSON.stringify(input), TokenLink),
+      deploy_build: ({ buildId: id, force, owner: chosen }) =>
         send(
           `/builds/${id}/deploy`,
-          JSON.stringify({ force: force === true ? true : undefined }),
+          JSON.stringify({
+            force: force === true ? true : undefined,
+            owner: chosen,
+          }),
           BuildStatus
         ),
       deploy_scraper: (files) =>
@@ -508,6 +584,7 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
       list_connections: () => send("/connections", null, ConnectionList),
       list_deployments: () =>
         send("/deployments?include=deployed,runs", null, Schema.JsonObject),
+      list_users: () => send("/users", null, UserList),
       remove_connection: ({ name, owner, provider }) =>
         send(
           `/connections/${provider}/${name}${owner === undefined ? "" : `?owner=${encodeURIComponent(owner)}`}`,
@@ -516,26 +593,50 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
           "DELETE"
         ),
       remove_scraper: (input) => submit("remove", input),
+      revoke_token: ({ name, user }) =>
+        send(
+          `/tokens/${user ?? token.value.user}/${name}`,
+          null,
+          Schema.Struct({ revoked: Schema.String }),
+          "DELETE"
+        ),
       rollback_scraper: (input) => submit("rollback", input),
+      share_scraper: ({ deploymentId: chosen, scraperId: id, sharing }) =>
+        Effect.gen(function* share() {
+          const { generation } = yield* send(
+            "/deployments",
+            null,
+            DeploymentState
+          );
+
+          return yield* send(
+            "/deployments",
+            JSON.stringify({
+              deploymentId:
+                chosen ??
+                `share-${id.replace("/", "-").slice(0, 60)}-${sharing}-${(generation ?? "initial").slice(0, 16)}`,
+              expectedGeneration: generation,
+              share: id,
+              sharing,
+            }),
+            DeploymentStatus
+          );
+        }),
     });
 
     return yield* serveMcp(
       request,
       {
-        instructions: readsAny(token.value)
-          ? `${instructions} ${runInstructions}`
-          : `${instructions} This token has no run access; a token with run access sees list_scrapers, run_scraper and the other run tools on this same server.`,
+        instructions: `${instructions} ${runInstructions}`,
         path:
           new URL(request.url).pathname === "/deploy-mcp"
             ? "/deploy-mcp"
             : "/mcp",
       },
-      readsAny(token.value)
-        ? Layer.mergeAll(
-            McpServer.toolkit(tools).pipe(Layer.provide(handlers)),
-            runTools(route, request)
-          )
-        : McpServer.toolkit(tools).pipe(Layer.provide(handlers))
+      Layer.mergeAll(
+        McpServer.toolkit(tools).pipe(Layer.provide(handlers)),
+        runTools(route, request)
+      )
     );
   }
 );
