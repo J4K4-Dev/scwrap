@@ -1,6 +1,6 @@
 ---
 title: Tracing
-description: Connect an instance to any OTLP traces backend, such as Axiom, Honeycomb or Grafana Cloud, and every Run becomes one trace that its result record names. Optional, with Axiom as the worked example and an Axiom Runs dashboard as code.
+description: Connect an instance to any OTLP traces backend, such as Grafana Cloud, a self-hosted Grafana with Tempo, Axiom or Honeycomb, and every Run becomes one trace that its result record names. Optional.
 ---
 
 Tracing is optional. Connect an instance to the OpenTelemetry (OTLP/HTTP) traces endpoint of the backend you already use, and the release Worker exports the spans of every request and Run to it. A Run's owner continues the trace of the request that started it, so one Run is one trace, and the Run's result record names it. An instance without a traces endpoint exports nothing and needs none of the variables below.
@@ -19,6 +19,31 @@ Set these optional [Stack variables](infrastructure.md#variables) and apply the 
 
 Planning the Stack checks them: an HTTPS URL, a JSON object of valid header names to strings, a known protocol, a link with `{traceId}`. Give the instance an ingest-only credential, never one that can read or manage the backend.
 
+### Grafana Cloud
+
+The stack's OTLP endpoint takes basic auth: the base64 of `<instance id>:<token>`, with a Cloud Access Policy token that has only the `traces:write` scope. The stack's OpenTelemetry page (Connections > Add new connection > OpenTelemetry (OTLP)) shows the endpoint and instance ID:
+
+```sh copy Copy Grafana Cloud Variables
+SCWRAP_INSTANCE_TRACES_URL=https://otlp-gateway-<zone>.grafana.net/otlp/v1/traces
+SCWRAP_INSTANCE_TRACES_HEADERS={"authorization":"Basic <base64 of instance id:token>"}
+SCWRAP_INSTANCE_TRACES_PROTOCOL=http/protobuf
+SCWRAP_INSTANCE_TRACES_LINK=https://<stack>.grafana.net/explore?schemaVersion=1&panes=<URL-encoded pane whose Tempo query is {traceId}>
+```
+
+The spans land in the stack's Tempo data source, `grafanacloud-<stack>-traces`. Open Explore with that data source and a TraceQL query of a trace ID, copy the URL, and put `{traceId}` where the ID was to get the link template.
+
+### A self-hosted Grafana with Tempo
+
+Point the instance at an OpenTelemetry Collector in front of Tempo, published over HTTPS, with a receiver that checks a bearer token ([`bearertokenauth`](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/bearertokenauthextension)):
+
+```sh copy Copy Collector Variables
+SCWRAP_INSTANCE_TRACES_URL=https://otlp.example.com/v1/traces
+SCWRAP_INSTANCE_TRACES_TOKEN=<the receiver's bearer token>
+SCWRAP_INSTANCE_TRACES_LINK=https://grafana.example.com/explore?schemaVersion=1&panes=<URL-encoded pane whose Tempo query is {traceId}>
+```
+
+The collector takes OTLP JSON and protobuf alike. [Where production's spans go](#where-productions-spans-go) shows such a setup, with counters for Runs and usage.
+
 ### Axiom
 
 Create a dataset of kind `otel:traces:v1`, such as `scwrap-traces-<stage>`, and an API token that can only ingest into it. Use the endpoint of the dataset's edge deployment:
@@ -29,8 +54,6 @@ SCWRAP_INSTANCE_TRACES_HEADERS={"x-axiom-dataset":"scwrap-traces-<stage>"}
 SCWRAP_INSTANCE_TRACES_TOKEN=<ingest-only API token>
 SCWRAP_INSTANCE_TRACES_LINK=https://app.axiom.co/<org-id>/trace?traceDataset=scwrap-traces-<stage>&traceId={traceId}
 ```
-
-[Axiom Runs dashboard](#axiom-runs-dashboard) adds a dashboard over that dataset.
 
 ### Honeycomb
 
@@ -44,34 +67,24 @@ SCWRAP_INSTANCE_TRACES_PROTOCOL=http/protobuf
 
 Use `https://api.eu1.honeycomb.io/v1/traces` for an EU team.
 
-### Grafana Cloud
-
-The stack's OTLP endpoint takes basic auth: the base64 of `<instance id>:<token>`, with a Cloud Access Policy token that has the `traces:write` scope. The stack's OpenTelemetry page shows the endpoint and instance ID:
-
-```sh copy Copy Grafana Cloud Variables
-SCWRAP_INSTANCE_TRACES_URL=https://otlp-gateway-<zone>.grafana.net/otlp/v1/traces
-SCWRAP_INSTANCE_TRACES_HEADERS={"authorization":"Basic <base64 of instance id:token>"}
-SCWRAP_INSTANCE_TRACES_PROTOCOL=http/protobuf
-```
-
 ### Any other backend or a collector
 
 Any endpoint that speaks OTLP/HTTP works the same way: its URL, its credential header in `SCWRAP_INSTANCE_TRACES_HEADERS`, and `http/protobuf` unless it documents JSON. The exporter speaks OTLP over HTTP only, so backends that take only gRPC need an OpenTelemetry Collector in front of them, reachable over HTTPS.
 
 ## Where production's spans go
 
-Production uses Axiom:
+Production sends its spans to the self-hosted Grafana stack on Jakob's server, declared in the private repository `J4K4-Dev/infra`:
 
 | | Production |
 | --- | --- |
-| Endpoint | `https://us-east-1.aws.edge.axiom.co/v1/traces`, OTLP JSON |
-| Headers | `{"x-axiom-dataset":"scwrap-traces-production"}` |
-| Dataset | `scwrap-traces-production` (kind `otel:traces:v1`, 30-day retention) |
-| Token | An ingest-only Axiom token for that dataset alone |
-| Link | `https://app.axiom.co/jakob-kruse-yy9n/trace?traceDataset=scwrap-traces-production&traceId={traceId}` |
-| Dashboard | Scwrap Runs (production), from the [Axiom Runs dashboard](#axiom-runs-dashboard) Stack |
+| Endpoint | `https://otlp-scwrap.j4k4.dev/v1/traces`, OTLP JSON: an OpenTelemetry Collector receiver of its own, which takes only traces and only with its bearer token |
+| Token | `SCWRAP_INSTANCE_TRACES_TOKEN`, the receiver's `SCWRAP_OTLP_TOKEN` |
+| Storage | Tempo, which keeps spans for 7 days |
+| Counters | The collector counts every `Runtime.run`, `Runtime.release` and `Credentials.*` span into Prometheus (`scwrap_spans_calls_total`, `scwrap_spans_duration_milliseconds`), and sums `scwrap.run.items` and each `scwrap.usage.*` number (`scwrap_run_items_total`, `scwrap_usage_<name>_total`), by Scraper, run status, error tag, capability, connection and token. Prometheus keeps them for 30 days, so usage outlives the spans. |
+| Link | `https://grafana.j4k4.dev/explore?…` with the trace ID as the Tempo query |
+| Dashboard | Scwrap production, at `https://grafana.j4k4.dev/d/scwrap`: Runs, failures, durations, failures by error tag, recent failed Runs, unavailable Releases, and Capability usage by connection, token and Scraper |
 
-The values live in the instance's OpenBao document.
+The instance's values live in its OpenBao document; the receiver's token, the collector, the dashboard and the counters live in `J4K4-Dev/infra`.
 
 ## What a trace holds
 
@@ -125,69 +138,41 @@ It carries the numbers each provider gives for that call:
 | `Credentials.firecrawlFetch` | `scwrap.usage.calls` (1). For Firecrawl Cloud also `scwrap.usage.credits`, the answer's `creditsUsed`; when the answer has none, `scwrap.usage.credits_estimated` is `true` and the credits are 1 for a successful scrape or map and 0 otherwise. |
 | `Credentials.browserClose` | `scwrap.usage.minutes`, the session's length: Browser Use's own `startedAt` to `finishedAt`, with `scwrap.usage.bytes`, its proxy traffic; for Browser Run, the time from opening to closing the session. |
 
-The instance stores no usage itself; the traces backend keeps it as long as its retention does. An instance without tracing has no record of usage. In Axiom, usage by connection and token over the query's time range, where a browser's `calls` counts its sessions by their `Credentials.browserClose` spans:
+The instance stores no usage itself; the traces backend keeps it as long as its retention does. An instance without tracing has no record of usage. In Tempo, the usage of every call over the time range, where a browser's minutes are on its `Credentials.browserClose` spans:
 
-```text copy Copy APL
-['scwrap-traces-production']
-| where name startswith "Credentials." and isnotempty(['attributes.custom']['scwrap.connection'])
-| extend connection = tostring(['attributes.custom']['scwrap.connection']), token = tostring(['attributes.custom']['scwrap.token.name'])
-| summarize calls = countif(name != "Credentials.browserOpen"), minutes = sum(todouble(['attributes.custom']['scwrap.usage.minutes'])), bytes = sum(tolong(['attributes.custom']['scwrap.usage.bytes'])), input_tokens = sum(tolong(['attributes.custom']['scwrap.usage.input_tokens'])), output_tokens = sum(tolong(['attributes.custom']['scwrap.usage.output_tokens'])), credits = sum(todouble(['attributes.custom']['scwrap.usage.credits'])) by connection, token
+```text copy Copy TraceQL
+{resource.service.name="scwrap-instance" && name=~"Credentials[.].*" && span.scwrap.connection!=nil} | select(span.scwrap.connection, span.scwrap.token.name, span.scwrap.usage.calls, span.scwrap.usage.minutes, span.scwrap.usage.bytes, span.scwrap.usage.input_tokens, span.scwrap.usage.output_tokens, span.scwrap.usage.credits)
+```
+
+Production also sums them into Prometheus for 30 days. Usage by connection and token over the last 30 days:
+
+```text copy Copy PromQL
+sum by (scwrap_capability, scwrap_connection, scwrap_token_name) (increase(scwrap_usage_calls_total[30d]))
 ```
 
 ## Linking a record to its trace
 
-While an instance exports traces, every result record carries `traceId`, the Run's 32-hex OTLP trace ID, set when the Run starts and kept in every later write of the record. With `SCWRAP_INSTANCE_TRACES_LINK` set, it also carries `traceUrl`, the template with `{traceId}` replaced. Production's `traceUrl` opens the Run's trace in Axiom's trace view.
+While an instance exports traces, every result record carries `traceId`, the Run's 32-hex OTLP trace ID, set when the Run starts and kept in every later write of the record. With `SCWRAP_INSTANCE_TRACES_LINK` set, it also carries `traceUrl`, the template with `{traceId}` replaced. Production's `traceUrl` opens the Run's trace in Grafana's Explore.
 
 An instance that exports no traces writes neither field, so a record never names a trace that went nowhere. Records written before the fields existed have neither.
 
 ## Finding a Run's trace
 
-Open the record's `traceUrl`, or search the backend for its `traceId`. Without a `traceId`, find the trace by its `resultId`, the `scwrap.result.id` attribute. In Axiom, query the dataset:
+Open the record's `traceUrl`, or search the backend for its `traceId`. Without a `traceId`, find the trace by its `resultId`, the `scwrap.result.id` attribute. In Tempo:
 
-```text copy Copy APL
-['scwrap-traces-production']
-| where ['attributes.custom']['scwrap.result.id'] == "<resultId>"
-| project trace_id
-```
-
-Open the trace ID in Axiom's trace view to see the whole Run, or list its spans:
-
-```text copy Copy APL
-['scwrap-traces-production']
-| where trace_id == "<trace_id>"
-| project _time, ['service.name'], name, span_id, parent_span_id, duration
+```text copy Copy TraceQL
+{span.scwrap.result.id="<resultId>"}
 ```
 
 The record's `startedAt` and `endedAt` bound the time range to search. A Run's trace reads `Runtime.start` → `Runtime.run`, with the Run's storage spans and, for a Release in its own sandbox, `Sandbox.run` with the Scraper's steps below `Runtime.run`.
 
 ## Finding why a Release was unavailable
 
-A 503 `release_unavailable` answers a Run before it has a record. Its `reason` code, such as `artifact_read_failed`, names the kind of failure; for the full message, search for the failing `Runtime.release` spans in the time range of the 503s. In Axiom:
+A 503 `release_unavailable` answers a Run before it has a record. Its `reason` code, such as `artifact_read_failed`, names the kind of failure; for the full message, search for the failing `Runtime.release` spans in the time range of the 503s. In Tempo:
 
-```text copy Copy APL
-['scwrap-traces-production']
-| where name == "Runtime.release" and isnotempty(['attributes.custom']['scwrap.release.unavailable'])
-| project _time, trace_id, ['attributes.custom']['scwrap.scraper'], ['attributes.custom']['scwrap.release.unavailable']
+```text copy Copy TraceQL
+{name="Runtime.release" && status=error} | select(span.scwrap.scraper, span.scwrap.release.revision, span.scwrap.release.unavailable)
 ```
-
-## Axiom Runs dashboard
-
-For an instance that exports to Axiom, a separate, optional Alchemy Stack, `ScwrapTracesDashboard` in `apps/infra/alchemy.traces-dashboard.ts`, keeps a dashboard named `Scwrap Runs (<stage>)` as code. Instances without Axiom never run it, and the instance Stack does not depend on it. Over the last 7 days by default, it shows:
-
-- the number of Runs, failed Runs and unavailable Release answers;
-- Runs over time by `scwrap.run.status`, and the p50 and p95 Run duration;
-- each Scraper's Runs, failures, items stored, duration and last Run;
-- failures by Scraper and `scwrap.run.error_tag`;
-- unavailable Releases by Scraper, revision and reason, from the `Runtime.release` spans.
-
-It reads the dataset `scwrap-traces-<stage>`, or `SCWRAP_TRACES_AXIOM_DATASET` when that is set. Its Alchemy state sits next to the instance's, so it runs with the instance's Cloudflare credentials, plus `AXIOM_TOKEN`, an Axiom API token that can create, read, update and delete dashboards (not the instance's ingest token):
-
-```sh copy Copy Dashboard Commands
-AXIOM_TOKEN=<dashboard token> pnpm infra:traces-dashboard:plan --stage <stage>
-AXIOM_TOKEN=<dashboard token> pnpm infra:traces-dashboard:deploy --stage <stage>
-```
-
-Applying it again updates the dashboard in place; destroying the Stack deletes it. Edit the charts in `apps/infra/src/traces-dashboard.ts`; each is an APL query, so a chart you prototype in Axiom's query editor copies over as is. Production's CI deploy does not apply this Stack.
 
 ## How it is wired
 
@@ -209,4 +194,3 @@ The backend's access controls decide who can read the traces; a `traceUrl` is on
 - [runtime-entry.ts](../../packages/platform-cloudflare/src/runtime-entry.ts): the Worker's per-request tracer, the Run owner's tracer and the `Traces` entrypoint
 - [instance-traces.ts](../../packages/instance/src/instance-traces.ts): the checks on the tracing variables
 - [instance-secret.ts](../../packages/instance/src/instance-secret.ts): the headers' and token's Secrets Store secrets
-- [alchemy.traces-dashboard.ts](../../apps/infra/alchemy.traces-dashboard.ts) and [traces-dashboard.ts](../../apps/infra/src/traces-dashboard.ts): the Axiom Runs dashboard

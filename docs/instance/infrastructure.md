@@ -261,7 +261,7 @@ For example, 20 Releases that run every day, 3,000 Runs a month of 2 minutes eac
 | Container: 60 − 25 GiB-hours of memory, 240 − 200 GB-hours of disk | about $0.33 |
 | **Total** | **about $5.33** |
 
-A relay kept awake all month by steady proxied traffic adds about $7 for memory and disk. The vendors a Release uses bill separately: Browser Run and Workers AI on the Cloudflare bill, and Browser Use, Apify Proxy and Axiom on their own terms.
+A relay kept awake all month by steady proxied traffic adds about $7 for memory and disk. The vendors a Release uses bill separately: Browser Run and Workers AI on the Cloudflare bill, and Browser Use, Apify Proxy and a traces backend on their own terms.
 
 ## Testing a fresh install
 

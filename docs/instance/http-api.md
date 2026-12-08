@@ -138,7 +138,7 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
   "status": "completed",
   "tokenName": "default",
   "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
-  "traceUrl": "https://app.axiom.co/jakob-kruse-yy9n/trace?traceDataset=scwrap-traces-production&traceId=4bf92f3577b34da6a3ce929d0e0e4736"
+  "traceUrl": "https://grafana.example.com/explore?panes=…4bf92f3577b34da6a3ce929d0e0e4736…"
 }
 ```
 

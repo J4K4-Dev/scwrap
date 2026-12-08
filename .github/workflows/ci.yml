@@ -194,7 +194,6 @@ jobs:
             scwrap/data/production/instance SCWRAP_INSTANCE_SCRAPER_SETTINGS ;
             scwrap/data/production/instance SCWRAP_INSTANCE_TRACES_TOKEN ;
             scwrap/data/production/instance SCWRAP_INSTANCE_TRACES_URL ;
-            scwrap/data/production/instance SCWRAP_INSTANCE_TRACES_HEADERS ;
             scwrap/data/production/instance SCWRAP_INSTANCE_TRACES_LINK
 
       - name: Revoke the OpenBao token before deploying
