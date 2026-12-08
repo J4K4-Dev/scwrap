@@ -8,6 +8,7 @@ import {
 import { Stage } from "alchemy/Stage";
 import * as Workflows from "alchemy/Workflows";
 import {
+  Cause,
   Effect,
   Exit,
   Layer,
@@ -49,20 +50,35 @@ const Check = Workflow.make("Check", {
   success: CheckOutcome,
 });
 
+const checkerCount = 4;
+
 const CheckLive = Workflows.layer(
   Check,
   Effect.gen(function* checkLive() {
     const checkers = yield* BuildChecker;
 
     return Effect.fn("Check")(function* check({
+      attempt,
       deploy,
       entry,
       files,
       force,
+      source,
       toolchain,
     }: typeof CheckPayload.Type) {
+      const checker =
+        (Number.parseInt(source.slice(0, 8), 16) + (attempt ?? 0)) %
+        checkerCount;
+
       const result = yield* Activity.make({
-        execute: checkers.getByName("checker").check(toolchain, files, entry),
+        execute: checkers
+          .getByName(`checker-${checker}`)
+          .check(toolchain, files, entry)
+          .pipe(
+            Effect.catchCauseIf(Cause.hasFails, (cause) =>
+              Effect.die(Cause.squash(cause))
+            )
+          ),
         name: "typecheck",
         success: CheckResult,
       });
@@ -104,7 +120,9 @@ const answer = (
         failure(
           503,
           "unavailable",
-          `Build ${buildId} ended without a result: ${decodeMessage(defect)
+          `Build ${buildId} failed in the instance's build service, not in its source: ${decodeMessage(
+            defect
+          )
             .pipe(
               Option.match({
                 onNone: () => String(defect),
@@ -114,7 +132,7 @@ const answer = (
             .slice(
               0,
               4000
-            )}. The build service failed, not the source; submit the same files again to start a new build.`
+            )}. Submit the same files again to retry it as a new build.`
         ),
       Failed: () =>
         failure(503, "unavailable", `Build ${buildId} ended without a result`),

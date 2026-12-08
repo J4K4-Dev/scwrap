@@ -1,6 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ContainerExecOptions } from "@alchemy.run/cloudflare";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Semaphore } from "effect";
 
 import { BuildBox, Toolchains } from "./instance-build-box.js";
 
@@ -110,7 +110,7 @@ export class BuildChecker extends Cloudflare.DurableObject<BuildChecker>()(
     });
 
     // @effect-diagnostics-next-line returnEffectInGen:off -- Alchemy's Durable Object init returns the Effect that builds the object's methods.
-    return Effect.succeed({
+    return Effect.map(Semaphore.make(1), (permit) => ({
       check: (
         toolchain: string,
         files: Readonly<Record<string, string>>,
@@ -154,7 +154,7 @@ export class BuildChecker extends Cloudflare.DurableObject<BuildChecker>()(
           return yield* Schema.decodeEffect(Schema.fromJsonString(CheckResult))(
             checked.output.trim().split("\n").at(-1) ?? ""
           );
-        }).pipe(Effect.orDie),
-    });
+        }).pipe(Effect.orDie, Semaphore.withPermit(permit)),
+    }));
   }).pipe(Effect.provide(Cloudflare.R2.ReadBucketBinding))
 ) {}
