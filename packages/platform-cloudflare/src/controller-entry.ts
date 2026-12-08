@@ -74,6 +74,11 @@ const serving = env => Effect.tryPromise(() => env.RELEASE.generation().catch(er
 const controllerOf = env => async request => run(answerWhenServed(await deploymentsOf(env).fetch(request), serving(env), Effect.tryPromise(() => deploymentsOf(env).generation())));
 const buildsOf = env => ({list: () => deploymentsOf(env).builds(), record: build => deploymentsOf(env).recordBuild(build)});
 
+const sourcesOf = env => ({
+  get: async key => {const object=await env.DeploymentArtifacts.get(key);return object===null?null:object.text()},
+  put: async (key,value,customMetadata) => {await env.DeploymentArtifacts.put(key,value,{customMetadata})},
+});
+
 const build = async (request, env, serve) => {
   if (!env.BUILDER || !env.TOOLCHAIN) return Response.json({code:'unavailable',error:'The instance has no builder'},{status:503});
   const deployers = accessTokens(env.ADMIN_TOKEN_SHA256, await deploymentsOf(env).access());
@@ -84,6 +89,7 @@ const build = async (request, env, serve) => {
     identify: code => env.RELEASE.identify(code),
     toolchain: env.TOOLCHAIN,
     deployers,
+    sources: sourcesOf(env),
   }, request));
 };
 
@@ -98,6 +104,7 @@ const mcp = async (request, env) => {
     release: forwarded => env.RELEASE.fetch(forwarded),
     toolchain: env.TOOLCHAIN ?? '',
     deployers,
+    sources: sourcesOf(env),
   }, request));
 };
 

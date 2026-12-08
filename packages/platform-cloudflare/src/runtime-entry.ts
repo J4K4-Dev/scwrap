@@ -66,6 +66,10 @@ const resultsOf = env => ({
   put:(key,value)=>Effect.tryPromise({try:()=>env.RESULTS.put(key,value),catch:()=>new ResultStorageFailure({operation:'put'})}).pipe(Effect.asVoid),
   list:(prefix,{cursor,limit})=>Effect.tryPromise({try:async()=>{const page=await env.RESULTS.list({prefix,limit,...(cursor?{cursor}:{})});return {keys:page.objects.map(object=>object.key),cursor:page.truncated?page.cursor:null}},catch:()=>new ResultStorageFailure({operation:'list'})}),
 });
+const sourcesOf = env => ({
+  get:key=>Effect.tryPromise({try:async()=>{const object=await env.ARTIFACTS.get(key);return object===null?null:object.text()},catch:()=>new ResultStorageFailure({operation:'get'})}),
+  list:prefix=>Effect.tryPromise({try:async()=>{const kept=[];let cursor;do{const page=await env.ARTIFACTS.list({prefix,include:['customMetadata'],...(cursor?{cursor}:{})});kept.push(...page.objects.map(object=>({key:object.key,metadata:object.customMetadata??{}})));cursor=page.truncated?page.cursor:undefined}while(cursor);return kept},catch:()=>new ResultStorageFailure({operation:'list'})}),
+});
 const objectCall = (env, name, url, body) => Effect.tryPromise({
   try: async () => {
     const object=env.RUNNER.get(env.RUNNER.idFromName(name));
@@ -241,7 +245,7 @@ export default class extends WorkerEntrypoint {
     }
     const cors = browserAccess(env.BROWSER_ORIGINS, request);
     if (cors !== undefined && request.method === 'OPTIONS') return new Response(null,{status:204,headers:cors});
-    const runtimeEnv = traces => ({RESULTS:resultsOf(env),resultRetentionDays:Number(env.RESULT_RETENTION_DAYS ?? 30),runTokens:accessTokens(env.ADMIN_TOKEN_SHA256,env.ACCESS),owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),traces});
+    const runtimeEnv = traces => ({RESULTS:resultsOf(env),resultRetentionDays:Number(env.RESULT_RETENTION_DAYS ?? 30),runTokens:accessTokens(env.ADMIN_TOKEN_SHA256,env.ACCESS),owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),sources:sourcesOf(env),traces});
     if (url.pathname === '/mcp') {
       return traced(env, ctx, traces => serveInstanceMcp(installed,runtimeGeneration,request,runtimeEnv(traces)));
     }

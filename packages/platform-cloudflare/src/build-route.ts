@@ -11,6 +11,7 @@ import {
   digest,
   effectVersion,
   maxRunDurationMillis,
+  KeptSource,
   sdkVersion,
   sharedImportsOf,
   sharedModule,
@@ -38,6 +39,14 @@ export interface BuildRoute {
   readonly identify: (code: string) => Promise<SandboxIdentity>;
   readonly toolchain: string;
   readonly deployers: readonly AccessToken[];
+  readonly sources: {
+    readonly get: (key: string) => Promise<string | null>;
+    readonly put: (
+      key: string,
+      value: string,
+      metadata: Readonly<Record<string, string>>
+    ) => Promise<void>;
+  };
 }
 
 const Built = Schema.Struct({
@@ -190,10 +199,71 @@ const deployArtifact = Effect.fn("Build.deploy")(function* deployArtifact(
   });
 });
 
+const StagedSource = Schema.fromJsonString(
+  Schema.Struct({
+    entry: KeptSource.fields.entry,
+    files: KeptSource.fields.files,
+  })
+);
+
+const stagedSourceKey = (buildId: string) => `builds/${buildId}/source.json`;
+
+const inBucket = <A>(operation: () => PromiseLike<A>) =>
+  Effect.tryPromise({
+    catch: () => unavailable("The artifact bucket did not answer"),
+    try: operation,
+  });
+
+const keepSource = Effect.fn("Build.keepSource")(
+  function* keepSource(
+    route: BuildRoute,
+    buildId: string,
+    artifact: typeof Artifact.Type,
+    deployedBy: string
+  ) {
+    const key = `sources/${artifact.id}/${artifact.digest}.json`;
+
+    if ((yield* inBucket(route.sources.get.bind(undefined, key))) !== null) {
+      return;
+    }
+
+    const staged = yield* inBucket(
+      route.sources.get.bind(undefined, stagedSourceKey(buildId))
+    );
+
+    if (staged === null) {
+      return;
+    }
+
+    const { entry, files } = yield* Schema.decodeEffect(StagedSource)(staged);
+    const storedAt = yield* Clock.currentTimeMillis;
+
+    const source = KeptSource.make({
+      buildId,
+      deployedBy,
+      digest: artifact.digest,
+      entry,
+      files,
+      id: artifact.id,
+      revision: artifact.revision,
+      storedAt,
+    });
+
+    yield* inBucket(
+      route.sources.put.bind(undefined, key, JSON.stringify(source), {
+        revision: artifact.revision,
+        storedAt: String(storedAt),
+      })
+    );
+  },
+  Effect.ignore({ log: "Warn" })
+);
+
 const settle = Effect.fn("Build.settle")(function* settle(
   route: BuildRoute,
   request: Request,
   response: Response,
+  deployedBy: string,
   deployNow?: { readonly force: boolean }
 ) {
   if (response.status !== 200) {
@@ -230,6 +300,10 @@ const settle = Effect.fn("Build.settle")(function* settle(
     artifact,
     force === true
   );
+
+  if (!(deployed instanceof Response) || deployed.status === 200) {
+    yield* keepSource(route, status.buildId, artifact, deployedBy);
+  }
 
   if (!(deployed instanceof Response)) {
     return Response.json({
@@ -470,6 +544,49 @@ const listBuilds = Effect.fn("Build.list")(function* listBuilds(
   return Response.json(BuildList.make({ builds }));
 });
 
+const stageSource = Effect.fn("Build.stageSource")(
+  function* stageSource(
+    route: BuildRoute,
+    response: Response,
+    submitted: string
+  ) {
+    const parsed = Schema.decodeUnknownOption(BuildBody)(submitted);
+
+    if (
+      (response.status !== 200 && response.status !== 202) ||
+      Option.isNone(parsed)
+    ) {
+      return;
+    }
+
+    const files = Object.fromEntries(
+      Object.entries(parsed.value.files).filter(
+        ([name]) => name !== connectionsFile
+      )
+    );
+
+    const names = Object.keys(files);
+    const entry = parsed.value.entry ?? (names.length === 1 ? names[0] : null);
+
+    if (entry === undefined || entry === null) {
+      return;
+    }
+
+    const { buildId } = yield* json(
+      response.clone(),
+      BuildStatus,
+      "The builder"
+    );
+
+    const staged = yield* Schema.encodeEffect(StagedSource)({ entry, files });
+
+    yield* inBucket(
+      route.sources.put.bind(undefined, stagedSourceKey(buildId), staged, {})
+    );
+  },
+  Effect.ignore({ log: "Warn" })
+);
+
 export const serveBuildRequest = Effect.fn("serveBuildRequest")(
   function* serveBuildRequest(
     route: BuildRoute,
@@ -545,7 +662,7 @@ export const serveBuildRequest = Effect.fn("serveBuildRequest")(
         "The builder"
       );
 
-      return yield* settle(route, request, response, {
+      return yield* settle(route, request, response, token.value.name, {
         force: force === true,
       }).pipe(
         Effect.flatMap((settled) =>
@@ -564,7 +681,7 @@ export const serveBuildRequest = Effect.fn("serveBuildRequest")(
         "The builder"
       );
 
-      return yield* settle(route, request, response).pipe(
+      return yield* settle(route, request, response, token.value.name).pipe(
         Effect.flatMap((settled) =>
           buildId === undefined
             ? Effect.succeed(settled)
@@ -590,7 +707,9 @@ export const serveBuildRequest = Effect.fn("serveBuildRequest")(
       "The builder"
     );
 
-    const settled = yield* settle(route, request, response);
+    yield* stageSource(route, response, submitted);
+
+    const settled = yield* settle(route, request, response, token.value.name);
 
     return yield* Option.match(
       Schema.decodeUnknownOption(Submitted)(submitted),

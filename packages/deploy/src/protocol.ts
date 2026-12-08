@@ -356,6 +356,30 @@ export const BuildRequest = Schema.Struct({
   })
 );
 
+export const KeptSource = Schema.Struct({
+  buildId: Schema.String,
+  deployedBy: Schema.NullOr(Schema.String),
+  digest: Digest,
+  entry: SourcePath,
+  files: Schema.Record(SourcePath, Schema.String),
+  id: Id,
+  revision: Schema.NonEmptyString,
+  storedAt: Schema.Finite,
+});
+
+export const ScraperSource = Schema.Struct({
+  ...KeptSource.fields,
+  installed: Schema.Boolean,
+  releases: Schema.Array(
+    Schema.Struct({
+      digest: Digest,
+      installed: Schema.Boolean,
+      revision: Schema.NonEmptyString,
+      storedAt: Schema.Finite,
+    })
+  ),
+});
+
 export const DeploymentStatus = Schema.Struct({
   deploymentId: Id,
   generation: Schema.NullOr(Digest),

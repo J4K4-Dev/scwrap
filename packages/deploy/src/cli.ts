@@ -481,6 +481,63 @@ const builds = Command.make(
   Command.withSubcommands([buildLog])
 );
 
+const source = Command.make(
+  "source",
+  {
+    digest: Flag.optional(
+      Flag.String("digest").pipe(
+        Flag.withDescription(
+          "The Release to read by its digest; defaults to the installed one"
+        )
+      )
+    ),
+    id: Argument.String("scraper-id"),
+    out: Flag.optional(
+      Flag.String("out").pipe(
+        Flag.withDescription(
+          "A new directory to write the files to, instead of printing them as JSON"
+        )
+      )
+    ),
+  },
+  Effect.fn(function* source({ digest: chosen, id, out }) {
+    const { client } = yield* deployer();
+    const kept = yield* client.readSource(id, Option.getOrUndefined(chosen));
+
+    if (Option.isNone(out)) {
+      return yield* Console.log(JSON.stringify(kept, null, 2));
+    }
+
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+
+    if (yield* fs.exists(out.value)) {
+      return yield* new DeploymentFailure({
+        reason: `${out.value} already exists; name a new directory`,
+      });
+    }
+
+    for (const [name, text] of Object.entries(kept.files)) {
+      const file = path.join(out.value, name);
+
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+      yield* fs.writeFileString(file, text);
+    }
+
+    yield* Console.log(
+      JSON.stringify(Struct.omit(kept, ["files", "releases"]))
+    );
+
+    return yield* Console.error(
+      `Wrote ${Object.keys(kept.files).length} files of ${kept.id} ${kept.revision} to ${out.value}; check a change with \`scwrap check ${path.join(out.value, kept.entry)}\``
+    );
+  })
+).pipe(
+  Command.withDescription(
+    "Print or write the source files the instance kept for a Scraper's installed Release, or an earlier one by digest"
+  )
+);
+
 const retry = Command.make(
   "retry",
   {
@@ -972,6 +1029,7 @@ export const command = root.pipe(
     check,
     builds,
     deploy,
+    source,
     retry,
     remove,
     rollback,

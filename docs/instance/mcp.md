@@ -1,6 +1,6 @@
 ---
 title: MCP server
-description: Every instance serves one MCP server at /mcp. A token with run access lists Scrapers, reads their schemas, runs them and reads the items; a token with deploy access checks, deploys, removes and rolls back Scrapers, reads deployment state and manages provider connections; a token with both gets every tool.
+description: Every instance serves one MCP server at /mcp. A token with run access lists Scrapers, reads their schemas and source, runs them and reads the items; a token with deploy access checks, deploys, removes and rolls back Scrapers, reads deployment state and manages provider connections; a token with both gets every tool.
 ---
 
 An instance serves one [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`. It gives an AI agent the same abilities as the HTTP API and the deployment service, as tools. Every agent connects to the same URL; which tools it sees, and may call, follows the roles of its token ([Who sees which tools](#who-sees-which-tools)).
@@ -36,11 +36,12 @@ So one connection with the admin token gives an agent every tool. An agent that 
 | --- | --- | --- | --- |
 | `list_scrapers` | Lists the installed Release identities and the generation. | Yes | Run |
 | `get_scraper` | Returns what [`GET /scrapers/<id>`](http-api.md#get-scrapers-lt-id-gt) does: one Release's identity, when it was deployed, the input, output and error JSON Schemas of its Definition and its maximum Run duration. | Yes | Run |
+| `get_scraper_source` | Returns what [`GET /scrapers/<id>/source`](http-api.md#get-scrapers-lt-id-gt-source) does: the files a Release was built from, the installed one or one by `digest`, and the Releases whose source is kept. | Yes | Run |
 | `run_scraper` | Runs a Scraper and returns its result record with the first page of items. | No | Run |
 | `get_run` | Returns a result record by `resultId`. | Yes | Run |
 | `list_runs` | Lists one Scraper's result records, newest first, up to 50 per page. | Yes | Run |
 | `get_run_items` | Returns one page of a finished result's items. | Yes | Run |
-| `get_authoring_guide` | Returns how to write a Scraper this instance builds: `Scraper.make`, `Scraper.layer`, `Download`, `Deployment.worker` with its `revision` and `maxRunDuration`, the Capabilities with the [connection](credentials.md#connections) each needs, the imports a file may use, how long builds take, and the [`hn-top.ts`](../deploy/one-file.md) example. | Yes | Deploy |
+| `get_authoring_guide` | Returns how to write a Scraper this instance builds: `Scraper.make`, `Scraper.layer`, `Download`, `Deployment.worker` with its `revision` and `maxRunDuration`, the Capabilities with the [connection](credentials.md#connections) each needs, the imports a file may use, that a fix starts from the deployed source `get_scraper_source` returns, how long builds take, and the [`hn-top.ts`](../deploy/one-file.md) example. | Yes | Deploy |
 | `check_scraper` | Typechecks and bundles a Scraper on the instance, without deploying it. | Yes | Deploy |
 | `deploy_build` | Deploys a passed build by its `buildId`, through [`POST /builds/<buildId>/deploy`](deployment-service.md#routes), without building it again. | No, idempotent | Deploy |
 | `deploy_scraper` | Builds a Scraper like `check_scraper` and deploys the Release it built. | No, idempotent | Deploy |
@@ -105,6 +106,17 @@ A failed Run answers the same way, with `status: "failed"` in the record and the
 | `limit` | Optional. The most Runs in the page, 1 to 50. Defaults to 50. |
 
 Returns `{ runs, nextCursor }`: the result records with status, `count`, `startedAt` and `endedAt`, newest first. `nextCursor` is `null` on the last page. Results are deleted when the instance's retention runs out, 30 days after they were written by default; the tool's description states the instance's value ([Exporting results](http-api.md#exporting-results)).
+
+### get_scraper_source
+
+| Parameter | Meaning |
+| --- | --- |
+| `scraperId` | The Scraper's ID. |
+| `digest` | Optional. The Release to read, from the answer's `releases`, from `deployment_history`, or from a result record's `digest`. Without it, the installed Release, or the newest kept one of a removed Scraper. |
+
+Returns the `files` and `entry` exactly as the build that deployed the Release received them, with the Release's identity, who deployed it and `releases`, every Release of the Scraper whose source the instance keeps, newest first. To fix a Scraper, read its source, change the files and pass them to `check_scraper`, then `deploy_build`. A Release deployed before the instance kept sources fails with `source_not_found` (404) until it is deployed again ([`GET /scrapers/<id>/source`](http-api.md#get-scrapers-lt-id-gt-source)).
+
+The tool follows the `read` role, like `get_scraper`: a token with only `deploy` on a Scraper does not see its source.
 
 ### get_run_items
 

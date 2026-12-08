@@ -37,6 +37,7 @@ import {
   PlatformRollbackCommand,
   RemovalCommand,
   RollbackCommand,
+  ScraperSource,
   digest,
   effectVersion,
   maxRunDurationMillis,
@@ -647,6 +648,24 @@ export const createDeployer = (options: {
     }
   );
 
+  const readSource = Effect.fn("Deployment.readSource")(function* readSource(
+    id: string,
+    releaseDigest?: string
+  ) {
+    const response = yield* send(
+      HttpClientRequest.get,
+      `/scrapers/${encodeURIComponent(id)}/source${releaseDigest === undefined ? "" : `?digest=${encodeURIComponent(releaseDigest)}`}`
+    );
+
+    if (response.status < 200 || response.status >= 300) {
+      return yield* rejected(`Reading the source of ${id}`, response);
+    }
+
+    return yield* response.json.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(ScraperSource))
+    );
+  });
+
   const connect = Effect.fn("Deployment.connect")(function* connect(
     request: typeof ConnectionRequest.Type
   ) {
@@ -798,6 +817,7 @@ export const createDeployer = (options: {
     readBuildLog,
     readConnections,
     readDeployments,
+    readSource,
     rotateSecret,
     submit,
   };

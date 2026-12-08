@@ -201,7 +201,7 @@ Everyone else, such as a colleague, a team, a scheduler or another repository's 
 
 | Role | Lets the token |
 | --- | --- |
-| `read` | See the Scraper in `GET /scrapers`, MCP and the dashboard, read its Definition, its Runs, their results and items. Starting a Run answers 403. |
+| `read` | See the Scraper in `GET /scrapers`, MCP and the dashboard, read its Definition, the source of its Releases, its Runs, their results and items. Starting a Run answers 403. |
 | `run` | Everything `read` does, and start Runs. |
 | `deploy` | Deploy, remove and roll back the Scraper, through the `scwrap` CLI, `/builds` and the deploy tools of `/mcp`, and see it in `GET /deployments` and the deployment history. `deploy` alone does not read or run it. |
 

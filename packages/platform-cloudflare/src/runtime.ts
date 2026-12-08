@@ -1,5 +1,5 @@
 import { ResultRecord } from "@scwrap/client/protocol";
-import { digest } from "@scwrap/deploy/protocol";
+import { digest, KeptSource } from "@scwrap/deploy/protocol";
 import type { PlatformError } from "effect";
 import { Clock, Effect, Option, Result, Schema, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
@@ -99,6 +99,19 @@ export interface ResultBucket {
   >;
 }
 
+interface SourceBucket {
+  readonly get: (
+    key: string
+  ) => Effect.Effect<string | null, ResultStorageFailure>;
+  readonly list: (prefix: string) => Effect.Effect<
+    readonly {
+      readonly key: string;
+      readonly metadata: Readonly<Record<string, string>>;
+    }[],
+    ResultStorageFailure
+  >;
+}
+
 const listLimit = 50;
 
 export class ResultStorageFailure extends Schema.TaggedError<ResultStorageFailure>()(
@@ -128,6 +141,7 @@ export interface RuntimeEnvironment {
   readonly owners: RunOwners;
   readonly resultRetentionDays?: number | undefined;
   readonly sandbox?: ((spec: InstalledRelease) => ReleaseContract) | undefined;
+  readonly sources?: SourceBucket | undefined;
   readonly traces?: TraceExport | undefined;
 }
 
@@ -546,6 +560,102 @@ export const scraperDetails = Effect.fnUntraced(function* scraperDetails(
   };
 });
 
+export const SourceDigest = Schema.String.check(
+  Schema.isPattern(/^[a-f0-9]{64}$/u)
+);
+
+const KeptSourceMetadata = Schema.Struct({
+  revision: Schema.NonEmptyString,
+  storedAt: Schema.FiniteFromString,
+});
+
+export const readScraperSource = Effect.fn("Runtime.source")(
+  function* readScraperSource(
+    installed: Readonly<Record<string, InstalledRelease>>,
+    id: string,
+    chosen: string | undefined,
+    env: Pick<RuntimeEnvironment, "sources">
+  ) {
+    if (env.sources === undefined) {
+      return Option.none();
+    }
+
+    const prefix = `sources/${id}/`;
+
+    const current = Object.hasOwn(installed, id)
+      ? installed[id]?.identity.digest
+      : undefined;
+
+    const releases = (yield* env.sources.list(prefix))
+      .flatMap(({ key, metadata }) =>
+        Option.toArray(
+          Schema.decodeUnknownOption(KeptSourceMetadata)(metadata)
+        ).map((kept) => {
+          const keptDigest = key.slice(prefix.length, -".json".length);
+
+          return {
+            digest: keptDigest,
+            installed: keptDigest === current,
+            revision: kept.revision,
+            storedAt: kept.storedAt,
+          };
+        })
+      )
+      .filter((release) => Schema.is(SourceDigest)(release.digest))
+      .toSorted((a, b) => b.storedAt - a.storedAt);
+
+    const wanted = chosen ?? current ?? releases[0]?.digest;
+
+    if (wanted === undefined) {
+      return Option.none();
+    }
+
+    const text = yield* env.sources.get(`${prefix}${wanted}.json`);
+
+    if (text === null) {
+      return Option.none();
+    }
+
+    const source = yield* Schema.decodeEffect(
+      Schema.fromJsonString(KeptSource)
+    )(text);
+
+    return Option.some({
+      ...source,
+      installed: source.digest === current,
+      releases,
+    });
+  }
+);
+
+export const noSourceKept = (id: string, chosen: string | undefined) =>
+  `No source is kept for ${id}${chosen === undefined ? "" : ` at digest ${chosen}`}. A Release keeps its source when it is deployed through a build, since @scwrap/instance 0.14.0; redeploy it to keep its source`;
+
+const scraperSource = Effect.fnUntraced(function* scraperSource(
+  installed: Readonly<Record<string, InstalledRelease>>,
+  id: string,
+  query: URLSearchParams,
+  env: RuntimeEnvironment
+) {
+  const chosen = query.get("digest") ?? undefined;
+
+  if (chosen !== undefined && !Schema.is(SourceDigest)(chosen)) {
+    return errorResponse(400, {
+      code: "invalid_digest",
+      error: "digest is a Release's 64-character SHA-256 digest",
+    });
+  }
+
+  const source = yield* readScraperSource(installed, id, chosen, env);
+
+  return Option.isSome(source)
+    ? Response.json(source.value)
+    : errorResponse(404, {
+        code: "source_not_found",
+        error: noSourceKept(id, chosen),
+      });
+});
+
 const describeScraper = (
   installed: Readonly<Record<string, InstalledRelease>>,
   id: string,
@@ -693,6 +803,18 @@ const readScrapers = Effect.fnUntraced(function* readScrapers(
     return may(token, "read", listed)
       ? yield* listRuns(env, listed, url.searchParams)
       : notFound();
+  }
+
+  const sourced = /^\/scrapers\/(?<id>[^/]+)\/source$/u.exec(url.pathname)
+    ?.groups?.id;
+
+  if (sourced !== undefined) {
+    return may(token, "read", sourced)
+      ? yield* scraperSource(installed, sourced, url.searchParams, env)
+      : errorResponse(404, {
+          code: "unknown_scraper",
+          error: "Unknown scraper",
+        });
   }
 
   const described = /^\/scrapers\/(?<id>[^/]+)$/u.exec(url.pathname)?.groups

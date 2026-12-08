@@ -17,6 +17,7 @@ import { serveControllerMcp } from "../src/controller-mcp.js";
 import { serveDeploymentRequest } from "../src/deployment-http.js";
 import type { DeploymentService } from "../src/deployment-service.js";
 import { McpFailure, serveInstanceMcp } from "../src/instance-mcp.js";
+import { serveRuntimeRequest } from "../src/runtime.js";
 import type { RuntimeEnvironment } from "../src/runtime.js";
 import { expectDocumented, ListedTools } from "./documented.js";
 import { ownersIn, promising, resultsIn } from "./results.js";
@@ -122,7 +123,21 @@ const instance = Effect.fn("instance")(function* instance(options: {
     both,
   ];
 
+  const reader = {
+    name: "reader",
+    rules: [{ roles: ["read" as const], scrapers: ["other"] as const }],
+    sha256: yield* digest("reader-secret"),
+  };
+
   const run = yield* promising();
+
+  const bucket = new Map<
+    string,
+    {
+      readonly metadata: Readonly<Record<string, string>>;
+      readonly value: string;
+    }
+  >();
 
   const results = resultsIn(yield* Ref.make(new Map<string, string>()));
   const owned = yield* ownersIn(results, {}, { immediate: true });
@@ -130,8 +145,21 @@ const instance = Effect.fn("instance")(function* instance(options: {
   const runtime: RuntimeEnvironment = {
     RESULTS: results,
     owners: owned.owners,
-    runTokens: [{ name: "default", sha256: yield* digest("run-secret") }, both],
+    runTokens: [
+      { name: "default", sha256: yield* digest("run-secret") },
+      both,
+      reader,
+    ],
     sandbox: owned.sandbox,
+    sources: {
+      get: (key) => Effect.succeed(bucket.get(key)?.value ?? null),
+      list: (prefix) =>
+        Effect.succeed(
+          [...bucket].flatMap(([key, { metadata }]) =>
+            key.startsWith(prefix) ? [{ key, metadata }] : []
+          )
+        ),
+    },
   };
 
   const index = new Map<string, typeof BuildSummary.Type>();
@@ -201,6 +229,20 @@ const instance = Effect.fn("instance")(function* instance(options: {
           Effect.provide(NodeCrypto.layer)
         )
       ),
+    sources: {
+      // oxlint-disable-next-line typescript/promise-function-async -- the fake bucket answers like an R2 binding.
+      get: (key: string) => Promise.resolve(bucket.get(key)?.value ?? null),
+      // oxlint-disable-next-line typescript/promise-function-async -- the fake bucket answers like an R2 binding.
+      put: (
+        key: string,
+        value: string,
+        metadata: Readonly<Record<string, string>>
+      ) => {
+        bucket.set(key, { metadata, value });
+
+        return Promise.resolve();
+      },
+    },
     toolchain: "c".repeat(64),
   };
 
@@ -319,7 +361,7 @@ const instance = Effect.fn("instance")(function* instance(options: {
     );
   });
 
-  return { built, deployed, failure, listed, mcp, send, tool };
+  return { built, deployed, failure, listed, mcp, runtime, send, tool };
 });
 
 const names = (tools: typeof ListedTools.Type.tools) =>
@@ -656,6 +698,122 @@ describe("serveBuildRequest", () => {
   );
 
   it.effect(
+    "keeps the source a deploy sent and serves it only to tokens that may read the Scraper",
+    () =>
+      Effect.gen(function* keptSource() {
+        const { failure, runtime, tool } = yield* instance({ deploy: false });
+        const files = { "hn-top.ts": "export default {};" };
+
+        yield* tool("both-secret", "check_scraper", {
+          files: { ...files, [connectionsFile]: "declare const forged: true;" },
+        });
+
+        expect(
+          yield* failure("both-secret", "get_scraper_source", {
+            scraperId: "hn-top",
+          })
+        ).toMatchObject({ code: "source_not_found", status: 404 });
+
+        yield* tool("both-secret", "deploy_build", { buildId: "b1" });
+
+        const release = {
+          buildId: "b1",
+          deployedBy: "both",
+          digest: yield* digest(code),
+          entry: "hn-top.ts",
+          files,
+          id: "hn-top",
+          installed: false,
+          revision: "v2",
+        };
+
+        const { text } = yield* tool("both-secret", "get_scraper_source", {
+          scraperId: "hn-top",
+        });
+
+        const read = yield* Schema.decodeUnknownEffect(
+          Schema.fromJsonString(
+            Schema.Struct({
+              result: Schema.Struct({
+                content: Schema.Tuple([
+                  Schema.Struct({
+                    text: Schema.fromJsonString(Schema.Json),
+                  }),
+                ]),
+              }),
+            })
+          )
+        )(
+          text
+            .split("\n")
+            .find((line) => line.startsWith("data: "))
+            ?.slice(6) ?? text
+        );
+
+        expect(read.result.content[0].text).toMatchObject({
+          ...release,
+          releases: [
+            { digest: release.digest, installed: false, revision: "v2" },
+          ],
+        });
+
+        const http = (token: string, path: string) =>
+          serveRuntimeRequest(
+            {
+              "hn-top": {
+                identity: {
+                  digest: release.digest,
+                  id: "hn-top",
+                  revision: "v2",
+                },
+              },
+            },
+            generation,
+            new Request(`https://instance.test${path}`, {
+              headers: { authorization: `Bearer ${token}` },
+            }),
+            runtime
+          ).pipe(
+            Effect.provide(NodeCrypto.layer),
+            Effect.flatMap((response) =>
+              Effect.promise(response.json.bind(response)).pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
+                Effect.orDie,
+                Effect.map((body) => ({ body, status: response.status }))
+              )
+            )
+          );
+
+        expect(
+          yield* http(
+            "run-secret",
+            `/scrapers/hn-top/source?digest=${release.digest}`
+          )
+        ).toMatchObject({
+          body: { ...release, installed: true },
+          status: 200,
+        });
+        expect(
+          yield* http(
+            "run-secret",
+            `/scrapers/hn-top/source?digest=${"0".repeat(64)}`
+          )
+        ).toMatchObject({ body: { code: "source_not_found" }, status: 404 });
+        expect(
+          yield* http("run-secret", "/scrapers/hn-top/source?digest=latest")
+        ).toMatchObject({ body: { code: "invalid_digest" }, status: 400 });
+        expect(
+          yield* http("reader-secret", "/scrapers/hn-top/source")
+        ).toMatchObject({ body: { code: "unknown_scraper" }, status: 404 });
+        expect(
+          yield* failure("reader-secret", "get_scraper_source", {
+            scraperId: "hn-top",
+          })
+        ).toMatchObject({ code: "unknown_scraper", status: 404 });
+      })
+  );
+
+  it.effect(
     "removes a Release through the deploy tools of /mcp once per deploymentId and keeps a named token to its own Scrapers",
     () =>
       Effect.gen(function* removeScraper() {
@@ -723,6 +881,7 @@ describe("serveBuildRequest", () => {
           "GET /scrapers": ["list_scrapers"],
           "GET /scrapers/<id>": ["get_scraper"],
           "GET /scrapers/<id>/runs": ["list_runs"],
+          "GET /scrapers/<id>/source": ["get_scraper_source"],
           "POST /scrapers/<id>/run": ["run_scraper"],
         } satisfies Readonly<Record<string, readonly string[]>>;
 

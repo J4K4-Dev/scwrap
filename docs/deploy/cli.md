@@ -1,6 +1,6 @@
 ---
 title: The scwrap CLI
-description: scwrap deployments shows what an instance runs, scwrap check builds a Release on the instance without deploying it, scwrap builds lists recent builds and shows a build's log, scwrap deploy has the instance build and deploy Releases through a journal, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, scwrap connect stores a provider's key, and scwrap secrets set rotates a secret.
+description: scwrap deployments shows what an instance runs, scwrap check builds a Release on the instance without deploying it, scwrap builds lists recent builds and shows a build's log, scwrap deploy has the instance build and deploy Releases through a journal, scwrap source reads the source a Release was built from, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, scwrap connect stores a provider's key, and scwrap secrets set rotates a secret.
 ---
 
 `scwrap` is the command-line tool for an instance's Releases. It is the bin of `@scwrap/deploy`. A Scraper repository and the Scwrap repository both run it as `pnpm scwrap`, whose script sets the default catalog ([Installation](../getting-started/installation.md#the-root-package-json)).
@@ -11,6 +11,7 @@ scwrap check <file.ts>
 scwrap builds [--limit <n>] [log <buildId>]
 scwrap deploy <file.ts>
 scwrap deploy [--changed] [--force] [--catalog <module>] [--export <name>] [--journal <dir>] [scraper-id…]
+scwrap source [--digest <digest>] [--out <dir>] <scraper-id>
 scwrap retry --journal <dir>
 scwrap remove [--force] [--deployment-id <id>] <scraper-id>
 scwrap rollback [--force] [--deployment-id <id>] <scraper-id> [revision]
@@ -180,6 +181,16 @@ A batch is sequential, not atomic. If the third of five Releases fails, the firs
 Without `--force` the deploy goes ahead at once and those Runs finish with all their items on the code they started on ([Runs during a deploy](../instance/deployment-service.md#runs-during-a-deploy)). With `--force` the instance stops them first: each keeps the items it produced, ends `failed` and says which deploy stopped it. Every Scraper's Runs are counted and stopped, because every deploy replaces the Run owners of all of them, so `--force` needs the admin token.
 
 When the instance cannot count its Runs, the CLI warns `the instance could not count its active Runs` and deploys anyway.
+
+## scwrap source
+
+Reads the source the instance kept for a Scraper's installed Release, or with `--digest` for an earlier Release, through [`GET /scrapers/<id>/source`](../instance/http-api.md#get-scrapers-lt-id-gt-source). It needs a token that may `read` the Scraper.
+
+```sh
+pnpm scwrap source earthquakes --out ./earthquakes
+```
+
+With `--out`, it writes the files, by their relative paths, into that directory, which must not exist yet, prints the Release's identity, `entry` and who deployed it as one JSON line, and names the `scwrap check` command for the entry, so a change can be checked and then deployed with `scwrap deploy <entry>`. Without `--out`, it prints the whole answer as JSON, with the files and `releases`, every Release of the Scraper whose source is kept. A Release deployed before the instance kept sources answers 404 `source_not_found`; deploying it again keeps its source.
 
 ## scwrap retry
 

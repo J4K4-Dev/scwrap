@@ -1,6 +1,6 @@
 ---
 title: HTTP API
-description: Five routes list and run Scrapers and read results. Every request carries a token with run access, and a Run answers with its result record.
+description: Seven routes list, describe and run Scrapers, read the source of their Releases, and read results. Every request carries a token with run access, and a Run answers with its result record.
 ---
 
 Any HTTPS client can use an instance. The [typed client](../client/client.md) and the [MCP server](mcp.md) are built on the routes on this page.
@@ -15,7 +15,7 @@ Authorization: Bearer <token>
 
 A missing or wrong token answers 401 with the [error body](#errors). The admin token can also deploy and change the instance, so give callers an entry with `run` instead. Keep a token on servers or in your own browser tab, as the [dashboard](dashboard.md) does. [Tokens](infrastructure.md#tokens) lists which token each route takes.
 
-A token from the instance's [access table](infrastructure.md#the-access-table) sees only the Scrapers it has `read` or `run` on: `GET /scrapers` lists only them, and every other Scraper's description, run, runs list, results and items answer 404, as if it were not installed. Starting a Run of a Scraper it may only `read` answers 403 `out_of_scope`.
+A token from the instance's [access table](infrastructure.md#the-access-table) sees only the Scrapers it has `read` or `run` on: `GET /scrapers` lists only them, and every other Scraper's description, source, run, runs list, results and items answer 404, as if it were not installed. Starting a Run of a Scraper it may only `read` answers 403 `out_of_scope`.
 
 ## Routes
 
@@ -25,6 +25,7 @@ A token from the instance's [access table](infrastructure.md#the-access-table) s
 | [`GET /scrapers/<id>`](#get-scrapers-lt-id-gt) | One Scraper's Release, schemas and maximum Run duration. |
 | [`POST /scrapers/<id>/run`](#post-scrapers-lt-id-gt-run) | Runs a Scraper and returns its result record. |
 | [`GET /scrapers/<id>/runs`](#get-scrapers-lt-id-gt-runs) | One Scraper's stored Runs, newest first, a page at a time. |
+| [`GET /scrapers/<id>/source`](#get-scrapers-lt-id-gt-source) | The source a Release of one Scraper was built from. |
 | [`GET /results/<resultId>`](#get-results-lt-resultid-gt) | A result record. |
 | [`GET /results/<resultId>/items`](#get-results-lt-resultid-gt-items) | A result's items as NDJSON. |
 
@@ -121,6 +122,48 @@ curl -sS "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/runs?limit=20" \
 
 The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with `nextCursor: null` on the last page. Each record is the same as `GET /results/<resultId>` answers. A Run whose result has expired is no longer listed.
 
+### GET /scrapers/&lt;id&gt;/source
+
+The TypeScript files a Release was built from, exactly as they were sent to the [build](deployment-service.md#builds) that deployed it. Read it to fix or extend a Scraper someone else deployed: edit the files and deploy them again.
+
+```sh
+curl -sS "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/source" \
+  -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN"
+```
+
+| Query | Meaning |
+| --- | --- |
+| `digest` | Optional. The Release to read, by its digest, such as a rollback target or the `digest` a result record names. Without it, the installed Release, or the newest kept one of a Scraper that is no longer installed. |
+
+```json
+{
+  "buildId": "…",
+  "deployedBy": "default",
+  "digest": "…",
+  "entry": "earthquakes.ts",
+  "files": { "earthquakes.ts": "import { Deployment } from \"@scwrap/deploy\"; …" },
+  "id": "earthquakes",
+  "installed": true,
+  "releases": [
+    { "digest": "…", "installed": true, "revision": "v2", "storedAt": 1764852000000 },
+    { "digest": "…", "installed": false, "revision": "v1", "storedAt": 1764765600000 }
+  ],
+  "revision": "v2",
+  "storedAt": 1764852000000
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `files`, `entry` | The source by relative path, and the Release file whose default export is the Release. Pass both to `POST /builds` to build it again. A `scwrap-connections.d.ts` the build was sent is left out; the instance writes its own. |
+| `id`, `revision`, `digest` | The Release this source built. |
+| `installed` | Whether this Release is the one installed now. |
+| `buildId`, `deployedBy` | The build that first deployed this Release, and the name of the token that sent it: `default` or an [access table](infrastructure.md#the-access-table) entry. |
+| `storedAt` | When the instance kept this source, in milliseconds since the epoch. |
+| `releases` | Every Release of this Scraper whose source the instance keeps, newest first. |
+
+The instance keeps the source of every Release a build deploys, next to its artifact, for as long as it keeps the artifact ([What is stored where](deployment-service.md#what-is-stored-where)), so a Release a later deploy replaced keeps its source too. A Release deployed before `@scwrap/instance` 0.14.0 has none until it is deployed again: reading it answers 404 `source_not_found`, as does a digest whose source is not kept. A Scraper the token may not `read` answers 404 `unknown_scraper`, and a `digest` that is not 64 hexadecimal characters answers 400 `invalid_digest`.
+
 ### GET /results/&lt;resultId&gt;
 
 ```json
@@ -202,8 +245,10 @@ Every error answer from `/scrapers`, `/results` and `/mcp` has `content-type: ap
 | 400 | `invalid_input` | The body is not JSON or does not match the Definition's input schema. Nothing ran. |
 | 400 | `invalid_idempotency_key` | The `Idempotency-Key` header is malformed. |
 | 400 | `invalid_limit` | The runs list `limit` is not 1 to 50. |
+| 400 | `invalid_digest` | The source's `digest` is not a 64-character SHA-256 digest. |
 | 401 | `unauthorized` | The bearer token is missing or wrong. |
 | 404 | `unknown_scraper` | No Release with this ID is installed, or the token may not use it. |
+| 404 | `source_not_found` | The instance keeps no source for that Release ([`GET /scrapers/<id>/source`](#get-scrapers-lt-id-gt-source)). |
 | 404 | `not_found` | An unknown or expired result, a Scraper the token may not use on the runs list, or an unknown route. |
 | 404 | `unknown_session` | `/mcp` only: the `Mcp-Session-Id` is not one this instance issued. |
 | 409 | `run_starting` | The Run for this `Idempotency-Key` is still being handed to its owner. Retry after `retry-after` seconds with the same key. |
@@ -213,7 +258,7 @@ Every error answer from `/scrapers`, `/results` and `/mcp` has `content-type: ap
 | 503 | `instance_not_initialized` | The instance has no admin token. |
 | 503 | `release_unavailable` | The Release's sandbox could not check the input. Nothing ran. `reason` says why: `artifact_read_failed` (the bucket read failed three times), `artifact_missing`, `artifact_digest_mismatch`, `sandbox_failed` (the sandbox loaded but failed), or `no_sandbox` (the instance runs no sandboxes). |
 | 503 | `run_owner_unavailable` | The Run could not be handed to its owner, or its owner did not answer. Nothing ran. |
-| 503 | `result_storage_unavailable` | The results bucket did not answer. |
+| 503 | `result_storage_unavailable` | The results bucket, or for a source the artifact bucket, did not answer. |
 
 The schema is `ErrorBody` in [`@scwrap/client/protocol`](../client/client.md#the-protocol). The [deployment routes](deployment-service.md#errors) answer with the same body, and an [MCP tool](mcp.md#errors) that fails carries the same `code`.
 
@@ -274,4 +319,5 @@ An instance serves no pages of its own, except the [dashboard](dashboard.md) at 
 - [runtime.ts](../../packages/platform-cloudflare/src/runtime.ts): `serveRuntimeRequest`
 - [error-body.ts](../../packages/platform-cloudflare/src/error-body.ts): the error answers
 - [protocol.ts](../../packages/client/src/protocol.ts): `ErrorBody`, `ResultRecord`, `ScraperCatalog`
+- [protocol.ts](../../packages/deploy/src/protocol.ts) in `@scwrap/deploy`: `ScraperSource`
 - [runtime.test.ts](../../packages/platform-cloudflare/test/runtime.test.ts)

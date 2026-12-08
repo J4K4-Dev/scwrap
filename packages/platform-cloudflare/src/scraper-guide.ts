@@ -119,6 +119,8 @@ export default Deployment.worker({
 
 A file may import effect and its subpaths, ${buildSdks.map((sdk) => `@scwrap/${sdk}`).join(", ")} and their subpaths, the curated packages (${curated}), and its own .ts files by relative path. Any other import fails the build.
 
+To fix or change a Scraper that is already deployed, start from its deployed source: get_scraper_source returns the files and entry its Release was built from, and with a digest an earlier Release's, such as the one a failed run's result record names. Edit those files and check them; do not rewrite the Scraper from its schemas. It needs read access to the Scraper. A Release deployed before the instance kept sources has none; redeploying it keeps it from then on.
+
 Check the source with check_scraper. A warm build takes about 10 seconds and a cold one up to a minute, so a cold build still answers running after the 20-second wait: call get_build with its buildId about every 10 seconds until it passed or failed. Fix the diagnostics of a failed build and check again. get_build_log shows which step a build is on (it may be waiting for the builds ahead of it) and, for a build that ended unavailable, where it stopped and why; list_builds lists your recent builds and their status. An error with code unavailable means the build service failed, not the source: call check_scraper again with the same files, which starts a new build. Deploy a passed build with deploy_build and its buildId, which installs exactly the checked bundle without building again. A deployment answers active once the instance serves it, so run the Scraper right away; an error with code not_served_yet means it is installed but not served yet, so call get_build again after a few seconds.
 
 Example, hn-top.ts:

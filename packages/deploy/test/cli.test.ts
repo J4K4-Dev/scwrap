@@ -961,3 +961,76 @@ it.effect(
       expect(unavailable.asked.count).toBe(1);
     })
 );
+
+it.effect(
+  "writes a Release's kept source into a new directory and refuses an existing one",
+  () =>
+    Effect.gen(function* sourceCommand() {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const out = `${directory}/hn-top`;
+      const urls: string[] = [];
+      const printed: string[] = [];
+      const kept = "d".repeat(64);
+
+      const http = HttpClient.make((request) => {
+        urls.push(request.url);
+
+        return answer(request, {
+          buildId: "b1",
+          deployedBy: "anna",
+          digest: kept,
+          entry: "releases/hn-top.ts",
+          files: {
+            "lib/parse.ts": "export const parse = 1;\n",
+            "releases/hn-top.ts": 'import { parse } from "../lib/parse.ts";\n',
+          },
+          id: "hn-top",
+          installed: false,
+          releases: [
+            { digest: kept, installed: false, revision: "v1", storedAt: 1 },
+          ],
+          revision: "v1",
+          storedAt: 1,
+        });
+      });
+
+      const execute = (args: readonly string[]) =>
+        run(args).pipe(
+          Effect.provideService(HttpClient.HttpClient, http),
+          Effect.provideService(Console.Console, {
+            ...globalThis.console,
+            error: (...parts: readonly unknown[]) => {
+              printed.push(parts.map(String).join(" "));
+            },
+            log: (...parts: readonly unknown[]) => {
+              printed.push(parts.map(String).join(" "));
+            },
+          })
+        );
+
+      yield* execute(["source", "hn-top", "--digest", kept, "--out", out]);
+
+      expect(urls).toEqual([
+        `https://instance.example/base/scrapers/hn-top/source?digest=${kept}`,
+      ]);
+      expect(yield* fs.readFileString(`${out}/releases/hn-top.ts`)).toBe(
+        'import { parse } from "../lib/parse.ts";\n'
+      );
+      expect(yield* fs.readFileString(`${out}/lib/parse.ts`)).toBe(
+        "export const parse = 1;\n"
+      );
+      expect(printed.at(-1)).toBe(
+        `Wrote 2 files of hn-top v1 to ${out}; check a change with \`scwrap check ${out}/releases/hn-top.ts\``
+      );
+
+      const again = yield* Effect.flip(
+        execute(["source", "hn-top", "--out", out])
+      );
+
+      expect(again.message).toContain("already exists");
+    }).pipe(
+      Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+      Effect.provideService(ConfigProvider.ConfigProvider, environment)
+    )
+);
