@@ -383,6 +383,24 @@ describe("HttpApi definitions against today's handlers", () => {
         error: "Unauthorized",
         status: 401,
       });
+
+      const unparsed = yield* serveBuildRequest(
+        route,
+        new Request(`${baseUrl}/builds?limit=many`, {
+          headers: { authorization: "Bearer admin-secret" },
+        })
+      );
+
+      expect({
+        body: yield* Effect.promise(unparsed.json.bind(unparsed)),
+        status: unparsed.status,
+      }).toStrictEqual({
+        body: {
+          code: "invalid_request",
+          error: "limit is a whole number from 1 to 100",
+        },
+        status: 400,
+      });
     })
   );
 

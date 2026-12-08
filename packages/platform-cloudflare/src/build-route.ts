@@ -3,6 +3,7 @@ import {
   UserName,
   Artifact,
   BuildList,
+  BuildsApi,
   BuildStatus,
   ConnectionList,
   connectionsDeclaration,
@@ -18,12 +19,29 @@ import {
   sharedModule,
 } from "@scwrap/deploy/protocol";
 import { deprecatedSharedExports } from "@scwrap/deploy/shared";
-import { Clock, Effect, Option, Result, Schema, Struct } from "effect";
+import {
+  Clock,
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Result,
+  Schema,
+  Struct,
+} from "effect";
+import { HttpRouter, HttpServer } from "effect/http";
+import { HttpApiBuilder } from "effect/http-api";
 
+import {
+  deployerCheckedBeforeRouting,
+  errorFor,
+  passThrough,
+  serveApi,
+} from "./api-host.js";
 import { authorizedToken, isAdmin, may } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
 import { DeploymentError } from "./deployment-service.js";
-import { statusErrorResponse, unauthorized } from "./error-body.js";
+import { statusCode, statusErrorResponse, unauthorized } from "./error-body.js";
 
 interface Caller {
   readonly admin: boolean;
@@ -563,14 +581,9 @@ const listBuilds = Effect.fn("Build.list")(function* listBuilds(
   route: BuildRoute,
   request: Request,
   headers: Headers,
-  token: AccessToken
+  token: AccessToken,
+  limit: number
 ) {
-  const limit = Number(new URL(request.url).searchParams.get("limit") ?? 20);
-
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-    return statusErrorResponse(400, "limit is a whole number from 1 to 100");
-  }
-
   const stored = yield* Effect.tryPromise({
     catch: () => unavailable("The build index did not answer"),
     // oxlint-disable-next-line typescript/promise-function-async -- the index lives in the controller Durable Object, a Promise boundary.
@@ -625,7 +638,7 @@ const listBuilds = Effect.fn("Build.list")(function* listBuilds(
     { concurrency: 5 }
   );
 
-  return Response.json(BuildList.make({ builds }));
+  return BuildList.make({ builds });
 });
 
 const stageSource = Effect.fn("Build.stageSource")(
@@ -679,11 +692,206 @@ const stageSource = Effect.fn("Build.stageSource")(
   Effect.ignore({ log: "Warn" })
 );
 
+const BuildCall = Context.Service<{
+  readonly headers: Headers;
+  readonly request: Request;
+  readonly route: BuildRoute;
+  readonly token: AccessToken;
+}>("@scwrap/platform-cloudflare/BuildCall");
+
+const deployerError = errorFor([400, 401, 403, 404, 409, 410, 413, 422, 503]);
+
+const failedWith = ({ message, status }: DeploymentError) =>
+  deployerError(status, statusCode(status), message);
+
+const forward = (
+  current: typeof BuildCall.Service,
+  url: string,
+  init: RequestInit
+) =>
+  call(
+    // oxlint-disable-next-line typescript/promise-function-async -- the builder is a service binding, a Promise boundary.
+    () =>
+      current.route.builder(
+        new Request(url, { ...init, headers: current.headers })
+      ),
+    "The builder"
+  );
+
+const builtFor = Effect.fn("Build.get")(function* builtFor(buildId: string) {
+  const current = yield* BuildCall;
+  const { request, route, token } = current;
+
+  const response = yield* forward(current, request.url, {
+    method: request.method,
+  });
+
+  const staged = yield* inBucket(
+    route.sources.get.bind(undefined, stagedSourceKey(buildId))
+  );
+
+  const owner =
+    staged === null
+      ? undefined
+      : Option.getOrUndefined(Schema.decodeUnknownOption(StagedSource)(staged))
+          ?.owner;
+
+  const settled = yield* settle(route, request, response, { ...token, owner });
+
+  return passThrough(yield* remember(route, settled, { buildId }));
+});
+
+const deployBuilt = Effect.fn("Build.deployBuilt")(function* deployBuilt(
+  buildId: string
+) {
+  const current = yield* BuildCall;
+  const { request, route, token } = current;
+
+  const body = yield* Effect.tryPromise({
+    catch: () =>
+      new DeploymentError({ message: "Unreadable deploy body", status: 400 }),
+    try: request.text.bind(request),
+  });
+
+  const { force, owner } = yield* Schema.decodeUnknownEffect(DeployBuild)(
+    body === "" ? "{}" : body
+  ).pipe(
+    Effect.mapError(
+      () =>
+        new DeploymentError({
+          message: 'The body is { "force"?: boolean, "owner"?: string }',
+          status: 400,
+        })
+    )
+  );
+
+  const response = yield* forward(
+    current,
+    new URL(`/builds/${buildId}`, request.url).href,
+    { method: "GET" }
+  );
+
+  const settled = yield* settle(
+    route,
+    request,
+    response,
+    { ...token, owner },
+    { force: force === true }
+  );
+
+  return passThrough(
+    yield* remember(route, settled, { buildId, deploy: true })
+  );
+});
+
+const submitBuild = Effect.fn("Build.submit")(function* submitBuild() {
+  const current = yield* BuildCall;
+  const { request, route, token } = current;
+
+  const submitted = yield* Effect.tryPromise({
+    catch: () =>
+      new DeploymentError({ message: "Unreadable build body", status: 400 }),
+    try: request.text.bind(request),
+  });
+
+  const body = yield* withConnections(route, request, submitted);
+
+  const response = yield* forward(current, request.url, {
+    body,
+    method: "POST",
+  });
+
+  yield* stageSource(route, response, submitted);
+
+  const owner = Option.getOrUndefined(
+    Schema.decodeUnknownOption(SubmittedOwner)(submitted)
+  )?.owner;
+
+  const settled = yield* settle(route, request, response, { ...token, owner });
+
+  const parsed = Schema.decodeUnknownOption(Submitted)(submitted);
+
+  if (Option.isNone(parsed)) {
+    return passThrough(settled);
+  }
+
+  const { deploy, entry, files } = parsed.value;
+
+  const names = Object.keys(files)
+    .filter((name) => name !== connectionsFile)
+    .toSorted();
+
+  return passThrough(
+    yield* remember(route, settled, {
+      deploy: deploy === true,
+      entry: entry ?? (names.length === 1 ? (names[0] ?? null) : null),
+      files: names,
+      submittedAt: yield* Clock.currentTimeMillis,
+      token: token.name,
+    })
+  );
+});
+
+const BuildHandlers = HttpApiBuilder.group(BuildsApi, "builds", (handlers) =>
+  handlers
+    .handle("list", ({ query }) =>
+      Effect.gen(function* list() {
+        const limit = query.limit ?? 20;
+
+        if (limit < 1 || limit > 100) {
+          return yield* deployerError(
+            400,
+            statusCode(400),
+            "limit is a whole number from 1 to 100"
+          );
+        }
+
+        const { headers, request, route, token } = yield* BuildCall;
+
+        return yield* listBuilds(route, request, headers, token, limit);
+      }).pipe(Effect.catchTag("DeploymentError", failedWith))
+    )
+    .handleRaw("submit", () =>
+      submitBuild().pipe(Effect.catchTag("DeploymentError", failedWith))
+    )
+    .handle("get", ({ params }) =>
+      builtFor(params.buildId).pipe(
+        Effect.catchTag("DeploymentError", failedWith)
+      )
+    )
+    .handle("log", () =>
+      Effect.gen(function* log() {
+        const current = yield* BuildCall;
+
+        return passThrough(
+          yield* forward(current, current.request.url, { method: "GET" })
+        );
+      }).pipe(Effect.catchTag("DeploymentError", failedWith))
+    )
+    .handleRaw("deploy", ({ params }) =>
+      deployBuilt(params.buildId).pipe(
+        Effect.catchTag("DeploymentError", failedWith)
+      )
+    )
+);
+
+const buildsApp = Effect.runSync(
+  Effect.cached(
+    Effect.scoped(
+      HttpRouter.toHttpEffect(
+        HttpApiBuilder.layer(BuildsApi).pipe(
+          Layer.provide(
+            BuildHandlers.pipe(Layer.provide(deployerCheckedBeforeRouting))
+          ),
+          Layer.provide(HttpServer.layerServices)
+        )
+      )
+    )
+  )
+);
+
 export const serveBuildRequest = Effect.fn("serveBuildRequest")(
-  function* serveBuildRequest(
-    route: BuildRoute,
-    request: Request
-  ): Effect.fn.Return<Response, DeploymentError> {
+  function* serveBuildRequest(route: BuildRoute, request: Request) {
     const token = yield* authorizedToken(request, route.deployers);
 
     if (Option.isNone(token)) {
@@ -695,164 +903,15 @@ export const serveBuildRequest = Effect.fn("serveBuildRequest")(
     headers.delete("authorization");
     headers.set("x-scwrap-toolchain", route.toolchain);
 
-    const { pathname } = new URL(request.url);
-
-    if (request.method === "GET" && pathname === "/builds") {
-      return yield* listBuilds(route, request, headers, token.value);
-    }
-
-    const { buildId, action } =
-      /^\/builds\/(?<buildId>[\w-]{1,128})(?:\/(?<action>deploy|log))?$/u.exec(
-        pathname
-      )?.groups ?? {};
-
-    if (request.method === "GET" && action === "log") {
-      return yield* call(
-        // oxlint-disable-next-line typescript/promise-function-async -- the builder is a service binding, a Promise boundary.
-        () => route.builder(new Request(request.url, { headers })),
-        "The builder"
-      );
-    }
-
-    const deployed = action === "deploy" ? buildId : undefined;
-
-    if (request.method === "POST" && deployed !== undefined) {
-      const body = yield* Effect.tryPromise({
-        catch: () =>
-          new DeploymentError({
-            message: "Unreadable deploy body",
-            status: 400,
-          }),
-        try: request.text.bind(request),
-      });
-
-      const { force, owner } = yield* Schema.decodeUnknownEffect(DeployBuild)(
-        body === "" ? "{}" : body
-      ).pipe(
-        Effect.mapError(
-          () =>
-            new DeploymentError({
-              message: 'The body is { "force"?: boolean, "owner"?: string }',
-              status: 400,
-            })
-        )
-      );
-
-      const response = yield* call(
-        // oxlint-disable-next-line typescript/promise-function-async -- the builder is a service binding, a Promise boundary.
-        () =>
-          route.builder(
-            new Request(new URL(`/builds/${deployed}`, request.url).href, {
-              headers,
-              method: "GET",
-            })
-          ),
-        "The builder"
-      );
-
-      return yield* settle(
-        route,
+    return yield* serveApi(yield* buildsApp, request, () =>
+      statusErrorResponse(400, "limit is a whole number from 1 to 100")
+    ).pipe(
+      Effect.provideService(BuildCall, {
+        headers,
         request,
-        response,
-        { ...token.value, owner },
-        { force: force === true }
-      ).pipe(
-        Effect.flatMap((settled) =>
-          remember(route, settled, { buildId: deployed, deploy: true })
-        )
-      );
-    }
-
-    if (request.method !== "POST") {
-      const response = yield* call(
-        // oxlint-disable-next-line typescript/promise-function-async -- the builder is a service binding, a Promise boundary.
-        () =>
-          route.builder(
-            new Request(request.url, { headers, method: request.method })
-          ),
-        "The builder"
-      );
-
-      const staged =
-        buildId === undefined
-          ? null
-          : yield* inBucket(
-              route.sources.get.bind(undefined, stagedSourceKey(buildId))
-            );
-
-      const owner =
-        staged === null
-          ? undefined
-          : Option.getOrUndefined(
-              Schema.decodeUnknownOption(StagedSource)(staged)
-            )?.owner;
-
-      return yield* settle(route, request, response, {
-        ...token.value,
-        owner,
-      }).pipe(
-        Effect.flatMap((settled) =>
-          buildId === undefined
-            ? Effect.succeed(settled)
-            : remember(route, settled, { buildId })
-        )
-      );
-    }
-
-    const submitted = yield* Effect.tryPromise({
-      catch: () =>
-        new DeploymentError({ message: "Unreadable build body", status: 400 }),
-      try: request.text.bind(request),
-    });
-
-    const body = yield* withConnections(route, request, submitted);
-
-    const response = yield* call(
-      // oxlint-disable-next-line typescript/promise-function-async -- the builder is a service binding, a Promise boundary.
-      () =>
-        route.builder(
-          new Request(request.url, { body, headers, method: "POST" })
-        ),
-      "The builder"
+        route,
+        token: token.value,
+      })
     );
-
-    yield* stageSource(route, response, submitted);
-
-    const owner = Option.getOrUndefined(
-      Schema.decodeUnknownOption(SubmittedOwner)(submitted)
-    )?.owner;
-
-    const settled = yield* settle(route, request, response, {
-      ...token.value,
-      owner,
-    });
-
-    return yield* Option.match(
-      Schema.decodeUnknownOption(Submitted)(submitted),
-      {
-        onNone: () => Effect.succeed(settled),
-        onSome: ({ deploy, entry, files }) => {
-          const names = Object.keys(files)
-            .filter((name) => name !== connectionsFile)
-            .toSorted();
-
-          return Clock.currentTimeMillis.pipe(
-            Effect.flatMap((submittedAt) =>
-              remember(route, settled, {
-                deploy: deploy === true,
-                entry:
-                  entry ?? (names.length === 1 ? (names[0] ?? null) : null),
-                files: names,
-                submittedAt,
-                token: token.value.name,
-              })
-            )
-          );
-        },
-      }
-    );
-  },
-  Effect.catchTag("DeploymentError", ({ message, status }) =>
-    Effect.succeed(statusErrorResponse(status, message))
-  )
+  }
 );

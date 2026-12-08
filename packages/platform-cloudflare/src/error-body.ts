@@ -15,11 +15,11 @@ const statusCodes = new Map([
   [503, "unavailable"],
 ]);
 
+export const statusCode = (status: number) =>
+  statusCodes.get(status) ?? "deployment_failed";
+
 export const statusErrorResponse = (status: number, error: string): Response =>
-  errorResponse(status, {
-    code: statusCodes.get(status) ?? "deployment_failed",
-    error,
-  });
+  errorResponse(status, { code: statusCode(status), error });
 
 export const notFound = (): Response =>
   errorResponse(404, { code: "not_found", error: "Not found" });
