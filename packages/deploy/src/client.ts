@@ -15,6 +15,8 @@ import {
   AccessCommand,
   AccessTable,
   allowedBuildImport,
+  BuildList,
+  BuildLog,
   Artifact,
   BuildRequest,
   BuildStatus,
@@ -719,12 +721,48 @@ export const createDeployer = (options: {
     )
   );
 
+  const listBuilds = Effect.fn("Deployment.listBuilds")(function* listBuilds(
+    limit = 20
+  ) {
+    const response = yield* send(
+      HttpClientRequest.get,
+      `/builds?limit=${limit}`
+    );
+
+    if (response.status < 200 || response.status >= 300) {
+      return yield* rejected("Listing builds", response);
+    }
+
+    return yield* response.json.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(BuildList))
+    );
+  });
+
+  const readBuildLog = Effect.fn("Deployment.readBuildLog")(
+    function* readBuildLog(buildId: string) {
+      const response = yield* send(
+        HttpClientRequest.get,
+        `/builds/${encodeURIComponent(buildId)}/log`
+      );
+
+      if (response.status < 200 || response.status >= 300) {
+        return yield* rejected(`Reading build ${buildId}'s log`, response);
+      }
+
+      return yield* response.json.pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(BuildLog))
+      );
+    }
+  );
+
   return {
     build: submitBuild,
     connect,
     disconnect,
+    listBuilds,
     prepare,
     readAccess,
+    readBuildLog,
     readConnections,
     readDeployments,
     rotateSecret,

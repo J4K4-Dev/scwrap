@@ -1,5 +1,7 @@
 import { ErrorBody } from "@scwrap/client/protocol";
 import {
+  BuildList,
+  BuildLog,
   BuildRequest,
   BuildStatus,
   ConnectionEntry,
@@ -50,7 +52,7 @@ const scraperId = Schema.String.check(
 );
 
 const buildTimes =
-  "A warm build takes about 10 seconds and a cold one up to a minute, so a cold build still answers status running after the 20-second wait: call get_build with its buildId about every 10 seconds. An error with code unavailable means the build service failed, not the source; submit the same files again to start a new build.";
+  "A warm build takes about 10 seconds and a cold one up to a minute, so a cold build still answers status running after the 20-second wait: call get_build with its buildId about every 10 seconds, and get_build_log to see which step it is on. An error with code unavailable means the build service failed, not the source; submit the same files again to start a new build.";
 
 const command = {
   deploymentId: Schema.optionalKey(
@@ -105,6 +107,28 @@ const tools = Toolkit.make(
       "Read a build by buildId: running, passed or failed with its diagnostics, the Release's scraper id and revision, and for a deploying build its deployment. Polling a passed deploying build hands it to the deployment controller if it has not been yet.",
     parameters: Schema.Struct({ buildId }),
     success: BuildStatus,
+  }).annotate(Tool.Readonly, true),
+  Tool.make("get_build_log", {
+    ...answers,
+    description:
+      "Read a build's log by buildId: each step with the seconds since the build reached its build checker (waiting for the builds ahead of it, waiting for the container, toolchain probe and unpack, the import check, the typecheck, the bundle and its size), the bundler's warnings, and for a build the service broke, the step it stopped in and why. While the build runs it shows the steps so far; a build that has not reached the container yet says so. status is running, passed, failed or unavailable (the build service failed), and diagnostics are the TypeScript diagnostics of a finished build.",
+    parameters: Schema.Struct({ buildId }),
+    success: BuildLog,
+  }).annotate(Tool.Readonly, true),
+  Tool.make("list_builds", {
+    ...answers,
+    description:
+      "List this token's recent builds, newest first (the admin token sees every token's): buildId, status (running, passed, failed or unavailable when the build service failed), deploy, entry, files, the scraper id and revision once a read of the build named them, token, and submittedAt and updatedAt in epoch milliseconds. The instance keeps the 200 newest builds. get_build_log reads one's log.",
+    parameters: Schema.Struct({
+      limit: Schema.optionalKey(
+        Schema.Int.check(
+          Schema.isBetween({ maximum: 100, minimum: 1 })
+        ).annotate({
+          description: "How many builds to list, 1 to 100; 20 unless given.",
+        })
+      ),
+    }),
+    success: BuildList,
   }).annotate(Tool.Readonly, true),
   Tool.make("remove_scraper", {
     ...answers,
@@ -184,7 +208,7 @@ const tools = Toolkit.make(
 );
 
 const instructions =
-  "Builds, deploys, removes and rolls back Scrapers on this private instance from their TypeScript source. Read get_authoring_guide before writing a Scraper. check_scraper typechecks and bundles, and deploy_build deploys a passed build by its buildId; deploy_scraper does both in one call. Builds answer a buildId to poll with get_build while the status is running. remove_scraper and rollback_scraper change the installed Releases; list_deployments, get_deployment and deployment_history read them, list_connections reads the provider connections a Release can use; create_connection answers a link where the person enters a provider key, get_connection_request tells when they did, and remove_connection removes one. deploy_build, deploy_scraper, remove_scraper and rollback_scraper change production.";
+  "Builds, deploys, removes and rolls back Scrapers on this private instance from their TypeScript source. Read get_authoring_guide before writing a Scraper. check_scraper typechecks and bundles, and deploy_build deploys a passed build by its buildId; deploy_scraper does both in one call. Builds answer a buildId to poll with get_build while the status is running; get_build_log shows a build's steps, compiler and bundler output, and list_builds lists recent builds. remove_scraper and rollback_scraper change the installed Releases; list_deployments, get_deployment and deployment_history read them, list_connections reads the provider connections a Release can use; create_connection answers a link where the person enters a provider key, get_connection_request tells when they did, and remove_connection removes one. deploy_build, deploy_scraper, remove_scraper and rollback_scraper change production.";
 
 export interface McpRoute extends BuildRoute {
   readonly release: (request: Request) => Promise<Response>;
@@ -469,6 +493,8 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
         send("/deployments/history", null, Schema.JsonObject),
       get_authoring_guide: () => Effect.succeed(scraperGuide),
       get_build: ({ buildId: id }) => send(`/builds/${id}`, null, BuildStatus),
+      get_build_log: ({ buildId: id }) =>
+        send(`/builds/${id}/log`, null, BuildLog),
       get_connection_request: ({ requestId }) =>
         send(
           `/connections/requests/${encodeURIComponent(requestId)}`,
@@ -477,6 +503,8 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
         ),
       get_deployment: ({ deploymentId: id }) =>
         send(`/deployments/${id}`, null, DeploymentStatus),
+      list_builds: ({ limit }) =>
+        send(`/builds?limit=${limit ?? 20}`, null, BuildList),
       list_connections: () => send("/connections", null, ConnectionList),
       list_deployments: () =>
         send("/deployments?include=deployed,runs", null, Schema.JsonObject),

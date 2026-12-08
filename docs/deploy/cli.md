@@ -1,6 +1,6 @@
 ---
 title: The scwrap CLI
-description: scwrap deployments shows what an instance runs, scwrap check builds a Release on the instance without deploying it, scwrap deploy has the instance build and deploy Releases through a journal, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, scwrap connect stores a provider's key, and scwrap secrets set rotates a secret.
+description: scwrap deployments shows what an instance runs, scwrap check builds a Release on the instance without deploying it, scwrap builds lists recent builds and shows a build's log, scwrap deploy has the instance build and deploy Releases through a journal, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, scwrap connect stores a provider's key, and scwrap secrets set rotates a secret.
 ---
 
 `scwrap` is the command-line tool for an instance's Releases. It is the bin of `@scwrap/deploy`. A Scraper repository and the Scwrap repository both run it as `pnpm scwrap`, whose script sets the default catalog ([Installation](../getting-started/installation.md#the-root-package-json)).
@@ -8,6 +8,7 @@ description: scwrap deployments shows what an instance runs, scwrap check builds
 ```text
 scwrap deployments
 scwrap check <file.ts>
+scwrap builds [--limit <n>] [log <buildId>]
 scwrap deploy <file.ts>
 scwrap deploy [--changed] [--force] [--catalog <module>] [--export <name>] [--journal <dir>] [scraper-id…]
 scwrap retry --journal <dir>
@@ -97,6 +98,17 @@ pnpm scwrap check releases/src/quotes.ts
 ```
 
 It prints `releases/src/quotes.ts typechecks and builds as quotes v1`, or fails with `… failed to build:` and the diagnostics. A [one-file Scraper](one-file.md) is checked the same way.
+
+## scwrap builds
+
+Lists the token's recent builds on the instance, newest first, one per line: when it was submitted, its `buildId`, status (`running`, `passed`, `failed` or `unavailable`, with `(deploy)` for a deploying build), the token that sent it, its entry and the Scraper it built. `--limit` takes 1 to 100, 20 unless given. The admin token sees every token's builds ([Reading builds](../instance/deployment-service.md#reading-builds)).
+
+```sh
+pnpm scwrap builds
+pnpm scwrap builds log <buildId>
+```
+
+`scwrap builds log <buildId>` prints a build's status, its log, one line per step with its seconds and the bundler's output, and its TypeScript diagnostics. For a build that failed with `unavailable`, the last line says which step stopped and why.
 
 ## scwrap deploy
 

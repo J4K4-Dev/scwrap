@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
+  BuildLog,
   BuildRequest,
   BuildStatus,
   digest,
@@ -57,15 +58,18 @@ const CheckLive = Workflows.layer(
   Effect.gen(function* checkLive() {
     const checkers = yield* BuildChecker;
 
-    return Effect.fn("Check")(function* check({
-      attempt,
-      deploy,
-      entry,
-      files,
-      force,
-      source,
-      toolchain,
-    }: typeof CheckPayload.Type) {
+    return Effect.fn("Check")(function* check(
+      {
+        attempt,
+        deploy,
+        entry,
+        files,
+        force,
+        source,
+        toolchain,
+      }: typeof CheckPayload.Type,
+      executionId: string
+    ) {
       const checker =
         (Number.parseInt(source.slice(0, 8), 16) + (attempt ?? 0)) %
         checkerCount;
@@ -73,7 +77,7 @@ const CheckLive = Workflows.layer(
       const result = yield* Activity.make({
         execute: checkers
           .getByName(`checker-${checker}`)
-          .check(toolchain, files, entry)
+          .check(executionId, toolchain, files, entry)
           .pipe(
             Effect.catchCauseIf(Cause.hasFails, (cause) =>
               Effect.die(Cause.squash(cause))
@@ -101,39 +105,38 @@ const decodeMessage = Schema.decodeUnknownOption(
   Schema.Struct({ message: Schema.String })
 );
 
-const answer = (
-  buildId: string,
-  status: Workflows.Status<typeof CheckOutcome.Type, never>
-) =>
+type CheckStatus = Workflows.Status<typeof CheckOutcome.Type, never>;
+
+const crash = (buildId: string, reason: string) =>
+  failure(
+    503,
+    "unavailable",
+    `Build ${buildId} failed in the instance's build service, not in its source: ${reason.slice(0, 4000)}. Submit the same files again to retry it as a new build; its build log shows the steps it got through.`
+  );
+
+const defectReason = ({ defect }: Extract<CheckStatus, { _tag: "Died" }>) =>
+  decodeMessage(defect).pipe(
+    Option.match({
+      onNone: () => String(defect),
+      onSome: ({ message }) => message,
+    })
+  );
+
+const answer = (buildId: string, status: CheckStatus) =>
   Match.value(status).pipe(
     Match.tagsExhaustive({
       Completed: ({ result }) =>
-        HttpServerResponse.jsonUnsafe({
-          buildId,
-          code: result.code,
-          deploy: result.deploy === true,
-          diagnostics: result.diagnostics,
-          force: result.force === true,
-          status: result.ok ? "passed" : "failed",
-        }),
-      Died: ({ defect }) =>
-        failure(
-          503,
-          "unavailable",
-          `Build ${buildId} failed in the instance's build service, not in its source: ${decodeMessage(
-            defect
-          )
-            .pipe(
-              Option.match({
-                onNone: () => String(defect),
-                onSome: ({ message }) => message,
-              })
-            )
-            .slice(
-              0,
-              4000
-            )}. Submit the same files again to retry it as a new build.`
-        ),
+        result.crashed === undefined
+          ? HttpServerResponse.jsonUnsafe({
+              buildId,
+              code: result.code,
+              deploy: result.deploy === true,
+              diagnostics: result.diagnostics,
+              force: result.force === true,
+              status: result.ok ? "passed" : "failed",
+            })
+          : crash(buildId, result.crashed),
+      Died: (dead) => crash(buildId, defectReason(dead)),
       Failed: () =>
         failure(503, "unavailable", `Build ${buildId} ended without a result`),
       Interrupted: () =>
@@ -143,11 +146,54 @@ const answer = (
     })
   );
 
+const buildLog = (
+  buildId: string,
+  status: CheckStatus,
+  progress: Effect.Effect<string | null>
+) => {
+  const entry = (
+    state: typeof BuildLog.Type.status,
+    log: string,
+    diagnostics = ""
+  ) =>
+    Effect.succeed(
+      HttpServerResponse.jsonUnsafe(
+        BuildLog.make({ buildId, diagnostics, log, status: state })
+      )
+    );
+
+  return Match.value(status).pipe(
+    Match.tagsExhaustive({
+      Completed: ({ result: { crashed, diagnostics, log = "", ok } }) =>
+        crashed === undefined
+          ? entry(ok ? "passed" : "failed", log, diagnostics)
+          : entry("unavailable", log),
+      Died: (dead) =>
+        entry("unavailable", `ended without a result: ${defectReason(dead)}`),
+      Failed: () => entry("unavailable", "ended without a result"),
+      Interrupted: () => entry("unavailable", "was interrupted"),
+      NotStarted: () =>
+        Effect.succeed(failure(404, "not_found", `Unknown build ${buildId}`)),
+      Running: () =>
+        progress.pipe(
+          Effect.flatMap((log) =>
+            entry(
+              "running",
+              log ?? "The build has not reached a build checker yet."
+            )
+          )
+        ),
+    })
+  );
+};
+
 const lastAttempt = 3;
 
-const died = (status: { readonly _tag: string }) =>
+const died = (status: CheckStatus) =>
   Predicate.isTagged(status, "Died") ||
-  Predicate.isTagged(status, "Interrupted");
+  Predicate.isTagged(status, "Interrupted") ||
+  (Predicate.isTagged(status, "Completed") &&
+    status.result.crashed !== undefined);
 
 const settled = (status: { readonly _tag: string }) =>
   !Predicate.isTagged(status, "Running") &&
@@ -170,15 +216,46 @@ export default class InstanceBuilder extends Cloudflare.Worker<InstanceBuilder>(
   }),
   Effect.gen(function* builder() {
     const checks = yield* Workflows.RunWorkflow(Check);
+    const checkers = yield* BuildChecker;
 
     return {
       fetch: Effect.gen(function* fetch() {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const path = new URL(request.url, "https://builder.invalid").pathname;
-        const id = /^\/builds\/(?<id>[\w-]{1,128})$/u.exec(path)?.groups?.id;
+
+        const { id, log } =
+          /^\/builds\/(?<id>[\w-]{1,128})(?<log>\/log)?$/u.exec(path)?.groups ??
+          {};
 
         if (request.method === "GET" && id !== undefined) {
-          return answer(id, yield* checks.get(id).status);
+          const status = yield* checks.get(id).status;
+
+          return log === undefined
+            ? answer(id, status)
+            : yield* buildLog(
+                id,
+                status,
+                Effect.forEach(
+                  Array.from(
+                    { length: checkerCount },
+                    (_, index) => `checker-${index}`
+                  ),
+                  (name) =>
+                    checkers
+                      .getByName(name)
+                      .progress(id)
+                      .pipe(
+                        Effect.timeoutOption("5 seconds"),
+                        Effect.map(Option.getOrNull),
+                        Effect.orElseSucceed(() => null)
+                      ),
+                  { concurrency: "unbounded" }
+                ).pipe(
+                  Effect.map(
+                    (logs) => logs.find((found) => found !== null) ?? null
+                  )
+                )
+              );
         }
 
         if (request.method !== "POST" || path !== "/builds") {

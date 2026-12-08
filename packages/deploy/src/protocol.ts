@@ -379,6 +379,36 @@ export const BuildStatus = Schema.Struct({
   status: Schema.Literals(["running", "passed", "failed"]),
 });
 
+const BuildState = Schema.Literals([
+  "running",
+  "passed",
+  "failed",
+  "unavailable",
+]);
+
+export const BuildSummary = Schema.Struct({
+  buildId: Schema.String,
+  deploy: Schema.Boolean,
+  entry: Schema.NullOr(Schema.String),
+  files: Schema.Array(Schema.String),
+  scraper: BuildStatus.fields.scraper,
+  status: BuildState,
+  submittedAt: Schema.Number,
+  token: Schema.String,
+  updatedAt: Schema.Number,
+});
+
+export const BuildList = Schema.Struct({
+  builds: Schema.Array(BuildSummary),
+});
+
+export const BuildLog = Schema.Struct({
+  buildId: Schema.String,
+  diagnostics: Schema.String,
+  log: Schema.String,
+  status: BuildState,
+});
+
 const ActiveRuns = Schema.Array(
   Schema.Struct({ count: Schema.Int, scraper: Id })
 );

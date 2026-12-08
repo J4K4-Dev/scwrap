@@ -23,6 +23,8 @@ Every route needs the admin token or a token from the [access table](infrastruct
 | `GET /platform-deployments/access` | Returns the access table, `{}` before one is applied. |
 | `POST /platform-deployments/check` | Takes a platform's `scwrap-sdk.mjs` as the body and answers `{ "incompatible": [...] }`: each installed Release that imports a name it lacks, with `id`, `revision`, `digest` and the `missing` names. Changes nothing ([Compatibility check](#compatibility-check)). |
 | `POST /builds` | Typechecks and bundles a Scraper's source on the instance, and with `deploy: true` deploys it ([Builds](#builds)). The admin token and any token with a `deploy` rule may send it. |
+| `GET /builds` | Lists the token's recent builds, newest first, as `{ builds }`; the admin token sees every token's. `?limit=` takes 1 to 100, 20 unless given ([Reading builds](#reading-builds)). |
+| `GET /builds/<buildId>/log` | Returns that build's log: its steps with their seconds, the bundler's output, why a broken build stopped, and the diagnostics of a finished build ([Reading builds](#reading-builds)). Unknown IDs answer 404. |
 | `GET /builds/<buildId>` | Returns that build's status, and deploys a passed deploying build that is not deployed yet. Unknown IDs answer 404. |
 | `POST /builds/<buildId>/deploy` | Deploys the Release a passed build bundled, whether or not it was sent with `deploy: true`, without building it again. The optional body `{ "force": true }` [stops active Runs](#forcing-a-deploy) first. Answers the build status like `GET /builds/<buildId>`: a running build answers `running` and deploys nothing, so send it again once it passed. Repeating it never deploys the build twice. |
 | `/mcp` | The [MCP server](mcp.md). For a token with deploy access its deploy tools call `/builds`, `/deployments` and `/connections`. `/deploy-mcp` is a [deprecated alias](mcp.md#deploy-mcp). |
@@ -76,7 +78,7 @@ The answer is a build status, `{ "buildId", "status", "diagnostics" }`, and for 
 | `passed` | Every file typechecks and the entry built. `diagnostics` is empty, or warns about a deprecated import. |
 | `failed` | The source imports something it may not, does not typecheck, does not bundle, or its entry exports no Release. `diagnostics` holds the reason or the compiler's output, with each diagnostic on the file's own lines. |
 
-A build that cannot end answers 503 `unavailable`: the build service failed, not the source, and the error says so with the reason, such as the build Container's output when the check crashed. Sending the same request again starts that build once more under a new `buildId`, up to three times, so `scwrap retry` recovers from a build the Container could not finish. A body that is not a file map answers 400, a larger one 413.
+A build that cannot end answers 503 `unavailable`: the build service failed, not the source, and the error says so with the reason and the step it stopped in, such as a step that did not finish in time or the build Container's output when the check crashed; [its log](#reading-builds) keeps the steps it got through. Sending the same request again starts that build once more under a new `buildId`, up to three times, so `scwrap retry` recovers from a build the Container could not finish. A body that is not a file map answers 400, a larger one 413.
 
 **What a build checks.**
 
@@ -90,6 +92,12 @@ A build that cannot end answers 503 `unavailable`: the build service failed, not
 **Where it runs.** The controller authenticates the request and forwards it, with the digest of the instance's toolchain, to `scwrap-instance-<stage>-builder`, a Worker that holds no secrets and that nothing else can reach. Each build is a run of the `Check` workflow, Effect's `effect/workflow` on Durable Objects: a build that a restart cuts short runs again, and the same request on the same toolchain is the same build, so sending it twice returns the first build unless that build died. The workflow's one step runs in one of four `BuildBox` Containers, `basic` and without internet access, picked from the source's digest; a build sent again after one died moves to the next. Each Container runs one build at a time, and builds that land on a busy one wait their turn, so parallel builds queue instead of crowding one Container until it runs out of memory. On its first build after a start or an upgrade a Container unpacks the toolchain from the `Toolchains` bucket, which takes up to a minute; a warm Container answers in about 10 seconds. It sleeps 10 minutes after its last build.
 
 The toolchain is built from the instance's own SDKs whenever the Stack applies a change to them ([What the Stack creates](infrastructure.md#what-the-stack-creates)), so a build always checks against the SDK version the instance runs.
+
+### Reading builds
+
+`GET /builds/<buildId>/log` answers `{ "buildId", "status", "log", "diagnostics" }`. `status` is `running`, `passed`, `failed` or `unavailable`, a build the build service broke. `log` has one line per step, with the seconds since the build reached the build Container: waiting for the Container, the toolchain probe and unpack, the import check, the typecheck, the bundle with its size and module count, and the bundler's warnings. A broken build's last line says where it stopped and why. While a build runs, the log shows the steps so far. Each build checker runs one build at a time, so a build's log starts by waiting for the builds ahead of it on its checker. `diagnostics` are the TypeScript diagnostics of a finished build.
+
+`GET /builds` answers `{ "builds" }`, newest first, each with `buildId`, `status` (as above), `deploy`, `entry`, `files`, `scraper` once a read of the build named it, `token`, and `submittedAt` and `updatedAt` in epoch milliseconds. The controller records a build when it is submitted and updates it on every read; listing reads every build still `running` once more. A token from the access table sees only the builds it sent. The instance keeps the 200 newest builds.
 
 ### Only instance builds deploy
 

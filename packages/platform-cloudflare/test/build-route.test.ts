@@ -2,6 +2,7 @@ import { NodeCrypto } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import type { ConnectionEntry } from "@scwrap/deploy/protocol";
 import {
+  BuildSummary,
   connectionsDeclaration,
   connectionsFile,
   DeploymentCommand,
@@ -9,7 +10,7 @@ import {
   RemovalCommand,
   RollbackCommand,
 } from "@scwrap/deploy/protocol";
-import { Effect, Ref, Schema } from "effect";
+import { Effect, Ref, Schema, Struct } from "effect";
 
 import { serveBuildRequest } from "../src/build-route.js";
 import { serveControllerMcp } from "../src/controller-mcp.js";
@@ -132,21 +133,49 @@ const instance = Effect.fn("instance")(function* instance(options: {
     sandbox: owned.sandbox,
   };
 
+  const index = new Map<string, typeof BuildSummary.Type>();
+
   const route = {
     // oxlint-disable-next-line typescript/promise-function-async -- the fake builder answers like a service binding.
     builder: (request: Request) =>
-      request.text().then((body) => {
-        built.push(body);
+      request.url.endsWith("/log")
+        ? Promise.resolve(
+            Response.json({
+              buildId: "b1",
+              diagnostics: "",
+              log: "   0.0s waiting for the build container",
+              status: "passed",
+            })
+          )
+        : request.text().then((body) => {
+            built.push(body);
 
-        return Response.json({
-          buildId: "b1",
-          code: options.code ?? code,
-          deploy: options.deploy,
-          diagnostics: "",
-          force: body.includes('"force":true'),
-          status: "passed",
-        });
-      }),
+            return Response.json({
+              buildId: "b1",
+              code: options.code ?? code,
+              deploy: options.deploy,
+              diagnostics: "",
+              force: body.includes('"force":true'),
+              status: "passed",
+            });
+          }),
+    builds: {
+      // oxlint-disable-next-line typescript/promise-function-async -- the fake index answers like a Durable Object stub.
+      list: () => Promise.resolve([...index.values()]),
+      // oxlint-disable-next-line typescript/promise-function-async -- the fake index answers like a Durable Object stub.
+      record: (build: Partial<typeof BuildSummary.Type>) => {
+        const kept = index.get(build.buildId ?? "");
+
+        if (kept !== undefined || build.submittedAt !== undefined) {
+          index.set(
+            build.buildId ?? "",
+            Schema.decodeUnknownSync(BuildSummary)({ ...kept, ...build })
+          );
+        }
+
+        return Promise.resolve();
+      },
+    },
     // oxlint-disable-next-line typescript/promise-function-async -- the fake controller answers like a Durable Object stub.
     controller: (request: Request) =>
       run(serveDeploymentRequest(service, request, deployers)),
@@ -507,6 +536,63 @@ describe("serveBuildRequest", () => {
   );
 
   it.effect(
+    "lists a token's own builds with what a read of them learned, the admin token's every build, and reads a build's log",
+    () =>
+      Effect.gen(function* listBuilds() {
+        const { tool } = yield* instance({ deploy: false });
+
+        yield* tool("both-secret", "check_scraper", {
+          files: { "hn-top.ts": "export default {};" },
+        });
+
+        const listed = Effect.fnUntraced(function* listed(token: string) {
+          const { text } = yield* tool(token, "list_builds", {});
+
+          return yield* Schema.decodeUnknownEffect(
+            Schema.fromJsonString(
+              Schema.Struct({
+                result: Schema.Struct({
+                  structuredContent: Schema.Struct({
+                    builds: Schema.Array(BuildSummary),
+                  }),
+                }),
+              })
+            )
+          )(
+            text
+              .split("\n")
+              .find((line) => line.startsWith("data: "))
+              ?.slice(6) ?? text
+          ).pipe(
+            Effect.orDie,
+            Effect.map(({ result }) =>
+              result.structuredContent.builds.map((build) =>
+                Struct.omit(build, ["submittedAt", "updatedAt"])
+              )
+            )
+          );
+        });
+
+        const mine = {
+          buildId: "b1",
+          deploy: false,
+          entry: "hn-top.ts",
+          files: ["hn-top.ts"],
+          scraper: { id: "hn-top", revision: "v2" },
+          status: "passed",
+          token: "both",
+        };
+
+        expect(yield* listed("both-secret")).toEqual([mine]);
+        expect(yield* listed("ci-secret")).toEqual([mine]);
+        expect(yield* listed("other-secret")).toEqual([]);
+        expect(
+          (yield* tool("both-secret", "get_build_log", { buildId: "b1" })).text
+        ).toContain("waiting for the build container");
+      })
+  );
+
+  it.effect(
     "deploys a checked build by its buildId once, without building it again",
     () =>
       Effect.gen(function* deployBuild() {
@@ -603,7 +689,9 @@ describe("serveBuildRequest", () => {
           "/mcp": ["get_authoring_guide"],
           "DELETE /connections/<provider>/<name>": ["remove_connection"],
           "DELETE /secrets/<name>": [],
+          "GET /builds": ["list_builds"],
           "GET /builds/<buildId>": ["get_build"],
+          "GET /builds/<buildId>/log": ["get_build_log"],
           "GET /connect/<requestId>": [],
           "GET /connections": ["list_connections"],
           "GET /connections/requests/<requestId>": ["get_connection_request"],

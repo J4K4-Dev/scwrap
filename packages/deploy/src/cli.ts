@@ -422,6 +422,65 @@ const check = Command.make(
   )
 );
 
+const buildLog = Command.make(
+  "log",
+  { buildId: Argument.String("buildId") },
+  Effect.fn(function* buildLog({ buildId }) {
+    const { client } = yield* deployer();
+    const { diagnostics, log, status } = yield* client.readBuildLog(buildId);
+
+    yield* Console.log(
+      [`Build ${buildId}: ${status}`, log, diagnostics]
+        .filter((part) => part !== "")
+        .join("\n\n")
+    );
+  })
+).pipe(
+  Command.withDescription(
+    "Show a build's log: each step with its seconds, the bundler's output, why a broken build stopped, and the TypeScript diagnostics"
+  )
+);
+
+const builds = Command.make(
+  "builds",
+  {
+    limit: Flag.Int("limit").pipe(
+      Flag.withDescription("How many builds to list, 1 to 100"),
+      Flag.withDefault(20)
+    ),
+  },
+  Effect.fn(function* builds({ limit }) {
+    const { client } = yield* deployer();
+    const listed = yield* client.listBuilds(limit);
+
+    yield* Console.log(
+      [
+        ["submitted", "build", "status", "token", "entry", "scraper"],
+        ...listed.builds.map((build) => [
+          DateTime.formatIso(DateTime.makeUnsafe(build.submittedAt)).slice(
+            0,
+            19
+          ),
+          build.buildId,
+          build.deploy ? `${build.status} (deploy)` : build.status,
+          build.token,
+          build.entry ?? build.files.join(","),
+          build.scraper === undefined
+            ? ""
+            : `${build.scraper.id} ${build.scraper.revision}`,
+        ]),
+      ]
+        .map((row) => row.join("\t"))
+        .join("\n")
+    );
+  })
+).pipe(
+  Command.withDescription(
+    "List this token's recent builds, newest first; the admin token sees every token's"
+  ),
+  Command.withSubcommands([buildLog])
+);
+
 const retry = Command.make(
   "retry",
   {
@@ -911,6 +970,7 @@ export const command = root.pipe(
   Command.withSubcommands([
     list,
     check,
+    builds,
     deploy,
     retry,
     remove,

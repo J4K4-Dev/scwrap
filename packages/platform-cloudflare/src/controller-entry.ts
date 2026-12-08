@@ -13,6 +13,9 @@ import { answerWhenServed } from "./release-served.js";
 const run = effect => Effect.runPromise(effect);
 const io = operation => Effect.tryPromise({try: operation, catch: () => new DeploymentError({message:"Deployment storage unavailable",status:503})});
 
+const buildKey = 'builds/';
+const keptBuilds = 200;
+
 export class DeploymentController extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -39,6 +42,18 @@ export class DeploymentController extends DurableObject {
   async access() {
     return run((await this.service).access);
   }
+  async recordBuild(build) {
+    const key = buildKey + build.buildId;
+    const kept = await this.ctx.storage.get(key);
+    if (kept === undefined && build.submittedAt === undefined) return;
+    await this.ctx.storage.put(key, {...kept, ...build});
+    if (kept !== undefined) return;
+    const builds = [...(await this.ctx.storage.list({prefix: buildKey})).values()].sort((left, right) => right.submittedAt - left.submittedAt);
+    if (builds.length > keptBuilds) await this.ctx.storage.delete(builds.slice(keptBuilds).map(old => buildKey + old.buildId));
+  }
+  async builds() {
+    return [...(await this.ctx.storage.list({prefix: buildKey})).values()];
+  }
   async fetch(request) {
     if (new URL(request.url).pathname.startsWith('/connect/')) return run(serveConnectForm(await this.service, request));
     const deployers = accessTokens(this.env.ADMIN_TOKEN_SHA256, await this.access());
@@ -57,12 +72,14 @@ const serving = env => Effect.tryPromise(() => env.RELEASE.generation().catch(er
   throw error;
 }));
 const controllerOf = env => async request => run(answerWhenServed(await deploymentsOf(env).fetch(request), serving(env), Effect.tryPromise(() => deploymentsOf(env).generation())));
+const buildsOf = env => ({list: () => deploymentsOf(env).builds(), record: build => deploymentsOf(env).recordBuild(build)});
 
 const build = async (request, env, serve) => {
   if (!env.BUILDER || !env.TOOLCHAIN) return Response.json({code:'unavailable',error:'The instance has no builder'},{status:503});
   const deployers = accessTokens(env.ADMIN_TOKEN_SHA256, await deploymentsOf(env).access());
   return run(serve({
     builder: forwarded => env.BUILDER.fetch(forwarded),
+    builds: buildsOf(env),
     controller: controllerOf(env),
     identify: code => env.RELEASE.identify(code),
     toolchain: env.TOOLCHAIN,
@@ -75,6 +92,7 @@ const mcp = async (request, env) => {
   const noBuilder = async () => Response.json({code:'unavailable',error:'The instance has no builder'},{status:503});
   return run(serveControllerMcp({
     builder: env.BUILDER && env.TOOLCHAIN ? forwarded => env.BUILDER.fetch(forwarded) : noBuilder,
+    builds: buildsOf(env),
     controller: controllerOf(env),
     identify: code => env.RELEASE.identify(code),
     release: forwarded => env.RELEASE.fetch(forwarded),

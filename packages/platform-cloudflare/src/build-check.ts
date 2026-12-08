@@ -6,6 +6,7 @@ import {
   curatedBuildPackages,
 } from "@scwrap/deploy/protocol";
 import {
+  Clock,
   Console,
   Effect,
   FileSystem,
@@ -31,6 +32,20 @@ const CheckResult = Schema.Struct({
 const Tsconfig = Schema.Record(Schema.String, Schema.Json);
 
 const Files = Schema.Record(Schema.String, Schema.String);
+
+const timed = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  report: (value: A) => string
+) =>
+  Effect.gen(function* measure() {
+    const started = yield* Clock.currentTimeMillis;
+    const value = yield* effect;
+    const seconds = ((yield* Clock.currentTimeMillis) - started) / 1000;
+
+    yield* Console.error(`${report(value)} in ${seconds.toFixed(1)}s`);
+
+    return value;
+  });
 
 const checkImports = Effect.fn("BuildCheck.imports")(function* checkImports(
   directory: string,
@@ -166,9 +181,12 @@ export const checkSource = Effect.fn("BuildCheck.check")(
       yield* fs.writeFileString(target, content);
     }
 
-    yield* checkImports(
-      directory,
-      names.map((name) => path.join(directory, name))
+    yield* timed(
+      checkImports(
+        directory,
+        names.map((name) => path.join(directory, name))
+      ),
+      () => `imports of ${names.length} files checked`
     );
 
     yield* fs.writeFileString(
@@ -176,14 +194,21 @@ export const checkSource = Effect.fn("BuildCheck.check")(
       JSON.stringify({ ...options.tsconfig, include: names })
     );
 
-    const checked = yield* typecheck(directory, options.root);
+    const checked = yield* timed(
+      typecheck(directory, options.root),
+      ({ ok }) => `typecheck ${ok ? "passed" : "failed"}`
+    );
 
     if (!checked.ok || options.entry === undefined) {
       return checked;
     }
 
-    const { code } = yield* bundleRelease(
-      (yield* path.toFileUrl(path.join(directory, options.entry))).href
+    const { code } = yield* timed(
+      bundleRelease(
+        (yield* path.toFileUrl(path.join(directory, options.entry))).href
+      ),
+      (bundled) =>
+        `${options.entry ?? ""} bundled to ${(bundled.code.length / 1024).toFixed(1)} KiB from ${bundled.inputs.length} modules`
     ).pipe(
       Effect.mapError(
         ({ reason }) => new SourceRejected({ diagnostics: reason })
