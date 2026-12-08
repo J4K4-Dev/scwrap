@@ -886,3 +886,78 @@ it.effect(
       Effect.provideService(ConfigProvider.ConfigProvider, environment)
     )
 );
+
+it.effect(
+  "asks again after retry-after while the instance answers not_served_yet, and still fails on another 503",
+  () =>
+    Effect.gen(function* notServedYet() {
+      const removal = {
+        deploymentId: "remove-alpha",
+        expectedGeneration: initialGeneration,
+        remove: "alpha",
+      };
+
+      const instanceAnswering = (refusals: number, retryAfter?: string) => {
+        const asked = { count: 0 };
+
+        const http = HttpClient.make((request) => {
+          asked.count += 1;
+
+          return asked.count <= refusals
+            ? Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json(
+                    { code: "not_served_yet", error: "not served yet" },
+                    {
+                      headers:
+                        retryAfter === undefined
+                          ? {}
+                          : { "retry-after": retryAfter },
+                      status: 503,
+                    }
+                  )
+                )
+              )
+            : answer(request, {
+                deploymentId: "remove-alpha",
+                generation: alphaGeneration,
+                status: "active",
+              });
+        });
+
+        return { asked, http };
+      };
+
+      const deployer = createDeployer({
+        instance: "https://instance.example",
+        token: Redacted.make("test-only-token"),
+      });
+
+      const served = instanceAnswering(3, "5");
+
+      expect(
+        yield* withPassingTime(
+          deployer
+            .submit(removal)
+            .pipe(Effect.provideService(HttpClient.HttpClient, served.http))
+        )
+      ).toMatchObject({ status: "active" });
+      expect(served.asked.count).toBe(4);
+
+      const unavailable = instanceAnswering(1);
+
+      expect(
+        String(
+          yield* Effect.flip(
+            deployer
+              .submit(removal)
+              .pipe(
+                Effect.provideService(HttpClient.HttpClient, unavailable.http)
+              )
+          )
+        )
+      ).toContain("HTTP 503");
+      expect(unavailable.asked.count).toBe(1);
+    })
+);

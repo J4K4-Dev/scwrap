@@ -3,7 +3,15 @@ import { readFile } from "node:fs/promises";
 import nodePath from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Effect, Option, Predicate, Redacted, Schedule, Schema } from "effect";
+import {
+  Duration,
+  Effect,
+  Option,
+  Predicate,
+  Redacted,
+  Schedule,
+  Schema,
+} from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type { HttpClientResponse } from "effect/http";
 import effectPackage from "effect/package.json" with { type: "json" };
@@ -447,6 +455,16 @@ class BuildConflict extends Schema.TaggedError<BuildConflict>()(
 
 const buildWait = "10 minutes";
 
+const servedRetries = 24;
+
+const notServedYetWait = (response: HttpClientResponse.HttpClientResponse) => {
+  const seconds = Number(response.headers["retry-after"]);
+
+  return response.status === 503 && Number.isInteger(seconds) && seconds > 0
+    ? Duration.seconds(Math.min(seconds, 30))
+    : undefined;
+};
+
 const untilConflictClears = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.retry({
@@ -484,13 +502,28 @@ export const createDeployer = (options: {
       });
     }
 
-    return yield* HttpClient.execute(
+    const once = HttpClient.execute(
       request(`${url.href.replace(/\/$/u, "")}${route}`).pipe(
         HttpClientRequest.bearerToken(options.token)
       )
     ).pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" })
     );
+
+    let response = yield* once;
+
+    for (let attempt = 0; attempt < servedRetries; attempt += 1) {
+      const wait = notServedYetWait(response);
+
+      if (wait === undefined) {
+        break;
+      }
+
+      yield* Effect.sleep(wait);
+      response = yield* once;
+    }
+
+    return response;
   });
 
   const readDeployments = Effect.fn("Deployment.readDeployments")(

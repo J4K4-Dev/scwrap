@@ -164,7 +164,7 @@ A batch is sequential, not atomic. If the third of five Releases fails, the firs
 
 | Outcome | Meaning | Do |
 | --- | --- | --- |
-| `active` | The instance runs this Release. | Nothing. The batch continues. |
+| `active` | The instance runs this Release, and a Run started now runs it. While the instance answers 503 `not_served_yet`, the deployment is installed but not served everywhere yet ([Runs during a deploy](../instance/deployment-service.md#runs-during-a-deploy)); the CLI asks again after the `retry-after` the instance sends, up to 24 times, before it reports the failure. | Nothing. The batch continues. |
 | `pending` | The deployment did not confirm within the CLI's wait. The batch stops and the command exits unsuccessfully, naming the `retry` command to run. | Run [`retry`](#scwrap-retry) with the same journal. |
 | `failed` | The build failed: an import the instance refuses, a type error, a bundling error or no Release. Nothing changed. | Fix the source and deploy again. |
 | Any other failure | The command exits unsuccessfully with the HTTP status and the instance's error text, such as `Build returned HTTP 403: …` for a token without `deploy` on that Scraper. | Run `retry`. |
