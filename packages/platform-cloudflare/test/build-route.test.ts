@@ -41,6 +41,7 @@ const instance = Effect.fn("instance")(function* instance(options: {
   readonly code?: string;
   readonly connections?: (typeof ConnectionEntry.Type)[];
   readonly deploy: boolean;
+  readonly running?: true;
   readonly identity?: {
     readonly id: string | null;
     readonly revision: string | null;
@@ -149,6 +150,13 @@ const instance = Effect.fn("instance")(function* instance(options: {
           )
         : request.text().then((body) => {
             built.push(body);
+
+            if (options.running === true && request.method === "POST") {
+              return Response.json(
+                { buildId: "b1", diagnostics: "", status: "running" },
+                { status: 202 }
+              );
+            }
 
             return Response.json({
               buildId: "b1",
@@ -283,7 +291,35 @@ const instance = Effect.fn("instance")(function* instance(options: {
       Effect.map(({ result }) => result.content[0].text)
     );
 
-  return { built, deployed, failure, mcp, send, tool };
+  const listed = Effect.fnUntraced(function* listed(token: string) {
+    const { text } = yield* tool(token, "list_builds", {});
+
+    return yield* Schema.decodeUnknownEffect(
+      Schema.fromJsonString(
+        Schema.Struct({
+          result: Schema.Struct({
+            structuredContent: Schema.Struct({
+              builds: Schema.Array(BuildSummary),
+            }),
+          }),
+        })
+      )
+    )(
+      text
+        .split("\n")
+        .find((line) => line.startsWith("data: "))
+        ?.slice(6) ?? text
+    ).pipe(
+      Effect.orDie,
+      Effect.map(({ result }) =>
+        result.structuredContent.builds.map((build) =>
+          Struct.omit(build, ["submittedAt", "updatedAt"])
+        )
+      )
+    );
+  });
+
+  return { built, deployed, failure, listed, mcp, send, tool };
 });
 
 const names = (tools: typeof ListedTools.Type.tools) =>
@@ -539,38 +575,10 @@ describe("serveBuildRequest", () => {
     "lists a token's own builds with what a read of them learned, the admin token's every build, and reads a build's log",
     () =>
       Effect.gen(function* listBuilds() {
-        const { tool } = yield* instance({ deploy: false });
+        const { listed, tool } = yield* instance({ deploy: false });
 
         yield* tool("both-secret", "check_scraper", {
           files: { "hn-top.ts": "export default {};" },
-        });
-
-        const listed = Effect.fnUntraced(function* listed(token: string) {
-          const { text } = yield* tool(token, "list_builds", {});
-
-          return yield* Schema.decodeUnknownEffect(
-            Schema.fromJsonString(
-              Schema.Struct({
-                result: Schema.Struct({
-                  structuredContent: Schema.Struct({
-                    builds: Schema.Array(BuildSummary),
-                  }),
-                }),
-              })
-            )
-          )(
-            text
-              .split("\n")
-              .find((line) => line.startsWith("data: "))
-              ?.slice(6) ?? text
-          ).pipe(
-            Effect.orDie,
-            Effect.map(({ result }) =>
-              result.structuredContent.builds.map((build) =>
-                Struct.omit(build, ["submittedAt", "updatedAt"])
-              )
-            )
-          );
         });
 
         const mine = {
@@ -589,6 +597,39 @@ describe("serveBuildRequest", () => {
         expect(
           (yield* tool("both-secret", "get_build_log", { buildId: "b1" })).text
         ).toContain("waiting for the build container");
+      })
+  );
+
+  it.effect(
+    "lists a build that answered running as passed only once its bundle names a Release",
+    () =>
+      Effect.gen(function* identifiedBuilds() {
+        const statuses = Effect.fnUntraced(function* statuses(identity: {
+          readonly id: string | null;
+          readonly revision: string | null;
+        }) {
+          const { listed, tool } = yield* instance({
+            deploy: false,
+            identity,
+            running: true,
+          });
+
+          yield* tool("ci-secret", "check_scraper", {
+            files: { "hn-top.ts": "export default {};" },
+          });
+
+          return (yield* listed("ci-secret")).map(({ scraper, status }) => ({
+            scraper,
+            status,
+          }));
+        });
+
+        expect(yield* statuses({ id: null, revision: null })).toEqual([
+          { scraper: undefined, status: "failed" },
+        ]);
+        expect(yield* statuses({ id: "hn-top", revision: "v2" })).toEqual([
+          { scraper: { id: "hn-top", revision: "v2" }, status: "passed" },
+        ]);
       })
   );
 

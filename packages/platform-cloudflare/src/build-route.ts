@@ -364,23 +364,41 @@ const remember = Effect.fn("Build.remember")(function* remember(
   return response;
 });
 
-type BuildState = typeof BuildSummary.Type.status;
+type Refreshed = Pick<typeof BuildSummary.Type, "scraper" | "status">;
 
 const stateOf = (
+  route: BuildRoute,
   response: Response
-): Effect.Effect<Option.Option<BuildState>> =>
+): Effect.Effect<Option.Option<Refreshed>> =>
   response.status === 503
-    ? Effect.succeed(Option.some("unavailable"))
+    ? Effect.succeedSome<Refreshed>({ status: "unavailable" })
     : Effect.tryPromise(
         // oxlint-disable-next-line typescript/promise-function-async -- json reads the response body, a Promise boundary.
         () => response.json()
       ).pipe(
-        Effect.map((body) =>
-          Schema.decodeUnknownOption(Answered)(body).pipe(
-            Option.map(({ status }): BuildState => status)
-          )
+        Effect.map(Schema.decodeUnknownOption(Built)),
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.succeedNone,
+            onSome: ({ code, status }) =>
+              status !== "passed" || code === undefined
+                ? Effect.succeedSome<Refreshed>({ status })
+                : releaseOf(route, code).pipe(
+                    Effect.match({
+                      onFailure: (): Refreshed => ({ status: "failed" }),
+                      onSuccess: ({ artifact }): Refreshed => ({
+                        scraper: {
+                          id: artifact.id,
+                          revision: artifact.revision,
+                        },
+                        status: "passed",
+                      }),
+                    }),
+                    Effect.map(Option.some)
+                  ),
+          })
         ),
-        Effect.orElseSucceed(() => Option.none())
+        Effect.orElseSucceed(() => Option.none<Refreshed>())
       );
 
 const listBuilds = Effect.fn("Build.list")(function* listBuilds(
@@ -423,9 +441,9 @@ const listBuilds = Effect.fn("Build.list")(function* listBuilds(
           ),
         "The builder"
       ).pipe(
-        Effect.flatMap(stateOf),
-        Effect.orElseSucceed(() => Option.none<BuildState>()),
-        Effect.map(Option.filter((state) => state !== "running"))
+        Effect.flatMap((response) => stateOf(route, response)),
+        Effect.orElseSucceed(() => Option.none<Refreshed>()),
+        Effect.map(Option.filter((state) => state.status !== "running"))
       );
 
       if (Option.isNone(status)) {
@@ -438,13 +456,13 @@ const listBuilds = Effect.fn("Build.list")(function* listBuilds(
         // oxlint-disable-next-line typescript/promise-function-async -- the index lives in the controller Durable Object, a Promise boundary.
         () =>
           route.builds.record({
+            ...status.value,
             buildId: build.buildId,
-            status: status.value,
             updatedAt,
           })
       ).pipe(Effect.ignore);
 
-      return { ...build, status: status.value, updatedAt };
+      return { ...build, ...status.value, updatedAt };
     }),
     { concurrency: 5 }
   );
