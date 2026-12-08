@@ -525,7 +525,7 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
 
       const id =
         input.deploymentId ??
-        `${verb}-${input.scraperId.slice(0, 60)}-${(generation ?? "initial").slice(0, 16)}`;
+        `${verb}-${input.scraperId.replace("/", "_").slice(0, 60)}-${(generation ?? "initial").slice(0, 16)}`;
 
       return yield* send(`/deployments/${id}`, null, DeploymentStatus).pipe(
         Effect.catchIf(
@@ -584,7 +584,7 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
             JSON.stringify({
               deploymentId:
                 chosen ??
-                `fork-${id.replace("/", "-").slice(0, 60)}-${(generation ?? "initial").slice(0, 16)}`,
+                `fork-${id.replace("/", "_").slice(0, 60)}-${(generation ?? "initial").slice(0, 16)}`,
               expectedGeneration: generation,
               fork: id,
             }),
@@ -638,7 +638,7 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
             JSON.stringify({
               deploymentId:
                 chosen ??
-                `share-${id.replace("/", "-").slice(0, 60)}-${sharing}-${(generation ?? "initial").slice(0, 16)}`,
+                `share-${id.replace("/", "_").slice(0, 60)}-${sharing}-${(generation ?? "initial").slice(0, 16)}`,
               expectedGeneration: generation,
               share: id,
               sharing,

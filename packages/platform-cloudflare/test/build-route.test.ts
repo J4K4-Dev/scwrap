@@ -900,7 +900,7 @@ describe("serveBuildRequest", () => {
   );
 
   it.effect(
-    "removes a Release through the deploy tools of /mcp once per deploymentId and refuses a user a forced removal",
+    "removes and rolls back a Release through the deploy tools of /mcp once per deploymentId, deriving a valid one from an <owner>/<name> ID, and refuses a user a forced removal",
     () =>
       Effect.gen(function* removeScraper() {
         const { deployed, failure, tool } = yield* instance({ deploy: false });
@@ -924,7 +924,7 @@ describe("serveBuildRequest", () => {
 
         yield* tool("ci-secret", "rollback_scraper", {
           revision: "v1",
-          scraperId: "hn-top",
+          scraperId: "jakob/hn-top",
         });
 
         expect(deployed).toEqual([
@@ -934,10 +934,10 @@ describe("serveBuildRequest", () => {
             remove: "jakob/hn-top",
           },
           {
-            deploymentId: `rollback-hn-top-${generation.slice(0, 16)}`,
+            deploymentId: `rollback-jakob_hn-top-${generation.slice(0, 16)}`,
             expectedGeneration: generation,
             revision: "v1",
-            rollback: "hn-top",
+            rollback: "jakob/hn-top",
           },
         ]);
       })
