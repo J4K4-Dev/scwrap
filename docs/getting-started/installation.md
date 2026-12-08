@@ -5,6 +5,8 @@ description: One repository holds your instance and your Scrapers. Start from sc
 
 One repository holds your instance and your Scrapers. Its `alchemy.run.ts` declares the instance with [`@scwrap/instance`](https://www.npmjs.com/package/@scwrap/instance) and deploys every Release in `scrapers/` to it, so one `alchemy deploy` brings up both.
 
+To add Scrapers to an instance that already runs, such as one a colleague administers, start from [scwrap-scrapers-template](https://github.com/J4K4-Dev/scwrap-scrapers-template) instead. It needs only the instance's URL and a token with `deploy` on your Scrapers, and its GitHub Actions workflow runs `scwrap check` on every push and [`scwrap deploy`](../deploy/cli.md#scwrap-deploy) on `main`.
+
 ## Requirements
 
 | You need | |

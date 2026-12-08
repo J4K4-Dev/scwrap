@@ -327,6 +327,8 @@ pnpm scwrap deploy --changed --journal "$journal"
 
 It passes `--journal` because it uploads that directory afterwards. When `deploy` does not finish, it runs `retry` up to five times with the same journal, waiting 15 seconds before the first and 15 seconds longer before each next one, keeps the journal as a workflow artifact, and then checks with `scwrap deployments` that nothing is pending.
 
+[scwrap-scrapers-template](https://github.com/J4K4-Dev/scwrap-scrapers-template) is a repository of one-file Scrapers set up this way for an existing instance: its deploy script runs `scwrap check` or `scwrap deploy <file>` for each file in `scrapers/`, on your machine and in its GitHub Actions workflow, with `SCWRAP_INSTANCE_URL` and `SCWRAP_INSTANCE_TOKEN`.
+
 ## Source
 
 - [cli.ts](../../packages/deploy/src/cli.ts)
