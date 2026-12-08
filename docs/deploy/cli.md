@@ -205,7 +205,7 @@ Sends a journal's saved commands again and continues the batch.
 pnpm scwrap retry --journal "$HOME/.local/state/scwrap/journals/2026-11-22T16-21-07-512Z-3f9a1c2e"
 ```
 
-`--journal` is required here: it is the path `deploy` printed. `retry` needs only the journal and the connection. It does not read the catalog or the source: it sends the saved build requests again. The instance recognises a repeated request as the same build, and that build's deployment by its ID `build-<buildId>`, so it answers with the saved outcome instead of deploying twice.
+`--journal` is required here: it is the path `deploy` printed. `retry` needs only the journal and the connection. It does not read the catalog or the source: it sends the saved build requests again. The instance recognises a repeated request as the same build, and that build's deployment by its ID `build-<buildId>_<owner>`, so it answers with the saved outcome instead of deploying twice.
 
 Run it until every Release is `active`.
 

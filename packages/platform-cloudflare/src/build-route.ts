@@ -165,7 +165,7 @@ const deployArtifact = Effect.fn("Build.deploy")(function* deployArtifact(
 ) {
   const id = `${caller.owner}/${artifact.id}`;
   const authorization = request.headers.get("authorization") ?? "";
-  const deploymentId = `build-${buildId}`;
+  const deploymentId = `build-${buildId}_${caller.owner}`;
 
   const send = (path: string, init: RequestInit = {}) =>
     call(
@@ -222,6 +222,7 @@ const StagedSource = Schema.fromJsonString(
   Schema.Struct({
     entry: KeptSource.fields.entry,
     files: KeptSource.fields.files,
+    owner: Schema.optionalKey(UserName),
   })
 );
 
@@ -661,7 +662,15 @@ const stageSource = Effect.fn("Build.stageSource")(
       "The builder"
     );
 
-    const staged = yield* Schema.encodeEffect(StagedSource)({ entry, files });
+    const owner = Option.getOrUndefined(
+      Schema.decodeUnknownOption(SubmittedOwner)(submitted)
+    )?.owner;
+
+    const source: typeof StagedSource.Type = { entry, files };
+
+    const staged = yield* Schema.encodeEffect(StagedSource)(
+      owner === undefined ? source : { ...source, owner }
+    );
 
     yield* inBucket(
       route.sources.put.bind(undefined, stagedSourceKey(buildId), staged, {})
@@ -764,7 +773,24 @@ export const serveBuildRequest = Effect.fn("serveBuildRequest")(
         "The builder"
       );
 
-      return yield* settle(route, request, response, token.value).pipe(
+      const staged =
+        buildId === undefined
+          ? null
+          : yield* inBucket(
+              route.sources.get.bind(undefined, stagedSourceKey(buildId))
+            );
+
+      const owner =
+        staged === null
+          ? undefined
+          : Option.getOrUndefined(
+              Schema.decodeUnknownOption(StagedSource)(staged)
+            )?.owner;
+
+      return yield* settle(route, request, response, {
+        ...token.value,
+        owner,
+      }).pipe(
         Effect.flatMap((settled) =>
           buildId === undefined
             ? Effect.succeed(settled)

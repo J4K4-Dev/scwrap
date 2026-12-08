@@ -374,7 +374,7 @@ const instance = Effect.fn("instance")(function* instance(options: {
     );
   });
 
-  return { built, deployed, failure, listed, mcp, runtime, send, tool };
+  return { built, deployed, failure, listed, mcp, route, runtime, send, tool };
 });
 
 const names = (tools: typeof ListedTools.Type.tools) =>
@@ -410,7 +410,7 @@ describe("serveBuildRequest", () => {
           body: {
             buildId: "b1",
             deployment: {
-              deploymentId: "build-b1",
+              deploymentId: "build-b1_jakob",
               generation: "b".repeat(64),
               status: "active",
             },
@@ -443,7 +443,7 @@ describe("serveBuildRequest", () => {
               id: "hn-top",
               revision: "v2",
             },
-            deploymentId: "build-b1",
+            deploymentId: "build-b1_jakob",
             expectedGeneration: generation,
             owner: "jakob",
           },
@@ -545,11 +545,51 @@ describe("serveBuildRequest", () => {
 
       expect(text).toContain("anna/hn-top");
       expect(
+        (yield* tool("other-secret", "deploy_build", { buildId: "b1" })).text
+      ).toContain("other/hn-top");
+      expect(
         deployed
           .filter(Schema.is(DeploymentCommand))
           .map(({ artifact, owner }) => ({ id: artifact.id, owner }))
-      ).toEqual([{ id: "hn-top", owner: "anna" }]);
+      ).toEqual([
+        { id: "hn-top", owner: "anna" },
+        { id: "hn-top", owner: "other" },
+      ]);
     })
+  );
+
+  it.effect(
+    "deploys a build that finishes after its submit under the owner the submit named",
+    () =>
+      Effect.gen(function* later() {
+        const { deployed, route, send } = yield* instance({
+          deploy: true,
+          running: true,
+        });
+
+        const submitted = yield* serveBuildRequest(
+          route,
+          new Request("https://instance.test/builds", {
+            body: JSON.stringify({
+              deploy: true,
+              files: { "hn-top.ts": "export default {};" },
+              owner: "anna",
+            }),
+            headers: { authorization: "Bearer ci-secret" },
+            method: "POST",
+          })
+        );
+
+        expect(submitted.status).toBe(202);
+        expect((yield* send("ci-secret")).body).toMatchObject({
+          scraper: { id: "anna/hn-top", revision: "v2" },
+        });
+        expect(
+          deployed
+            .filter(Schema.is(DeploymentCommand))
+            .map(({ artifact, owner }) => ({ id: artifact.id, owner }))
+        ).toEqual([{ id: "hn-top", owner: "anna" }]);
+      })
   );
 
   it.effect("fails a build whose entry exports no Release", () =>
@@ -590,7 +630,7 @@ describe("serveBuildRequest", () => {
         });
 
         expect(status).toBe(200);
-        expect(text).toContain('"deploymentId":"build-b1"');
+        expect(text).toContain('"deploymentId":"build-b1_jakob"');
         expect(built).toHaveLength(1);
         expect(
           yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(
@@ -611,7 +651,7 @@ describe("serveBuildRequest", () => {
         });
         expect(
           deployed.map(({ deploymentId, force }) => ({ deploymentId, force }))
-        ).toEqual([{ deploymentId: "build-b1", force: true }]);
+        ).toEqual([{ deploymentId: "build-b1_jakob", force: true }]);
       })
   );
 
@@ -634,7 +674,7 @@ describe("serveBuildRequest", () => {
         });
         expect(
           (yield* tool("ci-secret", "get_deployment", {
-            deploymentId: "build-b1",
+            deploymentId: "build-b1_jakob",
           })).text
         ).toContain('"status":"active"');
         expect(
@@ -737,12 +777,12 @@ describe("serveBuildRequest", () => {
           });
 
           expect([attempt, status]).toEqual([attempt, 200]);
-          expect(text).toContain('\\"deploymentId\\":\\"build-b1\\"');
+          expect(text).toContain('\\"deploymentId\\":\\"build-b1_jakob\\"');
         }
 
         expect(built).toEqual(["", ""]);
         expect(deployed.map(({ deploymentId }) => deploymentId)).toEqual([
-          "build-b1",
+          "build-b1_jakob",
         ]);
       })
   );

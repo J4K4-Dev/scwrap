@@ -981,12 +981,14 @@ export const deploymentService = Effect.fn("deploymentService")(
       ) {
         const bare = id.slice(id.indexOf("/") + 1);
 
+        const buildId = /^build-(?<buildId>.+?)(?:_[a-z0-9-]+)?$/u.exec(
+          deploymentId ?? ""
+        )?.groups?.buildId;
+
         const staged =
-          deploymentId?.startsWith("build-") === true
-            ? yield* artifacts.get(
-                `builds/${deploymentId.slice("build-".length)}/source.json`
-              )
-            : undefined;
+          buildId === undefined
+            ? undefined
+            : yield* artifacts.get(`builds/${buildId}/source.json`);
 
         const kept =
           staged ??

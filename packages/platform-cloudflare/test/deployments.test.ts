@@ -2451,7 +2451,7 @@ describe("users and sharing", () => {
         const builtUnshared = yield* refusal(
           { artifact: builtWithEu },
           anna,
-          "build-b3"
+          "build-b3_anna"
         );
 
         expect(builtUnshared.status).toBe(409);
@@ -2479,7 +2479,7 @@ describe("users and sharing", () => {
             shared: true,
           })
         );
-        yield* command({ artifact: builtWithEu }, anna, "build-b3");
+        yield* command({ artifact: builtWithEu }, anna, "build-b3_anna");
 
         expect((yield* h.service.catalog()).releases).toEqual([
           {
