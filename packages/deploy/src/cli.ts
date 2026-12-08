@@ -8,6 +8,7 @@ import {
   Option,
   Path,
   Redacted,
+  Schedule,
   Schema,
   Stdio,
   Stream,
@@ -626,6 +627,88 @@ const source = Command.make(
   )
 );
 
+const runWait = "15 minutes";
+
+const printResult = Effect.fn("DeploymentCli.printResult")(
+  function* printResult(resultId: string) {
+    const { client } = yield* deployer();
+
+    const finished = yield* client.readResult(resultId).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("2 seconds"),
+        until: ({ status }) => status !== "running",
+      }),
+      Effect.timeoutOption(runWait)
+    );
+
+    if (Option.isNone(finished)) {
+      return yield* new DeploymentFailure({
+        reason: `Run ${resultId} is still running after ${runWait}; run \`scwrap results ${resultId}\` later`,
+      });
+    }
+
+    const items = yield* client.readItems(resultId);
+
+    yield* Console.error(JSON.stringify(finished.value.record));
+
+    if (items.trim() !== "") {
+      yield* Console.log(items.trimEnd());
+    }
+
+    if (finished.value.status === "failed") {
+      return yield* new DeploymentFailure({
+        reason: `Run ${resultId} failed; its record above says why`,
+      });
+    }
+
+    return yield* Effect.void;
+  }
+);
+
+const runCommand = Command.make(
+  "run",
+  {
+    id: Argument.String("scraper-id"),
+    input: Flag.String("input").pipe(
+      Flag.withDescription("The Scraper's input as JSON"),
+      Flag.withDefault("{}")
+    ),
+  },
+  Effect.fn(function* runScraper({ id, input }) {
+    const { client } = yield* deployer();
+
+    const parsed = yield* Schema.decodeEffect(
+      Schema.fromJsonString(Schema.Json)
+    )(input).pipe(
+      Effect.mapError(
+        () => new DeploymentFailure({ reason: "--input must be JSON" })
+      )
+    );
+
+    const { resultId } = yield* client.startRun(id, parsed);
+
+    yield* Console.error(
+      `Run ${resultId} started; it continues on the instance if you stop waiting, and \`scwrap results ${resultId}\` reads it`
+    );
+
+    return yield* printResult(resultId);
+  })
+).pipe(
+  Command.withDescription(
+    "Run a Scraper, wait for it to end, and print its result record on standard error and its items on standard output, one JSON line each"
+  )
+);
+
+const resultsCommand = Command.make(
+  "results",
+  { resultId: Argument.String("resultId") },
+  ({ resultId }) => printResult(resultId)
+).pipe(
+  Command.withDescription(
+    "Wait for a Run to end, then print its result record on standard error and its items on standard output, one JSON line each"
+  )
+);
+
 const retry = Command.make(
   "retry",
   {
@@ -1240,6 +1323,8 @@ export const command = root.pipe(
     builds,
     deploy,
     source,
+    runCommand,
+    resultsCommand,
     retry,
     remove,
     rollback,

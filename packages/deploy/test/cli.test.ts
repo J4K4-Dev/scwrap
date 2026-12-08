@@ -1062,3 +1062,101 @@ it.effect(
       Effect.provideService(ConfigProvider.ConfigProvider, environment)
     )
 );
+
+const runRecord = (resultId: string, status: string) => ({
+  count: 2,
+  error: status === "failed" ? "Blocked: no" : null,
+  resultId,
+  scraper: "anna/hn-top",
+  status,
+});
+
+it.effect(
+  "runs a Scraper with the given input, waits for its result, prints the record and the items, and fails on a failed Run",
+  () =>
+    Effect.gen(function* runCommand() {
+      const requests: string[] = [];
+      const out: string[] = [];
+      const err: string[] = [];
+      let reads = 0;
+
+      const http = HttpClient.make((request) => {
+        const body = Predicate.isTagged(request.body, "Uint8Array")
+          ? new TextDecoder().decode(request.body.body)
+          : "";
+
+        requests.push(`${request.method} ${request.url} ${body}`.trimEnd());
+
+        if (request.url.endsWith("/run")) {
+          return answer(
+            request,
+            runRecord(body.includes("bad") ? "r2" : "r1", "running"),
+            202
+          );
+        }
+
+        if (request.url.endsWith("/items")) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response('{"title":"a"}\n{"title":"b"}\n')
+            )
+          );
+        }
+
+        reads += 1;
+
+        return answer(
+          request,
+          request.url.endsWith("/r2")
+            ? runRecord("r2", "failed")
+            : runRecord("r1", reads < 3 ? "running" : "completed")
+        );
+      });
+
+      const execute = (args: readonly string[]) =>
+        run(args).pipe(
+          Effect.provideService(HttpClient.HttpClient, http),
+          Effect.provideService(Console.Console, {
+            ...globalThis.console,
+            error: (...parts: readonly unknown[]) => {
+              err.push(parts.map(String).join(" "));
+            },
+            log: (...parts: readonly unknown[]) => {
+              out.push(parts.map(String).join(" "));
+            },
+          })
+        );
+
+      yield* withPassingTime(
+        execute(["run", "anna/hn-top", "--input", '{"limit":2}'])
+      );
+
+      expect(requests).toEqual([
+        'POST https://instance.example/base/scrapers/anna%2Fhn-top/run {"limit":2}',
+        "GET https://instance.example/base/results/r1",
+        "GET https://instance.example/base/results/r1",
+        "GET https://instance.example/base/results/r1",
+        "GET https://instance.example/base/results/r1/items",
+      ]);
+      expect(out).toEqual(['{"title":"a"}\n{"title":"b"}']);
+      expect(JSON.parse(err.at(-1) ?? "")).toMatchObject({
+        resultId: "r1",
+        status: "completed",
+      });
+
+      const failed = yield* Effect.flip(
+        execute(["run", "anna/hn-top", "--input", '{"bad":true}'])
+      );
+
+      expect(failed.message).toBe("Run r2 failed; its record above says why");
+      expect(err.at(-1)).toContain("Blocked: no");
+      expect(
+        (yield* Effect.flip(execute(["run", "anna/hn-top", "--input", "{"])))
+          .message
+      ).toBe("--input must be JSON");
+    }).pipe(
+      Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+      Effect.provideService(ConfigProvider.ConfigProvider, environment)
+    )
+);

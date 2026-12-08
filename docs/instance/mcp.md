@@ -30,7 +30,7 @@ Give each agent its own token with `create_token`, such as `christof/hermes`, so
 | `list_scrapers` | Lists the installed Release identities and the generation. | Yes | Run |
 | `get_scraper` | Returns what [`GET /scrapers/<id>`](http-api.md#get-scrapers-lt-id-gt) does: one Release's identity, when it was deployed, the input, output and error JSON Schemas of its Definition and its maximum Run duration. | Yes | Run |
 | `get_scraper_source` | Returns what [`GET /scrapers/<id>/source`](http-api.md#get-scrapers-lt-id-gt-source) does: the files a Release was built from, the installed one or one by `digest`, and the Releases whose source is kept. | Yes | Run |
-| `run_scraper` | Runs a Scraper and returns its result record with the first page of items. | No | Run |
+| `run_scraper` | Runs a Scraper and returns its result record with the first page of items; `scwrap run` does the same from a terminal. | No | Run |
 | `get_run` | Returns a result record by `resultId`. | Yes | Run |
 | `list_runs` | Lists one Scraper's result records, newest first, up to 50 per page. | Yes | Run |
 | `get_run_items` | Returns one page of a finished result's items. | Yes | Run |

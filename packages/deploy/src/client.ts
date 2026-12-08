@@ -482,6 +482,16 @@ const untilConflictClears = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 const settled = (status: typeof BuildStatus.Type) =>
   status.status !== "running" && status.deployment?.status !== "pending";
 
+const RunState = Schema.Struct({
+  resultId: Schema.NonEmptyString,
+  status: Schema.Literals(["running", "completed", "failed"]),
+});
+
+const resultOf = (record: Schema.Json) =>
+  Schema.decodeUnknownEffect(RunState)(record).pipe(
+    Effect.map((state) => ({ ...state, record }))
+  );
+
 export const createDeployer = (options: {
   readonly instance: string;
   readonly token: Redacted.Redacted;
@@ -880,6 +890,50 @@ export const createDeployer = (options: {
   const readHistory = () =>
     read("Reading the deployment history", "/deployments/history", Schema.Json);
 
+  const startRun = Effect.fn("Deployment.startRun")(function* startRun(
+    id: string,
+    input: Schema.Json
+  ) {
+    const response = yield* send(
+      (url) =>
+        HttpClientRequest.post(url).pipe(
+          HttpClientRequest.bodyText(JSON.stringify(input), "application/json")
+        ),
+      `/scrapers/${encodeURIComponent(id)}/run`
+    );
+
+    if (response.status < 200 || response.status >= 300) {
+      return yield* rejected(`Running ${id}`, response);
+    }
+
+    return yield* response.json.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
+      Effect.flatMap(resultOf)
+    );
+  });
+
+  const readResult = (resultId: string) =>
+    read(
+      `Reading result ${resultId}`,
+      `/results/${encodeURIComponent(resultId)}`,
+      Schema.Json
+    ).pipe(Effect.flatMap(resultOf));
+
+  const readItems = Effect.fn("Deployment.readItems")(function* readItems(
+    resultId: string
+  ) {
+    const response = yield* send(
+      HttpClientRequest.get,
+      `/results/${encodeURIComponent(resultId)}/items`
+    );
+
+    if (response.status < 200 || response.status >= 300) {
+      return yield* rejected(`Reading the items of ${resultId}`, response);
+    }
+
+    return yield* response.text;
+  });
+
   const listBuilds = Effect.fn("Deployment.listBuilds")(function* listBuilds(
     limit = 20
   ) {
@@ -928,10 +982,13 @@ export const createDeployer = (options: {
     readDeployment,
     readDeployments,
     readHistory,
+    readItems,
+    readResult,
     readSource,
     readUsers,
     revokeToken,
     rotateSecret,
+    startRun,
     submit,
   };
 };

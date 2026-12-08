@@ -29,6 +29,7 @@ pnpm scwrap deployments [history | get <deployment-id>]
 pnpm scwrap check hn-top.ts
 pnpm scwrap builds [log <build-id> | deploy <build-id>]
 pnpm scwrap deploy hn-top.ts
+pnpm scwrap run <scraper-id> --input '{}' | results <result-id>
 SCWRAP_OWNER=scwrap pnpm scwrap deploy earthquakes
 pnpm scwrap retry --journal <the journal directory deploy printed>
 pnpm scwrap remove <scraper-id>

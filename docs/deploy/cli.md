@@ -1,6 +1,6 @@
 ---
 title: The scwrap CLI
-description: scwrap deployments shows what an instance runs, one deployment and the rollback history, scwrap check builds a Release on the instance without deploying it, scwrap builds lists recent builds, shows a build's log and deploys a passed build, scwrap deploy has the instance build and deploy Releases through a journal, scwrap source reads the source a Release was built from, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, scwrap users and scwrap tokens manage people and their tokens, scwrap share shares a Scraper, scwrap fork copies one into your prefix, scwrap connect stores a provider's key, and scwrap secrets set rotates a secret.
+description: scwrap deployments shows what an instance runs, one deployment and the rollback history, scwrap check builds a Release on the instance without deploying it, scwrap builds lists recent builds, shows a build's log and deploys a passed build, scwrap deploy has the instance build and deploy Releases through a journal, scwrap source reads the source a Release was built from, scwrap run runs a Scraper and prints its items, scwrap results reads a Run's result, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, scwrap users and scwrap tokens manage people and their tokens, scwrap share shares a Scraper, scwrap fork copies one into your prefix, scwrap connect stores a provider's key, and scwrap secrets set rotates a secret.
 ---
 
 `scwrap` is the command-line tool for an instance's Releases. It is the bin of `@scwrap/deploy`. A Scraper repository and the Scwrap repository both run it as `pnpm scwrap`, whose script sets the default catalog ([Installation](../getting-started/installation.md#the-root-package-json)).
@@ -13,6 +13,8 @@ scwrap builds deploy [--force] [--owner <user>] <buildId>
 scwrap deploy <file.ts>
 scwrap deploy [--changed] [--force] [--owner <user>] [--catalog <module>] [--export <name>] [--journal <dir>] [scraper-id…]
 scwrap source [--digest <digest>] [--out <dir>] <scraper-id>
+scwrap run [--input <json>] <scraper-id>
+scwrap results <resultId>
 scwrap retry --journal <dir>
 scwrap remove [--force] [--deployment-id <id>] <scraper-id>
 scwrap rollback [--force] [--deployment-id <id>] <scraper-id> [revision]
@@ -204,6 +206,26 @@ pnpm scwrap source scwrap/earthquakes --out ./earthquakes
 ```
 
 With `--out`, it writes the files, by their relative paths, into that directory, which must not exist yet, prints the Release's identity, `entry` and who deployed it as one JSON line, and names the `scwrap check` command for the entry, so a change can be checked and then deployed with `scwrap deploy <entry>`. Without `--out`, it prints the whole answer as JSON, with the files and `releases`, every Release of the Scraper whose source is kept. A Release deployed before the instance kept sources answers 404 `source_not_found`; deploying it again keeps its source.
+
+## scwrap run
+
+Runs a Scraper through [`POST /scrapers/<id>/run`](../instance/http-api.md#post-scrapers-lt-id-gt-run), waits for the Run to end, and prints its result record on standard error and its items on standard output as NDJSON, one item per line, through [`GET /results/<resultId>/items`](../instance/http-api.md#get-results-lt-resultid-gt-items). It needs a token whose user may run the Scraper.
+
+```sh
+pnpm scwrap run scwrap/earthquakes --input '{"minMagnitude":"significant","period":"week"}' > quakes.ndjson
+```
+
+`--input` is the Scraper's JSON input, `{}` unless given; an input that does not match its Definition fails with the instance's 400 and nothing runs. The CLI first names the Run's `resultId` on standard error. It reads the record every 2 seconds for up to 15 minutes, a Run's longest [duration](../instance/http-api.md#run-duration) plus a minute. A Run that ends `failed` prints its record, whose `error` says why, and the items checked before the failure, then exits unsuccessfully.
+
+The Run continues on the instance when you stop waiting, so do not run the command again to get the same result: read it with `scwrap results`. The CLI sends no `Idempotency-Key` and never retries a Run.
+
+## scwrap results
+
+Waits for a Run by its `resultId`, as `scwrap run` names it or a result record carries it, and prints its record and items as `scwrap run` does. A `completed` Run prints at once; an unknown or expired ID fails with the instance's 404.
+
+```sh
+pnpm scwrap results <resultId>
+```
 
 ## scwrap retry
 

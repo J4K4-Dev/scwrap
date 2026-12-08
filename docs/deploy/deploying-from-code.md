@@ -34,6 +34,8 @@ const deployer = createDeployer({
 | `readBuildLog(buildId)` | Reads [`GET /builds/<buildId>/log`](../instance/deployment-service.md#reading-builds) as a `BuildLog`. What `scwrap builds log` uses. | `HttpClient` |
 | `deployBuild(buildId, { force?, owner? })` | Sends [`POST /builds/<buildId>/deploy`](../instance/deployment-service.md#routes) every 2 seconds, for up to 10 minutes, until the build ended and any deployment is `active`; returns the last `BuildStatus`. What `scwrap builds deploy` uses. | `HttpClient` |
 | `readDeployment(deploymentId)` | Reads [`GET /deployments/<deploymentId>`](../instance/deployment-service.md#routes) as a `DeploymentStatus`. What `scwrap deployments get` uses. | `HttpClient` |
+| `startRun(id, input)` | Sends [`POST /scrapers/<id>/run`](../instance/http-api.md#post-scrapers-lt-id-gt-run) and returns `{ resultId, status, record }`. What `scwrap run` uses. | `HttpClient` |
+| `readResult(resultId)`, `readItems(resultId)` | Read [`GET /results/<resultId>`](../instance/http-api.md#get-results-lt-resultid-gt) like `startRun`, and its items as NDJSON text. What `scwrap run` and `scwrap results` use. | `HttpClient` |
 | `readHistory()` | Reads [`GET /deployments/history`](../instance/deployment-service.md#routes): the targets of a rollback. What `scwrap deployments history` uses. | `HttpClient` |
 | `build(request)` | Sends a `BuildRequest` to the instance's [`POST /builds`](../instance/deployment-service.md#builds) and reads `GET /builds/<buildId>` every 2 seconds, for up to 10 minutes, until the build ended and any deployment is `active`; returns the last `BuildStatus`. What `scwrap check` and `scwrap deploy` use. | `HttpClient` |
 
