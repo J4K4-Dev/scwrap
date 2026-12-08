@@ -8,7 +8,8 @@ import {
 } from "effect/http";
 import { HttpApiError } from "effect/http-api";
 
-import { notFound } from "./error-body.js";
+import type { DeploymentError } from "./deployment-service.js";
+import { notFound, statusCode } from "./error-body.js";
 
 export const deployerCheckedBeforeRouting = Layer.succeed(Deployer, {
   bearer: (effect) => effect,
@@ -17,9 +18,7 @@ export const deployerCheckedBeforeRouting = Layer.succeed(Deployer, {
 export const passThrough = (response: Response) =>
   HttpServerResponse.raw(response, { status: response.status });
 
-export const errorFor = <const Status extends number>(
-  declared: readonly Status[]
-) => {
+const errorFor = <const Status extends number>(declared: readonly Status[]) => {
   const isDeclared = (status: number): status is Status =>
     declared.some((known) => known === status);
 
@@ -58,3 +57,8 @@ export const serveApi = <E, R>(
         : Effect.die(defect)
     )
   );
+
+const deployerError = errorFor([400, 401, 403, 404, 409, 410, 413, 422, 503]);
+
+export const deployerFailure = ({ message, status }: DeploymentError) =>
+  deployerError(status, statusCode(status), message);

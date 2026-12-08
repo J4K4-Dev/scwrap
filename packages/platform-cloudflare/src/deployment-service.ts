@@ -1,4 +1,4 @@
-import type { Users } from "@scwrap/deploy/protocol";
+import type { DeploymentHistory, Users } from "@scwrap/deploy/protocol";
 import {
   ClearAliasesCommand,
   ConnectionEntry,
@@ -2185,7 +2185,11 @@ export const deploymentService = Effect.fn("deploymentService")(
       history: lock.withPermit(
         Effect.gen(function* history() {
           const stored = yield* state.list("history/releases/");
-          const releases: Record<string, unknown[]> = {};
+
+          const releases: Record<
+            string,
+            (typeof DeploymentHistory.Type)["releases"][string]
+          > = {};
 
           for (const [key, text] of Object.entries(stored)) {
             const entries = yield* decode(Schema.Array(RecordedIdentity), text);

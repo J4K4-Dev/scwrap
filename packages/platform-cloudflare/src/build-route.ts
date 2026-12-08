@@ -34,14 +34,14 @@ import { HttpApiBuilder } from "effect/http-api";
 
 import {
   deployerCheckedBeforeRouting,
-  errorFor,
+  deployerFailure,
   passThrough,
   serveApi,
 } from "./api-host.js";
 import { authorizedToken, isAdmin, may } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
 import { DeploymentError } from "./deployment-service.js";
-import { statusCode, statusErrorResponse, unauthorized } from "./error-body.js";
+import { statusErrorResponse, unauthorized } from "./error-body.js";
 
 interface Caller {
   readonly admin: boolean;
@@ -699,11 +699,6 @@ const BuildCall = Context.Service<{
   readonly token: AccessToken;
 }>("@scwrap/platform-cloudflare/BuildCall");
 
-const deployerError = errorFor([400, 401, 403, 404, 409, 410, 413, 422, 503]);
-
-const failedWith = ({ message, status }: DeploymentError) =>
-  deployerError(status, statusCode(status), message);
-
 const forward = (
   current: typeof BuildCall.Service,
   url: string,
@@ -839,24 +834,25 @@ const BuildHandlers = HttpApiBuilder.group(BuildsApi, "builds", (handlers) =>
         const limit = query.limit ?? 20;
 
         if (limit < 1 || limit > 100) {
-          return yield* deployerError(
-            400,
-            statusCode(400),
-            "limit is a whole number from 1 to 100"
+          return yield* deployerFailure(
+            new DeploymentError({
+              message: "limit is a whole number from 1 to 100",
+              status: 400,
+            })
           );
         }
 
         const { headers, request, route, token } = yield* BuildCall;
 
         return yield* listBuilds(route, request, headers, token, limit);
-      }).pipe(Effect.catchTag("DeploymentError", failedWith))
+      }).pipe(Effect.catchTag("DeploymentError", deployerFailure))
     )
     .handleRaw("submit", () =>
-      submitBuild().pipe(Effect.catchTag("DeploymentError", failedWith))
+      submitBuild().pipe(Effect.catchTag("DeploymentError", deployerFailure))
     )
     .handle("get", ({ params }) =>
       builtFor(params.buildId).pipe(
-        Effect.catchTag("DeploymentError", failedWith)
+        Effect.catchTag("DeploymentError", deployerFailure)
       )
     )
     .handle("log", () =>
@@ -866,25 +862,23 @@ const BuildHandlers = HttpApiBuilder.group(BuildsApi, "builds", (handlers) =>
         return passThrough(
           yield* forward(current, current.request.url, { method: "GET" })
         );
-      }).pipe(Effect.catchTag("DeploymentError", failedWith))
+      }).pipe(Effect.catchTag("DeploymentError", deployerFailure))
     )
     .handleRaw("deploy", ({ params }) =>
       deployBuilt(params.buildId).pipe(
-        Effect.catchTag("DeploymentError", failedWith)
+        Effect.catchTag("DeploymentError", deployerFailure)
       )
     )
 );
 
 const buildsApp = Effect.runSync(
-  Effect.cached(
-    Effect.scoped(
-      HttpRouter.toHttpEffect(
-        HttpApiBuilder.layer(BuildsApi).pipe(
-          Layer.provide(
-            BuildHandlers.pipe(Layer.provide(deployerCheckedBeforeRouting))
-          ),
-          Layer.provide(HttpServer.layerServices)
-        )
+  Effect.scoped(
+    HttpRouter.toHttpEffect(
+      HttpApiBuilder.layer(BuildsApi).pipe(
+        Layer.provide(
+          BuildHandlers.pipe(Layer.provide(deployerCheckedBeforeRouting))
+        ),
+        Layer.provide(HttpServer.layerServices)
       )
     )
   )
@@ -903,7 +897,7 @@ export const serveBuildRequest = Effect.fn("serveBuildRequest")(
     headers.delete("authorization");
     headers.set("x-scwrap-toolchain", route.toolchain);
 
-    return yield* serveApi(yield* buildsApp, request, () =>
+    return yield* serveApi(buildsApp, request, () =>
       statusErrorResponse(400, "limit is a whole number from 1 to 100")
     ).pipe(
       Effect.provideService(BuildCall, {

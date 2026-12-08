@@ -1,19 +1,28 @@
 import {
   connectionKey,
   connectionKeyCheck,
+  ControllerApi,
   Incompatibility,
   sharedModule,
 } from "@scwrap/deploy/protocol";
-import type { PlatformRelease } from "@scwrap/deploy/protocol";
+import type { ConnectionLink, PlatformRelease } from "@scwrap/deploy/protocol";
 import type { Redacted } from "effect";
-import { Effect, Option, Schedule, Schema } from "effect";
+import { Context, Effect, Layer, Option, Schedule, Schema } from "effect";
 import {
   FetchHttpClient,
   HttpClient,
   HttpClientRequest,
   HttpClientResponse,
+  HttpRouter,
+  HttpServer,
 } from "effect/http";
+import { HttpApiBuilder } from "effect/http-api";
 
+import {
+  deployerCheckedBeforeRouting,
+  deployerFailure,
+  serveApi,
+} from "./api-host.js";
 import { authorizedToken, isAdmin, may } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
 import { deploymentCloud } from "./deployment-cloud.js";
@@ -25,12 +34,7 @@ import {
   normalizePlatform,
 } from "./deployment-service.js";
 import type { DeploymentService } from "./deployment-service.js";
-import {
-  errorResponse,
-  notFound,
-  statusErrorResponse,
-  unauthorized,
-} from "./error-body.js";
+import { statusErrorResponse, unauthorized } from "./error-body.js";
 
 const Status = Schema.Struct({
   generation: Schema.NullOr(Schema.String),
@@ -49,7 +53,8 @@ const statusOf = (intent: {
   const status = {
     deploymentId: intent.deploymentId,
     generation: intent.manifest.generation,
-    status: intent.phase === "active" ? "active" : "pending",
+    status:
+      intent.phase === "active" ? ("active" as const) : ("pending" as const),
   };
 
   return intent.manifest.versionId === null
@@ -57,47 +62,23 @@ const statusOf = (intent: {
     : { ...status, versionId: intent.manifest.versionId };
 };
 
-const tooLarge = () =>
-  errorResponse(413, { code: "too_large", error: "Request body too large" });
+const ControllerCall = Context.Service<{
+  readonly request: Request;
+  readonly service: DeploymentService;
+  readonly token: AccessToken;
+}>("@scwrap/platform-cloudflare/ControllerCall");
 
-const rotateSecret = Effect.fn("rotateSecret")(
-  function* rotateSecret<R>(
-    service: DeploymentService<R>,
-    path: string,
-    request: Request
-  ) {
-    const name = /^\/secrets\/(?<name>[A-Z][A-Z0-9_]{0,63})$/u.exec(path)
-      ?.groups?.name;
+const refused = (status: number, message: string) =>
+  Effect.fail(new DeploymentError({ message, status }));
 
-    if (name === undefined) {
-      return notFound();
-    }
+const notFoundHere = () => refused(404, "Not found");
 
-    if (request.method === "DELETE") {
-      return Response.json(yield* service.rotate(name, null));
-    }
+const outOfScope = () => refused(403, "This token may not change this");
 
-    if (request.method !== "PUT") {
-      return notFound();
-    }
+const tooLarge = () => refused(413, "Request body too large");
 
-    const value = yield* Effect.tryPromise({
-      catch: () =>
-        new DeploymentError({ message: "Unreadable secret", status: 400 }),
-      try: request.text.bind(request),
-    });
-
-    if (value.length > 64 * 1024) {
-      return tooLarge();
-    }
-
-    return Response.json(yield* service.rotate(name, value));
-  },
-  Effect.match({
-    onFailure: (error): Response =>
-      statusErrorResponse(error.status, error.message),
-    onSuccess: (response): Response => response,
-  })
+const adminOnly = ControllerCall.pipe(
+  Effect.flatMap(({ token }) => (isAdmin(token) ? Effect.void : outOfScope()))
 );
 
 const withinScope = (
@@ -111,43 +92,7 @@ const callerOf = (token: AccessToken) => ({
   user: token.user,
 });
 
-const catalogResponse = Effect.fn("catalogResponse")(function* catalogResponse<
-  R,
->(service: DeploymentService<R>, request: Request, token: AccessToken) {
-  const include = new Set(
-    new URL(request.url).searchParams.get("include")?.split(",")
-  );
-
-  const catalog = yield* service.catalog({
-    deployed: include.has("deployed"),
-    isolation: include.has("isolation"),
-  });
-
-  const visible = {
-    ...catalog,
-    releases: catalog.releases.filter(({ id, sharing }) =>
-      may(token, "read", id, sharing)
-    ),
-  };
-
-  if (!include.has("runs")) {
-    return Response.json(visible);
-  }
-
-  const activeRuns = yield* service.activeRuns;
-
-  return Response.json({
-    ...visible,
-    activeRuns:
-      activeRuns?.filter(({ scraper }) =>
-        visible.releases.some(({ id }) => id === scraper)
-      ) ?? null,
-  });
-});
-
 const platformCheckPath = "/platform-deployments/check";
-
-const accessPath = "/platform-deployments/access";
 
 export const callerHeader = "scwrap-caller";
 
@@ -158,20 +103,11 @@ const uploadedFromOutside = (
   Object.hasOwn(command, "artifact") &&
   request.headers.get(callerHeader) === "external";
 
-const outOfScope = () =>
-  errorResponse(403, {
-    code: "out_of_scope",
-    error: "This token may not change this",
-  });
-
 const readBody = Effect.fn("readBody")(function* readBody(request: Request) {
   const reader = request.body?.getReader();
 
   if (reader === undefined) {
-    return errorResponse(400, {
-      code: "invalid_request",
-      error: "Missing request body",
-    });
+    return yield* refused(400, "Missing request body");
   }
 
   const chunks: Uint8Array[] = [];
@@ -208,7 +144,7 @@ const readBody = Effect.fn("readBody")(function* readBody(request: Request) {
     if (size > 32 * 1024 * 1024) {
       yield* Effect.promise(reader.cancel.bind(reader));
 
-      return tooLarge();
+      return yield* tooLarge();
     }
 
     chunks.push(chunk);
@@ -225,236 +161,146 @@ const readBody = Effect.fn("readBody")(function* readBody(request: Request) {
   return new TextDecoder().decode(bytes);
 });
 
-const readDeployments = Effect.fn("readDeployments")(function* readDeployments<
-  R,
->(
-  service: DeploymentService<R>,
+const readText = Effect.fn("readText")(function* readText(
   request: Request,
-  path: string,
-  token: AccessToken
+  unreadable: string
 ) {
-  if (path === "/deployments") {
-    return yield* catalogResponse(service, request, token);
-  }
+  const text = yield* Effect.tryPromise({
+    catch: () => new DeploymentError({ message: unreadable, status: 400 }),
+    try: request.text.bind(request),
+  });
 
-  if (path === "/deployments/history") {
-    const { platforms, releases } = yield* service.history;
-    const { releases: installed } = yield* service.catalog();
-
-    return Response.json({
-      platforms,
-      releases: Object.fromEntries(
-        Object.entries(releases).filter(([id]) =>
-          may(
-            token,
-            "deploy",
-            id,
-            installed.find((release) => release.id === id)?.sharing
-          )
-        )
-      ),
-    });
-  }
-
-  if (path === accessPath) {
-    if (!isAdmin(token)) {
-      return outOfScope();
-    }
-
-    return Response.json(yield* service.users);
-  }
-
-  const id = /^\/deployments\/(?<id>[a-zA-Z0-9_-]{1,100})$/u.exec(path)?.groups
-    ?.id;
-
-  if (id === undefined) {
-    return notFound();
-  }
-
-  const intent = yield* service.status(id);
-
-  return intent === undefined ? notFound() : Response.json(statusOf(intent));
+  return text.length > 64 * 1024 ? yield* tooLarge() : text;
 });
 
-const serveDeploymentRoutes = Effect.fn("serveDeploymentRoutes")(
-  function* serveDeploymentRoutes<R>(
-    service: DeploymentService<R>,
-    request: Request,
-    token: AccessToken
-  ): Effect.fn.Return<Response, DeploymentError, R> {
-    const path = new URL(request.url).pathname;
+const catalog = Effect.fn("catalog")(function* catalog(
+  include: string | undefined
+) {
+  const { service, token } = yield* ControllerCall;
+  const included = new Set(include?.split(","));
 
-    if (request.method === "GET") {
-      return yield* readDeployments(service, request, path, token);
-    }
+  const installed = yield* service.catalog({
+    deployed: included.has("deployed"),
+    isolation: included.has("isolation"),
+  });
 
-    if (
-      (path !== "/deployments" &&
-        path !== "/platform-deployments" &&
-        path !== platformCheckPath) ||
-      request.method !== "POST"
-    ) {
-      return notFound();
-    }
+  const visible = {
+    ...installed,
+    releases: installed.releases.filter(({ id, sharing }) =>
+      may(token, "read", id, sharing)
+    ),
+  };
 
-    if (path !== "/deployments" && !isAdmin(token)) {
-      return outOfScope();
-    }
+  if (!included.has("runs")) {
+    return visible;
+  }
 
-    const body = yield* readBody(request);
+  const activeRuns = yield* service.activeRuns;
 
-    if (body instanceof Response) {
-      return body;
-    }
+  return {
+    ...visible,
+    activeRuns:
+      activeRuns?.filter(({ scraper }) =>
+        visible.releases.some(({ id }) => id === scraper)
+      ) ?? null,
+  };
+});
 
-    if (path === platformCheckPath) {
-      return Response.json({ incompatible: yield* service.check(body) });
-    }
+const history = Effect.fn("history")(function* history() {
+  const { service, token } = yield* ControllerCall;
+  const { platforms, releases } = yield* service.history;
+  const { releases: installed } = yield* service.catalog();
 
-    const command = yield* Schema.decodeUnknownEffect(
-      Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
-    )(body).pipe(
-      Effect.mapError(
-        () =>
-          new DeploymentError({
-            message: "Invalid deployment command",
-            status: 400,
-          })
+  return {
+    platforms,
+    releases: Object.fromEntries(
+      Object.entries(releases).filter(([id]) =>
+        may(
+          token,
+          "deploy",
+          id,
+          installed.find((release) => release.id === id)?.sharing
+        )
       )
-    );
+    ),
+  };
+});
 
-    const fields =
-      path === "/platform-deployments"
-        ? ["users", "platform", "rollbackPlatform", "clearAliases"]
-        : ["artifact", "fork", "remove", "rollback", "share"];
+const deploymentStatus = Effect.fn("deploymentStatus")(
+  function* deploymentStatus(deploymentId: string) {
+    const { service } = yield* ControllerCall;
 
-    if (!fields.some((field) => Object.hasOwn(command, field))) {
-      return errorResponse(400, {
-        code: "invalid_request",
-        error: `This command is not accepted at ${path}`,
-      });
+    if (!/^[a-zA-Z0-9_-]{1,100}$/u.test(deploymentId)) {
+      return yield* notFoundHere();
     }
 
-    if (uploadedFromOutside(request, command)) {
-      return errorResponse(400, {
-        code: "invalid_request",
-        error:
-          "The instance installs only what it built: send the source to POST /builds with deploy: true",
-      });
-    }
+    const intent = yield* service.status(deploymentId);
 
-    if (!withinScope(token, command)) {
-      return outOfScope();
-    }
-
-    const intent = yield* service.deploy(body, callerOf(token));
-
-    return Response.json(statusOf(intent));
-  },
-  Effect.match({
-    onFailure: (error): Response =>
-      statusErrorResponse(error.status, error.message),
-    onSuccess: (response): Response => response,
-  })
+    return intent === undefined ? yield* notFoundHere() : statusOf(intent);
+  }
 );
 
-const serveConnections = Effect.fn("serveConnections")(
-  function* serveConnections<R>(
-    service: DeploymentService<R>,
-    request: Request,
-    token: AccessToken
-  ) {
-    const url = new URL(request.url);
-    const caller = { admin: isAdmin(token), name: token.user };
+const deployCommand = Effect.fn("deployCommand")(function* deployCommand(
+  path: "/deployments" | "/platform-deployments"
+) {
+  const { request, service, token } = yield* ControllerCall;
 
-    if (url.pathname === "/connections" && request.method === "GET") {
-      const connections = yield* service.connections;
+  if (path !== "/deployments") {
+    yield* adminOnly;
+  }
 
-      return Response.json({
-        connections: connections.filter(
-          (connection) =>
-            caller.admin || connection.shared || connection.owner === token.user
-        ),
-        token: token.name,
-        user: token.user,
-      });
-    }
+  const body = yield* readBody(request);
 
-    const linked = (view: { readonly status: string }, requestId: string) => ({
-      requestId,
-      url:
-        view.status === "pending"
-          ? new URL(`/connect/${requestId}`, url).href
-          : null,
-      ...view,
-    });
+  const command = yield* Schema.decodeUnknownEffect(
+    Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
+  )(body).pipe(
+    Effect.mapError(
+      () =>
+        new DeploymentError({
+          message: "Invalid deployment command",
+          status: 400,
+        })
+    )
+  );
 
-    if (
-      request.method === "POST" &&
-      (url.pathname === "/connections" ||
-        url.pathname === "/connections/requests")
-    ) {
-      const body = yield* Effect.tryPromise({
-        catch: () =>
-          new DeploymentError({
-            message: "Unreadable connection",
-            status: 400,
-          }),
-        try: request.text.bind(request),
-      });
+  const fields =
+    path === "/platform-deployments"
+      ? ["users", "platform", "rollbackPlatform", "clearAliases"]
+      : ["artifact", "fork", "remove", "rollback", "share"];
 
-      if (body.length > 64 * 1024) {
-        return tooLarge();
-      }
+  if (!fields.some((field) => Object.hasOwn(command, field))) {
+    return yield* refused(400, `This command is not accepted at ${path}`);
+  }
 
-      if (url.pathname === "/connections") {
-        return Response.json(yield* service.connect(caller, body));
-      }
-
-      const { requestId, ...view } = yield* service.requestConnection(
-        caller,
-        body
-      );
-
-      return Response.json(linked(view, requestId));
-    }
-
-    const requestId = /^\/connections\/requests\/(?<id>[\w-]{43})$/u.exec(
-      url.pathname
-    )?.groups?.id;
-
-    if (requestId !== undefined && request.method === "GET") {
-      return Response.json(
-        linked(yield* service.connectionLink(requestId, caller), requestId)
-      );
-    }
-
-    const target =
-      /^\/connections\/(?<provider>[a-z-]{1,32})\/(?<name>[a-z0-9][a-z0-9-]{0,63})$/u.exec(
-        url.pathname
-      )?.groups;
-
-    if (
-      request.method !== "DELETE" ||
-      target?.provider === undefined ||
-      target.name === undefined
-    ) {
-      return notFound();
-    }
-
-    return Response.json(
-      yield* service.disconnect(
-        caller,
-        target.provider,
-        target.name,
-        url.searchParams.get("owner") ?? token.user
-      )
+  if (uploadedFromOutside(request, command)) {
+    return yield* refused(
+      400,
+      "The instance installs only what it built: send the source to POST /builds with deploy: true"
     );
-  },
-  Effect.catchTag("DeploymentError", ({ message, status }) =>
-    Effect.succeed(statusErrorResponse(status, message))
-  )
-);
+  }
+
+  if (!withinScope(token, command)) {
+    return yield* outOfScope();
+  }
+
+  return statusOf(yield* service.deploy(body, callerOf(token)));
+});
+
+const checkPlatform = Effect.fn("checkPlatform")(function* checkPlatform() {
+  const { request, service } = yield* ControllerCall;
+
+  yield* adminOnly;
+
+  return { incompatible: yield* service.check(yield* readBody(request)) };
+});
+
+const access = Effect.fn("access")(function* access() {
+  const { service } = yield* ControllerCall;
+
+  yield* adminOnly;
+
+  return yield* service.users;
+});
 
 const NewUser = Schema.fromJsonString(
   Schema.Struct({
@@ -470,99 +316,275 @@ const NewToken = Schema.fromJsonString(
   })
 );
 
-const serveUsers = Effect.fn("serveUsers")(
-  function* serveUsers<R>(
-    service: DeploymentService<R>,
-    request: Request,
-    token: AccessToken
-  ) {
-    const url = new URL(request.url);
-    const caller = callerOf(token);
-
-    const linked = (issued: {
-      readonly expiresAt: number;
-      readonly name: string;
-      readonly requestId: string;
-    }) => ({
-      expiresAt: issued.expiresAt,
-      token: issued.name,
-      url: new URL(`/t/${issued.requestId}`, url).href,
-    });
-
-    const body = <S extends Schema.Top & { readonly DecodingServices: never }>(
-      schema: S
-    ) =>
+const bodyOf = <S extends Schema.Top & { readonly DecodingServices: never }>(
+  schema: S
+) =>
+  ControllerCall.pipe(
+    Effect.flatMap(({ request }) =>
       Effect.tryPromise({
         catch: () =>
           new DeploymentError({ message: "Unreadable body", status: 400 }),
         try: request.text.bind(request),
-      }).pipe(
-        Effect.flatMap((text) =>
-          Schema.decodeUnknownEffect(schema)(text).pipe(
-            Effect.mapError(
-              (issue) =>
-                new DeploymentError({ message: issue.message, status: 400 })
-            )
-          )
+      })
+    ),
+    Effect.flatMap((text) =>
+      Schema.decodeUnknownEffect(schema)(text).pipe(
+        Effect.mapError(
+          (issue) =>
+            new DeploymentError({ message: issue.message, status: 400 })
         )
-      );
+      )
+    )
+  );
 
-    if (url.pathname === "/users" && request.method === "GET") {
-      const users = yield* service.users;
+const tokenLink = (
+  request: Request,
+  issued: {
+    readonly expiresAt: number;
+    readonly name: string;
+    readonly requestId: string;
+  }
+) => ({
+  expiresAt: issued.expiresAt,
+  token: issued.name,
+  url: new URL(`/t/${issued.requestId}`, request.url).href,
+});
 
-      return Response.json({
-        token: token.name,
-        user: token.user,
-        users: Object.entries(users)
-          .filter(([name]) => caller.admin || name === token.user)
-          .map(([name, { admin, tokens }]) => ({
-            admin: admin === true,
-            name,
-            tokens: Object.keys(tokens).toSorted(),
-          })),
-      });
+const listUsers = Effect.fn("listUsers")(function* listUsers() {
+  const { service, token } = yield* ControllerCall;
+  const users = yield* service.users;
+
+  return {
+    token: token.name,
+    user: token.user,
+    users: Object.entries(users)
+      .filter(([name]) => token.admin || name === token.user)
+      .map(([name, { admin, tokens }]) => ({
+        admin: admin === true,
+        name,
+        tokens: Object.keys(tokens).toSorted(),
+      })),
+  };
+});
+
+const addUser = Effect.fn("addUser")(function* addUser() {
+  const { request, service, token } = yield* ControllerCall;
+  const { admin, name } = yield* bodyOf(NewUser);
+
+  return tokenLink(
+    request,
+    yield* service.issueToken(callerOf(token), name, "default", {
+      admin: admin === true,
+      create: true,
+    })
+  );
+});
+
+const createToken = Effect.fn("createToken")(function* createToken() {
+  const { request, service, token } = yield* ControllerCall;
+  const { name, user } = yield* bodyOf(NewToken);
+
+  return tokenLink(
+    request,
+    yield* service.issueToken(callerOf(token), user ?? token.user, name)
+  );
+});
+
+const revokeToken = Effect.fn("revokeToken")(function* revokeToken(
+  user: string,
+  label: string
+) {
+  const { service, token } = yield* ControllerCall;
+
+  if (!/^[a-z0-9-]{1,39}$/u.test(user) || !/^[a-z0-9-]{1,64}$/u.test(label)) {
+    return yield* notFoundHere();
+  }
+
+  return yield* service.revokeToken(callerOf(token), user, label);
+});
+
+const rotateSecret = Effect.fn("rotateSecret")(function* rotateSecret(
+  name: string,
+  rotated: boolean
+) {
+  const { request, service } = yield* ControllerCall;
+
+  yield* adminOnly;
+
+  if (!/^[A-Z][A-Z0-9_]{0,63}$/u.test(name)) {
+    return yield* notFoundHere();
+  }
+
+  return yield* service.rotate(
+    name,
+    rotated ? yield* readText(request, "Unreadable secret") : null
+  );
+});
+
+const connectionCaller = (token: AccessToken) => ({
+  admin: isAdmin(token),
+  name: token.user,
+});
+
+const connectionLink = (
+  request: Request,
+  view: Omit<typeof ConnectionLink.Type, "requestId" | "url">,
+  requestId: string
+) => ({
+  requestId,
+  url:
+    view.status === "pending"
+      ? new URL(`/connect/${requestId}`, request.url).href
+      : null,
+  ...view,
+});
+
+const listConnections = Effect.fn("listConnections")(
+  function* listConnections() {
+    const { service, token } = yield* ControllerCall;
+    const connections = yield* service.connections;
+
+    return {
+      connections: connections.filter(
+        (connection) =>
+          token.admin || connection.shared || connection.owner === token.user
+      ),
+      token: token.name,
+      user: token.user,
+    };
+  }
+);
+
+const connect = Effect.fn("connect")(function* connect() {
+  const { request, service, token } = yield* ControllerCall;
+
+  return yield* service.connect(
+    connectionCaller(token),
+    yield* readText(request, "Unreadable connection")
+  );
+});
+
+const requestConnection = Effect.fn("requestConnection")(
+  function* requestConnection() {
+    const { request, service, token } = yield* ControllerCall;
+
+    const { requestId, ...view } = yield* service.requestConnection(
+      connectionCaller(token),
+      yield* readText(request, "Unreadable connection")
+    );
+
+    return connectionLink(request, view, requestId);
+  }
+);
+
+const readConnectionRequest = Effect.fn("readConnectionRequest")(
+  function* readConnectionRequest(requestId: string) {
+    const { request, service, token } = yield* ControllerCall;
+
+    if (!/^[\w-]{43}$/u.test(requestId)) {
+      return yield* notFoundHere();
     }
 
-    if (url.pathname === "/users" && request.method === "POST") {
-      const { admin, name } = yield* body(NewUser);
+    return connectionLink(
+      request,
+      yield* service.connectionLink(requestId, connectionCaller(token)),
+      requestId
+    );
+  }
+);
 
-      return Response.json(
-        linked(
-          yield* service.issueToken(caller, name, "default", {
-            admin: admin === true,
-            create: true,
-          })
-        )
-      );
-    }
+const disconnect = Effect.fn("disconnect")(function* disconnect(
+  provider: string,
+  name: string,
+  owner: string | undefined
+) {
+  const { service, token } = yield* ControllerCall;
 
-    if (url.pathname === "/tokens" && request.method === "POST") {
-      const { name, user } = yield* body(NewToken);
+  if (
+    !/^[a-z-]{1,32}$/u.test(provider) ||
+    !/^[a-z0-9][a-z0-9-]{0,63}$/u.test(name)
+  ) {
+    return yield* notFoundHere();
+  }
 
-      return Response.json(
-        linked(yield* service.issueToken(caller, user ?? token.user, name))
-      );
-    }
+  return yield* service.disconnect(
+    connectionCaller(token),
+    provider,
+    name,
+    owner ?? token.user
+  );
+});
 
-    const revoked =
-      /^\/tokens\/(?<user>[a-z0-9-]{1,39})\/(?<label>[a-z0-9-]{1,64})$/u.exec(
-        url.pathname
-      )?.groups;
+const answered = <A, R>(effect: Effect.Effect<A, DeploymentError, R>) =>
+  effect.pipe(Effect.catchTag("DeploymentError", deployerFailure));
 
-    if (
-      request.method === "DELETE" &&
-      revoked?.user !== undefined &&
-      revoked.label !== undefined
-    ) {
-      return Response.json(
-        yield* service.revokeToken(caller, revoked.user, revoked.label)
-      );
-    }
+const DeploymentHandlers = HttpApiBuilder.group(
+  ControllerApi,
+  "deployments",
+  (handlers) =>
+    handlers
+      .handle("list", ({ query }) => answered(catalog(query.include)))
+      .handle("history", () => answered(history()))
+      .handle("get", ({ params }) =>
+        answered(deploymentStatus(params.deploymentId))
+      )
+      .handleRaw("deploy", () => answered(deployCommand("/deployments")))
+      .handleRaw("deployPlatform", () =>
+        answered(deployCommand("/platform-deployments"))
+      )
+      .handleRaw("checkPlatform", () => answered(checkPlatform()))
+      .handle("access", () => answered(access()))
+);
 
-    return notFound();
-  },
-  Effect.catchTag("DeploymentError", ({ message, status }) =>
-    Effect.succeed(statusErrorResponse(status, message))
+const AccountHandlers = HttpApiBuilder.group(
+  ControllerApi,
+  "accounts",
+  (handlers) =>
+    handlers
+      .handle("listUsers", () => answered(listUsers()))
+      .handleRaw("addUser", () => answered(addUser()))
+      .handleRaw("createToken", () => answered(createToken()))
+      .handle("revokeToken", ({ params }) =>
+        answered(revokeToken(params.user, params.name))
+      )
+      .handleRaw("rotateSecret", ({ params }) =>
+        answered(rotateSecret(params.name, true))
+      )
+      .handle("deleteSecret", ({ params }) =>
+        answered(rotateSecret(params.name, false))
+      )
+);
+
+const ConnectionHandlers = HttpApiBuilder.group(
+  ControllerApi,
+  "connections",
+  (handlers) =>
+    handlers
+      .handle("list", () => answered(listConnections()))
+      .handleRaw("connect", () => answered(connect()))
+      .handleRaw("request", () => answered(requestConnection()))
+      .handle("getRequest", ({ params }) =>
+        answered(readConnectionRequest(params.requestId))
+      )
+      .handle("disconnect", ({ params, query }) =>
+        answered(disconnect(params.provider, params.name, query.owner))
+      )
+);
+
+const controllerApp = Effect.runSync(
+  Effect.scoped(
+    HttpRouter.toHttpEffect(
+      HttpApiBuilder.layer(ControllerApi).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            DeploymentHandlers,
+            AccountHandlers,
+            ConnectionHandlers
+          ).pipe(Layer.provide(deployerCheckedBeforeRouting))
+        ),
+        Layer.provide(HttpServer.layerServices)
+      )
+    )
   )
 );
 
@@ -749,40 +771,26 @@ export const serveConnectForm = Effect.fn("serveConnectForm")(
 );
 
 export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
-  function* serveDeploymentRequest<R>(
-    service: DeploymentService<R>,
+  function* serveDeploymentRequest(
+    service: DeploymentService,
     request: Request,
     tokens: readonly AccessToken[]
-  ): Effect.fn.Return<Response, never, R> {
+  ) {
     const authorized = yield* authorizedToken(request, tokens);
 
     if (Option.isNone(authorized)) {
       return unauthorized();
     }
 
-    const path = new URL(request.url).pathname;
-
-    if (path === "/connections" || path.startsWith("/connections/")) {
-      return yield* serveConnections(service, request, authorized.value);
-    }
-
-    if (
-      path === "/users" ||
-      path === "/tokens" ||
-      path.startsWith("/tokens/")
-    ) {
-      return yield* serveUsers(service, request, authorized.value);
-    }
-
-    if (!path.startsWith("/secrets/")) {
-      return yield* serveDeploymentRoutes(service, request, authorized.value);
-    }
-
-    if (!isAdmin(authorized.value)) {
-      return outOfScope();
-    }
-
-    return yield* rotateSecret(service, path, request);
+    return yield* serveApi(controllerApp, request, () =>
+      statusErrorResponse(400, "Invalid request")
+    ).pipe(
+      Effect.provideService(ControllerCall, {
+        request,
+        service,
+        token: authorized.value,
+      })
+    );
   }
 );
 
