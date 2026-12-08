@@ -83,6 +83,29 @@ export default Deployment.worker({
 
 A Scraper never silently runs without the proxy it asked for: a request the proxy cannot carry fails with an `HttpClientError`. On an instance an `apify-proxy` [connection](../instance/credentials.md#connections) must reach the Release.
 
+### Sites that refuse Cloudflare's network
+
+A Worker release's own requests leave from Cloudflare's network, and some sites refuse it whatever headers the request sends. Hacker News's HTML pages answer 419, which `Download` reports as `UpstreamDown`; other sites answer 403 or a challenge page (`Blocked`) or 429 (`RateLimited`). When a site answers so from the instance but not from a browser, route those requests through the proxy: provide the Implementation's `HttpClient` from `ProxiedHttpClient`, and `apifyProxy()` as the release's services.
+
+```ts
+import { ProxiedHttpClient } from "@scwrap/domain";
+import { apifyProxy } from "@scwrap/platform-apify";
+
+const HnFrontLive = Scraper.layer(HnFront, () =>
+  Download.text("https://news.ycombinator.com/").pipe(
+    Effect.map(parseStories),
+    Effect.provide(ProxiedHttpClient.layerHttpClient({ country: "US" }))
+  )
+);
+
+export default Deployment.worker({
+  implementation: HnFrontLive,
+  module: import.meta.url,
+  scraper: HnFront,
+  services: apifyProxy(),
+});
+```
+
 ### In a Worker
 
 The Worker version holds no proxy settings. Each request goes to the instance's front desk, which resolves the connection, builds the route's username with the Run's own session and hands the request to the proxy relay, a small Node Container. The relay opens the `CONNECT` tunnel and speaks TLS with the site's own name, which a Worker cannot do: `startTls` sends no SNI ([workerd #6903](https://github.com/cloudflare/workerd/issues/6903)). The Release never sees the password or the relay ([Credentials](../instance/credentials.md)).

@@ -83,7 +83,7 @@ Put the context of any failure on the trace, not in a side channel. Name steps w
 
 ## Errors on an instance
 
-An instance stores a failed Run's error as a string in its result record. The string names the error's tag but not its fields. The full context is on the Run's [trace](../instance/tracing.md).
+An instance stores a failed Run's error in its result record twice. `error` is a one-line string of the tag and reason, such as `UpstreamDown: Open-Meteo answered 503`. `failure` is the error encoded with its schema, tag and fields, when the Definition declares it ([Results](../instance/http-api.md#get-results-lt-resultid-gt)). The stack trace is on the Run's [trace](../instance/tracing.md).
 
 Run the Scraper in process with `Scraper.run` to see the typed error with its `reason` and `sample`.
 

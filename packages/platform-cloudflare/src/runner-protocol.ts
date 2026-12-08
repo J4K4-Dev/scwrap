@@ -1,14 +1,36 @@
-import { Cause, Effect, Option, Predicate, Ref, Schema, Stream } from "effect";
+import { Cause, Effect, Option, Ref, Schema, Stream } from "effect";
+
+const reasonCarryingFailures = new Set([
+  "ReleaseUnavailable",
+  "RunnerFailure",
+  "RunOwnerFailure",
+]);
+
+const taggedFailure = Schema.decodeUnknownOption(
+  Schema.Struct({
+    _tag: Schema.String,
+    reason: Schema.optionalKey(Schema.String),
+  })
+);
 
 export const describeFailure = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause);
-  const text = Cause.pretty(cause);
+  const tagged = taggedFailure(error);
 
-  return (
-    Predicate.hasProperty(error, "reason")
-      ? `${String(error.reason)}\n${text}`
-      : text
-  ).slice(0, 2000);
+  if (Option.isNone(tagged)) {
+    return (error instanceof Error ? error.message : String(error)).slice(
+      0,
+      2000
+    );
+  }
+
+  const { _tag: tag, reason = "" } = tagged.value;
+
+  if (reasonCarryingFailures.has(tag)) {
+    return reason.slice(0, 2000);
+  }
+
+  return (reason === "" ? tag : `${tag}: ${reason}`).slice(0, 2000);
 };
 
 export class RunnerFailure extends Schema.TaggedError<RunnerFailure>()(

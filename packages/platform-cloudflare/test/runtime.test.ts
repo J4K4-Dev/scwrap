@@ -856,10 +856,7 @@ describe("runtime", () => {
           "scwrap.run.items": 150,
           "scwrap.run.status": "failed",
         });
-        expect(record).toHaveProperty(
-          "error",
-          expect.stringMatching(/^Run stopped by deploy forced\n/u)
-        );
+        expect(record).toHaveProperty("error", "Run stopped by deploy forced");
 
         const output = yield* serveRuntimeRequest(
           {},
@@ -1528,6 +1525,7 @@ describe("isolated Releases", () => {
             Schema.decodeUnknownEffect(
               Schema.Struct({
                 count: Schema.Int,
+                error: Schema.String,
                 failure: SchemaDrift,
                 status: Schema.String,
               })
@@ -1539,6 +1537,7 @@ describe("isolated Releases", () => {
         expect(received).toEqual([{ SITE_KEY: "own" }]);
         expect(answered).toMatchObject({ count: 1, status: "failed" });
         expect(answered.failure.reason).toBe("Output schema rejected item");
+        expect(answered.error).toBe("SchemaDrift: Output schema rejected item");
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
@@ -1797,10 +1796,7 @@ describe("isolated Releases", () => {
         const record = yield* readRecord(running, started.resultId);
 
         expect(record).toMatchObject({ count: 2, status: "failed" });
-        expect(record).toHaveProperty(
-          "error",
-          expect.stringMatching(/^Run stopped by deploy forced\n/u)
-        );
+        expect(record).toHaveProperty("error", "Run stopped by deploy forced");
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
@@ -1862,10 +1858,7 @@ describe("isolated Releases", () => {
         const record = yield* readRecord(running, started.resultId);
 
         expect(record).toMatchObject({ count: 2, status: "failed" });
-        expect(record).toHaveProperty(
-          "error",
-          expect.stringMatching(/^Run stopped by deploy forced\n/u)
-        );
+        expect(record).toHaveProperty("error", "Run stopped by deploy forced");
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 

@@ -92,6 +92,29 @@ ${Object.entries(capabilities)
   .map(([provider, use]) => `- ${provider}: ${use}`)
   .join("\n")}
 
+## Sites that refuse Cloudflare's network
+
+A Release's requests leave from Cloudflare's network, and some sites refuse it whatever headers you send: Hacker News's HTML pages answer 419, which Download reports as UpstreamDown, and others answer 403 or a challenge page (Blocked) or 429 (RateLimited). When a site answers so from the instance but not from a browser, route its requests through apify-proxy: provide the HttpClient from the proxy inside the Implementation, and apifyProxy() as the Release's services.
+
+\`\`\`ts
+import { ProxiedHttpClient } from "@scwrap/domain";
+import { apifyProxy } from "@scwrap/platform-apify";
+
+const HnFrontLive = Scraper.layer(HnFront, () =>
+  Download.text("https://news.ycombinator.com/").pipe(
+    Effect.map(parseStories),
+    Effect.provide(ProxiedHttpClient.layerHttpClient({ country: "US" }))
+  )
+);
+
+export default Deployment.worker({
+  implementation: HnFrontLive,
+  module: import.meta.url,
+  scraper: HnFront,
+  services: apifyProxy(),
+});
+\`\`\`
+
 ## Building
 
 A file may import effect and its subpaths, ${buildSdks.map((sdk) => `@scwrap/${sdk}`).join(", ")} and their subpaths, the curated packages (${curated}), and its own .ts files by relative path. Any other import fails the build.
