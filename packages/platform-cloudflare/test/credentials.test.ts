@@ -913,6 +913,9 @@ describe("Scraper settings", () => {
           yield* scraperSettings({ SCRAPER_SETTINGS: table }, "unlisted")
         ).toEqual({});
         expect(
+          yield* scraperSettings({ SCRAPER_SETTINGS: table }, "scwrap/catalog")
+        ).toEqual({});
+        expect(
           yield* scraperSettings({ SCRAPER_SETTINGS: table }, "constructor")
         ).toEqual({});
         expect(

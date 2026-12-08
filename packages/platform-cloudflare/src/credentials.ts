@@ -68,15 +68,7 @@ export const scraperSettings = Effect.fn("Credentials.settings")(
       env.SCRAPER_SETTINGS
     );
 
-    const bare = scraperId.startsWith("scwrap/")
-      ? scraperId.slice("scwrap/".length)
-      : scraperId;
-
-    if (Object.hasOwn(table, scraperId)) {
-      return table[scraperId] ?? {};
-    }
-
-    return Object.hasOwn(table, bare) ? (table[bare] ?? {}) : {};
+    return Object.hasOwn(table, scraperId) ? (table[scraperId] ?? {}) : {};
   }
 );
 
