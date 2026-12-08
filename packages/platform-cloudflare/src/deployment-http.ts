@@ -4,6 +4,7 @@ import {
   Incompatibility,
   sharedModule,
 } from "@scwrap/deploy/protocol";
+import type { PlatformRelease } from "@scwrap/deploy/protocol";
 import type { Redacted } from "effect";
 import { Effect, Option, Schedule, Schema } from "effect";
 import {
@@ -23,10 +24,7 @@ import {
   describeIncompatibilities,
   normalizePlatform,
 } from "./deployment-service.js";
-import type {
-  PlatformRelease,
-  DeploymentService,
-} from "./deployment-service.js";
+import type { DeploymentService } from "./deployment-service.js";
 import {
   errorResponse,
   notFound,

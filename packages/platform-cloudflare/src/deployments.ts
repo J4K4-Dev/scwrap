@@ -9,11 +9,9 @@ export {
   serveDeploymentRequest,
 } from "./deployment-http.js";
 
-export {
-  DeploymentError,
-  PlatformRelease,
-  deploymentService,
-} from "./deployment-service.js";
+export { PlatformRelease } from "@scwrap/deploy/protocol";
+
+export { DeploymentError, deploymentService } from "./deployment-service.js";
 
 export type {
   DeploymentArtifacts,

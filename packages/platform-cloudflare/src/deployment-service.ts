@@ -2,6 +2,7 @@ import type { Users } from "@scwrap/deploy/protocol";
 import {
   ClearAliasesCommand,
   ConnectionEntry,
+  ConnectionLinkRequest,
   ConnectionName,
   ConnectionProvider,
   ConnectionRequest,
@@ -13,6 +14,8 @@ import {
   KeptSource,
   instanceOwner,
   ownerOf,
+  PlatformCommand,
+  PlatformRelease,
   PlatformRollbackCommand,
   qualifiedId,
   RemovalCommand,
@@ -46,12 +49,7 @@ export interface Caller {
   readonly user: string;
 }
 
-const Module = Schema.Struct({ content: Schema.String, name: Schema.String });
-
-export const PlatformRelease = Schema.Struct({
-  metadata: Schema.Record(Schema.String, Schema.Json),
-  modules: Schema.Array(Module),
-});
+type Module = (typeof PlatformRelease.Type.modules)[number];
 
 const MigrationStep = Schema.Struct({
   new_sqlite_classes: Schema.NonEmptyArray(Schema.NonEmptyString),
@@ -110,12 +108,12 @@ export interface DeploymentCloud<R = never> {
   ) => Effect.Effect<string | null, DeploymentError, R>;
   readonly upload: (
     platform: typeof PlatformRelease.Type,
-    modules: readonly (typeof Module.Type)[],
+    modules: readonly Module[],
     tag: string
   ) => Effect.Effect<string, DeploymentError, R>;
   readonly migrate: (
     platform: typeof PlatformRelease.Type,
-    modules: readonly (typeof Module.Type)[],
+    modules: readonly Module[],
     tag: string,
     migration: typeof Migration.Type
   ) => Effect.Effect<void, DeploymentError, R>;
@@ -125,7 +123,7 @@ export interface DeploymentCloud<R = never> {
   ) => Effect.Effect<void, DeploymentError, R>;
   readonly uploadSecret: (
     platform: typeof PlatformRelease.Type,
-    modules: readonly (typeof Module.Type)[],
+    modules: readonly Module[],
     tag: string,
     name: string,
     value: string | null
@@ -164,13 +162,6 @@ const linkLifetimeMillis = 30 * 60_000;
 
 const linkRetentionMillis = 24 * 60 * 60_000;
 
-const ConnectionLinkRequest = Schema.Struct({
-  name: Schema.optionalKey(ConnectionName),
-  provider: ConnectionProvider,
-  settings: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  shared: Schema.optionalKey(Schema.Boolean),
-});
-
 const StoredLink = Schema.Struct({
   admin: Schema.Boolean,
   connection: Schema.optionalKey(ConnectionEntry),
@@ -200,15 +191,9 @@ const connectBody = (link: typeof StoredLink.Type, key?: string) =>
     shared: link.shared || undefined,
   });
 
-const PlatformDeploymentCommand = Schema.Struct({
-  deploymentId: Schema.String,
-  expectedGeneration: Schema.NullOr(Schema.String),
-  platform: PlatformRelease,
-});
-
 const DeploymentCommand = Schema.Union([
   ScraperDeploymentCommand,
-  PlatformDeploymentCommand,
+  PlatformCommand,
   RemovalCommand,
   RollbackCommand,
   PlatformRollbackCommand,

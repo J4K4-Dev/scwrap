@@ -1,8 +1,9 @@
+import type { PlatformRelease } from "@scwrap/deploy/protocol";
 import { Effect, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
 import { DeploymentError } from "./deployment-service.js";
-import type { DeploymentCloud, PlatformRelease } from "./deployment-service.js";
+import type { DeploymentCloud } from "./deployment-service.js";
 
 export interface DeploymentTarget {
   readonly accountId: string;

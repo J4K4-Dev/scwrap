@@ -666,7 +666,7 @@ export const readScraperSource = Effect.fn("Runtime.source")(
   }
 );
 
-export const noSourceKept = (id: string, chosen: string | undefined) =>
+export const noSourceKept = (id: string, chosen?: string) =>
   `No source is kept for ${id}${chosen === undefined ? "" : ` at digest ${chosen}`}. A Release keeps its source when it is deployed through a build, since @scwrap/instance 0.14.0; redeploy it to keep its source`;
 
 const scraperSource = Effect.fnUntraced(function* scraperSource(

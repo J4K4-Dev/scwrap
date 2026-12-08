@@ -1,4 +1,14 @@
 import { Effect, Schema } from "effect";
+import {
+  HttpApi,
+  HttpApiEndpoint,
+  HttpApiGroup,
+  HttpApiSchema,
+} from "effect/http-api";
+
+import { Deployer } from "./deployer.js";
+
+export { Deployer, errorStatus } from "./deployer.js";
 
 export const sdkVersion = "0.5.0";
 
@@ -103,6 +113,19 @@ export const ForkCommand = Schema.Struct({
 export const PlatformRollbackCommand = Schema.Struct({
   ...commandFields,
   rollbackPlatform: Schema.NullOr(Digest),
+});
+
+export const PlatformRelease = Schema.Struct({
+  metadata: Schema.Record(Schema.String, Schema.Json),
+  modules: Schema.Array(
+    Schema.Struct({ content: Schema.String, name: Schema.String })
+  ),
+});
+
+export const PlatformCommand = Schema.Struct({
+  deploymentId: Schema.String,
+  expectedGeneration: Schema.NullOr(Schema.String),
+  platform: PlatformRelease,
 });
 
 export const TokenName = Schema.String.check(
@@ -248,6 +271,13 @@ export const ConnectionRequest = Schema.Struct({
   name: Schema.optionalKey(ConnectionName),
   provider: ConnectionProvider,
   secret: Schema.Record(Schema.String, Schema.String),
+  shared: Schema.optionalKey(Schema.Boolean),
+});
+
+export const ConnectionLinkRequest = Schema.Struct({
+  name: Schema.optionalKey(ConnectionName),
+  provider: ConnectionProvider,
+  settings: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   shared: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -502,7 +532,32 @@ export const DeploymentState = Schema.Struct({
   generation: Schema.NullOr(Digest),
   pendingDeploymentId: Schema.optionalKey(Schema.NullOr(Id)),
   platformDigest: Schema.optionalKey(Schema.NullOr(Digest)),
-  releases: Schema.Array(ReleaseIdentity),
+  releases: Schema.Array(
+    Schema.Struct({
+      ...ReleaseIdentity.fields,
+      deployedAt: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
+      deployedBy: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      deploymentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      forkedFrom: Schema.optionalKey(Schema.NullOr(ForkOrigin)),
+    })
+  ),
+});
+
+export const DeploymentHistory = Schema.Struct({
+  platforms: Schema.Array(Schema.String),
+  releases: Schema.Record(
+    Schema.String,
+    Schema.Array(
+      Schema.Struct({
+        deployedAt: Schema.NullOr(Schema.Finite),
+        deployedBy: Schema.NullOr(Schema.String),
+        deploymentId: Schema.NullOr(Schema.String),
+        digest: Schema.String,
+        id: Schema.String,
+        revision: Schema.String,
+      })
+    )
+  ),
 });
 
 export class DeploymentFailure extends Schema.TaggedError<DeploymentFailure>()(
@@ -530,3 +585,166 @@ export const digest = Effect.fn("Deployment.digest")(function* digest(
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 });
+
+const SecretVersion = Schema.Struct({
+  generation: Schema.NullOr(Schema.String),
+  name: Schema.String,
+  versionId: Schema.String,
+});
+
+export const ConnectionLink = Schema.Struct({
+  connection: Schema.NullOr(ConnectionEntry),
+  expiresAt: Schema.Finite,
+  name: Schema.NullOr(ConnectionName),
+  owner: Schema.String,
+  provider: ConnectionProvider,
+  requestId: Schema.String,
+  settings: Schema.Record(Schema.String, Schema.String),
+  shared: Schema.Boolean,
+  status: Schema.Literals(["pending", "connected", "expired"]),
+  url: Schema.NullOr(Schema.String),
+});
+
+export const ControllerApi = HttpApi.make("controller")
+  .add(
+    HttpApiGroup.make("deployments")
+      .add(
+        HttpApiEndpoint.get("list", "/deployments", {
+          query: { include: Schema.optionalKey(Schema.String) },
+          success: DeploymentState,
+        }),
+        HttpApiEndpoint.get("history", "/deployments/history", {
+          success: DeploymentHistory,
+        }),
+        HttpApiEndpoint.get("get", "/deployments/:deploymentId", {
+          params: { deploymentId: Schema.String },
+          success: DeploymentStatus,
+        }),
+        HttpApiEndpoint.post("deploy", "/deployments", {
+          payload: Schema.Union([
+            RemovalCommand,
+            RollbackCommand,
+            ShareCommand,
+            ForkCommand,
+            DeploymentCommand,
+          ]),
+          success: DeploymentStatus,
+        }),
+        HttpApiEndpoint.post("deployPlatform", "/platform-deployments", {
+          payload: Schema.Union([
+            PlatformCommand,
+            PlatformRollbackCommand,
+            UsersCommand,
+            ClearAliasesCommand,
+          ]),
+          success: DeploymentStatus,
+        }),
+        HttpApiEndpoint.post("checkPlatform", "/platform-deployments/check", {
+          payload: Schema.String.pipe(
+            HttpApiSchema.asText({ contentType: "text/javascript" })
+          ),
+          success: Schema.Struct({
+            incompatible: Schema.Array(Incompatibility),
+          }),
+        }),
+        HttpApiEndpoint.get("access", "/platform-deployments/access", {
+          success: Users,
+        })
+      )
+      .middleware(Deployer)
+  )
+  .add(
+    HttpApiGroup.make("accounts")
+      .add(
+        HttpApiEndpoint.get("listUsers", "/users", { success: UserList }),
+        HttpApiEndpoint.post("addUser", "/users", {
+          payload: Schema.Struct({
+            admin: Schema.optionalKey(Schema.Boolean),
+            name: Schema.String,
+          }),
+          success: TokenLink,
+        }),
+        HttpApiEndpoint.post("createToken", "/tokens", {
+          payload: Schema.Struct({
+            name: Schema.String,
+            user: Schema.optionalKey(Schema.String),
+          }),
+          success: TokenLink,
+        }),
+        HttpApiEndpoint.delete("revokeToken", "/tokens/:user/:name", {
+          params: { name: Schema.String, user: Schema.String },
+          success: Schema.Struct({ revoked: Schema.String }),
+        }),
+        HttpApiEndpoint.put("rotateSecret", "/secrets/:name", {
+          params: { name: Schema.String },
+          payload: Schema.String.pipe(
+            HttpApiSchema.asText({ contentType: "text/plain" })
+          ),
+          success: SecretVersion,
+        }),
+        HttpApiEndpoint.delete("deleteSecret", "/secrets/:name", {
+          params: { name: Schema.String },
+          success: SecretVersion,
+        })
+      )
+      .middleware(Deployer)
+  )
+  .add(
+    HttpApiGroup.make("connections")
+      .add(
+        HttpApiEndpoint.get("list", "/connections", {
+          success: ConnectionList,
+        }),
+        HttpApiEndpoint.post("connect", "/connections", {
+          payload: ConnectionRequest,
+          success: ConnectionEntry,
+        }),
+        HttpApiEndpoint.post("request", "/connections/requests", {
+          payload: ConnectionLinkRequest,
+          success: ConnectionLink,
+        }),
+        HttpApiEndpoint.get("getRequest", "/connections/requests/:requestId", {
+          params: { requestId: Schema.String },
+          success: ConnectionLink,
+        }),
+        HttpApiEndpoint.delete("disconnect", "/connections/:provider/:name", {
+          params: { name: Schema.String, provider: Schema.String },
+          query: { owner: Schema.optionalKey(Schema.String) },
+          success: ConnectionEntry,
+        })
+      )
+      .middleware(Deployer)
+  );
+
+const buildStatus = [BuildStatus, BuildStatus.pipe(HttpApiSchema.status(202))];
+
+export const BuildsApi = HttpApi.make("builds").add(
+  HttpApiGroup.make("builds")
+    .add(
+      HttpApiEndpoint.get("list", "/builds", {
+        query: { limit: Schema.optionalKey(Schema.Int) },
+        success: BuildList,
+      }),
+      HttpApiEndpoint.post("submit", "/builds", {
+        payload: BuildRequest,
+        success: buildStatus,
+      }),
+      HttpApiEndpoint.get("get", "/builds/:buildId", {
+        params: { buildId: Schema.String },
+        success: buildStatus,
+      }),
+      HttpApiEndpoint.get("log", "/builds/:buildId/log", {
+        params: { buildId: Schema.String },
+        success: BuildLog,
+      }),
+      HttpApiEndpoint.post("deploy", "/builds/:buildId/deploy", {
+        params: { buildId: Schema.String },
+        payload: Schema.Struct({
+          force: Schema.optionalKey(Schema.Boolean),
+          owner: Schema.optionalKey(UserName),
+        }),
+        success: buildStatus,
+      })
+    )
+    .middleware(Deployer)
+);

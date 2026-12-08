@@ -1,4 +1,14 @@
 import { Schema } from "effect";
+import {
+  HttpApi,
+  HttpApiEndpoint,
+  HttpApiGroup,
+  HttpApiSchema,
+} from "effect/http-api";
+
+import { RunToken } from "./run-token.js";
+
+export { ErrorBody, errorStatus, RunToken } from "./run-token.js";
 
 export const ReleaseIdentity = Schema.Struct({
   digest: Schema.String,
@@ -46,13 +56,44 @@ export const ResultRecord = Schema.Struct({
   traceUrl: Schema.optionalKey(Schema.String),
 });
 
-export const ErrorBody = Schema.Struct({
-  code: Schema.String,
-  error: Schema.String,
-  reason: Schema.optionalKey(Schema.String),
-});
-
 export const RunList = Schema.Struct({
   nextCursor: Schema.NullOr(Schema.String),
   runs: Schema.Array(ResultRecord),
 });
+
+const scraper = { name: Schema.String, owner: Schema.String };
+
+export const RunsApi = HttpApi.make("runs").add(
+  HttpApiGroup.make("runs")
+    .add(
+      HttpApiEndpoint.get("catalog", "/scrapers", { success: ScraperCatalog }),
+      HttpApiEndpoint.get("describe", "/scrapers/:owner/:name", {
+        params: scraper,
+        success: ScraperDetails,
+      }),
+      HttpApiEndpoint.get("source", "/scrapers/:owner/:name/source", {
+        params: scraper,
+        query: { digest: Schema.optionalKey(Schema.String) },
+        success: Schema.Json,
+      }),
+      HttpApiEndpoint.get("list", "/scrapers/:owner/:name/runs", {
+        params: scraper,
+        query: {
+          cursor: Schema.optionalKey(Schema.String),
+          limit: Schema.optionalKey(Schema.Int),
+        },
+        success: RunList,
+      }),
+      HttpApiEndpoint.post("run", "/scrapers/:owner/:name/run", {
+        headers: { "idempotency-key": Schema.optionalKey(Schema.String) },
+        params: scraper,
+        payload: Schema.Json,
+        success: [ResultRecord.pipe(HttpApiSchema.status(202)), ResultRecord],
+      }),
+      HttpApiEndpoint.get("result", "/results/:resultId", {
+        params: { resultId: Schema.String },
+        success: ResultRecord,
+      })
+    )
+    .middleware(RunToken)
+);
