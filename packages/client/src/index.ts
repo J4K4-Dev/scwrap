@@ -6,16 +6,14 @@ import { Ndjson } from "effect/encoding";
 import {
   FetchHttpClient,
   HttpClient,
+  HttpClientError,
   HttpClientRequest,
   HttpClientResponse,
 } from "effect/http";
+import { HttpApiClient } from "effect/http-api";
 
-import {
-  ErrorBody,
-  ResultRecord,
-  RunList,
-  ScraperCatalog,
-} from "./protocol.js";
+import { ErrorBody, RunsApi } from "./protocol.js";
+import type { ResultRecord } from "./protocol.js";
 
 export class ClientFailure extends Schema.TaggedError<ClientFailure>()(
   "ClientFailure",
@@ -56,40 +54,106 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
     });
   }
 
-  const send = Effect.fn("Client.request")(function* send(
-    request: HttpClientRequest.HttpClientRequest,
-    accepted: readonly number[] = [200]
-  ) {
-    const response = yield* HttpClient.execute(
-      request.pipe(HttpClientRequest.bearerToken(options.token))
-    ).pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-      Effect.mapError(
-        () => new ClientFailure({ reason: "HTTP request failed" })
+  const transformClient = (client: HttpClient.HttpClient) =>
+    client.pipe(
+      HttpClient.mapRequest(HttpClientRequest.bearerToken(options.token)),
+      HttpClient.transformResponse(
+        Effect.provideService(FetchHttpClient.RequestInit, {
+          redirect: "error",
+        })
       )
     );
 
-    if (!accepted.includes(response.status)) {
-      const body = yield* HttpClientResponse.schemaBodyJson(ErrorBody)(
-        response
-      ).pipe(Effect.option);
+  const api = HttpApiClient.make(RunsApi, {
+    baseUrl: url.origin,
+    transformClient,
+  });
 
-      return yield* new ClientFailure(
-        Option.match(body, {
-          onNone: () => ({
-            reason: "Instance rejected request",
-            status: response.status,
-          }),
-          onSome: ({ code, error }) => ({
-            code,
-            reason: error,
-            status: response.status,
-          }),
-        })
+  const rejected = (response: HttpClientResponse.HttpClientResponse) =>
+    HttpClientResponse.schemaBodyJson(ErrorBody)(response).pipe(
+      Effect.option,
+      Effect.flatMap((body) =>
+        Effect.fail(
+          new ClientFailure(
+            Option.match(body, {
+              onNone: () => ({
+                reason: "Instance rejected request",
+                status: response.status,
+              }),
+              onSome: ({ code, error }) => ({
+                code,
+                reason: error,
+                status: response.status,
+              }),
+            })
+          )
+        )
+      )
+    );
+
+  const refused =
+    (invalid: string) =>
+    (
+      failure:
+        | {
+            readonly code: string;
+            readonly error: string;
+            readonly status: number;
+          }
+        | HttpClientError.HttpClientError
+        | Schema.SchemaError
+    ): Effect.Effect<never, ClientFailure> => {
+      if (HttpClientError.isHttpClientError(failure)) {
+        const { response } = failure;
+
+        if (response === undefined) {
+          return Effect.fail(
+            new ClientFailure({ reason: "HTTP request failed" })
+          );
+        }
+
+        return response.status >= 200 && response.status < 300
+          ? Effect.fail(new ClientFailure({ reason: invalid }))
+          : rejected(response);
+      }
+
+      return "_tag" in failure
+        ? Effect.fail(new ClientFailure({ reason: invalid }))
+        : Effect.fail(
+            new ClientFailure({
+              code: failure.code,
+              reason: failure.error,
+              status: failure.status,
+            })
+          );
+    };
+
+  const call = <A, E extends Parameters<ReturnType<typeof refused>>[0]>(
+    invalid: string,
+    request: (client: Effect.Success<typeof api>) => Effect.Effect<A, E>
+  ) =>
+    api.pipe(
+      Effect.flatMap(request),
+      Effect.matchEffect({
+        onFailure: refused(invalid),
+        onSuccess: Effect.succeed,
+      })
+    );
+
+  const send = Effect.fn("Client.request")(function* send(
+    request: HttpClientRequest.HttpClientRequest
+  ) {
+    const client = transformClient(yield* HttpClient.HttpClient);
+
+    const response = yield* client
+      .execute(request)
+      .pipe(
+        Effect.mapError(
+          () => new ClientFailure({ reason: "HTTP request failed" })
+        )
       );
-    }
 
-    return response;
+    return response.status === 200 ? response : yield* rejected(response);
   });
 
   const scraper = <
@@ -102,10 +166,8 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
     placement: { readonly owner?: string } = {}
   ) => {
     const target = Scraper.rpc(definition);
-    const idOf = (tag: string) => `${placement.owner ?? "scwrap"}/${tag}`;
-
-    const pathOf = (tag: string) =>
-      `${url.origin}/scrapers/${idOf(tag).split("/").map(encodeURIComponent).join("/")}`;
+    const owner = placement.owner ?? "scwrap";
+    const idOf = (tag: string) => `${owner}/${tag}`;
 
     const check = Effect.fn("Client.checkResult")(function* check(
       record: typeof ResultRecord.Type
@@ -122,18 +184,8 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
     const result = Effect.fn("Client.result")(function* result(
       resultId: string
     ) {
-      const response = yield* send(
-        HttpClientRequest.get(
-          `${url.origin}/results/${encodeURIComponent(resultId)}`
-        )
-      );
-
-      const record = yield* HttpClientResponse.schemaBodyJson(ResultRecord)(
-        response
-      ).pipe(
-        Effect.mapError(
-          () => new ClientFailure({ reason: "Invalid result record" })
-        )
+      const record = yield* call("Invalid result record", (client) =>
+        client.runs.result({ params: { resultId } })
       );
 
       if (record.resultId !== resultId) {
@@ -157,31 +209,18 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
         )
       );
 
-      const request = yield* HttpClientRequest.post(
-        `${pathOf(rpc._tag)}/run`
-      ).pipe(
-        HttpClientRequest.bodyJson(encoded),
-        Effect.map(
-          runOptions.idempotencyKey === undefined
-            ? (built) => built
-            : HttpClientRequest.setHeader(
-                "idempotency-key",
-                runOptions.idempotencyKey
-              )
-        ),
-        Effect.mapError(
-          () => new ClientFailure({ reason: "Input is not JSON encodable" })
-        )
-      );
-
-      const response = yield* send(request, [200, 202]);
-
-      const record = yield* HttpClientResponse.schemaBodyJson(ResultRecord)(
-        response
-      ).pipe(
-        Effect.mapError(
-          () => new ClientFailure({ reason: "Invalid result record" })
-        )
+      const [record, response] = yield* call(
+        "Invalid result record",
+        (client) =>
+          client.runs.run({
+            headers:
+              runOptions.idempotencyKey === undefined
+                ? {}
+                : { "idempotency-key": runOptions.idempotencyKey },
+            params: { name: rpc._tag, owner },
+            payload: encoded,
+            responseMode: "decoded-and-response",
+          })
       );
 
       if (response.status === 202 && record.status !== "running") {
@@ -270,22 +309,15 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
         page: { readonly cursor?: string; readonly limit?: number } = {}
       ) {
         const rpc = yield* target;
-        const query = new URLSearchParams({ limit: String(page.limit ?? 50) });
 
-        if (page.cursor !== undefined) {
-          query.set("cursor", page.cursor);
-        }
-
-        const response = yield* send(
-          HttpClientRequest.get(`${pathOf(rpc._tag)}/runs?${query.toString()}`)
-        );
-
-        const listed = yield* HttpClientResponse.schemaBodyJson(RunList)(
-          response
-        ).pipe(
-          Effect.mapError(
-            () => new ClientFailure({ reason: "Invalid run list" })
-          )
+        const listed = yield* call("Invalid run list", (client) =>
+          client.runs.list({
+            params: { name: rpc._tag, owner },
+            query:
+              page.cursor === undefined
+                ? { limit: page.limit ?? 50 }
+                : { cursor: page.cursor, limit: page.limit ?? 50 },
+          })
         );
 
         if (listed.runs.some((record) => record.scraper !== idOf(rpc._tag))) {
@@ -315,19 +347,10 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
   };
 
   return {
-    catalog: Effect.fn("Client.catalog")(function* catalog() {
-      const response = yield* send(
-        HttpClientRequest.get(`${url.origin}/scrapers`)
-      );
-
-      return yield* HttpClientResponse.schemaBodyJson(ScraperCatalog)(
-        response
-      ).pipe(
-        Effect.mapError(
-          () => new ClientFailure({ reason: "Invalid scraper catalog" })
-        )
-      );
-    }),
+    catalog: () =>
+      call("Invalid scraper catalog", (client) => client.runs.catalog()).pipe(
+        Effect.withSpan("Client.catalog")
+      ),
     scraper,
   };
 });

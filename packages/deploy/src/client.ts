@@ -12,29 +12,31 @@ import {
   Schedule,
   Schema,
 } from "effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+} from "effect/http";
 import type { HttpClientResponse } from "effect/http";
+import { HttpApiClient } from "effect/http-api";
 import effectPackage from "effect/package.json" with { type: "json" };
 import { build } from "esbuild";
 import type { BuildOptions, Plugin, PluginBuild } from "esbuild";
 
 import type { ReleaseSource } from "./index.js";
+import type { BuildStatus, ConnectionEntry } from "./protocol.js";
 import {
   ClearAliasesCommand,
   ForkCommand,
   ShareCommand,
-  TokenLink,
-  UserList,
   UsersCommand,
   allowedBuildImport,
-  BuildList,
-  BuildLog,
   Artifact,
+  BuildsApi,
   BuildRequest,
-  BuildStatus,
-  ConnectionEntry,
-  ConnectionList,
   ConnectionRequest,
+  ControllerApi,
   DeploymentFailure,
   DeploymentState,
   DeploymentStatus,
@@ -453,10 +455,65 @@ const rejected = (
     )
   );
 
+interface Refusal {
+  readonly code: string;
+  readonly error: string;
+  readonly reason?: string;
+  readonly status: number;
+}
+
+type Failed =
+  | Refusal
+  | DeploymentFailure
+  | HttpClientError.HttpClientError
+  | Schema.SchemaError;
+
+const refusalReason = (action: string, { status, ...body }: Refusal) =>
+  `${action} returned HTTP ${status}: ${JSON.stringify(body).slice(0, 500)}`;
+
+const refused =
+  (action: string) =>
+  (
+    failure: Failed
+  ): Effect.Effect<
+    never,
+    DeploymentFailure | HttpClientError.HttpClientError | Schema.SchemaError
+  > => {
+    if (HttpClientError.isHttpClientError(failure)) {
+      const { response } = failure;
+
+      return response === undefined ||
+        (response.status >= 200 && response.status < 300)
+        ? Effect.fail(failure)
+        : rejected(action, response);
+    }
+
+    return "_tag" in failure
+      ? Effect.fail(failure)
+      : Effect.fail(
+          new DeploymentFailure({ reason: refusalReason(action, failure) })
+        );
+  };
+
 class BuildConflict extends Schema.TaggedError<BuildConflict>()(
   "BuildConflict",
   { reason: Schema.String }
 ) {}
+
+const buildRefused = (
+  failure: Failed
+): Effect.Effect<
+  never,
+  | BuildConflict
+  | DeploymentFailure
+  | HttpClientError.HttpClientError
+  | Schema.SchemaError
+> =>
+  !("_tag" in failure) && failure.status === 409
+    ? Effect.fail(
+        new BuildConflict({ reason: refusalReason("Build", failure) })
+      )
+    : refused("Build")(failure);
 
 const buildWait = "10 minutes";
 
@@ -469,6 +526,50 @@ const notServedYetWait = (response: HttpClientResponse.HttpClientResponse) => {
     ? Duration.seconds(Math.min(seconds, 30))
     : undefined;
 };
+
+const instanceClient =
+  (token: Redacted.Redacted) => (client: HttpClient.HttpClient) =>
+    client.pipe(
+      HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
+      HttpClient.transform((response) =>
+        Effect.gen(function* untilServed() {
+          let answered = yield* response;
+
+          for (let attempt = 0; attempt < servedRetries; attempt += 1) {
+            const wait = notServedYetWait(answered);
+
+            if (wait === undefined) {
+              break;
+            }
+
+            yield* Effect.sleep(wait);
+            answered = yield* response;
+          }
+
+          return answered;
+        }).pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, {
+            redirect: "error",
+          })
+        )
+      )
+    );
+
+const rejectingUnknownFields =
+  <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
+  <A, E, R>(
+    effect: Effect.Effect<
+      readonly [A, HttpClientResponse.HttpClientResponse],
+      E,
+      R
+    >
+  ) =>
+    effect.pipe(
+      Effect.flatMap(([, response]) => response.json),
+      Effect.flatMap(
+        Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" })
+      )
+    );
 
 const untilConflictClears = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
@@ -496,10 +597,9 @@ export const createDeployer = (options: {
   readonly instance: string;
   readonly token: Redacted.Redacted;
 }) => {
-  const send = Effect.fn("Deployment.send")(function* send(
-    request: (url: string) => HttpClientRequest.HttpClientRequest,
-    route = "/deployments"
-  ) {
+  const transformClient = instanceClient(options.token);
+
+  const instance = Effect.gen(function* instance() {
     const url = yield* Effect.try({
       catch: () => new DeploymentFailure({ reason: "Invalid instance URL" }),
       try: () => new URL(options.instance),
@@ -517,48 +617,44 @@ export const createDeployer = (options: {
       });
     }
 
-    const once = HttpClient.execute(
-      request(`${url.href.replace(/\/$/u, "")}${route}`).pipe(
-        HttpClientRequest.bearerToken(options.token)
-      )
-    ).pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" })
-    );
+    return url.href.replace(/\/$/u, "");
+  });
 
-    let response = yield* once;
+  const controller = instance.pipe(
+    Effect.flatMap((baseUrl) =>
+      HttpApiClient.make(ControllerApi, { baseUrl, transformClient })
+    )
+  );
 
-    for (let attempt = 0; attempt < servedRetries; attempt += 1) {
-      const wait = notServedYetWait(response);
+  const builds = instance.pipe(
+    Effect.flatMap((baseUrl) =>
+      HttpApiClient.make(BuildsApi, { baseUrl, transformClient })
+    )
+  );
 
-      if (wait === undefined) {
-        break;
-      }
+  const send = Effect.fn("Deployment.send")(function* send(
+    request: (url: string) => HttpClientRequest.HttpClientRequest,
+    route: string
+  ) {
+    const baseUrl = yield* instance;
+    const client = transformClient(yield* HttpClient.HttpClient);
 
-      yield* Effect.sleep(wait);
-      response = yield* once;
-    }
-
-    return response;
+    return yield* client.execute(request(`${baseUrl}${route}`));
   });
 
   const readDeployments = Effect.fn("Deployment.readDeployments")(
     function* readDeployments() {
-      const response = yield* send(
-        HttpClientRequest.get,
-        "/deployments?include=isolation,runs"
-      );
+      const api = yield* controller;
 
-      if (response.status < 200 || response.status >= 300) {
-        return yield* rejected("Reading deployments", response);
-      }
-
-      return yield* response.json.pipe(
-        Effect.flatMap(
-          Schema.decodeUnknownEffect(DeploymentState, {
-            onExcessProperty: "error",
-          })
-        )
-      );
+      return yield* api.deployments
+        .list({
+          query: { include: "isolation,runs" },
+          responseMode: "decoded-and-response",
+        })
+        .pipe(
+          Effect.catch(refused("Reading deployments")),
+          rejectingUnknownFields(DeploymentState)
+        );
     }
   );
 
@@ -585,228 +681,141 @@ export const createDeployer = (options: {
       { onExcessProperty: "error" }
     )(command);
 
-    const response = yield* send(
-      (url) =>
-        HttpClientRequest.post(url).pipe(
-          HttpClientRequest.bodyText(
-            JSON.stringify(checked),
-            "application/json"
-          )
-        ),
+    const api = yield* controller;
+
+    return yield* (
       "rollbackPlatform" in checked ||
-        "users" in checked ||
-        "clearAliases" in checked
-        ? "/platform-deployments"
-        : "/deployments"
-    );
-
-    if (response.status < 200 || response.status >= 300) {
-      return yield* rejected("Deployment", response);
-    }
-
-    return yield* response.json.pipe(
-      Effect.flatMap(
-        Schema.decodeUnknownEffect(DeploymentStatus, {
-          onExcessProperty: "error",
-        })
-      )
+      "users" in checked ||
+      "clearAliases" in checked
+        ? api.deployments.deployPlatform({
+            payload: checked,
+            responseMode: "decoded-and-response",
+          })
+        : api.deployments.deploy({
+            payload: checked,
+            responseMode: "decoded-and-response",
+          })
+    ).pipe(
+      Effect.catch(refused("Deployment")),
+      rejectingUnknownFields(DeploymentStatus)
     );
   });
 
   const readUsers = Effect.fn("Deployment.readUsers")(function* readUsers() {
-    const response = yield* send(HttpClientRequest.get, "/users");
+    const api = yield* controller;
 
-    if (response.status < 200 || response.status >= 300) {
-      return yield* rejected("Reading the users", response);
-    }
-
-    return yield* response.json.pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(UserList))
-    );
+    return yield* api.accounts
+      .listUsers()
+      .pipe(Effect.catch(refused("Reading the users")));
   });
 
-  const account = Effect.fn("Deployment.account")(function* account(
-    what: string,
-    path: string,
-    body: string | null
+  const addUser = Effect.fn("Deployment.addUser")(function* addUser(
+    name: string,
+    admin: boolean
   ) {
-    const response = yield* send(
-      (url) =>
-        body === null
-          ? HttpClientRequest.delete(url)
-          : HttpClientRequest.post(url).pipe(
-              HttpClientRequest.bodyText(body, "application/json")
-            ),
-      path
-    );
+    const api = yield* controller;
 
-    if (response.status < 200 || response.status >= 300) {
-      return yield* rejected(what, response);
-    }
-
-    return yield* response.json;
+    return yield* api.accounts
+      .addUser({ payload: { admin, name } })
+      .pipe(Effect.catch(refused(`Adding ${name}`)));
   });
 
-  const issue = (what: string, path: string, body: string) =>
-    account(what, path, body).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(TokenLink))
-    );
+  const createToken = Effect.fn("Deployment.createToken")(function* createToken(
+    name: string,
+    user?: string
+  ) {
+    const api = yield* controller;
 
-  const addUser = (name: string, admin: boolean) =>
-    issue(`Adding ${name}`, "/users", JSON.stringify({ admin, name }));
+    return yield* api.accounts
+      .createToken({ payload: user === undefined ? { name } : { name, user } })
+      .pipe(Effect.catch(refused(`Making token ${name}`)));
+  });
 
-  const createToken = (name: string, user?: string) =>
-    issue(`Making token ${name}`, "/tokens", JSON.stringify({ name, user }));
+  const revokeToken = Effect.fn("Deployment.revokeToken")(function* revokeToken(
+    user: string,
+    name: string
+  ) {
+    const api = yield* controller;
 
-  const revokeToken = (user: string, name: string) =>
-    account(`Revoking ${user}/${name}`, `/tokens/${user}/${name}`, null);
+    return yield* api.accounts
+      .revokeToken({ params: { name, user } })
+      .pipe(Effect.catch(refused(`Revoking ${user}/${name}`)));
+  });
 
   const rotateSecret = Effect.fn("Deployment.rotateSecret")(
     function* rotateSecret(name: string, value: Redacted.Redacted) {
-      const response = yield* send(
-        (url) =>
-          HttpClientRequest.put(url).pipe(
-            HttpClientRequest.bodyText(Redacted.value(value), "text/plain")
-          ),
-        `/secrets/${encodeURIComponent(name)}`
-      );
+      const api = yield* controller;
 
-      if (response.status < 200 || response.status >= 300) {
-        return yield* rejected(`Rotating ${name}`, response);
-      }
-
-      return yield* response.json.pipe(
-        Effect.flatMap(
-          Schema.decodeUnknownEffect(
-            Schema.Struct({
-              generation: Schema.NullOr(Schema.String),
-              name: Schema.String,
-              versionId: Schema.String,
-            })
-          )
-        )
-      );
+      return yield* api.accounts
+        .rotateSecret({ params: { name }, payload: Redacted.value(value) })
+        .pipe(Effect.catch(refused(`Rotating ${name}`)));
     }
   );
 
   const readConnections = Effect.fn("Deployment.readConnections")(
     function* readConnections() {
-      const response = yield* send(HttpClientRequest.get, "/connections");
+      const api = yield* controller;
 
-      if (response.status < 200 || response.status >= 300) {
-        return yield* rejected("Reading connections", response);
-      }
-
-      return yield* response.json.pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(ConnectionList))
-      );
+      return yield* api.connections
+        .list()
+        .pipe(Effect.catch(refused("Reading connections")));
     }
   );
-
-  const readSource = Effect.fn("Deployment.readSource")(function* readSource(
-    id: string,
-    releaseDigest?: string
-  ) {
-    const response = yield* send(
-      HttpClientRequest.get,
-      `/scrapers/${encodeURIComponent(id)}/source${releaseDigest === undefined ? "" : `?digest=${encodeURIComponent(releaseDigest)}`}`
-    );
-
-    if (response.status < 200 || response.status >= 300) {
-      return yield* rejected(`Reading the source of ${id}`, response);
-    }
-
-    return yield* response.json.pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(ScraperSource))
-    );
-  });
 
   const connect = Effect.fn("Deployment.connect")(function* connect(
     request: typeof ConnectionRequest.Type
   ) {
-    const body = JSON.stringify(
-      yield* Schema.decodeEffect(ConnectionRequest)(request)
-    );
+    const payload = yield* Schema.decodeEffect(ConnectionRequest)(request);
+    const api = yield* controller;
 
-    const response = yield* send(
-      (url) =>
-        HttpClientRequest.post(url).pipe(
-          HttpClientRequest.bodyText(body, "application/json")
-        ),
-      "/connections"
-    );
-
-    if (response.status < 200 || response.status >= 300) {
-      return yield* rejected(`Connecting ${request.provider}`, response);
-    }
-
-    return yield* response.json.pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(ConnectionEntry))
-    );
+    return yield* api.connections
+      .connect({ payload })
+      .pipe(Effect.catch(refused(`Connecting ${request.provider}`)));
   });
 
   const disconnect = Effect.fn("Deployment.disconnect")(function* disconnect(
     connection: Omit<typeof ConnectionEntry.Type, "shared">
   ) {
-    const response = yield* send(
-      HttpClientRequest.delete,
-      `/connections/${connection.provider}/${connection.name}?owner=${encodeURIComponent(connection.owner)}`
-    );
+    const api = yield* controller;
 
-    if (response.status < 200 || response.status >= 300) {
-      return yield* rejected(`Disconnecting ${connection.provider}`, response);
-    }
-
-    return yield* response.json.pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(ConnectionEntry))
-    );
+    return yield* api.connections
+      .disconnect({
+        params: { name: connection.name, provider: connection.provider },
+        query: { owner: connection.owner },
+      })
+      .pipe(Effect.catch(refused(`Disconnecting ${connection.provider}`)));
   });
 
-  const buildOnce = Effect.fn("Deployment.buildOnce")(function* buildOnce(
-    route: string,
-    body?: string
-  ) {
-    const response = yield* send(
-      (url) =>
-        body === undefined
-          ? HttpClientRequest.get(url)
-          : HttpClientRequest.post(url).pipe(
-              HttpClientRequest.bodyText(body, "application/json")
-            ),
-      route
+  const readBuild = (buildId: string) =>
+    builds.pipe(
+      Effect.flatMap((api) => api.builds.get({ params: { buildId } })),
+      Effect.matchEffect({
+        onFailure: buildRefused,
+        onSuccess: Effect.succeed,
+      }),
+      untilConflictClears
     );
-
-    if (response.status === 409) {
-      return yield* rejected("Build", response).pipe(
-        Effect.flatMap(({ reason }) => new BuildConflict({ reason }))
-      );
-    }
-
-    if (response.status < 200 || response.status >= 300) {
-      return yield* rejected("Build", response);
-    }
-
-    return yield* response.json.pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(BuildStatus))
-    );
-  });
 
   const submitBuild = Effect.fn("Deployment.build")(
     function* submitBuild(request: typeof BuildRequest.Type) {
-      const body = JSON.stringify(
-        yield* Schema.decodeEffect(BuildRequest, { onExcessProperty: "error" })(
-          request
-        )
-      );
+      const payload = yield* Schema.decodeEffect(BuildRequest, {
+        onExcessProperty: "error",
+      })(request);
 
-      const first = yield* buildOnce("/builds", body).pipe(untilConflictClears);
+      const first = yield* builds.pipe(
+        Effect.flatMap((api) => api.builds.submit({ payload })),
+        Effect.matchEffect({
+          onFailure: buildRefused,
+          onSuccess: Effect.succeed,
+        }),
+        untilConflictClears
+      );
 
       if (settled(first)) {
         return first;
       }
 
-      const last = yield* buildOnce(`/builds/${first.buildId}`).pipe(
-        untilConflictClears,
+      const last = yield* readBuild(first.buildId).pipe(
         Effect.delay("2 seconds"),
         Effect.repeat({
           schedule: Schedule.spaced("2 seconds"),
@@ -833,10 +842,16 @@ export const createDeployer = (options: {
       buildId: string,
       target: { readonly force?: true; readonly owner?: string }
     ) {
-      const deployOnce = buildOnce(
-        `/builds/${encodeURIComponent(buildId)}/deploy`,
-        JSON.stringify(target)
-      ).pipe(untilConflictClears);
+      const deployOnce = builds.pipe(
+        Effect.flatMap((api) =>
+          api.builds.deploy({ params: { buildId }, payload: target })
+        ),
+        Effect.matchEffect({
+          onFailure: buildRefused,
+          onSuccess: Effect.succeed,
+        }),
+        untilConflictClears
+      );
 
       const first = yield* deployOnce;
 
@@ -866,29 +881,67 @@ export const createDeployer = (options: {
     )
   );
 
-  const read = Effect.fn("Deployment.read")(function* read<
-    S extends Schema.Top & { readonly DecodingServices: never },
-  >(what: string, route: string, schema: S) {
+  const readDeployment = Effect.fn("Deployment.readDeployment")(
+    function* readDeployment(deploymentId: string) {
+      const api = yield* controller;
+
+      return yield* api.deployments
+        .get({ params: { deploymentId } })
+        .pipe(Effect.catch(refused(`Reading deployment ${deploymentId}`)));
+    }
+  );
+
+  const readHistory = Effect.fn("Deployment.readHistory")(
+    function* readHistory() {
+      const api = yield* controller;
+
+      return yield* api.deployments
+        .history()
+        .pipe(Effect.catch(refused("Reading the deployment history")));
+    }
+  );
+
+  const listBuilds = Effect.fn("Deployment.listBuilds")(function* listBuilds(
+    limit?: number
+  ) {
+    const api = yield* builds;
+
+    return yield* api.builds
+      .list({ query: { limit: limit ?? 20 } })
+      .pipe(Effect.catch(refused("Listing builds")));
+  });
+
+  const readBuildLog = Effect.fn("Deployment.readBuildLog")(
+    function* readBuildLog(buildId: string) {
+      const api = yield* builds;
+
+      return yield* api.builds
+        .log({ params: { buildId } })
+        .pipe(Effect.catch(refused(`Reading build ${buildId}'s log`)));
+    }
+  );
+
+  const readOutsideDefinitions = Effect.fn("Deployment.read")(function* read(
+    what: string,
+    route: string
+  ) {
     const response = yield* send(HttpClientRequest.get, route);
 
     if (response.status < 200 || response.status >= 300) {
       return yield* rejected(what, response);
     }
 
-    return yield* response.json.pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(schema))
-    );
+    return response;
   });
 
-  const readDeployment = (deploymentId: string) =>
-    read(
-      `Reading deployment ${deploymentId}`,
-      `/deployments/${encodeURIComponent(deploymentId)}`,
-      DeploymentStatus
+  const readSource = (id: string, releaseDigest?: string) =>
+    readOutsideDefinitions(
+      `Reading the source of ${id}`,
+      `/scrapers/${encodeURIComponent(id)}/source${releaseDigest === undefined ? "" : `?digest=${encodeURIComponent(releaseDigest)}`}`
+    ).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.flatMap(Schema.decodeUnknownEffect(ScraperSource))
     );
-
-  const readHistory = () =>
-    read("Reading the deployment history", "/deployments/history", Schema.Json);
 
   const startRun = Effect.fn("Deployment.startRun")(function* startRun(
     id: string,
@@ -913,60 +966,20 @@ export const createDeployer = (options: {
   });
 
   const readResult = (resultId: string) =>
-    read(
+    readOutsideDefinitions(
       `Reading result ${resultId}`,
-      `/results/${encodeURIComponent(resultId)}`,
-      Schema.Json
-    ).pipe(Effect.flatMap(resultOf));
+      `/results/${encodeURIComponent(resultId)}`
+    ).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
+      Effect.flatMap(resultOf)
+    );
 
-  const readItems = Effect.fn("Deployment.readItems")(function* readItems(
-    resultId: string
-  ) {
-    const response = yield* send(
-      HttpClientRequest.get,
+  const readItems = (resultId: string) =>
+    readOutsideDefinitions(
+      `Reading the items of ${resultId}`,
       `/results/${encodeURIComponent(resultId)}/items`
-    );
-
-    if (response.status < 200 || response.status >= 300) {
-      return yield* rejected(`Reading the items of ${resultId}`, response);
-    }
-
-    return yield* response.text;
-  });
-
-  const listBuilds = Effect.fn("Deployment.listBuilds")(function* listBuilds(
-    limit = 20
-  ) {
-    const response = yield* send(
-      HttpClientRequest.get,
-      `/builds?limit=${limit}`
-    );
-
-    if (response.status < 200 || response.status >= 300) {
-      return yield* rejected("Listing builds", response);
-    }
-
-    return yield* response.json.pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(BuildList))
-    );
-  });
-
-  const readBuildLog = Effect.fn("Deployment.readBuildLog")(
-    function* readBuildLog(buildId: string) {
-      const response = yield* send(
-        HttpClientRequest.get,
-        `/builds/${encodeURIComponent(buildId)}/log`
-      );
-
-      if (response.status < 200 || response.status >= 300) {
-        return yield* rejected(`Reading build ${buildId}'s log`, response);
-      }
-
-      return yield* response.json.pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(BuildLog))
-      );
-    }
-  );
+    ).pipe(Effect.flatMap((response) => response.text));
 
   return {
     addUser,

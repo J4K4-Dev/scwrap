@@ -3,20 +3,32 @@ import {
   BuildList,
   BuildLog,
   BuildRequest,
+  BuildsApi,
   BuildStatus,
   ConnectionEntry,
+  ConnectionLink,
   ConnectionList,
   ConnectionName,
   ConnectionProvider,
-  DeploymentState,
+  ControllerApi,
+  connectionsFile,
   DeploymentStatus,
   Sharing,
   TokenLink,
   UserList,
   UserName,
 } from "@scwrap/deploy/protocol";
-import { Cause, Effect, Layer, Option, Schema } from "effect";
+import type { RemovalCommand, RollbackCommand } from "@scwrap/deploy/protocol";
+import { Cause, Effect, Layer, Option, Predicate, Schema } from "effect";
+import type { Types } from "effect";
 import { McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
+import {
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
+import { HttpApiClient } from "effect/http-api";
 
 import { authorizedToken } from "./bearer.js";
 import { serveBuildRequest } from "./build-route.js";
@@ -30,19 +42,6 @@ const source = {
   entry: BuildRequest.fields.entry,
   files: BuildRequest.fields.files,
 };
-
-const ConnectionLink = Schema.Struct({
-  connection: Schema.NullOr(ConnectionEntry),
-  expiresAt: Schema.Number,
-  name: Schema.NullOr(Schema.String),
-  owner: Schema.String,
-  provider: ConnectionProvider,
-  requestId: Schema.String,
-  settings: Schema.Record(Schema.String, Schema.String),
-  shared: Schema.Boolean,
-  status: Schema.Literals(["pending", "connected", "expired"]),
-  url: Schema.NullOr(Schema.String),
-});
 
 const buildId = Schema.String.check(Schema.isPattern(/^[\w-]{1,128}$/u));
 
@@ -424,6 +423,118 @@ const forwardToRelease = (route: McpRoute, request: Request) =>
       route.release(new Request(new URL("/mcp", request.url), request)),
   });
 
+interface Refusal {
+  readonly code: string;
+  readonly error: string;
+  readonly reason?: string;
+  readonly status: number;
+}
+
+const unexpectedBody = () =>
+  new McpFailure({
+    code: "instance_failure",
+    reason: "The instance answered an unexpected body",
+    status: 502,
+  });
+
+const answeredFailure = (response: HttpClientResponse.HttpClientResponse) =>
+  response.json.pipe(
+    Effect.mapError(
+      () =>
+        new McpFailure({
+          code: "instance_failure",
+          reason: "The instance answered unreadable JSON",
+          status: 502,
+        })
+    ),
+    Effect.flatMap((json) =>
+      Effect.fail(
+        Schema.decodeUnknownOption(ErrorBody)(json).pipe(
+          Option.match({
+            onNone: () =>
+              new McpFailure({
+                code: "instance_failure",
+                reason: JSON.stringify(json).slice(0, 4000),
+                status: response.status,
+              }),
+            onSome: ({ code, error }) =>
+              new McpFailure({ code, reason: error, status: response.status }),
+          })
+        )
+      )
+    )
+  );
+
+const refused = (
+  failure: Refusal | HttpClientError.HttpClientError | Schema.SchemaError
+): Effect.Effect<never, McpFailure> => {
+  if (HttpClientError.isHttpClientError(failure)) {
+    const { reason, response } = failure;
+
+    if (
+      Predicate.isTagged(reason, "TransportError") &&
+      Schema.is(McpFailure)(reason.cause)
+    ) {
+      return Effect.fail(reason.cause);
+    }
+
+    return response === undefined ||
+      (response.status >= 200 && response.status < 300)
+      ? Effect.fail(unexpectedBody())
+      : answeredFailure(response);
+  }
+
+  return "_tag" in failure
+    ? Effect.fail(unexpectedBody())
+    : Effect.fail(
+        new McpFailure({
+          code: failure.code,
+          reason: failure.error,
+          status: failure.status,
+        })
+      );
+};
+
+const instanceAnswerUnchanged = <E>(
+  call: Effect.Effect<
+    readonly [unknown, HttpClientResponse.HttpClientResponse],
+    E
+  >
+) =>
+  call.pipe(
+    Effect.flatMap(([, response]) => response.json),
+    Effect.flatMap(Schema.decodeUnknownEffect(Schema.JsonObject))
+  );
+
+const withoutSubmittedDeclaration = <
+  Submitted extends { readonly files: Readonly<Record<string, string>> },
+>({
+  files,
+  ...rest
+}: Submitted) => ({
+  ...rest,
+  files: Object.fromEntries(
+    Object.entries(files).filter(([name]) => name !== connectionsFile)
+  ),
+});
+
+const answerInProcess = (
+  route: McpRoute,
+  forwarded: Request
+): Effect.Effect<Response, McpFailure> =>
+  new URL(forwarded.url).pathname.startsWith("/builds")
+    ? serveBuildRequest(route, forwarded)
+    : Effect.tryPromise({
+        catch: () =>
+          new McpFailure({
+            code: "unavailable",
+            reason: "The deployment controller did not answer",
+            status: 503,
+          }),
+        // oxlint-disable-next-line typescript/promise-function-async -- the controller is a Durable Object stub, a Promise boundary.
+        try: () => route.controller(forwarded),
+      });
+
 export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
   function* serveControllerMcp(
     route: McpRoute,
@@ -437,80 +548,59 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
 
     const authorization = request.headers.get("authorization") ?? "";
 
-    const send = <S extends Schema.Top & { readonly DecodingServices: never }>(
-      path: string,
-      body: string | null,
-      success: S,
-      method: "DELETE" | "GET" = "GET"
-    ) => {
-      const headers = { authorization, "content-type": "application/json" };
-      const { href } = new URL(path, request.url);
+    const httpClient = HttpClient.make((sent) =>
+      HttpClientRequest.toWeb(sent).pipe(
+        Effect.map((forwarded) => {
+          forwarded.headers.set("authorization", authorization);
 
-      const forwarded =
-        body === null
-          ? new Request(href, { headers, method })
-          : new Request(href, { body, headers, method: "POST" });
-
-      return (
-        path.startsWith("/builds")
-          ? serveBuildRequest(route, forwarded)
-          : Effect.tryPromise({
-              catch: () =>
-                new McpFailure({
-                  code: "unavailable",
-                  reason: "The deployment controller did not answer",
-                  status: 503,
-                }),
-              // oxlint-disable-next-line typescript/promise-function-async -- the controller is a Durable Object stub, a Promise boundary.
-              try: () => route.controller(forwarded),
-            })
-      ).pipe(
-        Effect.flatMap((response) =>
-          Effect.tryPromise({
-            catch: () =>
-              new McpFailure({
-                code: "instance_failure",
-                reason: "The instance answered unreadable JSON",
-                status: 502,
+          return forwarded;
+        }),
+        Effect.flatMap((forwarded) => answerInProcess(route, forwarded)),
+        Effect.map((answered) => HttpClientResponse.fromWeb(sent, answered)),
+        Effect.mapError(
+          (cause) =>
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({
+                cause,
+                request: sent,
               }),
-            // oxlint-disable-next-line typescript/promise-function-async -- json reads the response body, a Promise boundary.
-            try: () => response.json(),
-          }).pipe(
-            Effect.flatMap((json) =>
-              response.status === 200 || response.status === 202
-                ? Schema.decodeUnknownEffect(success)(json).pipe(
-                    Effect.mapError(
-                      () =>
-                        new McpFailure({
-                          code: "instance_failure",
-                          reason: "The instance answered an unexpected body",
-                          status: 502,
-                        })
-                    )
-                  )
-                : Effect.fail(
-                    Schema.decodeUnknownOption(ErrorBody)(json).pipe(
-                      Option.match({
-                        onNone: () =>
-                          new McpFailure({
-                            code: "instance_failure",
-                            reason: JSON.stringify(json).slice(0, 4000),
-                            status: response.status,
-                          }),
-                        onSome: ({ code, error }) =>
-                          new McpFailure({
-                            code,
-                            reason: error,
-                            status: response.status,
-                          }),
-                      })
-                    )
-                  )
-            )
-          )
+            })
         )
+      )
+    );
+
+    const baseUrl = new URL(request.url).origin;
+
+    const instance = Effect.all({
+      builds: HttpApiClient.makeWith(BuildsApi, { baseUrl, httpClient }),
+      controller: HttpApiClient.makeWith(ControllerApi, {
+        baseUrl,
+        httpClient,
+      }),
+    });
+
+    const send = <A>(
+      call: (
+        api: Effect.Success<typeof instance>
+      ) => Effect.Effect<
+        A,
+        Refusal | HttpClientError.HttpClientError | Schema.SchemaError
+      >
+    ) =>
+      instance.pipe(
+        Effect.flatMap(call),
+        Effect.matchEffect({ onFailure: refused, onSuccess: Effect.succeed })
       );
-    };
+
+    const generation = send((api) =>
+      api.controller.deployments.list({ query: {} })
+    ).pipe(Effect.map((state) => state.generation));
+
+    const deploy = (
+      payload: Parameters<
+        Effect.Success<typeof instance>["controller"]["deployments"]["deploy"]
+      >[0]["payload"]
+    ) => send((api) => api.controller.deployments.deploy({ payload }));
 
     const submit = Effect.fn("Instance.controllerMcp.submit")(function* submit(
       verb: "remove" | "rollback",
@@ -521,130 +611,164 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
         readonly scraperId: string;
       }
     ) {
-      const { generation } = yield* send("/deployments", null, DeploymentState);
+      const expectedGeneration = yield* generation;
 
-      const id =
+      const journaledId =
         input.deploymentId ??
-        `${verb}-${input.scraperId.replace("/", "_").slice(0, 60)}-${(generation ?? "initial").slice(0, 16)}`;
+        `${verb}-${input.scraperId.replace("/", "_").slice(0, 60)}-${(expectedGeneration ?? "initial").slice(0, 16)}`;
 
-      return yield* send(`/deployments/${id}`, null, DeploymentStatus).pipe(
+      const removal: Types.Mutable<typeof RemovalCommand.Type> = {
+        deploymentId: journaledId,
+        expectedGeneration,
+        remove: input.scraperId,
+      };
+
+      const rollback: Types.Mutable<typeof RollbackCommand.Type> = {
+        deploymentId: journaledId,
+        expectedGeneration,
+        rollback: input.scraperId,
+      };
+
+      if (input.revision !== undefined) {
+        rollback.revision = input.revision;
+      }
+
+      if (input.force === true) {
+        removal.force = true;
+        rollback.force = true;
+      }
+
+      return yield* send((api) =>
+        api.controller.deployments.get({
+          params: { deploymentId: journaledId },
+        })
+      ).pipe(
         Effect.catchIf(
           (failure) => failure.status === 404,
-          () =>
-            send(
-              "/deployments",
-              JSON.stringify({
-                deploymentId: id,
-                expectedGeneration: generation,
-                force: input.force === true ? true : undefined,
-                [verb]: input.scraperId,
-                revision: verb === "rollback" ? input.revision : undefined,
-              }),
-              DeploymentStatus
-            )
+          () => deploy(verb === "remove" ? removal : rollback)
         )
       );
     });
 
     const handlers = tools.toLayer({
-      add_user: (input) => send("/users", JSON.stringify(input), TokenLink),
-      check_scraper: (files) =>
-        send("/builds", JSON.stringify(files), BuildStatus),
-      create_connection: (input) =>
-        send("/connections/requests", JSON.stringify(input), ConnectionLink),
-      create_token: (input) =>
-        send("/tokens", JSON.stringify(input), TokenLink),
-      deploy_build: ({ buildId: id, force, owner: chosen }) =>
-        send(
-          `/builds/${id}/deploy`,
-          JSON.stringify({
-            force: force === true ? true : undefined,
-            owner: chosen,
-          }),
-          BuildStatus
+      add_user: (payload) =>
+        send((api) => api.controller.accounts.addUser({ payload })),
+      check_scraper: (submitted) =>
+        send((api) =>
+          api.builds.builds.submit({
+            payload: withoutSubmittedDeclaration(submitted),
+          })
         ),
-      deploy_scraper: (files) =>
-        send(
-          "/builds",
-          JSON.stringify({ deploy: true, ...files }),
-          BuildStatus
-        ),
+      create_connection: (payload) =>
+        send((api) => api.controller.connections.request({ payload })),
+      create_token: (payload) =>
+        send((api) => api.controller.accounts.createToken({ payload })),
+      deploy_build: ({ buildId: id, force, owner: chosen }) => {
+        const target: Types.Mutable<
+          Parameters<
+            Effect.Success<typeof instance>["builds"]["builds"]["deploy"]
+          >[0]["payload"]
+        > = {};
+
+        if (force === true) {
+          target.force = true;
+        }
+
+        if (chosen !== undefined) {
+          target.owner = chosen;
+        }
+
+        return send((api) =>
+          api.builds.builds.deploy({ params: { buildId: id }, payload: target })
+        );
+      },
+      deploy_scraper: ({ force, ...submitted }) => {
+        const payload: Types.Mutable<typeof BuildRequest.Type> = {
+          deploy: true,
+          ...withoutSubmittedDeclaration(submitted),
+        };
+
+        if (force === true) {
+          payload.force = true;
+        }
+
+        return send((api) => api.builds.builds.submit({ payload }));
+      },
       deployment_history: () =>
-        send("/deployments/history", null, Schema.JsonObject),
+        send((api) =>
+          instanceAnswerUnchanged(
+            api.controller.deployments.history({
+              responseMode: "decoded-and-response",
+            })
+          )
+        ),
       fork_scraper: ({ deploymentId: chosen, scraperId: id }) =>
         Effect.gen(function* fork() {
-          const { generation } = yield* send(
-            "/deployments",
-            null,
-            DeploymentState
-          );
+          const expectedGeneration = yield* generation;
 
-          return yield* send(
-            "/deployments",
-            JSON.stringify({
-              deploymentId:
-                chosen ??
-                `fork-${id.replace("/", "_").slice(0, 60)}-${(generation ?? "initial").slice(0, 16)}`,
-              expectedGeneration: generation,
-              fork: id,
-            }),
-            DeploymentStatus
-          );
+          return yield* deploy({
+            deploymentId:
+              chosen ??
+              `fork-${id.replace("/", "_").slice(0, 60)}-${(expectedGeneration ?? "initial").slice(0, 16)}`,
+            expectedGeneration,
+            fork: id,
+          });
         }),
       get_authoring_guide: () => Effect.succeed(scraperGuide),
-      get_build: ({ buildId: id }) => send(`/builds/${id}`, null, BuildStatus),
+      get_build: ({ buildId: id }) =>
+        send((api) => api.builds.builds.get({ params: { buildId: id } })),
       get_build_log: ({ buildId: id }) =>
-        send(`/builds/${id}/log`, null, BuildLog),
+        send((api) => api.builds.builds.log({ params: { buildId: id } })),
       get_connection_request: ({ requestId }) =>
-        send(
-          `/connections/requests/${encodeURIComponent(requestId)}`,
-          null,
-          ConnectionLink
+        send((api) =>
+          api.controller.connections.getRequest({ params: { requestId } })
         ),
       get_deployment: ({ deploymentId: id }) =>
-        send(`/deployments/${id}`, null, DeploymentStatus),
+        send((api) =>
+          api.controller.deployments.get({ params: { deploymentId: id } })
+        ),
       list_builds: ({ limit }) =>
-        send(`/builds?limit=${limit ?? 20}`, null, BuildList),
-      list_connections: () => send("/connections", null, ConnectionList),
+        send((api) =>
+          api.builds.builds.list({ query: { limit: limit ?? 20 } })
+        ),
+      list_connections: () => send((api) => api.controller.connections.list()),
       list_deployments: () =>
-        send("/deployments?include=deployed,runs", null, Schema.JsonObject),
-      list_users: () => send("/users", null, UserList),
+        send((api) =>
+          instanceAnswerUnchanged(
+            api.controller.deployments.list({
+              query: { include: "deployed,runs" },
+              responseMode: "decoded-and-response",
+            })
+          )
+        ),
+      list_users: () => send((api) => api.controller.accounts.listUsers()),
       remove_connection: ({ name, owner, provider }) =>
-        send(
-          `/connections/${provider}/${name}${owner === undefined ? "" : `?owner=${encodeURIComponent(owner)}`}`,
-          null,
-          ConnectionEntry,
-          "DELETE"
+        send((api) =>
+          api.controller.connections.disconnect({
+            params: { name, provider },
+            query: owner === undefined ? {} : { owner },
+          })
         ),
       remove_scraper: (input) => submit("remove", input),
       revoke_token: ({ name, user }) =>
-        send(
-          `/tokens/${user ?? token.value.user}/${name}`,
-          null,
-          Schema.Struct({ revoked: Schema.String }),
-          "DELETE"
+        send((api) =>
+          api.controller.accounts.revokeToken({
+            params: { name, user: user ?? token.value.user },
+          })
         ),
       rollback_scraper: (input) => submit("rollback", input),
       share_scraper: ({ deploymentId: chosen, scraperId: id, sharing }) =>
         Effect.gen(function* share() {
-          const { generation } = yield* send(
-            "/deployments",
-            null,
-            DeploymentState
-          );
+          const expectedGeneration = yield* generation;
 
-          return yield* send(
-            "/deployments",
-            JSON.stringify({
-              deploymentId:
-                chosen ??
-                `share-${id.replace("/", "_").slice(0, 60)}-${sharing}-${(generation ?? "initial").slice(0, 16)}`,
-              expectedGeneration: generation,
-              share: id,
-              sharing,
-            }),
-            DeploymentStatus
-          );
+          return yield* deploy({
+            deploymentId:
+              chosen ??
+              `share-${id.replace("/", "_").slice(0, 60)}-${sharing}-${(expectedGeneration ?? "initial").slice(0, 16)}`,
+            expectedGeneration,
+            share: id,
+            sharing,
+          });
         }),
     });
 

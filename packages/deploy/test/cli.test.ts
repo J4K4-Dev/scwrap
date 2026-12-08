@@ -15,7 +15,7 @@ import {
   Stream,
 } from "effect";
 import { Command } from "effect/cli";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientResponse, UrlParams } from "effect/http";
 import type { HttpClientRequest } from "effect/http";
 import { TestClock } from "effect/testing";
 import { build } from "esbuild";
@@ -43,6 +43,12 @@ const environment = ConfigProvider.fromUnknown({
   SCWRAP_INSTANCE_TOKEN: "test-only-token",
   SCWRAP_INSTANCE_URL: "https://instance.example/base/",
 });
+
+const sentUrl = (request: HttpClientRequest.HttpClientRequest) => {
+  const query = UrlParams.toString(request.urlParams);
+
+  return query === "" ? request.url : `${request.url}?${query}`;
+};
 
 const answer = (
   request: HttpClientRequest.HttpClientRequest,
@@ -131,7 +137,9 @@ it.effect(
         Effect.gen(function* serveBuilds() {
           expect(request.headers.authorization).toBe("Bearer test-only-token");
 
-          if (request.url.endsWith("/deployments?include=isolation,runs")) {
+          if (
+            sentUrl(request).endsWith("/deployments?include=isolation%2Cruns")
+          ) {
             return yield* answer(request, {
               generation: initialGeneration,
               releases: [],
@@ -437,8 +445,8 @@ it.effect(
       ]) {
         const http = HttpClient.make((request) => {
           expect(request.method).toBe("GET");
-          expect(request.url).toBe(
-            "https://override.example/deployments?include=isolation,runs"
+          expect(sentUrl(request)).toBe(
+            "https://override.example/deployments?include=isolation%2Cruns"
           );
           expect(request.headers.authorization).toBe("Bearer override-token");
 
