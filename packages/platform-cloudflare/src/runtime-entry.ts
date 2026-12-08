@@ -218,6 +218,9 @@ export default class extends WorkerEntrypoint {
     const identity = await loadSandbox(this.env, 'identify@'+digest, async () => code, null).identity();
     return identity;
   }
+  generation() {
+    return runtimeGeneration;
+  }
   async activeRuns() {
     return run(activeRuns(resultsOf(this.env), Object.keys(installed)));
   }

@@ -49,7 +49,7 @@ Every error answer has the same JSON body as the [HTTP API](http-api.md#errors),
 | 404 | `not_found` |
 | 409 | `conflict` |
 | 413 | `too_large` |
-| 503 | `unavailable`, or `controller_not_initialized` when the controller has no admin token or Cloudflare token |
+| 503 | `unavailable`, `not_served_yet` when a deployment is installed but the release Worker does not serve it yet ([Runs during a deploy](#runs-during-a-deploy)), or `controller_not_initialized` when the controller has no admin token or Cloudflare token |
 
 Any other status has `deployment_failed`. The `scwrap` CLI prints the status and the body in its failure.
 
@@ -115,8 +115,7 @@ A deploy does not abort a Run. Every Run owner is a `Runner` Durable Object of t
 
 - A Run owner that is running a Run keeps the code it started on until the Run ends, and only then adopts the new version.
 - A Run lasts at most 14 minutes ([Run duration](http-api.md#run-duration)), and its Run owner's alarm handler at most 15 ([Cloudflare limits](https://developers.cloudflare.com/durable-objects/platform/limits/#wall-time-limits-by-invocation-type)), so 900 seconds covers every Run that was active when the version was activated.
-- New Runs start on the new version, because a new Run owner is a Durable Object that is not running yet. For a few seconds after the controller answers `active`, a new Run owner can still start on the previous version while the catalog already lists the new Release. Such an owner does not run the Run on code that lacks its Release: it sets its alarm again every 5 seconds, up to 12 times, and runs the Run once it wakes on the new version. An owner still on another version after that minute ends the Run `failed` with `Release <digest> of <scraper> was replaced before the Run started`, which is also how a Run ends whose Release a later deploy really replaced before it started ([Known gaps](known-gaps.md#deploys-and-operations)).
-- The deploy itself does not wait: the controller answers `active` as soon as Cloudflare accepted the version.
+- New Runs start on the new version, because a new Run owner is a Durable Object that is not running yet. Cloudflare reports a version current seconds before every machine serves it, so the controller Worker answers `active` only once the release Worker, reached through the same binding as Runs, has answered the new generation five times in a row, checking every second. It holds every `active` status of the current generation this way, from a deploy, `GET /deployments/<deploymentId>` or a build that deploys. When the release Worker does not serve it within 30 seconds, the answer is 503 `not_served_yet` with `retry-after: 5`; the deployment is installed, and asking again answers `active` once it is served. A Run started right after `active` on a machine that still has the previous version gets a Run owner on that version. Such an owner does not run the Run on code that lacks its Release: it sets its alarm again every 5 seconds, up to 12 times, and runs the Run once it wakes on the new version. An owner still on another version after that minute ends the Run `failed` with `Release <digest> of <scraper> was replaced before the Run started`, which is also how a Run ends whose Release a later deploy really replaced before it started ([Known gaps](known-gaps.md#deploys-and-operations)).
 
 A Run started on a replaced Release ends with every item it produced, and its record carries the replaced Release's `digest` and `revision`.
 

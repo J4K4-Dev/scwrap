@@ -8,6 +8,7 @@ import { callerHeader, serveConnectForm, serveDeploymentRequest } from "./deploy
 import { accessTokens } from "./bearer.js";
 import { serveBuildRequest } from "./build-route.js";
 import { serveControllerMcp } from "./controller-mcp.js";
+import { answerWhenServed } from "./release-served.js";
 
 const run = effect => Effect.runPromise(effect);
 const io = operation => Effect.tryPromise({try: operation, catch: () => new DeploymentError({message:"Deployment storage unavailable",status:503})});
@@ -32,6 +33,9 @@ export class DeploymentController extends DurableObject {
       });
     }).pipe(Effect.provide(FetchHttpClient.layer)));
   }
+  async generation() {
+    return run(Effect.map((await this.service).catalog(), state => state.generation));
+  }
   async access() {
     return run((await this.service).access);
   }
@@ -47,13 +51,19 @@ const controllerPaths = ['/connect','/connections','/deployments','/platform-dep
 const dashboardPath = '/dashboard';
 
 const deploymentsOf = env => env.DEPLOYMENTS.get(env.DEPLOYMENTS.idFromName('instance'));
+// A release Worker from before 0.14 has no generation method and cannot tell.
+const serving = env => Effect.tryPromise(() => env.RELEASE.generation().catch(error => {
+  if (String(error?.message ?? error).includes('does not implement')) return undefined;
+  throw error;
+}));
+const controllerOf = env => async request => run(answerWhenServed(await deploymentsOf(env).fetch(request), serving(env), Effect.tryPromise(() => deploymentsOf(env).generation())));
 
 const build = async (request, env, serve) => {
   if (!env.BUILDER || !env.TOOLCHAIN) return Response.json({code:'unavailable',error:'The instance has no builder'},{status:503});
   const deployers = accessTokens(env.ADMIN_TOKEN_SHA256, await deploymentsOf(env).access());
   return run(serve({
     builder: forwarded => env.BUILDER.fetch(forwarded),
-    controller: forwarded => deploymentsOf(env).fetch(forwarded),
+    controller: controllerOf(env),
     identify: code => env.RELEASE.identify(code),
     toolchain: env.TOOLCHAIN,
     deployers,
@@ -65,7 +75,7 @@ const mcp = async (request, env) => {
   const noBuilder = async () => Response.json({code:'unavailable',error:'The instance has no builder'},{status:503});
   return run(serveControllerMcp({
     builder: env.BUILDER && env.TOOLCHAIN ? forwarded => env.BUILDER.fetch(forwarded) : noBuilder,
-    controller: forwarded => deploymentsOf(env).fetch(forwarded),
+    controller: controllerOf(env),
     identify: code => env.RELEASE.identify(code),
     release: forwarded => env.RELEASE.fetch(forwarded),
     toolchain: env.TOOLCHAIN ?? '',
@@ -83,7 +93,7 @@ export default {
     if (controllerPaths.some(path => pathname === path || pathname.startsWith(path+'/'))) {
       const external = new Request(request);
       external.headers.set(callerHeader, 'external');
-      return deploymentsOf(env).fetch(external);
+      return controllerOf(env)(external);
     }
     return env.RELEASE.fetch(request);
   },

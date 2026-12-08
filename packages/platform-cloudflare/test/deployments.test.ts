@@ -22,6 +22,7 @@ import type {
   DeploymentCloud,
   DeploymentStateStore,
 } from "../src/deployment-service.js";
+import { answerWhenServed } from "../src/release-served.js";
 
 const platform = {
   metadata: { compatibility_date: "2026-11-12" },
@@ -2572,6 +2573,132 @@ describe("connection links", () => {
           status: "connected",
           url: null,
         });
+      })
+  );
+});
+
+const edgeAnswering = (answers: readonly (string | null | undefined)[]) => {
+  const probes = { count: 0 };
+
+  return {
+    probes,
+    serving: Effect.sync(() => {
+      probes.count += 1;
+
+      return answers[Math.min(probes.count, answers.length) - 1];
+    }),
+  };
+};
+
+describe("served deploys", () => {
+  const generation = "c".repeat(64);
+  const old = "d".repeat(64);
+
+  const deployed = () =>
+    Response.json({ deploymentId: "next", generation, status: "active" });
+
+  const current = Effect.succeed(generation);
+
+  const settledWithin = Effect.fn("settledWithin")(function* settledWithin<
+    A,
+    E,
+  >(effect: Effect.Effect<A, E>) {
+    const fiber = yield* Effect.forkChild(effect);
+
+    yield* TestClock.withLive(Effect.sleep("1 millis")).pipe(
+      Effect.andThen(TestClock.adjust("1 second")),
+      Effect.repeat({ times: 40 })
+    );
+
+    return yield* Fiber.join(fiber);
+  });
+
+  it.effect(
+    "answers active once the release Worker serves the new generation five times in a row",
+    () =>
+      Effect.gen(function* flapping() {
+        const { probes, serving } = edgeAnswering([
+          old,
+          generation,
+          null,
+          generation,
+          old,
+          generation,
+        ]);
+
+        const response = yield* settledWithin(
+          answerWhenServed(deployed(), serving, current)
+        );
+
+        expect(response.status).toBe(200);
+        expect(
+          yield* Effect.promise(
+            // oxlint-disable-next-line typescript/promise-function-async -- json reads the response body, a Promise boundary.
+            () => response.json()
+          )
+        ).toMatchObject({
+          status: "active",
+        });
+        expect(probes.count).toBe(10);
+      })
+  );
+
+  it.effect(
+    "answers 503 not_served_yet when the old generation keeps answering",
+    () =>
+      Effect.gen(function* stale() {
+        const response = yield* settledWithin(
+          answerWhenServed(deployed(), edgeAnswering([old]).serving, current)
+        );
+
+        expect(response.status).toBe(503);
+        expect(
+          yield* Effect.promise(
+            // oxlint-disable-next-line typescript/promise-function-async -- json reads the response body, a Promise boundary.
+            () => response.json()
+          )
+        ).toMatchObject({
+          code: "not_served_yet",
+        });
+      })
+  );
+
+  it.effect(
+    "passes a replaced deployment, a pending one and a release Worker that cannot tell straight through",
+    () =>
+      Effect.gen(function* untouched() {
+        const replaced = edgeAnswering([old]);
+
+        expect(
+          (yield* answerWhenServed(
+            deployed(),
+            replaced.serving,
+            Effect.succeed(old)
+          )).status
+        ).toBe(200);
+        expect(replaced.probes.count).toBe(0);
+
+        const pending = edgeAnswering([old]);
+
+        expect(
+          (yield* answerWhenServed(
+            Response.json({
+              deploymentId: "next",
+              generation,
+              status: "pending",
+            }),
+            pending.serving,
+            current
+          )).status
+        ).toBe(200);
+        expect(pending.probes.count).toBe(0);
+
+        const legacy = edgeAnswering([undefined]);
+
+        expect(
+          (yield* answerWhenServed(deployed(), legacy.serving, current)).status
+        ).toBe(200);
+        expect(legacy.probes.count).toBe(1);
       })
   );
 });

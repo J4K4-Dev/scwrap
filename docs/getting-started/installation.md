@@ -75,7 +75,7 @@ curl -sS -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   -d '{"limit":3}' "$URL/scrapers/hn-top/run"
 ```
 
-A new Release takes a few seconds to reach the edge; until then the run answers `unknown_scraper`, so try again. Read the Run with `GET /results/<resultId>/items` ([HTTP API](../instance/http-api.md)), or connect an MCP client to `/mcp` ([MCP](../instance/mcp.md)). Provider keys are runtime data, not infrastructure: store them with [`scwrap connect`](../deploy/cli.md) and the same token.
+Read the Run with `GET /results/<resultId>/items` ([HTTP API](../instance/http-api.md)), or connect an MCP client to `/mcp` ([MCP](../instance/mcp.md)). Provider keys are runtime data, not infrastructure: store them with [`scwrap connect`](../deploy/cli.md) and the same token.
 
 ## Options
 
