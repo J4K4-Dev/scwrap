@@ -615,13 +615,6 @@ const tokenPageFor = Effect.fn("serveTokenLink")(function* tokenPageFor<R>(
   request: Request,
   requestId: string
 ): Effect.fn.Return<Response, never, R> {
-  if (request.method === "GET") {
-    return formPage(
-      200,
-      '<h1>Your Scwrap token</h1><p>The token shows once. Open it only where you can copy it into your agent, CI secret or password manager.</p><form method="post"><button type="submit">Show the token</button></form>'
-    );
-  }
-
   return yield* service.revealToken(requestId).pipe(
     Effect.map(({ name, token }) =>
       formPage(
@@ -657,7 +650,8 @@ const connectForm = Effect.fn("serveConnectForm")(function* connectForm<R>(
   service: DeploymentService<R>,
   request: Request,
   requestId: string,
-  probe: KeyProbe
+  probe: KeyProbe,
+  submitted: boolean
 ): Effect.fn.Return<Response, never, R> {
   const answer = yield* Effect.gen(function* answer() {
     const link = yield* service.connectionLink(requestId, null);
@@ -692,7 +686,7 @@ const connectForm = Effect.fn("serveConnectForm")(function* connectForm<R>(
         `<h1>Connect ${escapeHtml(link.provider)}</h1>${describe(link)}${notice}<form method="post" autocomplete="off"><label for="key">Enter ${escapeHtml(connectionKey[link.provider] ?? "the key")}</label><input id="key" name="key" type="password" autofocus><button type="submit">Store the key</button></form><p>The key goes to this instance only and is stored as a Worker secret; it is never shown again.</p>`
       );
 
-    if (request.method === "GET") {
+    if (!submitted) {
       return form("");
     }
 
@@ -808,23 +802,33 @@ const toApi = ControllerObjectCall.pipe(
   Effect.map(passThrough)
 );
 
-const tokenPage = linkPage(({ request, service }, requestId) =>
+const tokenIntro = linkPage(() =>
+  Effect.sync(() =>
+    formPage(
+      200,
+      '<h1>Your Scwrap token</h1><p>The token shows once. Open it only where you can copy it into your agent, CI secret or password manager.</p><form method="post"><button type="submit">Show the token</button></form>'
+    )
+  )
+);
+
+const tokenReveal = linkPage(({ request, service }, requestId) =>
   tokenPageFor(service, request, requestId)
 );
 
-const connectPage = linkPage(({ probe, request, service }, requestId) =>
-  connectForm(service, request, requestId, probe)
-);
+const connectPage = (submitted: boolean) =>
+  linkPage(({ probe, request, service }, requestId) =>
+    connectForm(service, request, requestId, probe, submitted)
+  );
 
 const controllerObjectApp = frontDoor(
   HttpRouter.toHttpEffect(
     Layer.mergeAll(
-      HttpRouter.add("GET", "/connect/:requestId", connectPage),
-      HttpRouter.add("POST", "/connect/:requestId", connectPage),
+      HttpRouter.add("GET", "/connect/:requestId", connectPage(false)),
+      HttpRouter.add("POST", "/connect/:requestId", connectPage(true)),
       HttpRouter.add("*", "/connect/*", noPage),
       HttpRouter.add("*", "/connect", toApi),
-      HttpRouter.add("GET", "/t/:requestId", tokenPage),
-      HttpRouter.add("POST", "/t/:requestId", tokenPage),
+      HttpRouter.add("GET", "/t/:requestId", tokenIntro),
+      HttpRouter.add("POST", "/t/:requestId", tokenReveal),
       HttpRouter.add("*", "/t/*", noPage),
       HttpRouter.add("*", "/t", toApi)
     )
