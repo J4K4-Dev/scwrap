@@ -3,6 +3,8 @@ import { Deployer } from "@scwrap/deploy/protocol";
 import { Effect, Layer, Predicate } from "effect";
 import type { Scope } from "effect";
 import {
+  FindMyWay,
+  HttpRouter,
   HttpServerError,
   HttpServerRequest,
   HttpServerResponse,
@@ -31,15 +33,24 @@ export const errorFor = <const Status extends number>(
       : Effect.succeed(passThrough(errorResponse(status, body)));
 };
 
-export const serveApi = <E, R>(
+export const frontDoor = <A, E>(router: Effect.Effect<A, E, Scope.Scope>) =>
+  Effect.runSync(
+    Effect.scoped(
+      router.pipe(
+        Effect.provideService(HttpRouter.RouterConfig, FindMyWay.strictConfig)
+      )
+    )
+  );
+
+export const serveRoutes = <E, R, E2, R2>(
   app: Effect.Effect<
     HttpServerResponse.HttpServerResponse,
     E,
     R | HttpServerRequest.HttpServerRequest | Scope.Scope
   >,
   request: Request,
-  rejected: (kind: HttpApiError.HttpApiSchemaError["kind"]) => Response
-): Effect.Effect<Response, never, Exclude<R, Scope.Scope>> =>
+  unrouted: Effect.Effect<Response, E2, R2>
+) =>
   app.pipe(
     Effect.provideService(
       HttpServerRequest.HttpServerRequest,
@@ -51,8 +62,20 @@ export const serveApi = <E, R>(
       (error) =>
         HttpServerError.isHttpServerError(error) &&
         Predicate.isTagged(error.reason, "RouteNotFound"),
-      () => Effect.succeed(notFound())
-    ),
+      () => unrouted
+    )
+  );
+
+export const serveApi = <E, R>(
+  app: Effect.Effect<
+    HttpServerResponse.HttpServerResponse,
+    E,
+    R | HttpServerRequest.HttpServerRequest | Scope.Scope
+  >,
+  request: Request,
+  rejected: (kind: HttpApiError.HttpApiSchemaError["kind"]) => Response
+): Effect.Effect<Response, never, Exclude<R, Scope.Scope>> =>
+  serveRoutes(app, request, Effect.sync(notFound)).pipe(
     Effect.orDie,
     Effect.catchDefect((defect) =>
       HttpApiError.HttpApiSchemaError.is(defect)

@@ -4,7 +4,7 @@ import * as releases from "installed-releases.mjs";
 const { installed, runtimeGeneration } = releases;
 const aliases = releases.aliases ?? {};
 import { Effect, Exit, FetchHttpClient, Layer, Redacted, Scope, SecureRandom } from "scwrap-sdk.mjs";
-import { browserAccess, serveRuntimeRequest, ResultStorageFailure } from "./runtime.js";
+import { serveReleaseRequest, serveRuntimeRequest, ResultStorageFailure } from "./runtime.js";
 import { activeRuns, runOwner, RunOwnerFailure } from "./run-owner.js";
 import { idempotencyKeeper } from "./idempotency.js";
 import { serveInstanceMcp } from "./instance-mcp.js";
@@ -217,7 +217,6 @@ export class ProxyRelay extends DurableObject {
   }
 }
 
-const apiPaths = ['/scrapers','/results','/mcp'];
 export default class extends WorkerEntrypoint {
   async identify(code) {
     const digest = await run(artifactDigest(code));
@@ -241,19 +240,13 @@ export default class extends WorkerEntrypoint {
   async fetch(request) {
     const env = this.env;
     const ctx = this.ctx;
-    const url = new URL(request.url);
-    if ((request.method==='GET'||request.method==='HEAD') && !apiPaths.some(path=>url.pathname===path||url.pathname.startsWith(path+'/'))) {
-      return env.REDIRECT_ORIGIN ? Response.redirect(env.REDIRECT_ORIGIN+url.pathname+url.search, 301) : new Response('Not found',{status:404});
-    }
-    const cors = browserAccess(env.BROWSER_ORIGINS, request);
-    if (cors !== undefined && request.method === 'OPTIONS') return new Response(null,{status:204,headers:cors});
     const runtimeEnv = traces => ({RESULTS:resultsOf(env),resultRetentionDays:Number(env.RESULT_RETENTION_DAYS ?? 30),runTokens:accessTokens(env.ADMIN_TOKEN_SHA256,env.ACCESS),aliases,owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),sources:sourcesOf(env),traces});
-    if (url.pathname === '/mcp') {
-      return traced(env, ctx, traces => serveInstanceMcp(installed,runtimeGeneration,request,runtimeEnv(traces)));
-    }
-    const response = await traced(env, ctx, traces => serveRuntimeRequest(installed,runtimeGeneration,request,runtimeEnv(traces)));
-    for (const [name, value] of Object.entries(cors ?? {})) response.headers.set(name, value);
-    return response;
+    return run(serveReleaseRequest({
+      api: request => traced(env, ctx, traces => serveRuntimeRequest(installed,runtimeGeneration,request,runtimeEnv(traces))),
+      mcp: request => traced(env, ctx, traces => serveInstanceMcp(installed,runtimeGeneration,request,runtimeEnv(traces))),
+      browserOrigins: env.BROWSER_ORIGINS,
+      redirectOrigin: env.REDIRECT_ORIGIN,
+    }, request));
   }
 }
 `;

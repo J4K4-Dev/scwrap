@@ -27,7 +27,13 @@ import {
   HttpApiSchema,
 } from "effect/http-api";
 
-import { errorFor, passThrough, serveApi } from "./api-host.js";
+import {
+  errorFor,
+  frontDoor,
+  passThrough,
+  serveApi,
+  serveRoutes,
+} from "./api-host.js";
 import { authorizedToken, may } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
 import {
@@ -1068,9 +1074,7 @@ const runsApp = Effect.runSync(
 
 const BrowserOrigins = Schema.fromJsonString(Schema.Array(Schema.String));
 
-const browserPaths = /^\/(?:scrapers|results)(?:\/|$)/u;
-
-export const browserAccess = (
+const browserAccess = (
   origins: string | undefined,
   request: Request
 ): Readonly<Record<string, string>> | undefined => {
@@ -1078,7 +1082,6 @@ export const browserAccess = (
 
   const allowed =
     origin !== null &&
-    browserPaths.test(new URL(request.url).pathname) &&
     Schema.decodeOption(BrowserOrigins)(origins ?? "[]").pipe(
       Option.exists((list) => list.includes(origin))
     );
@@ -1128,3 +1131,92 @@ export const serveRuntimeRequest = Effect.fn("Runtime.fetch")(
     );
   }
 );
+
+export interface ReleaseHost {
+  readonly api: (request: Request) => Promise<Response>;
+  readonly browserOrigins: string | undefined;
+  readonly mcp: (request: Request) => Promise<Response>;
+  readonly redirectOrigin: string | undefined;
+}
+
+const ReleaseCall = Context.Service<
+  ReleaseHost & { readonly request: Request }
+>("@scwrap/platform-cloudflare/ReleaseCall");
+
+const answeredBy = (pick: (host: ReleaseHost) => ReleaseHost["api"]) =>
+  ReleaseCall.pipe(
+    Effect.flatMap((call) =>
+      Effect.promise(
+        // oxlint-disable-next-line typescript/promise-function-async -- the release Worker answers through Promise-based handlers.
+        () => pick(call)(call.request)
+      )
+    )
+  );
+
+const fromBrowser = Effect.gen(function* fromBrowser() {
+  const call = yield* ReleaseCall;
+  const cors = browserAccess(call.browserOrigins, call.request);
+
+  if (cors !== undefined && call.request.method === "OPTIONS") {
+    return passThrough(new Response(null, { headers: cors, status: 204 }));
+  }
+
+  const response = yield* answeredBy((host) => host.api);
+
+  for (const [name, value] of Object.entries(cors ?? {})) {
+    response.headers.set(name, value);
+  }
+
+  return passThrough(response);
+});
+
+const elsewhere = ReleaseCall.pipe(
+  Effect.map(({ redirectOrigin, request }) => {
+    const url = new URL(request.url);
+
+    return passThrough(
+      redirectOrigin === undefined || redirectOrigin === ""
+        ? new Response("Not found", { status: 404 })
+        : Response.redirect(
+            `${redirectOrigin}${url.pathname}${url.search}`,
+            301
+          )
+    );
+  })
+);
+
+const releaseApp = frontDoor(
+  HttpRouter.toHttpEffect(
+    Layer.mergeAll(
+      HttpRouter.add(
+        "*",
+        "/mcp",
+        Effect.map(
+          answeredBy((host) => host.mcp),
+          passThrough
+        )
+      ),
+      HttpRouter.add(
+        "*",
+        "/mcp/*",
+        Effect.map(
+          answeredBy((host) => host.api),
+          passThrough
+        )
+      ),
+      HttpRouter.add("*", "/scrapers/*", fromBrowser),
+      HttpRouter.add("*", "/results/*", fromBrowser),
+      HttpRouter.add("GET", "/*", elsewhere)
+    )
+  )
+);
+
+export const serveReleaseRequest = (host: ReleaseHost, request: Request) =>
+  serveRoutes(
+    releaseApp,
+    request,
+    answeredBy((call) => call.api)
+  ).pipe(
+    Effect.orDie,
+    Effect.provideService(ReleaseCall, { ...host, request })
+  );

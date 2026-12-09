@@ -47,8 +47,8 @@ import {
 } from "../src/run-owner.js";
 import { readRunnerItems } from "../src/runner-protocol.js";
 import {
-  browserAccess,
   ResultStorageFailure,
+  serveReleaseRequest,
   serveRuntimeRequest,
 } from "../src/runtime.js";
 import type { InstalledRelease, RuntimeEnvironment } from "../src/runtime.js";
@@ -207,6 +207,19 @@ const runToEnd = Effect.fnUntraced(function* runToEnd(
 
 const from = (path: string, origin: string) =>
   new Request(`https://instance.test${path}`, { headers: { origin } });
+
+const releaseHost = (redirectOrigin?: string) => ({
+  api: async () => await Promise.resolve(new Response("api")),
+  browserOrigins: JSON.stringify(["https://tools.example"]),
+  mcp: async () => await Promise.resolve(new Response("mcp")),
+  redirectOrigin,
+});
+
+const preflight = (path: string, origin: string) =>
+  new Request(`https://instance.test${path}`, {
+    headers: { origin },
+    method: "OPTIONS",
+  });
 
 describe("runtime", () => {
   it.effect.prop(
@@ -1147,32 +1160,60 @@ describe("runtime", () => {
   );
 
   it.effect(
-    "answers browsers only from a listed origin and only on the run API",
+    "routes the release Worker's requests and answers browsers only from a listed origin on the run API",
     () =>
-      Effect.sync(() => {
-        const origins = JSON.stringify(["https://tools.example"]);
+      Effect.gen(function* releaseRoutes() {
+        const answer = Effect.fnUntraced(function* answer(
+          sent: Request,
+          redirectOrigin?: string
+        ) {
+          const response = yield* serveReleaseRequest(
+            releaseHost(redirectOrigin),
+            sent
+          );
+
+          return {
+            body: yield* Effect.promise(async () => await response.text()),
+            location: response.headers.get("location"),
+            origin: response.headers.get("access-control-allow-origin"),
+            status: response.status,
+          };
+        });
 
         expect(
-          browserAccess(
-            origins,
-            from("/scrapers/a/run", "https://tools.example")
-          )
-        ).toMatchObject({
-          "access-control-allow-origin": "https://tools.example",
-          vary: "Origin",
+          yield* answer(preflight("/scrapers/a/run", "https://tools.example"))
+        ).toStrictEqual({
+          body: "",
+          location: null,
+          origin: "https://tools.example",
+          status: 204,
         });
         expect(
-          browserAccess(
-            origins,
-            from("/results/x", "https://tools.example.evil")
+          yield* answer(from("/results/x", "https://tools.example"))
+        ).toMatchObject({ body: "api", origin: "https://tools.example" });
+        expect(
+          yield* answer(preflight("/results/x", "https://tools.example.evil"))
+        ).toMatchObject({ body: "api", origin: null });
+        expect(
+          yield* answer(preflight("/mcp", "https://tools.example"))
+        ).toMatchObject({ body: "mcp", origin: null });
+        expect(
+          yield* answer(
+            new Request("https://instance.test/docs?page=2"),
+            "https://scwrap.dev"
           )
-        ).toBeUndefined();
+        ).toMatchObject({
+          location: "https://scwrap.dev/docs?page=2",
+          status: 301,
+        });
         expect(
-          browserAccess(origins, from("/mcp", "https://tools.example"))
-        ).toBeUndefined();
+          yield* answer(new Request("https://instance.test/"))
+        ).toMatchObject({ body: "Not found", status: 404 });
         expect(
-          browserAccess(undefined, from("/scrapers", "https://tools.example"))
-        ).toBeUndefined();
+          yield* answer(
+            new Request("https://instance.test/docs", { method: "POST" })
+          )
+        ).toMatchObject({ body: "api", status: 200 });
       })
   );
 
