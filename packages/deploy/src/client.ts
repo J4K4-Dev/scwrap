@@ -12,6 +12,7 @@ import {
   Redacted,
   Schedule,
   Schema,
+  Stream,
 } from "effect";
 import {
   FetchHttpClient,
@@ -1034,16 +1035,13 @@ export const createDeployer = (options: {
   const readItems = Effect.fn("Deployment.readItems")(function* readItems(
     resultId: string
   ) {
-    const response = yield* send(
-      HttpClientRequest.get,
-      `/results/${encodeURIComponent(resultId)}/items`
-    );
+    const api = yield* runs;
 
-    if (response.status < 200 || response.status >= 300) {
-      return yield* rejected(`Reading the items of ${resultId}`, response);
-    }
+    const items = yield* api.runs
+      .items({ params: { resultId } })
+      .pipe(Effect.catch(refused(`Reading the items of ${resultId}`)));
 
-    return yield* response.text;
+    return yield* items.pipe(Stream.decodeText, Stream.mkString);
   });
 
   return {

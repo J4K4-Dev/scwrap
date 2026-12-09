@@ -93,6 +93,12 @@ export const RunsApi = HttpApi.make("runs").add(
       HttpApiEndpoint.get("result", "/results/:resultId", {
         params: { resultId: Schema.String },
         success: ResultRecord,
+      }),
+      HttpApiEndpoint.get("items", "/results/:resultId/items", {
+        params: { resultId: Schema.String },
+        success: HttpApiSchema.StreamUint8Array({
+          contentType: "application/x-ndjson",
+        }),
       })
     )
     .middleware(RunToken)

@@ -490,6 +490,18 @@ describe("HttpApi definitions against today's handlers", () => {
 
       expect(result).toMatchObject({ count: 2, status: "completed" });
       expect(
+        yield* api.runs
+          .items({ params: { resultId: started.resultId } })
+          .pipe(
+            Effect.flatMap((items) =>
+              items.pipe(Stream.decodeText, Stream.mkString)
+            )
+          )
+      ).toBe('{"price":1}\n{"price":2}\n');
+      expect(
+        yield* Effect.flip(api.runs.items({ params: { resultId: "missing" } }))
+      ).toStrictEqual({ code: "not_found", error: "Not found", status: 404 });
+      expect(
         yield* api.runs.list({ params: scraper, query: { limit: 10 } })
       ).toStrictEqual({ nextCursor: null, runs: [result] });
 

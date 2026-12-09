@@ -140,22 +140,6 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
       })
     );
 
-  const send = Effect.fn("Client.request")(function* send(
-    request: HttpClientRequest.HttpClientRequest
-  ) {
-    const client = transformClient(yield* HttpClient.HttpClient);
-
-    const response = yield* client
-      .execute(request)
-      .pipe(
-        Effect.mapError(
-          () => new ClientFailure({ reason: "HTTP request failed" })
-        )
-      );
-
-    return response.status === 200 ? response : yield* rejected(response);
-  });
-
   const scraper = <
     Tag extends string,
     Input extends Schema.Top,
@@ -250,13 +234,11 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
           const rpc = yield* target;
           const count = yield* Ref.make(0);
 
-          const response = yield* send(
-            HttpClientRequest.get(
-              `${url.origin}/results/${encodeURIComponent(record.resultId)}/items`
-            )
+          const items = yield* call("Invalid item stream", (client) =>
+            client.runs.items({ params: { resultId: record.resultId } })
           );
 
-          return response.stream.pipe(
+          return items.pipe(
             Stream.pipeThroughChannel(Ndjson.decode()),
             Stream.mapEffect((item) =>
               Schema.decodeUnknownEffect(rpc.successSchema.success, {

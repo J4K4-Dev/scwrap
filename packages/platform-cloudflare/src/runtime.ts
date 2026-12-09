@@ -1,4 +1,10 @@
-import { ResultRecord, RunsApi, RunToken } from "@scwrap/client/protocol";
+import {
+  ResultRecord,
+  RunList,
+  RunsApi,
+  RunToken,
+  ScraperDetails,
+} from "@scwrap/client/protocol";
 import { digest, KeptSource, ownerOf } from "@scwrap/deploy/protocol";
 import type { PlatformError } from "effect";
 import {
@@ -14,7 +20,12 @@ import {
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { HttpRouter, HttpServer, HttpTraceContext } from "effect/http";
-import { HttpApiBuilder } from "effect/http-api";
+import {
+  HttpApiBuilder,
+  HttpApiEndpoint,
+  HttpApiGroup,
+  HttpApiSchema,
+} from "effect/http-api";
 
 import { errorFor, passThrough, serveApi } from "./api-host.js";
 import { authorizedToken, may } from "./bearer.js";
@@ -810,34 +821,63 @@ const resultItems = Effect.fnUntraced(function* resultItems(
   token: AccessToken,
   id: string
 ) {
-  const stored = yield* openResult(env, id);
+  const stored = /^[\w-]+$/u.test(id)
+    ? yield* openResult(env, id)
+    : Option.none();
 
   if (
     Option.isNone(stored) ||
     !scraperRole(token, "read", installed, stored.value.record.scraper)
   ) {
-    return notFound();
+    return yield* notFoundHere();
   }
 
   const { partEnds, readPart } = stored.value;
 
-  const lines = Stream.range(0, partEnds.length - 1).pipe(
+  return Stream.range(0, partEnds.length - 1).pipe(
     Stream.take(partEnds.length),
     Stream.mapEffect(readPart, { concurrency: chunkReadConcurrency }),
     Stream.encodeText
   );
-
-  return new Response(Stream.toReadableStream(lines), {
-    headers: { "content-type": "application/x-ndjson" },
-  });
 });
+
+const oneSegmentId = { id: Schema.String };
+
+const ServedRunsApi = RunsApi.add(
+  HttpApiGroup.make("oneSegmentId")
+    .add(
+      HttpApiEndpoint.get("describe", "/scrapers/:id", {
+        params: oneSegmentId,
+        success: ScraperDetails,
+      }),
+      HttpApiEndpoint.get("source", "/scrapers/:id/source", {
+        params: oneSegmentId,
+        query: { digest: Schema.optionalKey(Schema.String) },
+        success: Schema.Json,
+      }),
+      HttpApiEndpoint.get("list", "/scrapers/:id/runs", {
+        params: oneSegmentId,
+        query: {
+          cursor: Schema.optionalKey(Schema.String),
+          limit: Schema.optionalKey(Schema.Int),
+        },
+        success: RunList,
+      }),
+      HttpApiEndpoint.post("run", "/scrapers/:id/run", {
+        headers: { "idempotency-key": Schema.optionalKey(Schema.String) },
+        params: oneSegmentId,
+        payload: Schema.Json,
+        success: [ResultRecord.pipe(HttpApiSchema.status(202)), ResultRecord],
+      })
+    )
+    .middleware(RunToken)
+);
 
 const RunsCall = Context.Service<{
   readonly env: RuntimeEnvironment;
   readonly generation: string | null;
   readonly installed: Readonly<Record<string, InstalledRelease>>;
   readonly request: Request;
-  readonly shortId: string | undefined;
   readonly token: AccessToken;
 }>("@scwrap/platform-cloudflare/RunsCall");
 
@@ -860,12 +900,6 @@ const failed = (tag: Failure) => {
   return { body: { code, error }, status };
 };
 
-const failedResponse = (tag: Failure) => {
-  const { body, status } = failed(tag);
-
-  return errorResponse(status, body);
-};
-
 const isFailure = <E>(
   error: E
 ): error is Extract<E, { readonly _tag: Failure }> =>
@@ -885,16 +919,62 @@ const answered = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 const invalidLimit = () =>
   runError(400, { code: "invalid_limit", error: "invalid limit" });
 
-const scraperId = Effect.fnUntraced(function* scraperId(params: {
+const describeById = (id: string) =>
+  answered(
+    Effect.gen(function* describe() {
+      const { env, installed, token } = yield* RunsCall;
+
+      return yield* describeScraper(installed, id, token, env);
+    })
+  );
+
+const sourceById = (id: string, chosen: string | undefined) =>
+  answered(
+    Effect.gen(function* source() {
+      const { env, installed, token } = yield* RunsCall;
+
+      return scraperRole(token, "read", installed, id)
+        ? yield* scraperSource(installed, id, chosen, env)
+        : yield* unknownScraper(installed, id, token);
+    })
+  );
+
+const runsById = (
+  id: string,
+  query: { readonly cursor?: string; readonly limit?: number }
+) =>
+  answered(
+    Effect.gen(function* list() {
+      const { env, installed, token } = yield* RunsCall;
+      const limit = query.limit ?? listLimit;
+
+      if (!scraperRole(token, "read", installed, id)) {
+        return yield* notFoundHere();
+      }
+
+      if (limit < 1 || limit > listLimit) {
+        return yield* invalidLimit();
+      }
+
+      return yield* listRunPage(env, id, { cursor: query.cursor, limit });
+    })
+  );
+
+const runById = (id: string) =>
+  answered(
+    Effect.gen(function* run() {
+      const { env, installed, request, token } = yield* RunsCall;
+
+      return yield* trigger(installed, id, request, token, env);
+    })
+  );
+
+const ownerAndName = (params: {
   readonly name: string;
   readonly owner: string;
-}) {
-  const { shortId } = yield* RunsCall;
+}) => `${params.owner}/${params.name}`;
 
-  return shortId ?? `${params.owner}/${params.name}`;
-});
-
-const RunHandlers = HttpApiBuilder.group(RunsApi, "runs", (handlers) =>
+const RunHandlers = HttpApiBuilder.group(ServedRunsApi, "runs", (handlers) =>
   handlers
     .handle("catalog", () =>
       RunsCall.pipe(
@@ -903,66 +983,14 @@ const RunHandlers = HttpApiBuilder.group(RunsApi, "runs", (handlers) =>
         )
       )
     )
-    .handle("describe", ({ params }) =>
-      answered(
-        Effect.gen(function* describe() {
-          const { env, installed, token } = yield* RunsCall;
-
-          return yield* describeScraper(
-            installed,
-            yield* scraperId(params),
-            token,
-            env
-          );
-        })
-      )
-    )
+    .handle("describe", ({ params }) => describeById(ownerAndName(params)))
     .handle("source", ({ params, query }) =>
-      answered(
-        Effect.gen(function* source() {
-          const { env, installed, token } = yield* RunsCall;
-          const id = yield* scraperId(params);
-
-          return scraperRole(token, "read", installed, id)
-            ? yield* scraperSource(installed, id, query.digest, env)
-            : yield* unknownScraper(installed, id, token);
-        })
-      )
+      sourceById(ownerAndName(params), query.digest)
     )
     .handle("list", ({ params, query }) =>
-      answered(
-        Effect.gen(function* list() {
-          const { env, installed, token } = yield* RunsCall;
-          const id = yield* scraperId(params);
-          const limit = query.limit ?? listLimit;
-
-          if (!scraperRole(token, "read", installed, id)) {
-            return yield* notFoundHere();
-          }
-
-          if (limit < 1 || limit > listLimit) {
-            return yield* invalidLimit();
-          }
-
-          return yield* listRunPage(env, id, { cursor: query.cursor, limit });
-        })
-      )
+      runsById(ownerAndName(params), query)
     )
-    .handleRaw("run", ({ params }) =>
-      answered(
-        Effect.gen(function* run() {
-          const { env, installed, request, token } = yield* RunsCall;
-
-          return yield* trigger(
-            installed,
-            yield* scraperId(params),
-            request,
-            token,
-            env
-          );
-        })
-      )
-    )
+    .handleRaw("run", ({ params }) => runById(ownerAndName(params)))
     .handle("result", ({ params }) =>
       answered(
         Effect.gen(function* result() {
@@ -981,14 +1009,52 @@ const RunHandlers = HttpApiBuilder.group(RunsApi, "runs", (handlers) =>
         })
       )
     )
+    .handle("items", ({ params }) =>
+      answered(
+        Effect.gen(function* items() {
+          const { env, installed, token } = yield* RunsCall;
+
+          return yield* resultItems(env, installed, token, params.resultId);
+        })
+      )
+    )
+);
+
+const oneSegmentScraper = Effect.fnUntraced(
+  function* oneSegmentScraper(params: { readonly id: string }) {
+    const { env } = yield* RunsCall;
+
+    return resolvedScraper(params.id, env.aliases);
+  }
+);
+
+const OneSegmentHandlers = HttpApiBuilder.group(
+  ServedRunsApi,
+  "oneSegmentId",
+  (handlers) =>
+    handlers
+      .handle("describe", ({ params }) =>
+        Effect.flatMap(oneSegmentScraper(params), describeById)
+      )
+      .handle("source", ({ params, query }) =>
+        Effect.flatMap(oneSegmentScraper(params), (id) =>
+          sourceById(id, query.digest)
+        )
+      )
+      .handle("list", ({ params, query }) =>
+        Effect.flatMap(oneSegmentScraper(params), (id) => runsById(id, query))
+      )
+      .handleRaw("run", ({ params }) =>
+        Effect.flatMap(oneSegmentScraper(params), runById)
+      )
 );
 
 const runsApp = Effect.runSync(
   Effect.scoped(
     HttpRouter.toHttpEffect(
-      HttpApiBuilder.layer(RunsApi).pipe(
+      HttpApiBuilder.layer(ServedRunsApi).pipe(
         Layer.provide(
-          RunHandlers.pipe(
+          Layer.mergeAll(RunHandlers, OneSegmentHandlers).pipe(
             Layer.provide(
               Layer.succeed(RunToken, { bearer: (effect) => effect })
             )
@@ -999,34 +1065,6 @@ const runsApp = Effect.runSync(
     )
   )
 );
-
-const shortForm = (
-  request: Request,
-  aliases: Readonly<Record<string, string>> | undefined
-) => {
-  const url = new URL(request.url);
-  const [, root, id, action, ...rest] = url.pathname.split("/");
-
-  const short =
-    root === "scrapers" &&
-    id !== undefined &&
-    id !== "" &&
-    rest.length === 0 &&
-    (request.method === "POST"
-      ? action === "run"
-      : action === undefined || action === "runs" || action === "source");
-
-  if (!short) {
-    return { request, shortId: undefined };
-  }
-
-  url.pathname = `/scrapers/-/-${action === undefined ? "" : `/${action}`}`;
-
-  return {
-    request: new Request(url, request),
-    shortId: resolvedScraper(id, aliases),
-  };
-};
 
 const BrowserOrigins = Schema.fromJsonString(Schema.Array(Schema.String));
 
@@ -1075,29 +1113,7 @@ export const serveRuntimeRequest = Effect.fn("Runtime.fetch")(
       return unauthorized();
     }
 
-    const token = authorized.value;
-
-    const items =
-      request.method === "GET"
-        ? /^\/results\/(?<id>[\w-]+)\/items$/u.exec(
-            new URL(request.url).pathname
-          )?.groups?.id
-        : undefined;
-
-    if (items !== undefined) {
-      return yield* resultItems(env, installed, token, items).pipe(
-        Effect.catchTags({
-          ResultStorageFailure: ({ _tag }) =>
-            Effect.succeed(failedResponse(_tag)),
-          RunOwnerFailure: ({ _tag }) => Effect.succeed(failedResponse(_tag)),
-          SchemaError: ({ _tag }) => Effect.succeed(failedResponse(_tag)),
-        })
-      );
-    }
-
-    const routed = shortForm(request, env.aliases);
-
-    return yield* serveApi(runsApp, routed.request, (kind) =>
+    return yield* serveApi(runsApp, request, (kind) =>
       kind === "Query"
         ? errorResponse(400, { code: "invalid_limit", error: "invalid limit" })
         : notFound()
@@ -1106,9 +1122,8 @@ export const serveRuntimeRequest = Effect.fn("Runtime.fetch")(
         env,
         generation,
         installed,
-        request: routed.request,
-        shortId: routed.shortId,
-        token,
+        request,
+        token: authorized.value,
       })
     );
   }
