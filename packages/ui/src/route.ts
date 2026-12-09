@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { HttpRouter, HttpServerResponse } from "effect/http";
 
 import { assets } from "./assets.js";
 
@@ -19,26 +19,22 @@ const securityHeaders = {
   "x-content-type-options": "nosniff",
 };
 
-const serveAsset = (prefix: string) =>
-  Effect.gen(function* serveNamedAsset() {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const { pathname } = new URL(request.url, "http://dashboard");
+const serveAsset = Effect.gen(function* serveNamedAsset() {
+  const { "*": rest } = yield* HttpRouter.params;
+  const named = (rest ?? "").replace(/^\/+/u, "");
+  const name = named === "" ? "index.html" : named;
 
-    const name =
-      pathname.slice(prefix.length).replace(/^\/+/u, "") || "index.html";
+  const body = Object.hasOwn(assets, name) ? assets[name] : undefined;
 
-    const body = Object.hasOwn(assets, name) ? assets[name] : undefined;
+  if (body === undefined) {
+    return HttpServerResponse.text("Not found", { status: 404 });
+  }
 
-    if (body === undefined) {
-      return HttpServerResponse.text("Not found", { status: 404 });
-    }
-
-    return HttpServerResponse.text(body, {
-      contentType:
-        contentTypes.get(name.split(".").at(-1) ?? "") ?? "text/plain",
-      headers: securityHeaders,
-    });
+  return HttpServerResponse.text(body, {
+    contentType: contentTypes.get(name.split(".").at(-1) ?? "") ?? "text/plain",
+    headers: securityHeaders,
   });
+});
 
 export const route = (prefix: `/${string}` = "/dashboard") =>
-  HttpRouter.add("GET", `${prefix}/*`, serveAsset(prefix));
+  HttpRouter.add("GET", `${prefix}/*`, serveAsset);

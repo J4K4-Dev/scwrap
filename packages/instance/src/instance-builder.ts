@@ -19,12 +19,22 @@ import {
   Schedule,
   Schema,
 } from "effect";
-import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import {
+  FindMyWay,
+  HttpRouter,
+  HttpServerError,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 import { Activity, Workflow } from "effect/workflow";
 
 import { BuildChecker, CheckResult } from "./instance-build-checker.js";
 
 const Sha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
+
+const BuildPath = Schema.Struct({
+  buildId: Schema.String.check(Schema.isPattern(/^[\w-]{1,128}$/u)),
+});
 
 const CheckPayload = Schema.Struct({
   attempt: Schema.optionalKey(Schema.Int),
@@ -218,133 +228,158 @@ export default class InstanceBuilder extends Cloudflare.Worker<InstanceBuilder>(
     const checks = yield* Workflows.RunWorkflow(Check);
     const checkers = yield* BuildChecker;
 
-    return {
-      fetch: Effect.gen(function* fetch() {
-        const request = yield* HttpServerRequest.HttpServerRequest;
-        const path = new URL(request.url, "https://builder.invalid").pathname;
+    const report = (log: boolean) =>
+      Effect.gen(function* reportBuild() {
+        const path = yield* HttpRouter.schemaPathParams(BuildPath).pipe(
+          Effect.option
+        );
 
-        const { id, log } =
-          /^\/builds\/(?<id>[\w-]{1,128})(?<log>\/log)?$/u.exec(path)?.groups ??
-          {};
-
-        if (request.method === "GET" && id !== undefined) {
-          const status = yield* checks.get(id).status;
-
-          return log === undefined
-            ? answer(id, status)
-            : yield* buildLog(
-                id,
-                status,
-                Effect.forEach(
-                  Array.from(
-                    { length: checkerCount },
-                    (_, index) => `checker-${index}`
-                  ),
-                  (name) =>
-                    checkers
-                      .getByName(name)
-                      .progress(id)
-                      .pipe(
-                        Effect.timeoutOption("5 seconds"),
-                        Effect.map(Option.getOrNull),
-                        Effect.orElseSucceed(() => null)
-                      ),
-                  { concurrency: "unbounded" }
-                ).pipe(
-                  Effect.map(
-                    (logs) => logs.find((found) => found !== null) ?? null
-                  )
-                )
-              );
-        }
-
-        if (request.method !== "POST" || path !== "/builds") {
+        if (Option.isNone(path)) {
           return failure(404, "not_found", "Not found");
         }
 
-        const toolchain = Schema.decodeUnknownOption(Sha256)(
-          request.headers["x-scwrap-toolchain"]
-        );
+        const id = path.value.buildId;
 
-        if (Option.isNone(toolchain)) {
-          return failure(503, "unavailable", "The instance has no toolchain");
-        }
+        const status = yield* checks.get(id).status;
 
-        const body = yield* request.text.pipe(Effect.orDie);
-
-        if (new TextEncoder().encode(body).byteLength > maxBuildSourceBytes) {
-          return failure(
-            413,
-            "too_large",
-            `A build's source is at most ${maxBuildSourceBytes} bytes`
-          );
-        }
-
-        const decoded = decodeRequest(body);
-
-        if (Exit.isFailure(decoded)) {
-          return failure(400, "invalid_request", String(decoded.cause));
-        }
-
-        const { files } = decoded.value;
-        const deploy = decoded.value.deploy === true;
-        const force = decoded.value.force === true;
-        const names = Object.keys(files).toSorted();
-
-        const entry =
-          decoded.value.entry ?? (names.length === 1 ? names[0] : null) ?? null;
-
-        const sources = names.map((name) => [name, files[name]]);
-
-        const source = yield* digest(
-          JSON.stringify(
-            force ? [deploy, entry, sources, force] : [deploy, entry, sources]
-          )
-        ).pipe(Effect.orDie);
-
-        const payload = {
-          deploy,
-          entry,
-          files,
-          force,
-          source,
-          toolchain: toolchain.value,
-        };
-
-        const startAttempt = (
-          attempt: number
-        ): Effect.Effect<Effect.Success<ReturnType<typeof checks.start>>> =>
-          checks
-            .start(attempt === 0 ? payload : { ...payload, attempt })
-            .pipe(
-              Effect.flatMap((started) =>
-                attempt < lastAttempt
-                  ? started.status.pipe(
-                      Effect.flatMap((status) =>
-                        died(status)
-                          ? startAttempt(attempt + 1)
-                          : Effect.succeed(started)
-                      )
-                    )
-                  : Effect.succeed(started)
+        return log
+          ? yield* buildLog(
+              id,
+              status,
+              Effect.forEach(
+                Array.from(
+                  { length: checkerCount },
+                  (_, index) => `checker-${index}`
+                ),
+                (name) =>
+                  checkers
+                    .getByName(name)
+                    .progress(id)
+                    .pipe(
+                      Effect.timeoutOption("5 seconds"),
+                      Effect.map(Option.getOrNull),
+                      Effect.orElseSucceed(() => null)
+                    ),
+                { concurrency: "unbounded" }
+              ).pipe(
+                Effect.map(
+                  (logs) => logs.find((found) => found !== null) ?? null
+                )
               )
-            );
+            )
+          : answer(id, status);
+      });
 
-        const run = yield* startAttempt(0);
+    const submit = Effect.gen(function* submit() {
+      const request = yield* HttpServerRequest.HttpServerRequest;
 
-        const status = yield* run.status.pipe(
-          Effect.repeat({
-            schedule: Schedule.spaced("500 millis"),
-            until: settled,
-          }),
-          Effect.timeoutOption("20 seconds")
+      const toolchain = Schema.decodeUnknownOption(Sha256)(
+        request.headers["x-scwrap-toolchain"]
+      );
+
+      if (Option.isNone(toolchain)) {
+        return failure(503, "unavailable", "The instance has no toolchain");
+      }
+
+      const body = yield* request.text.pipe(Effect.orDie);
+
+      if (new TextEncoder().encode(body).byteLength > maxBuildSourceBytes) {
+        return failure(
+          413,
+          "too_large",
+          `A build's source is at most ${maxBuildSourceBytes} bytes`
         );
+      }
 
-        return Option.match(status, {
-          onNone: () => running(run.executionId),
-          onSome: (ended) => answer(run.executionId, ended),
-        });
-      }),
+      const decoded = decodeRequest(body);
+
+      if (Exit.isFailure(decoded)) {
+        return failure(400, "invalid_request", String(decoded.cause));
+      }
+
+      const { files } = decoded.value;
+      const deploy = decoded.value.deploy === true;
+      const force = decoded.value.force === true;
+      const names = Object.keys(files).toSorted();
+
+      const entry =
+        decoded.value.entry ?? (names.length === 1 ? names[0] : null) ?? null;
+
+      const sources = names.map((name) => [name, files[name]]);
+
+      const source = yield* digest(
+        JSON.stringify(
+          force ? [deploy, entry, sources, force] : [deploy, entry, sources]
+        )
+      ).pipe(Effect.orDie);
+
+      const payload = {
+        deploy,
+        entry,
+        files,
+        force,
+        source,
+        toolchain: toolchain.value,
+      };
+
+      const startAttempt = (
+        attempt: number
+      ): Effect.Effect<Effect.Success<ReturnType<typeof checks.start>>> =>
+        checks
+          .start(attempt === 0 ? payload : { ...payload, attempt })
+          .pipe(
+            Effect.flatMap((started) =>
+              attempt < lastAttempt
+                ? started.status.pipe(
+                    Effect.flatMap((status) =>
+                      died(status)
+                        ? startAttempt(attempt + 1)
+                        : Effect.succeed(started)
+                    )
+                  )
+                : Effect.succeed(started)
+            )
+          );
+
+      const run = yield* startAttempt(0);
+
+      const status = yield* run.status.pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("500 millis"),
+          until: settled,
+        }),
+        Effect.timeoutOption("20 seconds")
+      );
+
+      return Option.match(status, {
+        onNone: () => running(run.executionId),
+        onSome: (ended) => answer(run.executionId, ended),
+      });
+    });
+
+    const router = yield* HttpRouter.make.pipe(
+      Effect.provideService(HttpRouter.RouterConfig, {
+        ...FindMyWay.strictConfig,
+        maxParamLength: 128,
+      })
+    );
+
+    yield* router.add("GET", "/builds/:buildId", report(false));
+    yield* router.add("GET", "/builds/:buildId/log", report(true));
+    yield* router.add("POST", "/builds", submit);
+
+    return {
+      // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- asHttpEffect types route errors as unknown; orDie below ends them.
+      fetch: router.asHttpEffect().pipe(
+        Effect.catchIf(
+          (error) =>
+            HttpServerError.isHttpServerError(error) &&
+            Predicate.isTagged(error.reason, "RouteNotFound"),
+          () => Effect.succeed(failure(404, "not_found", "Not found"))
+        ),
+        Effect.orDie,
+        Effect.scoped
+      ),
     };
   }).pipe(
     Effect.provide(

@@ -27,6 +27,8 @@ describe("route", () => {
       const page = yield* get("/console", "/console/");
       const script = yield* get("/console", "/console/app.js");
       const missing = yield* get("/console", "/console/secrets.json");
+      const bare = yield* get("/console", "/console");
+      const outside = yield* get("/console", "/consoleapp.js");
 
       expect(page.response.status).toBe(200);
       expect(page.body).toContain("app.js");
@@ -37,6 +39,8 @@ describe("route", () => {
         /^text\/javascript/u
       );
       expect(missing.response.status).toBe(404);
+      expect(bare.body).toBe(page.body);
+      expect(outside.response.status).toBe(404);
     })
   );
 });
