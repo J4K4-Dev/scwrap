@@ -717,9 +717,7 @@ const builtFor = Effect.fn("Build.get")(function* builtFor(buildId: string) {
   const current = yield* BuildCall;
   const { request, route, token } = current;
 
-  const response = yield* forward(current, request.url, {
-    method: request.method,
-  });
+  const response = yield* forward(current, request.url, { method: "GET" });
 
   const staged = yield* inBucket(
     route.sources.get.bind(undefined, stagedSourceKey(buildId))

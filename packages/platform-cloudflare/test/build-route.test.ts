@@ -179,8 +179,12 @@ const instance = Effect.fn("instance")(function* instance(options: {
 
   const route = {
     // oxlint-disable-next-line typescript/promise-function-async -- the fake builder answers like a service binding.
-    builder: (request: Request) =>
-      request.url.endsWith("/log")
+    builder: (request: Request) => {
+      if (request.method === "HEAD") {
+        return Promise.resolve(new Response(null));
+      }
+
+      return request.url.endsWith("/log")
         ? Promise.resolve(
             Response.json({
               buildId: "b1",
@@ -207,7 +211,8 @@ const instance = Effect.fn("instance")(function* instance(options: {
               force: body.includes('"force":true'),
               status: "passed",
             });
-          }),
+          });
+    },
     builds: {
       // oxlint-disable-next-line typescript/promise-function-async -- the fake index answers like a Durable Object stub.
       list: () => Promise.resolve([...index.values()]),
@@ -259,11 +264,12 @@ const instance = Effect.fn("instance")(function* instance(options: {
     toolchain: "c".repeat(64),
   };
 
-  const send = (token: string) =>
+  const send = (token: string, method = "GET") =>
     serveBuildRequest(
       route,
       new Request("https://instance.test/builds/b1", {
         headers: { authorization: `Bearer ${token}` },
+        method,
       })
     ).pipe(
       Effect.flatMap((response) =>
@@ -395,6 +401,7 @@ describe("serveBuildRequest", () => {
         status: 200,
       });
       expect(deployed).toEqual([]);
+      expect((yield* send("ci-secret", "HEAD")).status).toBe(200);
     })
   );
 
