@@ -1,3 +1,4 @@
+// @effect-diagnostics asyncFunction:off -- The fake Worker bindings are Promise-based, as on an instance.
 import { describe, expect, it } from "@effect/vitest";
 import { createDeployer } from "@scwrap/deploy/client";
 import { digest } from "@scwrap/deploy/protocol";
@@ -10,9 +11,9 @@ import { deploymentCloud } from "../src/deployment-cloud.js";
 import {
   callerHeader,
   installInstance,
-  serveConnectForm,
+  serveControllerObject,
+  serveControllerWorker,
   serveDeploymentRequest,
-  serveTokenLink,
 } from "../src/deployment-http.js";
 import {
   DeploymentError,
@@ -21,7 +22,71 @@ import {
 import { answerWhenServed } from "../src/release-served.js";
 import { artifact, harness, platform } from "./deployment-harness.js";
 
+const controllerHost = (dashboard: boolean) => ({
+  builds: async () => await Promise.resolve(new Response("builds")),
+  controller: async (sent: Request) =>
+    await Promise.resolve(new Response(`controller ${sent.method}`)),
+  dashboard: dashboard
+    ? async () => await Promise.resolve(new Response("dashboard"))
+    : undefined,
+  mcp: async () => await Promise.resolve(new Response("mcp")),
+  release: async () => await Promise.resolve(new Response("release")),
+});
+
 describe("deploy service", () => {
+  it.effect("routes the controller Worker's requests to its bindings", () =>
+    Effect.gen(function* controllerWorkerRoutes() {
+      const servedBy = Effect.fnUntraced(function* servedBy(
+        path: string,
+        dashboard?: boolean
+      ) {
+        const response = yield* serveControllerWorker(
+          controllerHost(dashboard ?? true),
+          new Request(`https://instance.test${path}`, { method: "DELETE" })
+        );
+
+        return response.status === 308
+          ? `308 ${response.headers.get("location")}`
+          : yield* Effect.promise(async () => await response.text());
+      });
+
+      expect(
+        yield* Effect.forEach(
+          [
+            "/builds",
+            "/builds/b1/log",
+            "/buildsx",
+            "/mcp",
+            "/mcp/",
+            "/dashboard",
+            "/dashboard/app.js",
+            "/connect",
+            "/t/abc",
+            "/users/anna",
+            "/usersx",
+            "/scrapers/scwrap/earthquakes",
+          ],
+          (path) => servedBy(path)
+        )
+      ).toStrictEqual([
+        "builds",
+        "builds",
+        "release",
+        "mcp",
+        "release",
+        "308 https://instance.test/dashboard/",
+        "dashboard",
+        "controller DELETE",
+        "controller DELETE",
+        "controller DELETE",
+        "release",
+        "release",
+      ]);
+      expect(yield* servedBy("/dashboard", false)).toBe("release");
+      expect(yield* servedBy("/dashboard/app.js", false)).toBe("release");
+    })
+  );
+
   it.effect(
     "rotates a Worker secret under the deployer token, keeps no copy and keeps deploying after it",
     () =>
@@ -1981,11 +2046,12 @@ describe("users and sharing", () => {
         expect(issued.name).toBe("anna/default");
 
         const page = (method: "GET" | "POST") =>
-          serveTokenLink(
+          serveControllerObject(
             h.service,
             new Request(`https://scwrap.test/t/${issued.requestId}`, {
               method,
-            })
+            }),
+            Effect.die("only the link page answers")
           ).pipe(
             Effect.flatMap((response) =>
               Effect.promise(response.text.bind(response)).pipe(
@@ -2721,7 +2787,7 @@ describe("connection links", () => {
         let verdict = 200;
 
         const form = (url: string, key?: string) =>
-          serveConnectForm(
+          serveControllerObject(
             h.service,
             new Request(
               url,
@@ -2729,6 +2795,7 @@ describe("connection links", () => {
                 ? {}
                 : { body: new URLSearchParams({ key }), method: "POST" }
             ),
+            Effect.die("only the link page answers"),
             (check) =>
               Effect.sync(() => {
                 probed.push(check.headers["X-Browser-Use-API-Key"] ?? "");

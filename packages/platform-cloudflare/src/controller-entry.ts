@@ -4,7 +4,7 @@ import { Effect, Redacted } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { deploymentService, DeploymentError } from "./deployment-service.js";
 import { deploymentCloud } from "./deployment-cloud.js";
-import { callerHeader, serveConnectForm, serveDeploymentRequest, serveTokenLink } from "./deployment-http.js";
+import { callerHeader, serveControllerObject, serveControllerWorker, serveDeploymentRequest } from "./deployment-http.js";
 import { accessTokens } from "./bearer.js";
 import { serveBuildRequest } from "./build-route.js";
 import { serveControllerMcp } from "./controller-mcp.js";
@@ -55,16 +55,15 @@ export class DeploymentController extends DurableObject {
     return [...(await this.ctx.storage.list({prefix: buildKey})).values()];
   }
   async fetch(request) {
-    if (new URL(request.url).pathname.startsWith('/connect/')) return run(serveConnectForm(await this.service, request));
-    if (new URL(request.url).pathname.startsWith('/t/')) return run(serveTokenLink(await this.service, request));
-    const deployers = accessTokens(this.env.ADMIN_TOKEN_SHA256, await this.access());
-    if (deployers.length === 0 || !this.env.DEPLOY_API_TOKEN) return Response.json({code:'controller_not_initialized',error:'Controller not initialized'},{status:503});
-    return run(serveDeploymentRequest(await this.service, request, deployers));
+    const service = await this.service;
+    return run(serveControllerObject(service, request, Effect.promise(async () => {
+      const deployers = accessTokens(this.env.ADMIN_TOKEN_SHA256, await this.access());
+      if (deployers.length === 0 || !this.env.DEPLOY_API_TOKEN) return Response.json({code:'controller_not_initialized',error:'Controller not initialized'},{status:503});
+      return run(serveDeploymentRequest(service, request, deployers));
+    })));
   }
 }
 
-const controllerPaths = ['/connect','/connections','/deployments','/platform-deployments','/secrets','/t','/tokens','/users'];
-const dashboardPath = '/dashboard';
 
 const deploymentsOf = env => env.DEPLOYMENTS.get(env.DEPLOYMENTS.idFromName('instance'));
 // A release Worker from before 0.14 has no generation method and cannot tell.
@@ -111,17 +110,17 @@ const mcp = async (request, env) => {
 
 export default {
   async fetch(request, env) {
-    const { pathname } = new URL(request.url);
-    if (pathname === '/builds' || pathname.startsWith('/builds/')) return build(request, env, serveBuildRequest);
-    if (pathname === '/mcp') return mcp(request, env);
-    if (env.DASHBOARD && pathname === dashboardPath) return Response.redirect(new URL(dashboardPath+'/', request.url).href, 308);
-    if (env.DASHBOARD && pathname.startsWith(dashboardPath+'/')) return env.DASHBOARD.fetch(request);
-    if (controllerPaths.some(path => pathname === path || pathname.startsWith(path+'/'))) {
-      const external = new Request(request);
-      external.headers.set(callerHeader, 'external');
-      return controllerOf(env)(external);
-    }
-    return env.RELEASE.fetch(request);
+    return run(serveControllerWorker({
+      builds: forwarded => build(forwarded, env, serveBuildRequest),
+      controller: forwarded => {
+        const external = new Request(forwarded);
+        external.headers.set(callerHeader, 'external');
+        return controllerOf(env)(external);
+      },
+      dashboard: env.DASHBOARD ? forwarded => env.DASHBOARD.fetch(forwarded) : undefined,
+      mcp: forwarded => mcp(forwarded, env),
+      release: forwarded => env.RELEASE.fetch(forwarded),
+    }, request));
   },
 };
 `;

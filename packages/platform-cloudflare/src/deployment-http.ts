@@ -21,7 +21,10 @@ import { HttpApiBuilder } from "effect/http-api";
 import {
   deployerCheckedBeforeRouting,
   deployerFailure,
+  frontDoor,
+  passThrough,
   serveApi,
+  serveRoutes,
 } from "./api-host.js";
 import { authorizedToken, isAdmin, may } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
@@ -607,49 +610,35 @@ const formPage = (status: number, body: string) =>
     }
   );
 
-const tokenLinkPath = /^\/t\/(?<id>[\w-]{43})$/u;
-
-export const serveTokenLink = Effect.fn("serveTokenLink")(
-  function* serveTokenLink<R>(
-    service: DeploymentService<R>,
-    request: Request
-  ): Effect.fn.Return<Response, never, R> {
-    const requestId = tokenLinkPath.exec(new URL(request.url).pathname)?.groups
-      ?.id;
-
-    if (requestId === undefined) {
-      return formPage(404, "<h1>Not found</h1>");
-    }
-
-    if (request.method === "GET") {
-      return formPage(
-        200,
-        '<h1>Your Scwrap token</h1><p>The token shows once. Open it only where you can copy it into your agent, CI secret or password manager.</p><form method="post"><button type="submit">Show the token</button></form>'
-      );
-    }
-
-    if (request.method !== "POST") {
-      return formPage(404, "<h1>Not found</h1>");
-    }
-
-    return yield* service.revealToken(requestId).pipe(
-      Effect.map(({ name, token }) =>
-        formPage(
-          200,
-          `<h1>${escapeHtml(name)}</h1><p>Copy this token now; the instance keeps only its digest and will not show it again. Use it as SCWRAP_INSTANCE_TOKEN, or as the bearer for ${escapeHtml(new URL("/mcp", request.url).href)}.</p><input readonly value="${escapeHtml(token)}">`
-        )
-      ),
-      Effect.catchTag("DeploymentError", ({ message, status }) =>
-        Effect.succeed(
-          formPage(
-            status,
-            `<h1>This link does not work</h1><p>${escapeHtml(message)}</p>`
-          )
-        )
-      )
+const tokenPageFor = Effect.fn("serveTokenLink")(function* tokenPageFor<R>(
+  service: DeploymentService<R>,
+  request: Request,
+  requestId: string
+): Effect.fn.Return<Response, never, R> {
+  if (request.method === "GET") {
+    return formPage(
+      200,
+      '<h1>Your Scwrap token</h1><p>The token shows once. Open it only where you can copy it into your agent, CI secret or password manager.</p><form method="post"><button type="submit">Show the token</button></form>'
     );
   }
-);
+
+  return yield* service.revealToken(requestId).pipe(
+    Effect.map(({ name, token }) =>
+      formPage(
+        200,
+        `<h1>${escapeHtml(name)}</h1><p>Copy this token now; the instance keeps only its digest and will not show it again. Use it as SCWRAP_INSTANCE_TOKEN, or as the bearer for ${escapeHtml(new URL("/mcp", request.url).href)}.</p><input readonly value="${escapeHtml(token)}">`
+      )
+    ),
+    Effect.catchTag("DeploymentError", ({ message, status }) =>
+      Effect.succeed(
+        formPage(
+          status,
+          `<h1>This link does not work</h1><p>${escapeHtml(message)}</p>`
+        )
+      )
+    )
+  );
+});
 
 export type KeyProbe = (check: {
   readonly headers: Readonly<Record<string, string>>;
@@ -664,111 +653,98 @@ const fetchProbe: KeyProbe = (check) =>
     Effect.orElseSucceed(() => 0)
   );
 
-const connectFormPath = /^\/connect\/(?<id>[\w-]{43})$/u;
+const connectForm = Effect.fn("serveConnectForm")(function* connectForm<R>(
+  service: DeploymentService<R>,
+  request: Request,
+  requestId: string,
+  probe: KeyProbe
+): Effect.fn.Return<Response, never, R> {
+  const answer = yield* Effect.gen(function* answer() {
+    const link = yield* service.connectionLink(requestId, null);
 
-export const serveConnectForm = Effect.fn("serveConnectForm")(
-  function* serveConnectForm<R>(
-    service: DeploymentService<R>,
-    request: Request,
-    probe: KeyProbe = fetchProbe
-  ): Effect.fn.Return<Response, never, R> {
-    const requestId = connectFormPath.exec(new URL(request.url).pathname)
-      ?.groups?.id;
+    const describe = (view: typeof link) =>
+      `<dl><dt>Provider</dt><dd>${escapeHtml(view.provider)}</dd><dt>Name</dt><dd>${escapeHtml(view.name ?? "default, or the first free default-2, default-3, …")}</dd><dt>For the token</dt><dd>${escapeHtml(view.owner)}${view.shared ? ", shared with every token" : ""}</dd>${Object.entries(
+        view.settings
+      )
+        .map(
+          ([key, value]) =>
+            `<dt>${escapeHtml(key)}</dt><dd>${escapeHtml(value)}</dd>`
+        )
+        .join("")}</dl>`;
 
-    if (
-      requestId === undefined ||
-      (request.method !== "GET" && request.method !== "POST")
-    ) {
-      return formPage(404, "<h1>Not found</h1>");
+    if (link.status === "connected") {
+      return formPage(
+        200,
+        `<h1>Connected</h1><p>The ${escapeHtml(link.provider)} connection ${escapeHtml(link.connection?.name ?? "")} is stored. You can close this page.</p>`
+      );
     }
 
-    const answer = yield* Effect.gen(function* answer() {
-      const link = yield* service.connectionLink(requestId, null);
-
-      const describe = (view: typeof link) =>
-        `<dl><dt>Provider</dt><dd>${escapeHtml(view.provider)}</dd><dt>Name</dt><dd>${escapeHtml(view.name ?? "default, or the first free default-2, default-3, …")}</dd><dt>For the token</dt><dd>${escapeHtml(view.owner)}${view.shared ? ", shared with every token" : ""}</dd>${Object.entries(
-          view.settings
-        )
-          .map(
-            ([key, value]) =>
-              `<dt>${escapeHtml(key)}</dt><dd>${escapeHtml(value)}</dd>`
-          )
-          .join("")}</dl>`;
-
-      if (link.status === "connected") {
-        return formPage(
-          200,
-          `<h1>Connected</h1><p>The ${escapeHtml(link.provider)} connection ${escapeHtml(link.connection?.name ?? "")} is stored. You can close this page.</p>`
-        );
-      }
-
-      if (link.status === "expired") {
-        return formPage(
-          410,
-          "<h1>This link expired</h1><p>Ask the agent for a new one.</p>"
-        );
-      }
-
-      const form = (notice: string) =>
-        formPage(
-          notice === "" ? 200 : 400,
-          `<h1>Connect ${escapeHtml(link.provider)}</h1>${describe(link)}${notice}<form method="post" autocomplete="off"><label for="key">Enter ${escapeHtml(connectionKey[link.provider] ?? "the key")}</label><input id="key" name="key" type="password" autofocus><button type="submit">Store the key</button></form><p>The key goes to this instance only and is stored as a Worker secret; it is never shown again.</p>`
-        );
-
-      if (request.method === "GET") {
-        return form("");
-      }
-
-      const fields = yield* Effect.tryPromise({
-        catch: () =>
-          new DeploymentError({ message: "Unreadable form", status: 400 }),
-        try: request.text.bind(request),
-      });
-
-      const key = (new URLSearchParams(fields).get("key") ?? "").trim();
-
-      const check = connectionKeyCheck(link.provider, {
-        ...link.settings,
-        key,
-      });
-
-      const status = check === null ? null : yield* probe(check);
-
-      if (status === 401 || status === 403) {
-        return form(
-          `<p><strong>${escapeHtml(link.provider)} refused this key (HTTP ${status}). Nothing was stored.</strong></p>`
-        );
-      }
-
-      return yield* service.completeConnection(requestId, key).pipe(
-        Effect.map((done) =>
-          formPage(
-            200,
-            `<h1>Connected</h1><p>The ${escapeHtml(done.provider)} connection ${escapeHtml(done.connection?.name ?? "")} is stored${status === null || (status >= 200 && status < 300) ? "" : ` without a check by ${escapeHtml(done.provider)}`}. You can close this page and tell the agent.</p>`
-          )
-        ),
-        Effect.catchIf(
-          (error) => error.status === 400,
-          (error) =>
-            Effect.succeed(
-              form(`<p><strong>${escapeHtml(error.message)}</strong></p>`)
-            )
-        )
+    if (link.status === "expired") {
+      return formPage(
+        410,
+        "<h1>This link expired</h1><p>Ask the agent for a new one.</p>"
       );
-    }).pipe(
-      Effect.catchTag("DeploymentError", ({ message, status }) =>
-        Effect.succeed(
-          formPage(
-            status,
-            `<h1>This link does not work</h1><p>${escapeHtml(message)}</p>`
-          )
+    }
+
+    const form = (notice: string) =>
+      formPage(
+        notice === "" ? 200 : 400,
+        `<h1>Connect ${escapeHtml(link.provider)}</h1>${describe(link)}${notice}<form method="post" autocomplete="off"><label for="key">Enter ${escapeHtml(connectionKey[link.provider] ?? "the key")}</label><input id="key" name="key" type="password" autofocus><button type="submit">Store the key</button></form><p>The key goes to this instance only and is stored as a Worker secret; it is never shown again.</p>`
+      );
+
+    if (request.method === "GET") {
+      return form("");
+    }
+
+    const fields = yield* Effect.tryPromise({
+      catch: () =>
+        new DeploymentError({ message: "Unreadable form", status: 400 }),
+      try: request.text.bind(request),
+    });
+
+    const key = (new URLSearchParams(fields).get("key") ?? "").trim();
+
+    const check = connectionKeyCheck(link.provider, {
+      ...link.settings,
+      key,
+    });
+
+    const status = check === null ? null : yield* probe(check);
+
+    if (status === 401 || status === 403) {
+      return form(
+        `<p><strong>${escapeHtml(link.provider)} refused this key (HTTP ${status}). Nothing was stored.</strong></p>`
+      );
+    }
+
+    return yield* service.completeConnection(requestId, key).pipe(
+      Effect.map((done) =>
+        formPage(
+          200,
+          `<h1>Connected</h1><p>The ${escapeHtml(done.provider)} connection ${escapeHtml(done.connection?.name ?? "")} is stored${status === null || (status >= 200 && status < 300) ? "" : ` without a check by ${escapeHtml(done.provider)}`}. You can close this page and tell the agent.</p>`
         )
+      ),
+      Effect.catchIf(
+        (error) => error.status === 400,
+        (error) =>
+          Effect.succeed(
+            form(`<p><strong>${escapeHtml(error.message)}</strong></p>`)
+          )
       )
     );
+  }).pipe(
+    Effect.catchTag("DeploymentError", ({ message, status }) =>
+      Effect.succeed(
+        formPage(
+          status,
+          `<h1>This link does not work</h1><p>${escapeHtml(message)}</p>`
+        )
+      )
+    )
+  );
 
-    return answer;
-  }
-);
+  return answer;
+});
 
 export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
   function* serveDeploymentRequest(
@@ -793,6 +769,181 @@ export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
     );
   }
 );
+
+const ControllerObjectCall = Context.Service<{
+  readonly api: Effect.Effect<Response>;
+  readonly probe: KeyProbe;
+  readonly request: Request;
+  readonly service: DeploymentService;
+}>("@scwrap/platform-cloudflare/ControllerObjectCall");
+
+const LinkId = Schema.Struct({
+  requestId: Schema.String.check(Schema.isPattern(/^[\w-]{43}$/u)),
+});
+
+const linkPage = (
+  page: (
+    call: typeof ControllerObjectCall.Service,
+    requestId: string
+  ) => Effect.Effect<Response>
+) =>
+  Effect.gen(function* answerLinkPage() {
+    const call = yield* ControllerObjectCall;
+
+    const link = yield* HttpRouter.schemaPathParams(LinkId).pipe(Effect.option);
+
+    return passThrough(
+      Option.isSome(link)
+        ? yield* page(call, link.value.requestId)
+        : formPage(404, "<h1>Not found</h1>")
+    );
+  });
+
+const noPage = Effect.sync(() =>
+  passThrough(formPage(404, "<h1>Not found</h1>"))
+);
+
+const toApi = ControllerObjectCall.pipe(
+  Effect.flatMap(({ api }) => api),
+  Effect.map(passThrough)
+);
+
+const tokenPage = linkPage(({ request, service }, requestId) =>
+  tokenPageFor(service, request, requestId)
+);
+
+const connectPage = linkPage(({ probe, request, service }, requestId) =>
+  connectForm(service, request, requestId, probe)
+);
+
+const controllerObjectApp = frontDoor(
+  HttpRouter.toHttpEffect(
+    Layer.mergeAll(
+      HttpRouter.add("GET", "/connect/:requestId", connectPage),
+      HttpRouter.add("POST", "/connect/:requestId", connectPage),
+      HttpRouter.add("*", "/connect/*", noPage),
+      HttpRouter.add("*", "/connect", toApi),
+      HttpRouter.add("GET", "/t/:requestId", tokenPage),
+      HttpRouter.add("POST", "/t/:requestId", tokenPage),
+      HttpRouter.add("*", "/t/*", noPage),
+      HttpRouter.add("*", "/t", toApi)
+    )
+  )
+);
+
+export const serveControllerObject = (
+  service: DeploymentService,
+  request: Request,
+  api: Effect.Effect<Response>,
+  probe: KeyProbe = fetchProbe
+): Effect.Effect<Response> =>
+  serveRoutes(controllerObjectApp, request, api).pipe(
+    Effect.orDie,
+    Effect.provideService(ControllerObjectCall, {
+      api,
+      probe,
+      request,
+      service,
+    })
+  );
+
+export interface ControllerWorkerHost {
+  readonly builds: (request: Request) => Promise<Response>;
+  readonly controller: (request: Request) => Promise<Response>;
+  readonly dashboard: ((request: Request) => Promise<Response>) | undefined;
+  readonly mcp: (request: Request) => Promise<Response>;
+  readonly release: (request: Request) => Promise<Response>;
+}
+
+const ControllerWorkerCall = Context.Service<
+  ControllerWorkerHost & { readonly request: Request }
+>("@scwrap/platform-cloudflare/ControllerWorkerCall");
+
+const answeredBy = (
+  pick: (
+    host: ControllerWorkerHost
+  ) => ((request: Request) => Promise<Response>) | undefined
+) =>
+  ControllerWorkerCall.pipe(
+    Effect.flatMap((call) =>
+      Effect.promise(
+        // oxlint-disable-next-line typescript/promise-function-async -- the controller Worker answers through Promise-based bindings.
+        () => (pick(call) ?? call.release)(call.request)
+      )
+    )
+  );
+
+const forwardedTo = (
+  pick: (
+    host: ControllerWorkerHost
+  ) => ((request: Request) => Promise<Response>) | undefined
+) => answeredBy(pick).pipe(Effect.map(passThrough));
+
+const dashboardRoot = ControllerWorkerCall.pipe(
+  Effect.flatMap(({ dashboard, request }) =>
+    dashboard === undefined
+      ? forwardedTo((host) => host.release)
+      : Effect.succeed(
+          passThrough(
+            Response.redirect(new URL("/dashboard/", request.url).href, 308)
+          )
+        )
+  )
+);
+
+const controllerPaths = [
+  "/connect",
+  "/connections",
+  "/deployments",
+  "/platform-deployments",
+  "/secrets",
+  "/t",
+  "/tokens",
+  "/users",
+] as const;
+
+const controllerWorkerApp = frontDoor(
+  HttpRouter.toHttpEffect(
+    Layer.mergeAll(
+      HttpRouter.add(
+        "*",
+        "/builds/*",
+        forwardedTo((host) => host.builds)
+      ),
+      HttpRouter.add(
+        "*",
+        "/mcp",
+        forwardedTo((host) => host.mcp)
+      ),
+      HttpRouter.add("*", "/dashboard", dashboardRoot),
+      HttpRouter.add(
+        "*",
+        "/dashboard/*",
+        forwardedTo((host) => host.dashboard)
+      ),
+      ...controllerPaths.map((path) =>
+        HttpRouter.add(
+          "*",
+          `${path}/*`,
+          forwardedTo((host) => host.controller)
+        )
+      )
+    )
+  )
+);
+
+export const serveControllerWorker = (
+  host: ControllerWorkerHost,
+  request: Request
+): Effect.Effect<Response> =>
+  serveRoutes(
+    controllerWorkerApp,
+    request,
+    answeredBy((call) => call.release)
+  ).pipe(
+    Effect.orDie,
+    Effect.provideService(ControllerWorkerCall, { ...host, request })
+  );
 
 export const checkPlatformCompatibility = Effect.fn(
   "checkPlatformCompatibility"

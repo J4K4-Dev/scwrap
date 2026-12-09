@@ -509,22 +509,20 @@ const withoutSubmittedDeclaration = <
   ),
 });
 
-const answerInProcess = (
+const askController = (
   route: McpRoute,
   forwarded: Request
 ): Effect.Effect<Response, McpFailure> =>
-  new URL(forwarded.url).pathname.startsWith("/builds")
-    ? serveBuildRequest(route, forwarded)
-    : Effect.tryPromise({
-        catch: () =>
-          new McpFailure({
-            code: "unavailable",
-            reason: "The deployment controller did not answer",
-            status: 503,
-          }),
-        // oxlint-disable-next-line typescript/promise-function-async -- the controller is a Durable Object stub, a Promise boundary.
-        try: () => route.controller(forwarded),
-      });
+  Effect.tryPromise({
+    catch: () =>
+      new McpFailure({
+        code: "unavailable",
+        reason: "The deployment controller did not answer",
+        status: 503,
+      }),
+    // oxlint-disable-next-line typescript/promise-function-async -- the controller is a Durable Object stub, a Promise boundary.
+    try: () => route.controller(forwarded),
+  });
 
 export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
   function* serveControllerMcp(
@@ -539,34 +537,42 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
 
     const authorization = request.headers.get("authorization") ?? "";
 
-    const httpClient = HttpClient.make((sent) =>
-      HttpClientRequest.toWeb(sent).pipe(
-        Effect.map((forwarded) => {
-          forwarded.headers.set("authorization", authorization);
+    const inProcess = (
+      answer: (forwarded: Request) => Effect.Effect<Response, McpFailure>
+    ) =>
+      HttpClient.make((sent) =>
+        HttpClientRequest.toWeb(sent).pipe(
+          Effect.map((forwarded) => {
+            forwarded.headers.set("authorization", authorization);
 
-          return forwarded;
-        }),
-        Effect.flatMap((forwarded) => answerInProcess(route, forwarded)),
-        Effect.map((answered) => HttpClientResponse.fromWeb(sent, answered)),
-        Effect.mapError(
-          (cause) =>
-            new HttpClientError.HttpClientError({
-              reason: new HttpClientError.TransportError({
-                cause,
-                request: sent,
-              }),
-            })
+            return forwarded;
+          }),
+          Effect.flatMap(answer),
+          Effect.map((answered) => HttpClientResponse.fromWeb(sent, answered)),
+          Effect.mapError(
+            (cause) =>
+              new HttpClientError.HttpClientError({
+                reason: new HttpClientError.TransportError({
+                  cause,
+                  request: sent,
+                }),
+              })
+          )
         )
-      )
-    );
+      );
 
     const baseUrl = new URL(request.url).origin;
 
     const instance = Effect.all({
-      builds: HttpApiClient.makeWith(BuildsApi, { baseUrl, httpClient }),
+      builds: HttpApiClient.makeWith(BuildsApi, {
+        baseUrl,
+        httpClient: inProcess((forwarded) =>
+          serveBuildRequest(route, forwarded)
+        ),
+      }),
       controller: HttpApiClient.makeWith(ControllerApi, {
         baseUrl,
-        httpClient,
+        httpClient: inProcess((forwarded) => askController(route, forwarded)),
       }),
     });
 
