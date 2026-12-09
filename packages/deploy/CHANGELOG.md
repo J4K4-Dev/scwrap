@@ -1,5 +1,25 @@
 # @scwrap/deploy
 
+## 0.16.0
+
+### Minor Changes
+
+- 5e3bb5d: The CLI reaches what the MCP deploy tools already could: `scwrap builds deploy <buildId>` deploys a passed build, such as the one `scwrap check` now names, without building it again; `scwrap deployments history` lists what a rollback chooses from; and `scwrap deployments get <deploymentId>` reads one deployment. `createDeployer` gains `deployBuild`, `readHistory` and `readDeployment`.
+- 2da11de: `scwrap run <scraper-id> --input <json>` runs a Scraper, waits for it to end and prints its result record on standard error and its items on standard output as NDJSON; `scwrap results <resultId>` does the same for a Run started earlier. `createDeployer` gains `startRun`, `readResult` and `readItems`.
+- 98229fb: A user forks a Scraper they may run into their own prefix as a private Scraper, such as `scwrap/flashscore` to `christof/flashscore`, with `scwrap fork`, the `fork_scraper` tool on `/mcp` or a `fork` command to `POST /deployments`. The fork runs the same Release at once on its owner's connections, keeps the original's source to edit and deploy, and records the Scraper and Release it came from as `forkedFrom`.
+- 2acfa5d: `@scwrap/deploy/protocol` exports `ControllerApi` and `BuildsApi`, and `@scwrap/client/protocol` exports `RunsApi`: Effect `HttpApi` definitions of an instance's routes, with today's paths, bodies and status codes. `HttpApiClient.makeWith(BuildsApi, { baseUrl, httpClient })` gives a typed client; set the bearer token in `transformClient`. An error answer decodes to `{ code, error, reason?, status }`.
+
+### Patch Changes
+
+- dcbe3d3: `scwrap run`, `scwrap results` and `scwrap source` call the instance through `HttpApiClient` derived from `@scwrap/client`'s `RunsApi`, which `@scwrap/deploy` now depends on, so `errorStatus` has one definition, re-exported from `@scwrap/deploy/protocol`. The CLI sends an `<owner>/<name>` ID as `/scrapers/<owner>/<name>`, as `@scwrap/client` does, and a bare ID unchanged, so the instance answers it as it does for every caller. Run items stay NDJSON read by hand.
+- 9e81150: The CLI's `createDeployer`, `@scwrap/client`'s `createClient` and the controller's `/mcp` tools call the instance through `HttpApiClient`, derived from `ControllerApi`, `BuildsApi` and `RunsApi`. Requests and answers stay the same, so older instances keep working. The bearer token, `redirect: "error"` and the wait on a 503 with `Retry-After` happen once in `transformClient`. The `/mcp` tools hand their requests to the controller in-process, as before. A refused CLI command quotes the instance's `{ code, error, reason }` answer; other fields of the error body are no longer printed.
+- faf3f2c: `RunsApi` declares `GET /results/:resultId/items`, a Run's items as an `application/x-ndjson` byte stream, so `HttpApiClient` gives `runs.items({ params: { resultId } })`. `createClient` and the CLI read a Run's items through it; the request and answer are unchanged.
+- Updated dependencies [9e81150]
+- Updated dependencies [2acfa5d]
+- Updated dependencies [faf3f2c]
+  - @scwrap/client@0.16.0
+  - @scwrap/domain@0.16.0
+
 ## 0.15.0
 
 ### Minor Changes

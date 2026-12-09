@@ -1,5 +1,17 @@
 # @scwrap/client
 
+## 0.16.0
+
+### Minor Changes
+
+- 2acfa5d: `@scwrap/deploy/protocol` exports `ControllerApi` and `BuildsApi`, and `@scwrap/client/protocol` exports `RunsApi`: Effect `HttpApi` definitions of an instance's routes, with today's paths, bodies and status codes. `HttpApiClient.makeWith(BuildsApi, { baseUrl, httpClient })` gives a typed client; set the bearer token in `transformClient`. An error answer decodes to `{ code, error, reason?, status }`.
+- faf3f2c: `RunsApi` declares `GET /results/:resultId/items`, a Run's items as an `application/x-ndjson` byte stream, so `HttpApiClient` gives `runs.items({ params: { resultId } })`. `createClient` and the CLI read a Run's items through it; the request and answer are unchanged.
+
+### Patch Changes
+
+- 9e81150: The CLI's `createDeployer`, `@scwrap/client`'s `createClient` and the controller's `/mcp` tools call the instance through `HttpApiClient`, derived from `ControllerApi`, `BuildsApi` and `RunsApi`. Requests and answers stay the same, so older instances keep working. The bearer token, `redirect: "error"` and the wait on a 503 with `Retry-After` happen once in `transformClient`. The `/mcp` tools hand their requests to the controller in-process, as before. A refused CLI command quotes the instance's `{ code, error, reason }` answer; other fields of the error body are no longer printed.
+- @scwrap/domain@0.16.0
+
 ## 0.15.0
 
 ### Minor Changes

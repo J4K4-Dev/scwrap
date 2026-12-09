@@ -1,5 +1,29 @@
 # @scwrap/instance
 
+## 0.16.0
+
+### Minor Changes
+
+- 2ce58c6: Breaking: the instance no longer serves `/deploy-mcp`, deprecated since 0.14.0. Connect to `/mcp` with the same token.
+- 98229fb: A user forks a Scraper they may run into their own prefix as a private Scraper, such as `scwrap/flashscore` to `christof/flashscore`, with `scwrap fork`, the `fork_scraper` tool on `/mcp` or a `fork` command to `POST /deployments`. The fork runs the same Release at once on its owner's connections, keeps the original's source to edit and deploy, and records the Scraper and Release it came from as `forkedFrom`.
+- 0feb869: Breaking: `SCRAPER_SETTINGS` entries match only the full Scraper ID, such as `scwrap/cbf-bid-publications`. An entry under a bare ID from before the owner-prefix rename no longer reaches its Scraper; rename its key and set the secret again with `scwrap secrets set SCRAPER_SETTINGS`.
+
+### Patch Changes
+
+- 273d6be: The instance's builder Worker routes `/builds` requests with Effect's `HttpRouter` instead of matching paths and methods by hand. Requests and answers stay the same.
+- 723e5ea: Forking a Scraper again while you have that fork of the same Release succeeds and changes nothing, so a fork the CLI or an agent retries after `not_served_yet` no longer answers 409.
+- e1d4e7d: `remove_scraper` and `rollback_scraper` on `/mcp` work for `<owner>/<name>` IDs without an explicit `deploymentId`: the key they derive no longer contains the `/`, which the instance refused as invalid deployment data.
+- 684ddbd: `list_deployments` and `deployment_history` on `/mcp` now publish the shape of their answer as an output schema, the same schemas as `GET /deployments` and `GET /deployments/history`, instead of a bare object. Their answers are unchanged.
+- db65b9a: A bare Scraper ID the instance does not know answers 404 `unknown_scraper` with a message saying IDs are `<owner>/<name>`, such as `scwrap/earthquakes`, and naming the one Scraper with that name the caller can see, if there is exactly one. The code and status stay the same; `/mcp` run tools say the same.
+- Updated dependencies [5e3bb5d]
+- Updated dependencies [2da11de]
+- Updated dependencies [dcbe3d3]
+- Updated dependencies [9e81150]
+- Updated dependencies [98229fb]
+- Updated dependencies [2acfa5d]
+- Updated dependencies [faf3f2c]
+  - @scwrap/deploy@0.16.0
+
 ## 0.15.0
 
 ### Minor Changes
