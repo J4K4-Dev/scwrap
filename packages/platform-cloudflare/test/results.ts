@@ -1,12 +1,12 @@
 // @effect-diagnostics asyncFunction:off -- The in-process sandbox implements the sandbox's Promise-based RPC methods, as on an instance.
 import type { InstanceCredentialsService } from "@scwrap/domain";
-import { Effect, Option, Ref, Stream } from "effect";
+import { Effect, Option, Ref, Schema, Stream } from "effect";
 
 import type {
   CredentialsIdentity,
   SettingsEnvironment,
 } from "../src/credentials.js";
-import { idempotencyKeeper } from "../src/idempotency.js";
+import { IdempotencyClaim, idempotencyKeeper } from "../src/idempotency.js";
 import {
   definitionContract,
   sandboxContract,
@@ -14,7 +14,7 @@ import {
 import type { ReleaseSandbox } from "../src/release-contract.js";
 import { sandboxFrames } from "../src/release-sandbox.js";
 import type { ReleaseModule } from "../src/release-sandbox.js";
-import { runOwner } from "../src/run-owner.js";
+import { runOwner, serveRunnerRequest } from "../src/run-owner.js";
 import type { RunOwnerEnvironment } from "../src/run-owner.js";
 import type { InstalledRelease, RuntimeEnvironment } from "../src/runtime.js";
 
@@ -224,9 +224,6 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
       );
     }).pipe(Effect.orDie);
 
-  const stop = (resultId: string, reason: string) =>
-    owner(resultId).stop(reason);
-
   const claims = yield* Ref.make(new Map<string, unknown>());
 
   const keeper = (scope: string) =>
@@ -244,18 +241,54 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
         Ref.update(claims, (stored) => new Map(stored).set(scope, claim)),
     });
 
+  const viaRunner = (
+    call: { readonly keeper?: string; readonly owner?: string },
+    path: string,
+    body: Schema.Json
+  ) =>
+    serveRunnerRequest(
+      {
+        keeper: () => keeper(call.keeper ?? ""),
+        owner: () => owner(call.owner ?? ""),
+      },
+      new Request(`http://runner/${path}`, {
+        body: JSON.stringify(body),
+        headers: { "content-type": "application/json" },
+        method: "POST",
+      })
+    ).pipe(
+      Effect.flatMap((response) =>
+        response.status === 204
+          ? Effect.succeed(null)
+          : Effect.promise(async () => await response.text()).pipe(
+              Effect.flatMap(
+                Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))
+              ),
+              Effect.orDie
+            )
+      )
+    );
+
+  const stop = (resultId: string, reason: string) =>
+    viaRunner({ owner: resultId }, "stop", { reason }).pipe(Effect.asVoid);
+
   const owners: RuntimeEnvironment["owners"] = {
-    claim: (scope, claim) => keeper(scope).claim(claim).pipe(Effect.orDie),
+    claim: (scope, claim) =>
+      viaRunner({ keeper: scope }, "claim", claim).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(IdempotencyClaim)),
+        Effect.orDie
+      ),
     release: (scope, resultId) =>
-      keeper(scope).release({ resultId }).pipe(Effect.orDie),
-    settle: (resultId) => owner(resultId).settle(resultId).pipe(Effect.orDie),
+      viaRunner({ keeper: scope }, "release", { resultId }).pipe(Effect.asVoid),
+    settle: (resultId) =>
+      viaRunner({ owner: resultId }, "settle", { resultId }).pipe(
+        Effect.asVoid
+      ),
     start: (run, record) =>
-      owner(run.resultId)
-        .start({ record, run })
-        .pipe(
-          Effect.andThen(immediate ? fire(run.resultId) : Effect.void),
-          Effect.orDie
-        ),
+      viaRunner({ owner: run.resultId }, "start", { record, run }).pipe(
+        Effect.andThen(immediate ? fire(run.resultId) : Effect.void),
+        Effect.asVoid
+      ),
   };
 
   const drain = Ref.get(alarms).pipe(
@@ -265,9 +298,13 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
 
   const browserSessions = {
     closed: (resultId: string, id: string) =>
-      owner(resultId).sessionClosed(id).pipe(Effect.orDie),
+      viaRunner({ owner: resultId }, "session-closed", { id }).pipe(
+        Effect.asVoid
+      ),
     opened: (resultId: string, id: string, expiresAt: number) =>
-      owner(resultId).sessionOpened({ expiresAt, id }).pipe(Effect.orDie),
+      viaRunner({ owner: resultId }, "session-opened", { expiresAt, id }).pipe(
+        Effect.map((recorded) => recorded === true)
+      ),
     stored: sessions,
   };
 

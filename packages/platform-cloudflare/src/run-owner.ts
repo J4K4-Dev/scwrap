@@ -3,22 +3,33 @@ import type { Tracer } from "effect";
 import {
   Cause,
   Clock,
+  Context,
   Deferred,
   Duration,
   Effect,
   Exit,
   Latch,
   Option,
+  Layer,
   Ref,
   Schema,
   Stream,
   Struct,
 } from "effect";
-import { Headers, HttpClient, HttpTraceContext } from "effect/http";
+import {
+  Headers,
+  HttpClient,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse,
+  HttpTraceContext,
+} from "effect/http";
 
+import { frontDoor, serveRoutes } from "./api-host.js";
 import { connectionOwner } from "./bearer.js";
 import { scraperSettings } from "./credentials.js";
 import type { CredentialsRefused, SettingsEnvironment } from "./credentials.js";
+import type { idempotencyKeeper } from "./idempotency.js";
 import {
   runLimitMillis,
   runTimeout,
@@ -803,3 +814,101 @@ export const runOwner = (
       ),
   };
 };
+
+const RunnerCall = Context.Service<{
+  readonly keeper: () => ReturnType<typeof idempotencyKeeper>;
+  readonly owner: () => ReturnType<typeof runOwner>;
+}>("@scwrap/platform-cloudflare/RunnerCall");
+
+const JsonBody = Schema.Record(Schema.String, Schema.Json);
+
+const runnerStep = <T, I, A, E, R>(
+  body: Schema.Codec<T, I>,
+  step: (call: typeof RunnerCall.Service, read: T) => Effect.Effect<A, E, R>,
+  respond: (answer: A) => HttpServerResponse.HttpServerResponse
+) =>
+  Effect.gen(function* answerRunnerStep() {
+    const call = yield* RunnerCall;
+
+    const read = yield* HttpServerRequest.schemaBodyJson(body).pipe(
+      Effect.orDie
+    );
+
+    return respond(yield* step(call, read).pipe(Effect.orDie));
+  });
+
+const answered = (answer: Schema.Json) => HttpServerResponse.jsonUnsafe(answer);
+
+const done = () => HttpServerResponse.empty({ status: 204 });
+
+const runnerApp = frontDoor(
+  HttpRouter.toHttpEffect(
+    Layer.mergeAll(
+      HttpRouter.add(
+        "POST",
+        "/claim",
+        runnerStep(
+          JsonBody,
+          ({ keeper }, body) => keeper().claim(body),
+          answered
+        )
+      ),
+      HttpRouter.add(
+        "POST",
+        "/release",
+        runnerStep(JsonBody, ({ keeper }, body) => keeper().release(body), done)
+      ),
+      HttpRouter.add(
+        "POST",
+        "/start",
+        runnerStep(JsonBody, ({ owner }, body) => owner().start(body), done)
+      ),
+      HttpRouter.add(
+        "POST",
+        "/stop",
+        runnerStep(
+          Schema.Struct({ reason: Schema.String }),
+          ({ owner }, { reason }) => owner().stop(reason),
+          done
+        )
+      ),
+      HttpRouter.add(
+        "POST",
+        "/settle",
+        runnerStep(
+          Schema.Struct({ resultId: Schema.String }),
+          ({ owner }, { resultId }) => owner().settle(resultId),
+          done
+        )
+      ),
+      HttpRouter.add(
+        "POST",
+        "/session-opened",
+        runnerStep(
+          JsonBody,
+          ({ owner }, body) => owner().sessionOpened(body),
+          answered
+        )
+      ),
+      HttpRouter.add(
+        "POST",
+        "/session-closed",
+        runnerStep(
+          Schema.Struct({ id: Schema.String }),
+          ({ owner }, { id }) => owner().sessionClosed(id),
+          done
+        )
+      )
+    )
+  )
+);
+
+export const serveRunnerRequest = (
+  call: typeof RunnerCall.Service,
+  request: Request
+): Effect.Effect<Response> =>
+  serveRoutes(
+    runnerApp,
+    request,
+    Effect.sync(() => new Response(null, { status: 404 }))
+  ).pipe(Effect.orDie, Effect.provideService(RunnerCall, call));

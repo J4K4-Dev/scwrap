@@ -5,7 +5,7 @@ const { installed, runtimeGeneration } = releases;
 const aliases = releases.aliases ?? {};
 import { Effect, Exit, FetchHttpClient, Layer, Redacted, Scope, SecureRandom } from "scwrap-sdk.mjs";
 import { serveReleaseRequest, serveRuntimeRequest, ResultStorageFailure } from "./runtime.js";
-import { activeRuns, runOwner, RunOwnerFailure } from "./run-owner.js";
+import { activeRuns, runOwner, RunOwnerFailure, serveRunnerRequest } from "./run-owner.js";
 import { idempotencyKeeper } from "./idempotency.js";
 import { serveInstanceMcp } from "./instance-mcp.js";
 import { RunnerFailure } from "./runner-protocol.js";
@@ -112,22 +112,7 @@ export class Runner extends DurableObject {
     });
   }
   async fetch(request) {
-    const url = new URL(request.url);
-    if (url.host === 'idempotency') {
-      const body = await request.json();
-      const keeper = this.keeper();
-      if (url.pathname === '/claim') return Response.json(await run(keeper.claim(body)));
-      await run(keeper.release(body));
-      return new Response(null,{status:204});
-    }
-    if (url.host === 'owner') {
-      const body = await request.json();
-      const owner = this.owner();
-      if (url.pathname === '/session-opened') return Response.json(await run(owner.sessionOpened(body)));
-      await run(url.pathname === '/start' ? owner.start(body) : url.pathname === '/stop' ? owner.stop(String(body.reason)) : url.pathname === '/session-closed' ? owner.sessionClosed(String(body.id)) : owner.settle(String(body.resultId)));
-      return new Response(null,{status:204});
-    }
-    return new Response(null,{status:404});
+    return run(serveRunnerRequest({keeper: () => this.keeper(), owner: () => this.owner()}, request));
   }
   async alarm() {
     if (await this.ctx.storage.get('claim') !== undefined) return run(this.keeper().alarm);
