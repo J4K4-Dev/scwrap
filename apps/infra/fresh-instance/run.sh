@@ -46,7 +46,7 @@ apply_users() {
 }
 export SCWRAP_OWNER=scwrap
 SCWRAP_INSTANCE_SCRAPER_SETTINGS=$(jq -cn --arg gateway "scwrap-captcha-$stage" \
-  '{"fresh-captcha": {CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID, SCWRAP_CAPTCHA_GATEWAY_ID: $gateway}}')
+  '{"scwrap/fresh-captcha": {CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID, SCWRAP_CAPTCHA_GATEWAY_ID: $gateway}}')
 export SCWRAP_INSTANCE_SCRAPER_SETTINGS
 
 url=${SCWRAP_INSTANCE_URL%/}
