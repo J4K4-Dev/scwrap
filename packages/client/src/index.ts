@@ -249,18 +249,16 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
               () => new ClientFailure({ reason: "Invalid item stream" })
             ),
             Stream.tap(() => Ref.update(count, (n) => n + 1)),
-            Stream.concat(
-              Stream.fromEffect(
-                Ref.get(count).pipe(
-                  Effect.flatMap((actual) =>
-                    record.status === "running" || actual === record.count
-                      ? Effect.void
-                      : Effect.fail(
-                          new ClientFailure({ reason: "Item count mismatch" })
-                        )
-                  )
+            Stream.onEnd(
+              Ref.get(count).pipe(
+                Effect.flatMap((actual) =>
+                  record.status === "running" || actual === record.count
+                    ? Effect.void
+                    : Effect.fail(
+                        new ClientFailure({ reason: "Item count mismatch" })
+                      )
                 )
-              ).pipe(Stream.drain)
+              )
             )
           );
         })
@@ -316,10 +314,8 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
           run(input, runOptions).pipe(
             Effect.map((record) =>
               itemsOf(record).pipe(
-                Stream.concat(
-                  record.status === "failed"
-                    ? Stream.drain(Stream.fromEffect(failed(record)))
-                    : Stream.empty
+                Stream.onEnd(
+                  record.status === "failed" ? failed(record) : Effect.void
                 )
               )
             )

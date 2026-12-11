@@ -1,4 +1,7 @@
 import { Cause, Effect, Option, Ref, Schema, Stream } from "effect";
+import { Ndjson } from "effect/encoding";
+
+const frameBytes = 1024 * 1024;
 
 const reasonCarryingFailures = new Set([
   "ReleaseUnavailable",
@@ -89,23 +92,32 @@ export const readRunnerItems = (response: Response) =>
 
       const done = yield* Ref.make(false);
 
-      const frames = Stream.fromReadableStream({
+      return Stream.fromReadableStream({
         evaluate: () => body,
         onError: (error) => new RunnerFailure({ reason: String(error) }),
       }).pipe(
-        Stream.decodeText,
-        Stream.splitLines,
-        Stream.mapEffect((line) =>
+        Stream.pipeThroughChannel(
+          Ndjson.decode({ maxLineBytes: frameBytes - 1 })
+        ),
+        Stream.catchTag("NdjsonError", (failure) =>
+          Stream.fail(
+            new RunnerFailure({
+              reason:
+                failure.reason === "LineTooLarge"
+                  ? "Runner frame exceeds 1 MiB"
+                  : "Invalid Runner frame",
+            })
+          )
+        ),
+        Stream.mapEffect((value) =>
           Effect.gen(function* readFrame() {
-            if (line.length > 1024 * 1024 || (yield* Ref.get(done))) {
+            if (yield* Ref.get(done)) {
               return yield* new RunnerFailure({
-                reason: "Invalid Runner frame size or data after completion",
+                reason: "Runner data after completion",
               });
             }
 
-            const frame = yield* Schema.decodeUnknownEffect(
-              Schema.fromJsonString(Frame)
-            )(line);
+            const frame = yield* Schema.decodeUnknownEffect(Frame)(value);
 
             if ("item" in frame) {
               return [frame.item];
@@ -122,24 +134,21 @@ export const readRunnerItems = (response: Response) =>
             return [];
           })
         ),
-        Stream.flatMap(Stream.fromIterable)
-      );
-
-      const ending = Stream.fromEffect(
-        Ref.get(done).pipe(
-          Effect.flatMap((completed) =>
-            completed
-              ? Effect.void
-              : Effect.fail(
-                  new RunnerFailure({
-                    reason: "Runner response interrupted before completion",
-                  })
-                )
+        Stream.flatMap(Stream.fromIterable),
+        Stream.onEnd(
+          Ref.get(done).pipe(
+            Effect.flatMap((completed) =>
+              completed
+                ? Effect.void
+                : Effect.fail(
+                    new RunnerFailure({
+                      reason: "Runner response interrupted before completion",
+                    })
+                  )
+            )
           )
         )
-      ).pipe(Stream.drain);
-
-      return Stream.concat(frames, ending);
+      );
     })
   );
 
@@ -153,7 +162,7 @@ export const encodeFrames = <E, R>(
         const json = yield* Schema.decodeUnknownEffect(Schema.Json)(item);
         const line = `${JSON.stringify({ item: json })}\n`;
 
-        if (new TextEncoder().encode(line).byteLength > 1024 * 1024) {
+        if (new TextEncoder().encode(line).byteLength > frameBytes) {
           return yield* new RunnerFailure({
             reason: "Output item exceeds 1 MiB",
           });

@@ -592,6 +592,22 @@ describe("runtime", () => {
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
+  it.effect("limits Runner frames by UTF-8 bytes including the newline", () =>
+    Effect.gen(function* frameLimit() {
+      const item = "😀".repeat((1024 * 1024 - 12) / 4);
+
+      const read = (suffix: string) =>
+        readRunnerItems(
+          new Response(`{"item":"${item}${suffix}"}\n{"done":true}\n`)
+        ).pipe(Stream.runCount);
+
+      expect(yield* read("")).toBe(1);
+      expect(yield* Effect.flip(read("x"))).toMatchObject({
+        reason: "Runner frame exceeds 1 MiB",
+      });
+    })
+  );
+
   it.effect(
     "requires an explicit Runner ending and completes an empty dataset",
     () =>
