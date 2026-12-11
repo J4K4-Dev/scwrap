@@ -636,13 +636,12 @@ const printResult = Effect.fn("DeploymentCli.printResult")(
       });
     }
 
-    const items = yield* client.readItems(resultId);
+    const stdio = yield* Stdio.Stdio;
 
     yield* Console.error(JSON.stringify(finished.value.record));
-
-    if (items.trim() !== "") {
-      yield* Console.log(items.trimEnd());
-    }
+    yield* client
+      .streamItems(resultId)
+      .pipe(Stream.run(stdio.stdout({ endOnDone: false })));
 
     if (finished.value.status === "failed") {
       return yield* new DeploymentFailure({

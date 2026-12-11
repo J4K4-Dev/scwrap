@@ -219,6 +219,8 @@ pnpm scwrap run scwrap/earthquakes --input '{"minMagnitude":"significant","perio
 
 The Run continues on the instance when you stop waiting, so do not run the command again to get the same result: read it with `scwrap results`. The CLI sends no `Idempotency-Key` and never retries a Run.
 
+Both commands stream items to standard output as they arrive. If the download breaks, the command exits unsuccessfully and the output may end partway through a line. Use `scwrap results <resultId>` to download the same result again, replacing the partial file.
+
 ## scwrap results
 
 Waits for a Run by its `resultId`, as `scwrap run` names it or a result record carries it, and prints its record and items as `scwrap run` does. A `completed` Run prints at once; an unknown or expired ID fails with the instance's 404.

@@ -983,17 +983,20 @@ export const createDeployer = (options: {
       );
   });
 
-  const readItems = Effect.fn("Deployment.readItems")(function* readItems(
-    resultId: string
-  ) {
-    const api = yield* runs;
+  const streamItems = (resultId: string) =>
+    Stream.unwrap(
+      Effect.gen(function* openItems() {
+        const api = yield* runs;
 
-    const items = yield* api.runs
-      .items({ params: { resultId } })
-      .pipe(Effect.catch(refused(`Reading the items of ${resultId}`)));
+        return yield* api.runs
+          .items({ params: { resultId } })
+          .pipe(Effect.catch(refused(`Reading the items of ${resultId}`)));
+      })
+    );
 
-    return yield* items.pipe(Stream.decodeText, Stream.mkString);
-  });
+  const readItems = Effect.fn("Deployment.readItems")((resultId: string) =>
+    streamItems(resultId).pipe(Stream.decodeText, Stream.mkString)
+  );
 
   return {
     addUser,
@@ -1016,6 +1019,7 @@ export const createDeployer = (options: {
     revokeToken,
     rotateSecret,
     startRun,
+    streamItems,
     submit,
   };
 };

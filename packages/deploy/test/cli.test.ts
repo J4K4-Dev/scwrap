@@ -11,6 +11,7 @@ import {
   Predicate,
   Redacted,
   Schema,
+  Sink,
   Stdio,
   Stream,
 } from "effect";
@@ -1168,10 +1169,23 @@ it.effect(
             error: (...parts: readonly unknown[]) => {
               err.push(parts.map(String).join(" "));
             },
-            log: (...parts: readonly unknown[]) => {
-              out.push(parts.map(String).join(" "));
-            },
-          })
+          }),
+          Effect.provide(
+            Stdio.layerTest({
+              stdout: () =>
+                Sink.forEachArray((chunks: readonly (string | Uint8Array)[]) =>
+                  Effect.sync(() => {
+                    for (const chunk of chunks) {
+                      out.push(
+                        Predicate.isString(chunk)
+                          ? chunk
+                          : new TextDecoder().decode(chunk)
+                      );
+                    }
+                  })
+                ),
+            })
+          )
         );
 
       yield* withPassingTime(
@@ -1185,7 +1199,7 @@ it.effect(
         "GET https://instance.example/base/results/r1",
         "GET https://instance.example/base/results/r1/items",
       ]);
-      expect(out).toEqual(['{"title":"a"}\n{"title":"b"}']);
+      expect(out.join("")).toBe('{"title":"a"}\n{"title":"b"}\n');
       expect(JSON.parse(err.at(-1) ?? "")).toMatchObject({
         resultId: "r1",
         status: "completed",
@@ -1196,6 +1210,7 @@ it.effect(
       );
 
       expect(failed.message).toBe("Run r2 failed; its record above says why");
+      expect(out.join("")).toBe('{"title":"a"}\n{"title":"b"}\n'.repeat(2));
       expect(err.at(-1)).toContain("Blocked: no");
       expect(
         (yield* Effect.flip(execute(["run", "anna/hn-top", "--input", "{"])))
