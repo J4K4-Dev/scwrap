@@ -180,6 +180,18 @@ export const TokenLink = Schema.Struct({
   url: Schema.String,
 });
 
+const NewUser = Schema.Struct({
+  admin: Schema.optionalKey(Schema.Boolean),
+  name: Schema.String,
+});
+
+const NewToken = Schema.Struct({
+  name: Schema.String,
+  user: Schema.optionalKey(Schema.String),
+});
+
+const plainJson = HttpApiSchema.asJson({ contentType: "text/plain" });
+
 export const ConnectionProvider = Schema.Literals([
   "apify-proxy",
   "browser-run",
@@ -659,17 +671,11 @@ export const ControllerApi = HttpApi.make("controller")
       .add(
         HttpApiEndpoint.get("listUsers", "/users", { success: UserList }),
         HttpApiEndpoint.post("addUser", "/users", {
-          payload: Schema.Struct({
-            admin: Schema.optionalKey(Schema.Boolean),
-            name: Schema.String,
-          }),
+          payload: [NewUser, plainJson(NewUser)],
           success: TokenLink,
         }),
         HttpApiEndpoint.post("createToken", "/tokens", {
-          payload: Schema.Struct({
-            name: Schema.String,
-            user: Schema.optionalKey(Schema.String),
-          }),
+          payload: [NewToken, plainJson(NewToken)],
           success: TokenLink,
         }),
         HttpApiEndpoint.delete("revokeToken", "/tokens/:user/:name", {

@@ -692,11 +692,30 @@ describe("deploy service", () => {
 
         const rejected = yield* serveDeploymentRequest(
           h.service,
-          request("x".repeat(32 * 1024 * 1024 + 1)),
+          request(`${"é".repeat(16 * 1024 * 1024)}x`),
           tokens
         );
 
         expect(rejected.status).toBe(413);
+        expect(yield* Effect.promise(rejected.json.bind(rejected))).toEqual({
+          code: "too_large",
+          error: "Request body too large",
+        });
+
+        const missing = yield* serveDeploymentRequest(
+          h.service,
+          new Request("https://instance/platform-deployments/check", {
+            headers: { authorization: "Bearer owner-token" },
+            method: "POST",
+          }),
+          tokens
+        );
+
+        expect(missing.status).toBe(400);
+        expect(yield* Effect.promise(missing.json.bind(missing))).toEqual({
+          code: "invalid_request",
+          error: "Missing request body",
+        });
       })
   );
 

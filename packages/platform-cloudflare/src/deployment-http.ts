@@ -7,7 +7,16 @@ import {
 } from "@scwrap/deploy/protocol";
 import type { ConnectionLink, PlatformRelease } from "@scwrap/deploy/protocol";
 import type { Redacted } from "effect";
-import { Context, Effect, Layer, Option, Schedule, Schema } from "effect";
+import {
+  ByteSize,
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Predicate,
+  Schedule,
+  Schema,
+} from "effect";
 import {
   FetchHttpClient,
   HttpClient,
@@ -15,6 +24,8 @@ import {
   HttpClientResponse,
   HttpRouter,
   HttpServer,
+  HttpServerError,
+  HttpServerRequest,
 } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 
@@ -107,61 +118,24 @@ const uploadedFromOutside = (
   request.headers.get(callerHeader) === "external";
 
 const readBody = Effect.fn("readBody")(function* readBody(request: Request) {
-  const reader = request.body?.getReader();
-
-  if (reader === undefined) {
+  if (request.body === null) {
     return yield* refused(400, "Missing request body");
   }
 
-  const chunks: Uint8Array[] = [];
-  let size = 0;
+  const incoming = yield* HttpServerRequest.HttpServerRequest;
 
-  while (true) {
-    const next = yield* Effect.tryPromise({
-      catch: () =>
-        new DeploymentError({
-          message: "Unreadable deployment body",
-          status: 400,
-        }),
-      try: reader.read.bind(reader),
-    });
-
-    if (next.done) {
-      break;
-    }
-
-    const chunk = yield* Schema.decodeUnknownEffect(Schema.Uint8Array)(
-      next.value
-    ).pipe(
-      Effect.mapError(
-        () =>
-          new DeploymentError({
-            message: "Invalid deployment bytes",
-            status: 400,
-          })
-      )
-    );
-
-    size += chunk.byteLength;
-
-    if (size > 32 * 1024 * 1024) {
-      yield* Effect.promise(reader.cancel.bind(reader));
-
-      return yield* tooLarge();
-    }
-
-    chunks.push(chunk);
-  }
-
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  return new TextDecoder().decode(bytes);
+  return yield* incoming.text.pipe(
+    Effect.provideService(
+      HttpServerRequest.MaxBodySize,
+      ByteSize.mebibytes(32)
+    ),
+    Effect.catch(({ reason }) =>
+      Predicate.isTagged(reason, "RequestParseError") &&
+      reason.reason === "BodyTooLarge"
+        ? tooLarge()
+        : refused(400, "Unreadable deployment body")
+    )
+  );
 });
 
 const readText = Effect.fn("readText")(function* readText(
@@ -305,41 +279,6 @@ const access = Effect.fn("access")(function* access() {
   return yield* service.users;
 });
 
-const NewUser = Schema.fromJsonString(
-  Schema.Struct({
-    admin: Schema.optionalKey(Schema.Boolean),
-    name: Schema.String,
-  })
-);
-
-const NewToken = Schema.fromJsonString(
-  Schema.Struct({
-    name: Schema.String,
-    user: Schema.optionalKey(Schema.String),
-  })
-);
-
-const bodyOf = <S extends Schema.Top & { readonly DecodingServices: never }>(
-  schema: S
-) =>
-  ControllerCall.pipe(
-    Effect.flatMap(({ request }) =>
-      Effect.tryPromise({
-        catch: () =>
-          new DeploymentError({ message: "Unreadable body", status: 400 }),
-        try: request.text.bind(request),
-      })
-    ),
-    Effect.flatMap((text) =>
-      Schema.decodeUnknownEffect(schema)(text).pipe(
-        Effect.mapError(
-          (issue) =>
-            new DeploymentError({ message: issue.message, status: 400 })
-        )
-      )
-    )
-  );
-
 const tokenLink = (
   request: Request,
   issued: {
@@ -370,9 +309,11 @@ const listUsers = Effect.fn("listUsers")(function* listUsers() {
   };
 });
 
-const addUser = Effect.fn("addUser")(function* addUser() {
+const addUser = Effect.fn("addUser")(function* addUser(
+  name: string,
+  admin: boolean | undefined
+) {
   const { request, service, token } = yield* ControllerCall;
-  const { admin, name } = yield* bodyOf(NewUser);
 
   return tokenLink(
     request,
@@ -383,9 +324,11 @@ const addUser = Effect.fn("addUser")(function* addUser() {
   );
 });
 
-const createToken = Effect.fn("createToken")(function* createToken() {
+const createToken = Effect.fn("createToken")(function* createToken(
+  name: string,
+  user: string | undefined
+) {
   const { request, service, token } = yield* ControllerCall;
-  const { name, user } = yield* bodyOf(NewToken);
 
   return tokenLink(
     request,
@@ -545,8 +488,12 @@ const AccountHandlers = HttpApiBuilder.group(
   (handlers) =>
     handlers
       .handle("listUsers", () => answered(listUsers()))
-      .handleRaw("addUser", () => answered(addUser()))
-      .handleRaw("createToken", () => answered(createToken()))
+      .handle("addUser", ({ payload }) =>
+        answered(addUser(payload.name, payload.admin))
+      )
+      .handle("createToken", ({ payload }) =>
+        answered(createToken(payload.name, payload.user))
+      )
       .handle("revokeToken", ({ params }) =>
         answered(revokeToken(params.user, params.name))
       )
@@ -755,6 +702,12 @@ export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
     return yield* serveApi(controllerApp, request, () =>
       statusErrorResponse(400, "Invalid request")
     ).pipe(
+      Effect.catchDefect((defect) =>
+        HttpServerError.isHttpServerError(defect) &&
+        Predicate.isTagged(defect.reason, "RequestParseError")
+          ? Effect.succeed(statusErrorResponse(400, "Unreadable body"))
+          : Effect.die(defect)
+      ),
       Effect.provideService(ControllerCall, {
         request,
         service,

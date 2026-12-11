@@ -55,6 +55,66 @@ const admin = Effect.fnUntraced(function* admin() {
 });
 
 describe("HttpApi definitions against today's handlers", () => {
+  it.effect(
+    "accepts text/plain account JSON and returns JSON errors for invalid payloads",
+    () =>
+      Effect.gen(function* accounts() {
+        const h = yield* harness();
+        const tokens = yield* admin();
+
+        const post = (path: string, body: string) =>
+          serveDeploymentRequest(
+            h.service,
+            new Request(`${baseUrl}/${path}`, {
+              body,
+              headers: { authorization: "Bearer admin-secret" },
+              method: "POST",
+            }),
+            tokens
+          );
+
+        const added = yield* post("users", '{"name":"bob"}');
+        expect(added.status).toBe(200);
+        const issued = yield* post("tokens", '{"name":"ci","user":"bob"}');
+        expect(yield* Effect.promise(issued.json.bind(issued))).toMatchObject({
+          token: "bob/ci",
+        });
+
+        for (const body of ["{", '{"name":false}']) {
+          const rejected = yield* post("users", body);
+          expect(rejected.status).toBe(400);
+          expect(
+            yield* Effect.promise(rejected.json.bind(rejected))
+          ).toMatchObject({
+            code: "invalid_request",
+            error: "Invalid request",
+          });
+        }
+
+        const consumed = new Request(`${baseUrl}/tokens`, {
+          body: "{}",
+          headers: { authorization: "Bearer admin-secret" },
+          method: "POST",
+        });
+
+        yield* Effect.promise(consumed.text.bind(consumed));
+
+        const unreadable = yield* serveDeploymentRequest(
+          h.service,
+          consumed,
+          tokens
+        );
+
+        expect(unreadable.status).toBe(400);
+        expect(yield* Effect.promise(unreadable.json.bind(unreadable))).toEqual(
+          {
+            code: "invalid_request",
+            error: "Unreadable body",
+          }
+        );
+      })
+  );
+
   it.effect("ControllerApi reads and writes the controller's routes", () =>
     Effect.gen(function* controller() {
       const h = yield* harness();
