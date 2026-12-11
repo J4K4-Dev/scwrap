@@ -18,7 +18,7 @@ import { Argument, Command, Flag, Prompt } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
-import { collectSource, createDeployer } from "./client.js";
+import { collectSource, createDeployer, Instance } from "./client.js";
 import {
   BuildRequest,
   ConnectionName,
@@ -38,17 +38,6 @@ import type {
   DeploymentCommand,
   DeploymentState,
 } from "./protocol.js";
-
-const Instance = Schema.URLFromString.check(
-  Schema.makeFilter(
-    (url) =>
-      url.protocol === "https:" &&
-      url.username === "" &&
-      url.password === "" &&
-      url.search === "" &&
-      url.hash === ""
-  )
-);
 
 const Release = Schema.Struct({
   id: Schema.NonEmptyString,

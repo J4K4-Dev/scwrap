@@ -21,7 +21,7 @@ import {
   HttpClientRequest,
 } from "effect/http";
 import type { HttpClientResponse } from "effect/http";
-import { HttpApiClient } from "effect/http-api";
+import { HttpApi, HttpApiClient } from "effect/http-api";
 import effectPackage from "effect/package.json" with { type: "json" };
 import { build } from "esbuild";
 import type { BuildOptions, Plugin, PluginBuild } from "esbuild";
@@ -40,8 +40,6 @@ import {
   ConnectionRequest,
   ControllerApi,
   DeploymentFailure,
-  DeploymentState,
-  DeploymentStatus,
   PlatformRollbackCommand,
   RemovalCommand,
   RollbackCommand,
@@ -557,21 +555,20 @@ const instanceClient =
       )
     );
 
-const rejectingUnknownFields =
-  <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
-  <A, E, R>(
-    effect: Effect.Effect<
-      readonly [A, HttpClientResponse.HttpClientResponse],
-      E,
-      R
-    >
-  ) =>
-    effect.pipe(
-      Effect.flatMap(([, response]) => response.json),
-      Effect.flatMap(
-        Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" })
-      )
-    );
+const { deployments } = ControllerApi.groups;
+
+const strict = { onExcessProperty: "error" } as const;
+
+const DeploymentApi = ControllerApi.add(
+  deployments.add(
+    deployments.endpoints.list.annotate(HttpApi.SuccessParseOptions, strict),
+    deployments.endpoints.deploy.annotate(HttpApi.SuccessParseOptions, strict),
+    deployments.endpoints.deployPlatform.annotate(
+      HttpApi.SuccessParseOptions,
+      strict
+    )
+  )
+);
 
 const untilConflictClears = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
@@ -600,36 +597,38 @@ const scraperParams = (id: string) => ({
   owner: id.slice(0, id.indexOf("/")),
 });
 
+export const Instance = Schema.URLFromString.check(
+  Schema.makeFilter(
+    (url) =>
+      url.protocol === "https:" &&
+      url.username === "" &&
+      url.password === "" &&
+      url.search === "" &&
+      url.hash === ""
+  )
+);
+
 export const createDeployer = (options: {
   readonly instance: string;
   readonly token: Redacted.Redacted;
 }) => {
   const transformClient = instanceClient(options.token);
 
-  const instance = Effect.gen(function* instance() {
-    const url = yield* Effect.try({
-      catch: () => new DeploymentFailure({ reason: "Invalid instance URL" }),
-      try: () => new URL(options.instance),
-    });
-
-    if (
-      url.protocol !== "https:" ||
-      url.username !== "" ||
-      url.password !== "" ||
-      url.search !== "" ||
-      url.hash !== ""
-    ) {
-      return yield* new DeploymentFailure({
-        reason: "Instance must be an HTTPS URL without credentials",
-      });
-    }
-
-    return url.href.replace(/\/$/u, "");
-  });
+  const instance = Schema.decodeEffect(Instance)(options.instance).pipe(
+    Effect.map((url) => url.href.replace(/\/$/u, "")),
+    Effect.mapError(
+      () =>
+        new DeploymentFailure({
+          reason: URL.canParse(options.instance)
+            ? "Instance must be an HTTPS URL without credentials"
+            : "Invalid instance URL",
+        })
+    )
+  );
 
   const controller = instance.pipe(
     Effect.flatMap((baseUrl) =>
-      HttpApiClient.make(ControllerApi, { baseUrl, transformClient })
+      HttpApiClient.make(DeploymentApi, { baseUrl, transformClient })
     )
   );
 
@@ -654,14 +653,8 @@ export const createDeployer = (options: {
       const api = yield* controller;
 
       return yield* api.deployments
-        .list({
-          query: { include: "isolation,runs" },
-          responseMode: "decoded-and-response",
-        })
-        .pipe(
-          Effect.catch(refused("Reading deployments")),
-          rejectingUnknownFields(DeploymentState)
-        );
+        .list({ query: { include: "isolation,runs" } })
+        .pipe(Effect.catch(refused("Reading deployments")));
     }
   );
 
@@ -694,18 +687,9 @@ export const createDeployer = (options: {
       "rollbackPlatform" in checked ||
       "users" in checked ||
       "clearAliases" in checked
-        ? api.deployments.deployPlatform({
-            payload: checked,
-            responseMode: "decoded-and-response",
-          })
-        : api.deployments.deploy({
-            payload: checked,
-            responseMode: "decoded-and-response",
-          })
-    ).pipe(
-      Effect.catch(refused("Deployment")),
-      rejectingUnknownFields(DeploymentStatus)
-    );
+        ? api.deployments.deployPlatform({ payload: checked })
+        : api.deployments.deploy({ payload: checked })
+    ).pipe(Effect.catch(refused("Deployment")));
   });
 
   const readUsers = Effect.fn("Deployment.readUsers")(function* readUsers() {
