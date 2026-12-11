@@ -76,7 +76,9 @@ services: Layer.mergeAll(browserUse({ connection: "eu" }), apifyProxy()),
 
 On every call of a private Scraper, the front desk uses its owner's own connection with that name, else the shared one. A Scraper shared as `run` or `edit`, and every `scwrap/` Scraper, uses only the shared one, never a person's keys ([Scraper IDs and sharing](infrastructure.md#scraper-ids-and-sharing)). Sharing a Scraper, or deploying a new Release of a shared one, fails with `no_shared_connection` when one of its connections has no shared counterpart; an admin adds one with `scwrap connect <provider> --share`. So a connection added, replaced or removed applies to the next call, without a redeploy. A call that no connection reaches is refused with `No <provider> connection named "<name>" reaches Scraper <id> …`, as a transport failure of that request.
 
-A build catches that earlier: it typechecks against `scwrap-connections.d.ts` for the deploying user ([Builds](deployment-service.md#builds)), so a name the user cannot reach fails it. `scwrap connections pull` writes the same file for your editor. Outside an instance, `Connection.local` provides every connection from the environment for scripts and tests ([Testing](../getting-started/testing-your-scraper.md)).
+The sharing check sees the `Connection.layer` calls the bundle makes when it loads in the inspection sandbox, including imported helpers, aliases and computed names. It can count a layer you construct but never use. It cannot see layers first constructed inside a Run. If the release Worker predates inspection, the controller logs a warning and the build reports it in diagnostics. The front desk still enforces shared-only access on every call.
+
+A build also typechecks against `scwrap-connections.d.ts` for the deploying user ([Builds](deployment-service.md#builds)), so a name the user cannot reach fails it. `scwrap connections pull` writes the same file for your editor. Outside an instance, `Connection.local` provides every connection from the environment for scripts and tests ([Testing](../getting-started/testing-your-scraper.md)).
 
 ### Connecting through a link
 

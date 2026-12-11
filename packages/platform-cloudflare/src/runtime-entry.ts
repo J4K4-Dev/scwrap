@@ -15,6 +15,7 @@ import { aiFetch, browserClose, browserOpen, firecrawlFetch, heldKeys, proxyFetc
 import { sandboxContract, verifiedArtifact } from "./release-contract.js";
 import { digest as artifactDigest } from "@scwrap/deploy/protocol";
 import { accessTokens } from "./bearer.js";
+import { inspectionSdk } from "./inspection-sdk.js";
 
 const secureRandom = SecureRandom.make(size => crypto.getRandomValues(new Uint8Array(size)));
 const run = effect => Effect.runPromise(effect.pipe(Effect.provideService(SecureRandom.SecureRandom, secureRandom)));
@@ -46,7 +47,13 @@ const loadSandbox = (env, name, releaseCode, globalOutbound) => env.LOADER.get(n
     compatibilityDate: '2026-11-12',
     compatibilityFlags: ['nodejs_compat'],
     mainModule: 'sandbox.mjs',
-    modules: {'sandbox.mjs':{js:__SANDBOX_SOURCE__},'release.mjs':{js:code},'scwrap-sdk.mjs':{js:shared}},
+    modules: {
+      'sandbox.mjs':{js:__SANDBOX_SOURCE__},
+      'release.mjs':{js:code},
+      ...(globalOutbound === null
+        ? {'scwrap-sdk.mjs':{js:inspectionSdk},'original-sdk.mjs':{js:shared}}
+        : {'scwrap-sdk.mjs':{js:shared}}),
+    },
     env: {},
     globalOutbound,
   };

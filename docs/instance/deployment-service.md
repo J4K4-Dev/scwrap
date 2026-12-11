@@ -170,6 +170,7 @@ The controller keeps its state in its Durable Object storage and its artifacts i
 | R2 key | Holds |
 | --- | --- |
 | `releases/<digest>.mjs` | A Release's Worker module. |
+| `requirements/<digest>.json` | The connection providers and names observed while loading that bundle in the network-free inspection sandbox. The controller can inspect an older bundle without its original source. |
 | `platform/<digest>.json` | A platform manifest. |
 | `builds/<buildId>/source.json` | The submitted files and entry, without `scwrap-connections.d.ts`. For a deploying build this also records its internal builder ID, submitting user and token name, and owner selection. |
 | `sources/<scraper-id>/<digest>.json` | The source of a Release a build deployed, with the build and the token name that deployed it. [`GET /scrapers/<id>/source`](http-api.md#get-scrapers-lt-id-gt-source) reads it. |

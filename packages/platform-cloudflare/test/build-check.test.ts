@@ -1,9 +1,12 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, FileSystem, Path } from "effect";
+import { buildSharedModule } from "@scwrap/deploy/client";
+import { Effect, FileSystem, Path, Schema } from "effect";
 
 import tsconfig from "../../deploy/src/build-tsconfig.json" with { type: "json" };
 import { checkSource } from "../src/build-check.js";
+import { ConnectionRequirements } from "../src/deployment-service.js";
+import { inspectionSdk } from "../src/inspection-sdk.js";
 import { scraperExample, scraperGuide } from "../src/scraper-guide.js";
 import { rowsIn } from "./documented.js";
 
@@ -112,18 +115,56 @@ describe("checkSource", () => {
   );
 
   it.effect(
-    "bundles the entry against the shared SDK module after it typechecks",
+    "inspects the bundled layers by provider and resolved name, ignoring comments and import spelling",
     () =>
       Effect.gen(function* bundles() {
         const result = yield* check(
-          (source) => ({ "hn-top.ts": source }),
+          (source) => ({
+            "hn-top.ts": `import { apifyProxy as proxy } from "@scwrap/platform-apify";
+import { Layer } from "effect";
+// browserUse({ connection: "unused" });
+${source.replace("services: FetchHttpClient.layer,", 'services: Layer.mergeAll(FetchHttpClient.layer, proxy({ connection: ["e", "u"].join("") }), proxy()),')}`,
+          }),
           "hn-top.ts"
         );
 
         expect(result.ok).toBe(true);
         expect(result.code).toContain('from"scwrap-sdk.mjs"');
         expect(result.code).toContain("hacker-news.firebaseio.com");
-      }).pipe(Effect.provide(NodeServices.layer))
+
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const file = yield* fs.makeTempFileScoped({ suffix: ".mjs" });
+
+        yield* fs.writeFileString(file, (yield* buildSharedModule()).content);
+
+        const sdk = inspectionSdk.replaceAll(
+          "./original-sdk.mjs",
+          (yield* path.toFileUrl(file)).href
+        );
+
+        const sdkUrl = `data:text/javascript;base64,${Buffer.from(sdk).toString("base64")}`;
+        const code = `${result.code?.replaceAll("scwrap-sdk.mjs", sdkUrl)}\nimport {Connection as inspected} from "${sdkUrl}"; export const requirements = inspected.requirements();`;
+
+        const loaded = yield* Effect.promise(
+          // oxlint-disable-next-line typescript/promise-function-async, anti-slop/no-unknown-returns -- Dynamic import is a Promise boundary; decode the namespace below.
+          (): Promise<unknown> =>
+            import(
+              `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`
+            )
+        );
+
+        expect(
+          yield* Schema.decodeUnknownEffect(
+            Schema.Struct({ requirements: ConnectionRequirements })
+          )(loaded)
+        ).toEqual({
+          requirements: [
+            { name: "eu", provider: "apify-proxy" },
+            { name: "default", provider: "apify-proxy" },
+          ],
+        });
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   );
 
   it.effect("typechecks and bundles the curated cheerio package", () =>

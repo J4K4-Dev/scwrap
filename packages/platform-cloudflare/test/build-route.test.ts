@@ -253,6 +253,7 @@ const instance = Effect.fn("instance")(function* instance(options: {
     identify: () =>
       Promise.resolve({
         maxRunDuration: null,
+        requirements: [{ name: "eu", provider: "browser-use" }],
         ...(options.identity ?? { id: "hn-top", revision: "v2" }),
       }),
     // oxlint-disable-next-line typescript/promise-function-async -- the fake release Worker answers like a service binding.
@@ -494,9 +495,13 @@ describe("serveBuildRequest", () => {
     "hands the bundle to the controller once, under the build's deployment",
     () =>
       Effect.gen(function* deploys() {
-        const { deployed, send } = yield* instance({ deploy: true });
+        const { bucket, deployed, send } = yield* instance({ deploy: true });
         const first = yield* send("ci-secret");
         const again = yield* send("ci-secret");
+
+        expect(
+          bucket.get(`requirements/${yield* digest(code)}.json`)?.value
+        ).toBe(JSON.stringify([{ name: "eu", provider: "browser-use" }]));
 
         expect(first).toEqual({
           body: {

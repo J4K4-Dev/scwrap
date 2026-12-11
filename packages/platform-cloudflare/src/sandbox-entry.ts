@@ -1,7 +1,7 @@
 export const sandboxEntry = `
 import { WorkerEntrypoint } from "cloudflare:workers";
 import * as release from "./release.mjs";
-import { Digest, Effect, Layer, Option, SecureRandom, Stream } from "scwrap-sdk.mjs";
+import { Connection, Digest, Effect, Layer, Option, SecureRandom, Stream } from "scwrap-sdk.mjs";
 import { definitionContract } from "./release-contract.js";
 import { requestLimit, sandboxFrames } from "./release-sandbox.js";
 
@@ -20,7 +20,7 @@ export class Release extends WorkerEntrypoint {
     return release.maxRunDuration ?? null;
   }
   identity() {
-    return {id:release.definition?.requests?.keys?.().next().value ?? null,revision:release.revision ?? null,maxRunDuration:release.maxRunDuration ?? null};
+    return {id:release.definition?.requests?.keys?.().next().value ?? null,revision:release.revision ?? null,maxRunDuration:release.maxRunDuration ?? null,requirements:Connection.requirements()};
   }
   run(input, {runId, settings, credentials, stopRequested, trace, traces, tracesProtocol}) {
     const stop = stopRequested?.dup?.() ?? stopRequested;

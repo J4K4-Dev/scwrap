@@ -133,6 +133,9 @@ export interface DeploymentCloud<R = never> {
 }
 
 export interface ReleaseRuns<R = never> {
+  readonly requirements?: (
+    code: string
+  ) => Effect.Effect<unknown, DeploymentError, R>;
   readonly active: Effect.Effect<
     readonly { readonly scraper: string }[],
     DeploymentError,
@@ -704,33 +707,12 @@ const adminOnlyAllowed = (
     Object.hasOwn(command, field)
   );
 
-const connectionCalls: readonly (readonly [
-  typeof ConnectionProvider.Type,
-  RegExp,
-])[] = [
-  ["apify-proxy", /\bapifyProxy\(/gu],
-  ["browser-run", /\bbrowserRun\(/gu],
-  ["browser-use", /\bbrowserUse\(/gu],
-  ["firecrawl", /\bfirecrawl\(/gu],
-  ["workers-ai", /\bAiGateway\.layerConfig\(/gu],
-];
+export const ConnectionRequirements = Schema.Array(
+  Schema.Struct({ name: ConnectionName, provider: ConnectionProvider })
+);
 
-const connectionsUsed = (files: Readonly<Record<string, string>>) =>
-  Object.values(files).flatMap((code) =>
-    connectionCalls.flatMap(([provider, call]) =>
-      [...code.matchAll(call)].map((match) => {
-        const rest = code.slice((match.index ?? 0) + match[0].length);
-        const options = rest.slice(0, rest.search(/\)\s*(?:[,;.)]|$)/u) + 1);
-
-        return {
-          name:
-            /\bconnection:\s*["'](?<name>[a-z0-9][a-z0-9-]*)["']/u.exec(options)
-              ?.groups?.name ?? "default",
-          provider,
-        };
-      })
-    )
-  );
+export const requirementsKey = (releaseDigest: string) =>
+  `requirements/${releaseDigest}.json`;
 
 const randomSecret = SecureRandom.SecureRandom.use((random) =>
   random.randomBytes(32)
@@ -744,10 +726,6 @@ const StoredTokenLink = Schema.Struct({
   hash: Schema.String,
   name: Schema.String,
   token: Schema.String,
-});
-
-const KeptFiles = Schema.Struct({
-  files: Schema.Record(Schema.String, Schema.String),
 });
 
 const plannedManifest = Effect.fnUntraced(function* plannedManifest(
@@ -988,43 +966,60 @@ export const deploymentService = Effect.fn("deploymentService")(
       Effect.map((entries) => entries ?? [])
     );
 
-    const sharedConnectionsOnly = Effect.fn("Deployment.sharedConnectionsOnly")(
-      function* sharedConnectionsOnly(
-        id: string,
-        releaseDigest: string,
-        deploymentId?: string
-      ) {
-        const bare = id.slice(id.indexOf("/") + 1);
+    const requirementsFor = Effect.fn("Deployment.requirementsFor")(
+      function* requirementsFor(releaseDigest: string) {
+        const key = requirementsKey(releaseDigest);
+        const saved = yield* artifacts.get(key);
 
-        const buildId = /^build-(?<buildId>.+?)(?:_[a-z0-9-]+)?$/u.exec(
-          deploymentId ?? ""
-        )?.groups?.buildId;
-
-        const staged =
-          buildId === undefined
-            ? undefined
-            : yield* artifacts.get(`builds/${buildId}/source.json`);
-
-        const kept =
-          staged ??
-          (yield* artifacts.get(`sources/${id}/${releaseDigest}.json`)) ??
-          (ownerOf(id) === instanceOwner
-            ? yield* artifacts.get(`sources/${bare}/${releaseDigest}.json`)
-            : undefined);
-
-        if (kept === undefined) {
-          return yield* Effect.void;
+        if (saved !== undefined) {
+          return yield* decode(ConnectionRequirements, saved);
         }
 
-        const { files } = yield* Schema.decodeEffect(
-          Schema.fromJsonString(KeptFiles)
-        )(kept).pipe(
-          Effect.mapError(() => invalid("Unreadable kept source", 503))
+        if (runs?.requirements === undefined) {
+          return null;
+        }
+
+        const code = yield* verifiedArtifact(
+          artifacts,
+          `releases/${releaseDigest}.mjs`,
+          releaseDigest,
+          "Release artifact missing"
         );
+
+        const inspected = yield* runs.requirements(code);
+
+        if (inspected === undefined) {
+          return null;
+        }
+
+        const requirements = yield* Schema.decodeUnknownEffect(
+          ConnectionRequirements
+        )(inspected).pipe(
+          Effect.mapError(() =>
+            invalid("Invalid Release connection requirements", 503)
+          )
+        );
+
+        yield* artifacts.put(key, JSON.stringify(requirements));
+
+        return requirements;
+      }
+    );
+
+    const sharedConnectionsOnly = Effect.fn("Deployment.sharedConnectionsOnly")(
+      function* sharedConnectionsOnly(releaseDigest: string) {
+        const requirements = yield* requirementsFor(releaseDigest);
+
+        if (requirements === null) {
+          return yield* Effect.logWarning(
+            "This platform cannot inspect Release connections",
+            releaseDigest
+          );
+        }
 
         const shared = (yield* connections).filter((entry) => entry.shared);
 
-        const missing = connectionsUsed(files).filter(
+        const missing = requirements.filter(
           (used) =>
             !shared.some(
               (entry) =>
@@ -1068,7 +1063,7 @@ export const deploymentService = Effect.fn("deploymentService")(
         }
 
         if (command.sharing !== "private") {
-          yield* sharedConnectionsOnly(id, release.digest);
+          yield* sharedConnectionsOnly(release.digest);
         }
 
         return installed.map((other) =>
@@ -1189,26 +1184,34 @@ export const deploymentService = Effect.fn("deploymentService")(
           caller === null ||
           may(caller, "deploy", id, current(id)?.sharing ?? undefined);
 
-        const replacing = (
+        const replacing = Effect.fnUntraced(function* replacing(
           identity: typeof ReleaseIdentity.Type & {
             readonly forkedFrom?: typeof ForkOrigin.Type | undefined;
           }
-        ) =>
-          [
+        ) {
+          const previous = current(identity.id);
+
+          const sharing =
+            ownerOf(identity.id) === instanceOwner
+              ? "run"
+              : (previous?.sharing ?? "private");
+
+          if (previous !== undefined && sharing !== "private") {
+            yield* sharedConnectionsOnly(identity.digest);
+          }
+
+          return [
             ...installed.filter((release) => release.id !== identity.id),
             stamped(
               {
                 ...identity,
-                forkedFrom:
-                  current(identity.id)?.forkedFrom ?? identity.forkedFrom,
-                sharing:
-                  ownerOf(identity.id) === instanceOwner
-                    ? "run"
-                    : (current(identity.id)?.sharing ?? "private"),
+                forkedFrom: previous?.forkedFrom ?? identity.forkedFrom,
+                sharing,
               },
               stamp
             ),
           ].toSorted((a, b) => a.id.localeCompare(b.id));
+        });
 
         if ("artifact" in command) {
           const owner = command.owner ?? caller?.user ?? instanceOwner;
@@ -1222,20 +1225,13 @@ export const deploymentService = Effect.fn("deploymentService")(
             );
           }
 
-          if (
-            current(id)?.sharing !== undefined &&
-            current(id)?.sharing !== "private"
-          ) {
-            yield* sharedConnectionsOnly(
-              id,
-              command.artifact.digest,
-              command.deploymentId
-            );
-          }
-
-          return replacing(
-            yield* retainRelease(command.artifact, id, artifacts)
+          const retained = yield* retainRelease(
+            command.artifact,
+            id,
+            artifacts
           );
+
+          return yield* replacing(retained);
         }
 
         if ("remove" in command) {
@@ -1263,13 +1259,13 @@ export const deploymentService = Effect.fn("deploymentService")(
             );
           }
 
-          return replacing(
-            yield* rolledBackRelease(
-              rollback,
-              command.revision,
-              current(rollback)
-            )
+          const restored = yield* rolledBackRelease(
+            rollback,
+            command.revision,
+            current(rollback)
           );
+
+          return yield* replacing(restored);
         }
 
         if ("share" in command) {

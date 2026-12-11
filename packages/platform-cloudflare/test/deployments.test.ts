@@ -295,6 +295,49 @@ describe("deploy service", () => {
       })
   );
 
+  it.effect(
+    "inspects and caches an older bundle without relying on its source",
+    () =>
+      Effect.gen(function* inspectRetained() {
+        const h = yield* harness();
+        const release = yield* artifact("quotes", "v1");
+        const anna = { admin: false, name: "anna/default", user: "anna" };
+
+        const installed = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: release,
+            deploymentId: "private",
+            expectedGeneration: h.initial.manifest.generation,
+          }),
+          anna
+        );
+
+        const service = yield* deploymentService(h.state, h.store, h.cloud, {
+          active: Effect.succeed([]),
+          requirements: (code) => {
+            expect(code).toBe(release.code);
+
+            return Effect.succeed([{ name: "eu", provider: "browser-use" }]);
+          },
+          stop: () => Effect.void,
+        });
+
+        const share = JSON.stringify({
+          deploymentId: "share",
+          expectedGeneration: installed.manifest.generation,
+          share: "anna/quotes",
+          sharing: "run",
+        });
+
+        expect(
+          (yield* Effect.flip(service.deploy(share, anna))).message
+        ).toContain('browser-use "eu"');
+        expect(
+          (yield* Effect.flip(h.service.deploy(share, anna))).message
+        ).toContain('browser-use "eu"');
+      })
+  );
+
   it.effect("refuses an artifact that no longer matches its digest", () =>
     Effect.gen(function* tampered() {
       const h = yield* harness();
@@ -2388,15 +2431,11 @@ describe("users and sharing", () => {
           )).status
         ).toBe(403);
 
-        h.artifacts.set(
-          `sources/anna/quotes/${quotes.digest}.json`,
-          JSON.stringify({
-            files: {
-              "quotes.ts":
-                'export default browserUse({ connection: "eu" }).pipe(x);',
-            },
-          })
-        );
+        const needsEu = JSON.stringify([
+          { name: "eu", provider: "browser-use" },
+        ]);
+
+        h.artifacts.set(`requirements/${quotes.digest}.json`, needsEu);
 
         const unshared = yield* refusal(
           { share: "anna/quotes", sharing: "run" },
@@ -2409,7 +2448,7 @@ describe("users and sharing", () => {
         expect(unshared.message).toContain('browser-use "eu"');
         expect(yield* listedBy("bob")).toEqual([]);
 
-        h.artifacts.delete(`sources/anna/quotes/${quotes.digest}.json`);
+        h.artifacts.delete(`requirements/${quotes.digest}.json`);
 
         yield* command(
           { share: "anna/quotes", sharing: "run" },
@@ -2423,18 +2462,9 @@ describe("users and sharing", () => {
             .status
         ).toBe(403);
 
-        const staged = (buildId: string, code: string) =>
-          h.artifacts.set(
-            `builds/${buildId}/source.json`,
-            JSON.stringify({ entry: "quotes.ts", files: { "quotes.ts": code } })
-          );
-
         const builtWithEu = yield* artifact("quotes", "v3");
 
-        staged(
-          "b3",
-          'export default browserUse({ connection: "eu" }).pipe(x);'
-        );
+        h.artifacts.set(`requirements/${builtWithEu.digest}.json`, needsEu);
 
         const builtUnshared = yield* refusal(
           { artifact: builtWithEu },
@@ -2451,7 +2481,13 @@ describe("users and sharing", () => {
 
         const builtPlain = yield* artifact("quotes", "v4");
 
-        staged("b4", "export default Deployment.worker({});");
+        h.artifacts.set(`requirements/${builtPlain.digest}.json`, "[]");
+        h.artifacts.set(
+          "builds/b4/source.json",
+          JSON.stringify({
+            files: { "quotes.ts": '// browserUse({ connection: "eu" });' },
+          })
+        );
         yield* command({ artifact: builtPlain }, anna, "build-b4");
 
         expect(

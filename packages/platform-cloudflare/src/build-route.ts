@@ -41,7 +41,11 @@ import {
 } from "./api-host.js";
 import { authorizedToken, isAdmin, may } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
-import { DeploymentError } from "./deployment-service.js";
+import {
+  ConnectionRequirements,
+  DeploymentError,
+  requirementsKey,
+} from "./deployment-service.js";
 import { statusErrorResponse, unauthorized } from "./error-body.js";
 
 interface Caller {
@@ -90,6 +94,7 @@ const Built = Schema.Struct({
 interface SandboxIdentity {
   readonly id: string | null;
   readonly maxRunDuration: number | null;
+  readonly requirements?: unknown;
   readonly revision: string | null;
 }
 
@@ -166,13 +171,31 @@ const releaseOf = Effect.fn("Build.release")(function* releaseOf(
     sdkVersion,
   }).pipe(Effect.mapError((issue) => `Invalid Release: ${issue.message}`));
 
+  const requirements = yield* Schema.decodeUnknownEffect(
+    Schema.UndefinedOr(ConnectionRequirements)
+  )(loaded.requirements).pipe(
+    Effect.mapError(() => "Invalid Release connection requirements")
+  );
+
   return {
     artifact,
-    warnings: [deprecationWarning(artifact)]
+    requirements,
+    warnings: [
+      deprecationWarning(artifact),
+      requirements === undefined
+        ? "Warning: this platform cannot inspect Release connections."
+        : "",
+    ]
       .filter((warning) => warning !== "")
       .join("\n"),
   };
 });
+
+const inBucket = <A>(operation: () => PromiseLike<A>) =>
+  Effect.tryPromise({
+    catch: () => unavailable("The artifact bucket did not answer"),
+    try: operation,
+  });
 
 const deployArtifact = Effect.fn("Build.deploy")(function* deployArtifact(
   route: BuildRoute,
@@ -180,7 +203,8 @@ const deployArtifact = Effect.fn("Build.deploy")(function* deployArtifact(
   buildId: string,
   artifact: typeof Artifact.Type,
   caller: Caller,
-  force: boolean
+  force: boolean,
+  requirements: typeof ConnectionRequirements.Type | undefined
 ) {
   const id = `${caller.owner}/${artifact.id}`;
   const authorization = request.headers.get("authorization") ?? "";
@@ -231,6 +255,17 @@ const deployArtifact = Effect.fn("Build.deploy")(function* deployArtifact(
     return { generation: state.generation };
   }
 
+  if (requirements !== undefined) {
+    yield* inBucket(
+      route.sources.put.bind(
+        undefined,
+        requirementsKey(artifact.digest),
+        JSON.stringify(requirements),
+        {}
+      )
+    );
+  }
+
   return yield* send("/deployments", {
     body: JSON.stringify({
       artifact,
@@ -269,12 +304,6 @@ const StagedSource = Schema.fromJsonString(
 );
 
 const stagedSourceKey = (buildId: string) => `builds/${buildId}/source.json`;
-
-const inBucket = <A>(operation: () => PromiseLike<A>) =>
-  Effect.tryPromise({
-    catch: () => unavailable("The artifact bucket did not answer"),
-    try: operation,
-  });
 
 const targetOf = Effect.fn("Build.target")(function* targetOf(
   route: BuildRoute,
@@ -451,7 +480,8 @@ const settle = Effect.fn("Build.settle")(function* settle(
     status.buildId,
     artifact,
     caller,
-    force === true
+    force === true,
+    release.success.requirements
   );
 
   if (!(deployed instanceof Response) || deployed.status === 200) {

@@ -365,6 +365,7 @@ describe("HttpApi definitions against today's handlers", () => {
           Promise.resolve({
             id: release.id,
             maxRunDuration: null,
+            requirements: [],
             revision: release.revision,
           }),
         sources: {
