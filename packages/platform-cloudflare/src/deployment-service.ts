@@ -39,6 +39,8 @@ import {
   Semaphore,
   Struct,
 } from "effect";
+import { SecureRandom } from "effect/crypto";
+import { Base64Url } from "effect/encoding";
 
 import { bootstrapAdmin, may, usersOf } from "./bearer.js";
 import { connectionBinding, sharedOwner } from "./connection-binding.js";
@@ -717,11 +719,12 @@ const connectionsUsed = (files: Readonly<Record<string, string>>) =>
     )
   );
 
-const urlSafe = (raw: Uint8Array) =>
-  btoa(String.fromCodePoint(...raw))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/u, "");
+const randomSecret = SecureRandom.SecureRandom.use((random) =>
+  random.randomBytes(32)
+).pipe(
+  Effect.map(Base64Url.encode),
+  Effect.provide(SecureRandom.layerWebCrypto)
+);
 
 const StoredTokenLink = Schema.Struct({
   expiresAt: Schema.Finite,
@@ -1829,12 +1832,7 @@ export const deploymentService = Effect.fn("deploymentService")(
           );
         }
 
-        const bytes = crypto.getRandomValues(new Uint8Array(32));
-
-        const requestId = btoa(String.fromCodePoint(...bytes))
-          .replaceAll("+", "-")
-          .replaceAll("/", "_")
-          .replace(/=+$/u, "");
+        const requestId = yield* randomSecret;
 
         const now = yield* Clock.currentTimeMillis;
 
@@ -1960,10 +1958,8 @@ export const deploymentService = Effect.fn("deploymentService")(
         return yield* invalid(`${user}/${label} exists; revoke it first`, 409);
       }
 
-      const bytes = crypto.getRandomValues(new Uint8Array(32));
-
-      const token = `scw_${urlSafe(bytes)}`;
-      const requestId = urlSafe(crypto.getRandomValues(new Uint8Array(32)));
+      const token = `scw_${yield* randomSecret}`;
+      const requestId = yield* randomSecret;
       const sha256 = yield* deploymentDigest(token);
 
       yield* changeUsers(

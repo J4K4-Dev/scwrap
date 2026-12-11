@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect";
+import { Hex } from "effect/encoding";
 import {
   HttpApi,
   HttpApiEndpoint,
@@ -583,9 +584,7 @@ export const digest = Effect.fn("Deployment.digest")(function* digest(
     ),
   });
 
-  return [...new Uint8Array(bytes)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
+  return Hex.encode(new Uint8Array(bytes));
 });
 
 const SecretVersion = Schema.Struct({
