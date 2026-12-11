@@ -1,6 +1,6 @@
 // @effect-diagnostics asyncFunction:off -- The fake relay stands in for the proxy Container's Promise-based fetch.
 import { describe, expect, it } from "@effect/vitest";
-import { Cause, Effect, Predicate, Tracer } from "effect";
+import { Cause, Effect, Latch, Predicate, Tracer } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
@@ -744,6 +744,105 @@ const who = (provider: Provider, connection: string) => ({
 });
 
 describe("front desk usage in spans", () => {
+  for (const ending of [
+    "cancel before pull",
+    "cancel mid-read",
+    "read error",
+  ]) {
+    it.effect(`reports proxy bytes once on ${ending}`, () =>
+      Effect.gen(function* proxyBytes() {
+        const desk = yield* frontDesk([apify("key")]);
+        const reason = new Error(ending);
+        const cancellations: unknown[] = [];
+        const secondPull = yield* Latch.make();
+        let pulls = 0;
+        let ends = 0;
+
+        const body = new ReadableStream<Uint8Array>(
+          {
+            cancel: (cause) => {
+              cancellations.push(cause);
+            },
+            pull: (controller) => {
+              pulls += 1;
+
+              if (pulls === 1) {
+                controller.enqueue(new Uint8Array(3));
+              } else if (ending === "read error") {
+                controller.error(reason);
+              } else {
+                secondPull.openUnsafe();
+              }
+            },
+          },
+          { highWaterMark: 0 }
+        );
+
+        const spans = yield* spanAttributes(
+          Effect.gen(function* consume() {
+            const response = yield* proxyFetch(
+              {
+                ...desk.env,
+                relay: async () =>
+                  await Promise.resolve(
+                    new Response(body, {
+                      headers: { [relayHeader.status]: "200" },
+                    })
+                  ),
+              },
+              identity,
+              "default",
+              outgoing(),
+              {},
+              () => {
+                ends += 1;
+              }
+            );
+
+            expect.assert(response.body !== null);
+
+            const reader = response.body.getReader();
+
+            if (ending !== "cancel before pull") {
+              const first = yield* Effect.promise(
+                async () => await reader.read()
+              );
+
+              expect(first.value).toEqual(new Uint8Array(3));
+            }
+
+            if (ending === "read error") {
+              yield* Effect.promise(async () => {
+                await expect(reader.read()).rejects.toBe(reason);
+              });
+            } else {
+              if (ending === "cancel mid-read") {
+                yield* secondPull.await;
+              }
+
+              yield* Effect.promise(async () => {
+                await reader.cancel(reason);
+              });
+            }
+          })
+        );
+
+        const beforePull = ending === "cancel before pull";
+        expect(pulls).toBe(beforePull ? 0 : 2);
+        expect(cancellations).toEqual(ending === "read error" ? [] : [reason]);
+        expect(ends).toBe(1);
+        expect(spans).toMatchObject([
+          {
+            attributes: {
+              "scwrap.usage.bytes": "page=2".length + (beforePull ? 0 : 3),
+            },
+            name: "Credentials.proxyFetch",
+          },
+        ]);
+      })
+    );
+  }
+
   it.effect(
     "records on each call's span who used which connection and the provider's usage, estimating Firecrawl Cloud credits only when the answer has none",
     () =>
