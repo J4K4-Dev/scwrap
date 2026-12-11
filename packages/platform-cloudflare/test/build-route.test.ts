@@ -387,6 +387,50 @@ const names = (tools: typeof ListedTools.Type.tools) =>
   tools.map(({ name }) => name).toSorted();
 
 describe("serveBuildRequest", () => {
+  it.effect(
+    "forwards malformed builds unchanged and keeps builder options out of staged source",
+    () =>
+      Effect.gen(function* submissions() {
+        const { built, route } = yield* instance({
+          deploy: false,
+          running: true,
+        });
+
+        const post = (body: string) =>
+          serveBuildRequest(
+            route,
+            new Request("https://instance.test/builds", {
+              body,
+              headers: { authorization: "Bearer ci-secret" },
+              method: "POST",
+            })
+          );
+
+        yield* post("{bad json");
+        yield* post('{ "files": false }');
+        expect(built).toEqual(["{bad json", '{ "files": false }']);
+        expect(yield* Effect.promise(route.builds.list)).toEqual([]);
+
+        const files = { "main.ts": "export default {};" };
+        yield* post(
+          JSON.stringify({
+            deploy: "no",
+            files,
+            future: { flag: true },
+            owner: "anna",
+          })
+        );
+        expect(built[2]).toContain('"future":{"flag":true}');
+        expect(built[2]).not.toContain('"owner"');
+        expect(
+          yield* Effect.promise(
+            route.sources.get.bind(undefined, "builds/b1/source.json")
+          )
+        ).toBe(JSON.stringify({ entry: "main.ts", files, owner: "anna" }));
+        expect(yield* Effect.promise(route.builds.list)).toEqual([]);
+      })
+  );
+
   it.effect("names the built Release without deploying it", () =>
     Effect.gen(function* check() {
       const { deployed, send } = yield* instance({ deploy: false });

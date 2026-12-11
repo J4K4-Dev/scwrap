@@ -429,24 +429,58 @@ const DeployBuild = Schema.fromJsonString(
   })
 );
 
-const BuildBody = Schema.fromJsonString(
-  Schema.StructWithRest(
-    Schema.Struct({
-      entry: Schema.optionalKey(Schema.String),
-      files: Schema.Record(Schema.String, Schema.String),
-    }),
-    [Schema.Record(Schema.String, Schema.Json)]
-  )
+const BuildBody = Schema.StructWithRest(
+  Schema.Struct({
+    entry: Schema.optionalKey(Schema.String),
+    files: Schema.Record(Schema.String, Schema.String),
+  }),
+  [Schema.Record(Schema.String, Schema.Json)]
 );
 
+const SubmittedOwner = Schema.Struct({ owner: Schema.optionalKey(UserName) });
+
+const submission = (text: string) => {
+  const parsed = Option.getOrUndefined(
+    Schema.decodeOption(Schema.fromJsonString(Schema.Unknown))(text)
+  );
+
+  const owner = Option.getOrUndefined(
+    Schema.decodeUnknownOption(SubmittedOwner)(parsed)
+  )?.owner;
+
+  const body = Schema.decodeUnknownOption(BuildBody)(parsed);
+
+  if (Option.isNone(body)) {
+    return { owner, source: undefined };
+  }
+
+  const { entry, files, owner: _owner, ...rest } = body.value;
+
+  const original = Object.fromEntries(
+    Object.entries(files).filter(([name]) => name !== connectionsFile)
+  );
+
+  const names = Object.keys(original).toSorted();
+
+  return {
+    owner,
+    source: {
+      entry: entry ?? (names.length === 1 ? names[0] : undefined),
+      files: original,
+      names,
+      rest,
+    },
+  };
+};
+
+type Source = NonNullable<ReturnType<typeof submission>["source"]>;
+
 const withConnections = Effect.fn("Build.connections")(
-  function* withConnections(route: BuildRoute, request: Request, body: string) {
-    const parsed = Schema.decodeUnknownOption(BuildBody)(body);
-
-    if (Option.isNone(parsed)) {
-      return body;
-    }
-
+  function* withConnections(
+    route: BuildRoute,
+    request: Request,
+    { entry, files, rest }: Source
+  ) {
     const response = yield* call(
       // oxlint-disable-next-line typescript/promise-function-async -- the controller is a Durable Object stub, a Promise boundary.
       () =>
@@ -466,27 +500,12 @@ const withConnections = Effect.fn("Build.connections")(
       "The deployment controller"
     );
 
-    const { entry, files, owner: _owner, ...rest } = parsed.value;
-    const names = Object.keys(files).filter((name) => name !== connectionsFile);
-
     return JSON.stringify({
       ...rest,
-      entry: entry ?? (names.length === 1 ? names[0] : undefined),
+      entry,
       files: { ...files, [connectionsFile]: connectionsDeclaration(list) },
     });
   }
-);
-
-const Submitted = Schema.fromJsonString(
-  Schema.Struct({
-    deploy: Schema.optionalKey(Schema.Boolean),
-    entry: Schema.optionalKey(Schema.String),
-    files: Schema.Record(Schema.String, Schema.String),
-  })
-);
-
-const SubmittedOwner = Schema.fromJsonString(
-  Schema.Struct({ owner: Schema.optionalKey(UserName) })
 );
 
 const Answered = Schema.Struct({
@@ -645,27 +664,13 @@ const stageSource = Effect.fn("Build.stageSource")(
   function* stageSource(
     route: BuildRoute,
     response: Response,
-    submitted: string
+    { entry, files }: Source,
+    owner: string | undefined
   ) {
-    const parsed = Schema.decodeUnknownOption(BuildBody)(submitted);
-
     if (
       (response.status !== 200 && response.status !== 202) ||
-      Option.isNone(parsed)
+      entry === undefined
     ) {
-      return;
-    }
-
-    const files = Object.fromEntries(
-      Object.entries(parsed.value.files).filter(
-        ([name]) => name !== connectionsFile
-      )
-    );
-
-    const names = Object.keys(files);
-    const entry = parsed.value.entry ?? (names.length === 1 ? names[0] : null);
-
-    if (entry === undefined || entry === null) {
       return;
     }
 
@@ -674,10 +679,6 @@ const stageSource = Effect.fn("Build.stageSource")(
       BuildStatus,
       "The builder"
     );
-
-    const owner = Option.getOrUndefined(
-      Schema.decodeUnknownOption(SubmittedOwner)(submitted)
-    )?.owner;
 
     const source: typeof StagedSource.Type = { entry, files };
 
@@ -787,38 +788,36 @@ const submitBuild = Effect.fn("Build.submit")(function* submitBuild() {
     try: request.text.bind(request),
   });
 
-  const body = yield* withConnections(route, request, submitted);
+  const { owner, source } = submission(submitted);
+
+  const body =
+    source === undefined
+      ? submitted
+      : yield* withConnections(route, request, source);
 
   const response = yield* forward(current, request.url, {
     body,
     method: "POST",
   });
 
-  yield* stageSource(route, response, submitted);
-
-  const owner = Option.getOrUndefined(
-    Schema.decodeUnknownOption(SubmittedOwner)(submitted)
-  )?.owner;
+  if (source !== undefined) {
+    yield* stageSource(route, response, source, owner);
+  }
 
   const settled = yield* settle(route, request, response, { ...token, owner });
 
-  const parsed = Schema.decodeUnknownOption(Submitted)(submitted);
-
-  if (Option.isNone(parsed)) {
+  if (
+    source === undefined ||
+    !Schema.is(Schema.UndefinedOr(Schema.Boolean))(source.rest.deploy)
+  ) {
     return passThrough(settled);
   }
 
-  const { deploy, entry, files } = parsed.value;
-
-  const names = Object.keys(files)
-    .filter((name) => name !== connectionsFile)
-    .toSorted();
-
   return passThrough(
     yield* remember(route, settled, {
-      deploy: deploy === true,
-      entry: entry ?? (names.length === 1 ? (names[0] ?? null) : null),
-      files: names,
+      deploy: source.rest.deploy === true,
+      entry: source.entry ?? null,
+      files: source.names,
       submittedAt: yield* Clock.currentTimeMillis,
       token: token.name,
     })
