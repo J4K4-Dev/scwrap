@@ -21,9 +21,18 @@ import {
   UserName,
 } from "@scwrap/deploy/protocol";
 import type { RemovalCommand, RollbackCommand } from "@scwrap/deploy/protocol";
-import { Cause, Effect, Layer, Option, Predicate, Schema } from "effect";
+import {
+  Cause,
+  Effect,
+  Layer,
+  Option,
+  Predicate,
+  Schema,
+  Stream,
+} from "effect";
 import type { Types } from "effect";
 import { McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
+import { Sse } from "effect/encoding";
 import {
   HttpClient,
   HttpClientError,
@@ -293,14 +302,17 @@ export interface McpRoute extends BuildRoute {
   readonly release: (request: Request) => Promise<Response>;
 }
 
+const releaseRequestId = 1;
+
 const RpcAnswer = <S extends Schema.Top & { readonly DecodingServices: never }>(
   result: S
 ) =>
   Schema.fromJsonString(
     Schema.Union([
-      Schema.Struct({ result }),
+      Schema.Struct({ id: Schema.Literal(releaseRequestId), result }),
       Schema.Struct({
         error: Schema.Struct({ code: Schema.Int, message: Schema.String }),
+        id: Schema.Literal(releaseRequestId),
       }),
     ])
   );
@@ -323,6 +335,33 @@ const refusedCall = (error: {
 
 const releaseFailed = () =>
   new McpSchema.InternalError({ message: "The release Worker did not answer" });
+
+const releaseMessages = (response: Response) => {
+  const { body } = response;
+  const mediaType = response.headers.get("content-type")?.split(";", 1)[0];
+
+  if (
+    body !== null &&
+    mediaType?.trim().toLowerCase() === "text/event-stream"
+  ) {
+    return Stream.fromReadableStream({
+      evaluate: () => body,
+      onError: releaseFailed,
+    }).pipe(
+      Stream.decodeText(),
+      Stream.pipeThroughChannel(Sse.decode()),
+      Stream.map((event) => event.data),
+      Stream.mapError(releaseFailed)
+    );
+  }
+
+  return Stream.fromEffect(
+    Effect.tryPromise({
+      catch: releaseFailed,
+      try: response.text.bind(response),
+    })
+  );
+};
 
 const runTools = (route: McpRoute, request: Request) => {
   const version = McpProtocol.v2026_07_28.protocolVersion;
@@ -351,7 +390,7 @@ const runTools = (route: McpRoute, request: Request) => {
         route.release(
           new Request(new URL("/mcp", request.url), {
             body: JSON.stringify({
-              id: 1,
+              id: releaseRequestId,
               jsonrpc: "2.0",
               method,
               params: {
@@ -377,19 +416,11 @@ const runTools = (route: McpRoute, request: Request) => {
           response.status === 401 ? notCallersTool() : releaseFailed()
       ),
       Effect.flatMap((response) =>
-        Effect.tryPromise({
-          catch: releaseFailed,
-          // oxlint-disable-next-line typescript/promise-function-async -- text reads the response body, a Promise boundary.
-          try: () => response.text(),
-        })
-      ),
-      Effect.flatMap((text) =>
-        Schema.decodeUnknownEffect(answer)(
-          text
-            .split("\n")
-            .find((line) => line.startsWith("data: "))
-            ?.slice(6) ?? text
-        ).pipe(Effect.mapError(releaseFailed))
+        releaseMessages(response).pipe(
+          Stream.filterMap(Schema.decodeUnknownResult(answer)),
+          Stream.runHead,
+          Effect.flatMap((message) => Effect.fromOption(message, releaseFailed))
+        )
       )
     );
   };
