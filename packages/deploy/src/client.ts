@@ -10,12 +10,14 @@ import {
   Option,
   Predicate,
   Redacted,
+  Result,
   Schedule,
   Schema,
   Stream,
 } from "effect";
 import {
   FetchHttpClient,
+  Headers,
   HttpClient,
   HttpClientError,
   HttpClientRequest,
@@ -517,37 +519,33 @@ const buildRefused = (
 
 const buildWait = "10 minutes";
 
-const servedRetries = 24;
+const untilServed = Schedule.recurs(24).pipe(
+  Schedule.setInputType<HttpClientResponse.HttpClientResponse>(),
+  Schedule.modifyDelay(({ input }) => {
+    const header = input.headers["retry-after"];
 
-const notServedYetWait = (response: HttpClientResponse.HttpClientResponse) => {
-  const seconds = Number(response.headers["retry-after"]);
+    if (input.status !== 503 || header === undefined) {
+      return Effect.succeed(Duration.zero);
+    }
 
-  return response.status === 503 && Number.isInteger(seconds) && seconds > 0
-    ? Duration.seconds(Math.min(seconds, 30))
-    : undefined;
-};
+    const parsed = Headers.parseRetryAfter(header);
+
+    return Effect.succeed(
+      Result.isSuccess(parsed) && Predicate.isTagged(parsed.success, "Duration")
+        ? Duration.min(parsed.success.duration, Duration.seconds(30))
+        : Duration.zero
+    );
+  }),
+  Schedule.while(({ duration }) => !Duration.isZero(duration))
+);
 
 const instanceClient =
   (token: Redacted.Redacted) => (client: HttpClient.HttpClient) =>
     client.pipe(
       HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
       HttpClient.transform((response) =>
-        Effect.gen(function* untilServed() {
-          let answered = yield* response;
-
-          for (let attempt = 0; attempt < servedRetries; attempt += 1) {
-            const wait = notServedYetWait(answered);
-
-            if (wait === undefined) {
-              break;
-            }
-
-            yield* Effect.sleep(wait);
-            answered = yield* response;
-          }
-
-          return answered;
-        }).pipe(
+        response.pipe(
+          Effect.repeat({ schedule: untilServed }),
           Effect.provideService(FetchHttpClient.RequestInit, {
             redirect: "error",
           })

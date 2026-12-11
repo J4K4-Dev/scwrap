@@ -981,20 +981,22 @@ it.effect(
       ).toMatchObject({ status: "active" });
       expect(served.asked.count).toBe(4);
 
-      const unavailable = instanceAnswering(1);
+      for (const delay of [undefined, "0", "1e1", "0x10"]) {
+        const unavailable = instanceAnswering(1, delay);
 
-      expect(
-        String(
-          yield* Effect.flip(
-            deployer
-              .submit(removal)
-              .pipe(
-                Effect.provideService(HttpClient.HttpClient, unavailable.http)
-              )
+        expect(
+          String(
+            yield* Effect.flip(
+              deployer
+                .submit(removal)
+                .pipe(
+                  Effect.provideService(HttpClient.HttpClient, unavailable.http)
+                )
+            )
           )
-        )
-      ).toContain("HTTP 503");
-      expect(unavailable.asked.count).toBe(1);
+        ).toContain("HTTP 503");
+        expect(unavailable.asked.count).toBe(1);
+      }
     })
 );
 
