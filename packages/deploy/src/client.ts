@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import nodePath from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { RunsApi } from "@scwrap/client/protocol";
+import { ServedRunsApi } from "@scwrap/client/protocol";
 import {
   Duration,
   Effect,
@@ -638,16 +638,6 @@ export const createDeployer = (options: {
     )
   );
 
-  const send = Effect.fn("Deployment.send")(function* send(
-    request: (url: string) => HttpClientRequest.HttpClientRequest,
-    route: string
-  ) {
-    const baseUrl = yield* instance;
-    const client = transformClient(yield* HttpClient.HttpClient);
-
-    return yield* client.execute(request(`${baseUrl}${route}`));
-  });
-
   const readDeployments = Effect.fn("Deployment.readDeployments")(
     function* readDeployments() {
       const api = yield* controller;
@@ -914,7 +904,7 @@ export const createDeployer = (options: {
 
   const runs = instance.pipe(
     Effect.flatMap((baseUrl) =>
-      HttpApiClient.make(RunsApi, { baseUrl, transformClient })
+      HttpApiClient.make(ServedRunsApi, { baseUrl, transformClient })
     )
   );
 
@@ -930,42 +920,18 @@ export const createDeployer = (options: {
       Effect.flatMap(resultOf)
     );
 
-  const bareIdAnswer = Effect.fn("Deployment.bareIdAnswer")(
-    function* bareIdAnswer(
-      what: string,
-      request: (url: string) => HttpClientRequest.HttpClientRequest,
-      route: string
-    ) {
-      const response = yield* send(request, route);
-
-      if (response.status < 200 || response.status >= 300) {
-        return yield* rejected(what, response);
-      }
-
-      return yield* response.json;
-    }
-  );
-
   const readSource = Effect.fn("Deployment.readSource")(function* readSource(
     id: string,
     releaseDigest?: string
   ) {
-    if (!id.includes("/")) {
-      return yield* bareIdAnswer(
-        `Reading the source of ${id}`,
-        HttpClientRequest.get,
-        `/scrapers/${encodeURIComponent(id)}/source${releaseDigest === undefined ? "" : `?digest=${encodeURIComponent(releaseDigest)}`}`
-      ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(ScraperSource)));
-    }
-
     const api = yield* runs;
+    const query = releaseDigest === undefined ? {} : { digest: releaseDigest };
 
-    const source = yield* api.runs
-      .source({
-        params: scraperParams(id),
-        query: releaseDigest === undefined ? {} : { digest: releaseDigest },
-      })
-      .pipe(Effect.catch(refused(`Reading the source of ${id}`)));
+    const source = yield* (
+      id.includes("/")
+        ? api.runs.source({ params: scraperParams(id), query })
+        : api.oneSegmentId.source({ params: { id }, query })
+    ).pipe(Effect.catch(refused(`Reading the source of ${id}`)));
 
     return yield* Schema.decodeUnknownEffect(ScraperSource)(source);
   });
@@ -974,24 +940,27 @@ export const createDeployer = (options: {
     id: string,
     input: Schema.Json
   ) {
+    const api = yield* runs;
+
     if (!id.includes("/")) {
-      return yield* bareIdAnswer(
-        `Running ${id}`,
-        (url) =>
-          HttpClientRequest.post(url).pipe(
-            HttpClientRequest.bodyText(
-              JSON.stringify(input),
-              "application/json"
-            )
-          ),
-        `/scrapers/${encodeURIComponent(id)}/run`
-      ).pipe(
+      const response = yield* api.oneSegmentId
+        .run({
+          headers: {},
+          params: { id },
+          payload: input,
+          responseMode: "response-only",
+        })
+        .pipe(Effect.catch(refused(`Running ${id}`)));
+
+      if (response.status < 200 || response.status >= 300) {
+        return yield* rejected(`Running ${id}`, response);
+      }
+
+      return yield* response.json.pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
         Effect.flatMap(resultOf)
       );
     }
-
-    const api = yield* runs;
 
     return yield* api.runs
       .run({

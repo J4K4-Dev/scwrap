@@ -103,3 +103,35 @@ export const RunsApi = HttpApi.make("runs").add(
     )
     .middleware(RunToken)
 );
+
+const oneSegmentId = { id: Schema.String };
+
+export const ServedRunsApi = RunsApi.add(
+  HttpApiGroup.make("oneSegmentId")
+    .add(
+      HttpApiEndpoint.get("describe", "/scrapers/:id", {
+        params: oneSegmentId,
+        success: ScraperDetails,
+      }),
+      HttpApiEndpoint.get("source", "/scrapers/:id/source", {
+        params: oneSegmentId,
+        query: { digest: Schema.optionalKey(Schema.String) },
+        success: Schema.Json,
+      }),
+      HttpApiEndpoint.get("list", "/scrapers/:id/runs", {
+        params: oneSegmentId,
+        query: {
+          cursor: Schema.optionalKey(Schema.String),
+          limit: Schema.optionalKey(Schema.Int),
+        },
+        success: RunList,
+      }),
+      HttpApiEndpoint.post("run", "/scrapers/:id/run", {
+        headers: { "idempotency-key": Schema.optionalKey(Schema.String) },
+        params: oneSegmentId,
+        payload: Schema.Json,
+        success: [ResultRecord.pipe(HttpApiSchema.status(202)), ResultRecord],
+      })
+    )
+    .middleware(RunToken)
+);

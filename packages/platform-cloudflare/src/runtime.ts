@@ -1,10 +1,4 @@
-import {
-  ResultRecord,
-  RunList,
-  RunsApi,
-  RunToken,
-  ScraperDetails,
-} from "@scwrap/client/protocol";
+import { ResultRecord, RunToken, ServedRunsApi } from "@scwrap/client/protocol";
 import { digest, KeptSource, ownerOf } from "@scwrap/deploy/protocol";
 import type { PlatformError } from "effect";
 import {
@@ -20,12 +14,7 @@ import {
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { HttpRouter, HttpServer, HttpTraceContext } from "effect/http";
-import {
-  HttpApiBuilder,
-  HttpApiEndpoint,
-  HttpApiGroup,
-  HttpApiSchema,
-} from "effect/http-api";
+import { HttpApiBuilder } from "effect/http-api";
 
 import {
   errorFor,
@@ -846,38 +835,6 @@ const resultItems = Effect.fnUntraced(function* resultItems(
     Stream.encodeText
   );
 });
-
-const oneSegmentId = { id: Schema.String };
-
-const ServedRunsApi = RunsApi.add(
-  HttpApiGroup.make("oneSegmentId")
-    .add(
-      HttpApiEndpoint.get("describe", "/scrapers/:id", {
-        params: oneSegmentId,
-        success: ScraperDetails,
-      }),
-      HttpApiEndpoint.get("source", "/scrapers/:id/source", {
-        params: oneSegmentId,
-        query: { digest: Schema.optionalKey(Schema.String) },
-        success: Schema.Json,
-      }),
-      HttpApiEndpoint.get("list", "/scrapers/:id/runs", {
-        params: oneSegmentId,
-        query: {
-          cursor: Schema.optionalKey(Schema.String),
-          limit: Schema.optionalKey(Schema.Int),
-        },
-        success: RunList,
-      }),
-      HttpApiEndpoint.post("run", "/scrapers/:id/run", {
-        headers: { "idempotency-key": Schema.optionalKey(Schema.String) },
-        params: oneSegmentId,
-        payload: Schema.Json,
-        success: [ResultRecord.pipe(HttpApiSchema.status(202)), ResultRecord],
-      })
-    )
-    .middleware(RunToken)
-);
 
 const RunsCall = Context.Service<{
   readonly env: RuntimeEnvironment;

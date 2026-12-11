@@ -1071,6 +1071,34 @@ it.effect(
     )
 );
 
+it.effect(
+  "runs a bare alias against an instance returning a partial record",
+  () =>
+    Effect.gen(function* alias() {
+      const client = createDeployer({
+        instance: "https://instance.example/base",
+        token: Redacted.make("test"),
+      });
+
+      const record = { resultId: "old", status: "running" };
+
+      const http = HttpClient.make((request) => {
+        expect(sentUrl(request)).toBe(
+          "https://instance.example/base/scrapers/catalog/run"
+        );
+        expect(request.method).toBe("POST");
+
+        return answer(request, record, 202);
+      });
+
+      expect(
+        yield* client
+          .startRun("catalog", {})
+          .pipe(Effect.provideService(HttpClient.HttpClient, http))
+      ).toEqual({ ...record, record });
+    })
+);
+
 const runRecord = (resultId: string, status: string) => ({
   count: 2,
   digest: "d".repeat(64),
