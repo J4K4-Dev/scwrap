@@ -160,6 +160,19 @@ const ConnectionEntries = Schema.Array(
   Schema.Struct({ ...ConnectionEntry.fields, binding: Schema.String })
 );
 
+const Rotation = Schema.Struct({
+  connections: Schema.optionalKey(ConnectionEntries),
+  link: Schema.optionalKey(
+    Schema.Struct({ connection: ConnectionEntry, hash: Schema.String })
+  ),
+  previous: Schema.String,
+  tag: Schema.String,
+  versionId: Schema.optionalKey(Schema.String),
+});
+
+type RotationCommit = Record<"active" | "rotating", string> &
+  Partial<Record<"connections" | "connection-links", string>>;
+
 const linkLifetimeMillis = 30 * 60_000;
 
 const linkRetentionMillis = 24 * 60 * 60_000;
@@ -1417,6 +1430,108 @@ export const deploymentService = Effect.fn("deploymentService")(
       return intent;
     });
 
+    const links = read("connection-links", Schema.Array(StoredLink)).pipe(
+      Effect.map((stored) => stored ?? [])
+    );
+
+    const finishRotation = Effect.fn("Deployment.finishRotation")(
+      function* finishRotation(
+        active: typeof Manifest.Type,
+        rotation: typeof Rotation.Type,
+        versionId: string
+      ) {
+        const current = yield* cloud.current;
+
+        if (current !== versionId) {
+          if (current !== rotation.previous) {
+            return yield* invalid(
+              "Worker changed outside the deployment controller",
+              409
+            );
+          }
+
+          yield* cloud.activate(versionId, "deferred");
+
+          if (
+            (yield* currentUntil((version) => version === versionId)) !==
+            versionId
+          ) {
+            return yield* invalid("Rotated version not yet visible", 503);
+          }
+        }
+
+        const { connections: entries, link } = rotation;
+
+        const updates: RotationCommit = {
+          active: JSON.stringify({ ...active, versionId }),
+          rotating: "null",
+        };
+
+        if (entries !== undefined) {
+          updates.connections = JSON.stringify(entries);
+        }
+
+        if (link !== undefined) {
+          updates["connection-links"] = JSON.stringify(
+            (yield* links).map((item) =>
+              item.hash === link.hash
+                ? { ...item, connection: link.connection }
+                : item
+            )
+          );
+        }
+
+        return yield* state.commit(updates);
+      }
+    );
+
+    const recoverRotation = Effect.gen(function* recoverRotation() {
+      const rotation = yield* read(
+        "rotating",
+        Schema.NullOr(Schema.Union([Schema.String, Rotation]))
+      );
+
+      if (rotation === undefined || rotation === null) {
+        return yield* Effect.void;
+      }
+
+      const active = yield* read("active", Manifest);
+
+      const previous = Schema.is(Schema.String)(rotation)
+        ? rotation
+        : rotation.previous;
+
+      if (active?.versionId !== previous) {
+        return yield* invalid(
+          "Worker changed outside the deployment controller",
+          409
+        );
+      }
+
+      if (!Schema.is(Schema.String)(rotation)) {
+        const versionId =
+          rotation.versionId ?? (yield* cloud.find(rotation.tag));
+
+        if (versionId !== null) {
+          yield* state.put(
+            "rotating",
+            JSON.stringify({ ...rotation, versionId })
+          );
+
+          return yield* finishRotation(active, rotation, versionId);
+        }
+      }
+
+      if ((yield* cloud.current) !== previous) {
+        return yield* invalid(
+          "Worker changed outside the deployment controller",
+          409
+        );
+      }
+
+      return yield* state.put("rotating", "null");
+    });
+
     const deploy = Effect.fn("Deployment.deploy")(function* deploy(
       body: string,
       caller: Caller | null
@@ -1444,6 +1559,8 @@ export const deploymentService = Effect.fn("deploymentService")(
       if (existing !== undefined && existing.phase !== "rejected") {
         return yield* reconcile(existing);
       }
+
+      yield* recoverRotation;
 
       const pending = yield* read("pending", Schema.NullOr(Schema.String));
 
@@ -1544,7 +1661,11 @@ export const deploymentService = Effect.fn("deploymentService")(
     });
 
     const writeSecret = Effect.fn("Deployment.writeSecret")(
-      function* writeSecret(name: string, value: string | null) {
+      function* writeSecret(
+        name: string,
+        value: string | null,
+        changes: Pick<typeof Rotation.Type, "connections" | "link"> = {}
+      ) {
         const pending = yield* read("pending", Schema.NullOr(Schema.String));
 
         if (pending !== undefined && pending !== null) {
@@ -1563,42 +1684,36 @@ export const deploymentService = Effect.fn("deploymentService")(
           );
         }
 
-        const rotating = yield* read("rotating", Schema.NullOr(Schema.String));
-        const previous = rotating ?? active.versionId;
-        const before = yield* cloud.current;
-
-        if (before !== previous && before !== active.versionId) {
+        if ((yield* cloud.current) !== active.versionId) {
           return yield* invalid(
             "Worker changed outside the deployment controller",
             409
           );
         }
 
-        yield* state.put("rotating", JSON.stringify(previous));
-
         const assembled = yield* assembleDeployment(active, artifacts);
+
+        const rotation = {
+          ...changes,
+          previous: active.versionId,
+          tag: `secret-${yield* randomSecret}`,
+        };
+
+        yield* state.put("rotating", JSON.stringify(rotation));
 
         const versionId = yield* cloud.uploadSecret(
           assembled.platform,
           assembled.modules,
-          `secret-${name}-${yield* Clock.currentTimeMillis}`,
+          rotation.tag,
           name,
           value
         );
 
-        yield* cloud.activate(versionId, "deferred");
-
-        if (
-          (yield* currentUntil((version) => version === versionId)) !==
-          versionId
-        ) {
-          return yield* invalid("Rotated version not yet visible", 503);
-        }
-
-        yield* state.commit({
-          active: JSON.stringify({ ...active, versionId }),
-          rotating: "null",
-        });
+        yield* state.put(
+          "rotating",
+          JSON.stringify({ ...rotation, versionId })
+        );
+        yield* finishRotation(active, rotation, versionId);
 
         return { generation: active.generation, name, versionId };
       }
@@ -1625,12 +1740,15 @@ export const deploymentService = Effect.fn("deploymentService")(
         return yield* invalid("A secret value cannot be empty");
       }
 
+      yield* recoverRotation;
+
       return yield* writeSecret(name, value);
     });
 
     const connect = Effect.fn("Deployment.connect")(function* connect(
       token: { readonly name: string; readonly admin: boolean },
-      body: string
+      body: string,
+      linkHash?: string
     ) {
       const request = yield* decode(ConnectionRequest, body);
       const secretSchema = ConnectionSecret[request.provider];
@@ -1649,6 +1767,8 @@ export const deploymentService = Effect.fn("deploymentService")(
       if (shared && !token.admin) {
         return yield* invalid("Only the admin token shares a connection", 403);
       }
+
+      yield* recoverRotation;
 
       const existing = yield* connections;
 
@@ -1699,19 +1819,22 @@ export const deploymentService = Effect.fn("deploymentService")(
         shared,
       };
 
+      const connection = Struct.omit(entry, ["binding"]);
+
+      const updated = [
+        ...existing.filter((other) => other.binding !== entry.binding),
+        entry,
+      ];
+
       yield* writeSecret(
         entry.binding,
-        JSON.stringify({ ...Struct.omit(entry, ["binding"]), secret })
-      );
-      yield* state.put(
-        "connections",
-        JSON.stringify([
-          ...existing.filter((other) => other.binding !== entry.binding),
-          entry,
-        ])
+        JSON.stringify({ ...connection, secret }),
+        linkHash === undefined
+          ? { connections: updated }
+          : { connections: updated, link: { connection, hash: linkHash } }
       );
 
-      return Struct.omit(entry, ["binding"]);
+      return connection;
     });
 
     const disconnect = Effect.fn("Deployment.disconnect")(function* disconnect(
@@ -1720,6 +1843,8 @@ export const deploymentService = Effect.fn("deploymentService")(
       name: string,
       owner: string
     ) {
+      yield* recoverRotation;
+
       const existing = yield* connections;
 
       const entry = existing.find(
@@ -1743,18 +1868,12 @@ export const deploymentService = Effect.fn("deploymentService")(
         );
       }
 
-      yield* writeSecret(entry.binding, null);
-      yield* state.put(
-        "connections",
-        JSON.stringify(existing.filter((other) => other !== entry))
-      );
+      yield* writeSecret(entry.binding, null, {
+        connections: existing.filter((other) => other !== entry),
+      });
 
       return Struct.omit(entry, ["binding"]);
     });
-
-    const links = read("connection-links", Schema.Array(StoredLink)).pipe(
-      Effect.map((stored) => stored ?? [])
-    );
 
     const saveLinks = Effect.fnUntraced(function* saveLinks(
       kept: readonly (typeof StoredLink.Type)[]
@@ -1787,6 +1906,8 @@ export const deploymentService = Effect.fn("deploymentService")(
     });
 
     const findLink = Effect.fnUntraced(function* findLink(requestId: string) {
+      yield* recoverRotation;
+
       const hash = yield* deploymentDigest(requestId);
       const stored = yield* links;
       const link = stored.find((other) => other.hash === hash);
@@ -1798,7 +1919,7 @@ export const deploymentService = Effect.fn("deploymentService")(
         );
       }
 
-      return { link, stored };
+      return link;
     });
 
     const requestConnection = Effect.fn("Deployment.requestConnection")(
@@ -1863,7 +1984,7 @@ export const deploymentService = Effect.fn("deploymentService")(
 
     const completeConnection = Effect.fn("Deployment.completeConnection")(
       function* completeConnection(requestId: string, key: string) {
-        const { link, stored } = yield* findLink(requestId);
+        const link = yield* findLink(requestId);
         const view = yield* linkView(link);
 
         if (view.status === "connected") {
@@ -1879,14 +2000,11 @@ export const deploymentService = Effect.fn("deploymentService")(
 
         const connection = yield* connect(
           { admin: link.admin, name: link.owner },
-          connectBody(link, key === "" ? undefined : key)
+          connectBody(link, key === "" ? undefined : key),
+          link.hash
         );
 
         const done = { ...link, connection };
-
-        yield* saveLinks(
-          stored.map((other) => (other === link ? done : other))
-        );
 
         return yield* linkView(done);
       }
@@ -2143,33 +2261,37 @@ export const deploymentService = Effect.fn("deploymentService")(
         lock.withPermit(
           findLink(requestId).pipe(
             Effect.filterOrFail(
-              ({ link }) =>
+              (link) =>
                 token === null || token.admin || link.owner === token.name,
               () => invalid("This connection request is another token's", 404)
             ),
-            Effect.flatMap(({ link }) => linkView(link))
+            Effect.flatMap(linkView)
           )
         ),
-      connections: Effect.gen(function* listConnections() {
-        const entries = yield* connections;
+      connections: lock.withPermit(
+        Effect.gen(function* listConnections() {
+          yield* recoverRotation;
 
-        const unrecorded = entries.filter(
-          (entry) => entry.keySet === undefined
-        );
+          const entries = yield* connections;
 
-        const held =
-          unrecorded.length === 0 || runs?.heldKeys === undefined
-            ? []
-            : yield* runs
-                .heldKeys(unrecorded.map((entry) => entry.binding))
-                .pipe(Effect.orElseSucceed((): readonly boolean[] => []));
+          const unrecorded = entries.filter(
+            (entry) => entry.keySet === undefined
+          );
 
-        return entries.map((entry) => ({
-          ...Struct.omit(entry, ["binding"]),
-          keySet: entry.keySet ?? held[unrecorded.indexOf(entry)] ?? null,
-          keySetAt: entry.keySetAt ?? null,
-        }));
-      }),
+          const held =
+            unrecorded.length === 0 || runs?.heldKeys === undefined
+              ? []
+              : yield* runs
+                  .heldKeys(unrecorded.map((entry) => entry.binding))
+                  .pipe(Effect.orElseSucceed((): readonly boolean[] => []));
+
+          return entries.map((entry) => ({
+            ...Struct.omit(entry, ["binding"]),
+            keySet: entry.keySet ?? held[unrecorded.indexOf(entry)] ?? null,
+            keySetAt: entry.keySetAt ?? null,
+          }));
+        })
+      ),
       deploy: (body: string, caller: Caller | null = null) =>
         lock.withPermit(deploy(body, caller)),
       disconnect: (

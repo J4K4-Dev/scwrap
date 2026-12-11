@@ -323,6 +323,8 @@ pnpm scwrap secrets set SCRAPER_SETTINGS < scraper-settings.json
 
 The controller sets the secret under its deployment lock: it uploads a new version of the release Worker with the active platform and Releases, the new value and every other secret inherited by name, activates it like a deploy, and records that version as its own. Cloudflare's secrets endpoints take no code update strategy, so the controller does not use them. It refuses while a deployment is pending, and refuses when the active version is not the one it last deployed. It keeps no copy of the value. Store the new value under its variable too, so a [fresh install](#testing-a-fresh-install) of the same stage gets it.
 
+If the controller loses the upload or activation reply, the next connection lookup, rotation or new deploy checks the recorded version or finds it by its upload tag. It finishes activation and saves the version and any connection changes together. If the upload never reached Cloudflare, submit the value again. For an unnamed connection, check `scwrap connections` first so a retry does not create another name.
+
 A rotation lets active Runs finish, as any deploy does ([Runs during a deploy](deployment-service.md#runs-during-a-deploy)): they keep the value they started with, and new Runs get the new one.
 
 Other changes to the release Worker's secrets, such as Cloudflare's own secret command, create a version the controller did not make. Its outside-change guard then refuses the next deployment. Never clear pending state or weaken the guard to accept an unknown version.

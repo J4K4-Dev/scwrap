@@ -202,6 +202,99 @@ describe("deploy service", () => {
       })
   );
 
+  it.effect(
+    "recovers a connection after losing upload and activation replies without retaining the key",
+    () =>
+      Effect.gen(function* recoverConnection() {
+        const h = yield* harness();
+        const owner = { admin: false, name: "anna" };
+
+        const interrupted = yield* deploymentService(h.state, h.store, {
+          ...h.cloud,
+          uploadSecret: (...args) =>
+            h.cloud
+              .uploadSecret(...args)
+              .pipe(
+                Effect.andThen(
+                  new DeploymentError({ message: "lost upload", status: 503 })
+                )
+              ),
+        });
+
+        const link = yield* interrupted.requestConnection(
+          owner,
+          JSON.stringify({ name: "eu", provider: "browser-use" })
+        );
+
+        expect(
+          (yield* Effect.flip(
+            interrupted.completeConnection(link.requestId, "bu-not-stored")
+          )).status
+        ).toBe(503);
+        expect([...h.records.values()].join("")).not.toContain("bu-not-stored");
+        h.remote.loseActivation = true;
+
+        const again = yield* deploymentService(h.state, h.store, h.cloud);
+
+        expect((yield* Effect.flip(again.connections)).status).toBe(503);
+
+        const restarted = yield* deploymentService(h.state, h.store, h.cloud);
+
+        expect(yield* restarted.connections).toMatchObject([
+          { name: "eu", owner: "anna" },
+        ]);
+        expect(
+          (yield* restarted.connectionLink(link.requestId, owner)).status
+        ).toBe("connected");
+        expect(h.remote.uploads).toBe(2);
+        expect(h.remote.activations).toHaveLength(2);
+        expect(h.records.get("rotating")).toBe("null");
+        h.remote.loseActivation = true;
+        expect(
+          (yield* Effect.flip(
+            restarted.disconnect(owner, "browser-use", "eu", "anna")
+          )).status
+        ).toBe(503);
+        expect(yield* h.service.connections).toEqual([]);
+        expect(h.remote.uploads).toBe(3);
+      })
+  );
+
+  it.effect(
+    "rejects unrelated versions while recovering a rotation and accepts legacy markers",
+    () =>
+      Effect.gen(function* rotationConflict() {
+        const h = yield* harness();
+
+        h.records.set("rotating", JSON.stringify(h.remote.current));
+        h.remote.loseActivation = true;
+        expect(
+          (yield* Effect.flip(h.service.rotate("SCRAPER_SETTINGS", "{}")))
+            .status
+        ).toBe(503);
+
+        const target = h.remote.current;
+
+        h.remote.current = "outside";
+        expect(
+          (yield* Effect.flip(h.service.rotate("SCRAPER_SETTINGS", "{}")))
+            .status
+        ).toBe(409);
+        expect(h.remote.current).toBe("outside");
+        h.remote.current = target;
+
+        const deployed = yield* h.service.deploy(
+          JSON.stringify({
+            artifact: yield* artifact("after", "v1"),
+            deploymentId: "after-recovery",
+            expectedGeneration: h.initial.manifest.generation,
+          })
+        );
+
+        expect(deployed.phase).toBe("active");
+      })
+  );
+
   it.effect("refuses an artifact that no longer matches its digest", () =>
     Effect.gen(function* tampered() {
       const h = yield* harness();
