@@ -173,33 +173,28 @@ export const activeRuns = Effect.fn("RunOwner.activeRuns")(function* activeRuns(
 ) {
   const since = (yield* Clock.currentTimeMillis) - watchdogMillis;
 
-  const recentRuns = Effect.fnUntraced(function* recentRuns(
-    scraper: string,
-    cursor?: string
-  ): Effect.fn.Return<
-    readonly { readonly resultId: string; readonly scraper: string }[],
-    ResultStorageFailure
-  > {
-    const page = yield* results.list(`index/${scraper}/`, {
-      cursor,
-      limit: 100,
-    });
+  const recentRuns = (scraper: string) =>
+    Stream.paginate(undefined, (cursor: string | undefined) =>
+      results.list(`index/${scraper}/`, { cursor, limit: 100 }).pipe(
+        Effect.map((page) => {
+          const recent = page.keys
+            .map((key) => key.slice(key.lastIndexOf("/") + 1))
+            .filter((name) => newestFirst - Number(name.slice(0, 13)) >= since)
+            .map((name) => ({ resultId: name.slice(14), scraper }));
 
-    const recent = page.keys
-      .map((key) => key.slice(key.lastIndexOf("/") + 1))
-      .filter((name) => newestFirst - Number(name.slice(0, 13)) >= since)
-      .map((name) => ({ resultId: name.slice(14), scraper }));
+          return [
+            recent,
+            recent.length < page.keys.length
+              ? Option.none()
+              : Option.fromNullishOr(page.cursor),
+          ] as const;
+        })
+      )
+    ).pipe(Stream.runCollect);
 
-    return recent.length < page.keys.length || page.cursor === null
-      ? recent
-      : [...recent, ...(yield* recentRuns(scraper, page.cursor))];
+  const recent = yield* Effect.forEach(scrapers, recentRuns, {
+    concurrency: 5,
   });
-
-  const recent = yield* Effect.forEach(
-    scrapers,
-    (scraper) => recentRuns(scraper),
-    { concurrency: 5 }
-  );
 
   const running = yield* Effect.forEach(
     recent.flat(),
