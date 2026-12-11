@@ -109,7 +109,6 @@ const routes = Effect.fn("routes")(function* routes(bindings: {
     RESULTS: resultsIn(objects),
     owners: {
       claim: () => Effect.die("Unexpected run"),
-      release: () => Effect.die("Unexpected run"),
       settle: () => Effect.void,
       start: () => Effect.die("Unexpected run"),
     },

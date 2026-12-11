@@ -83,7 +83,7 @@ The answer comes at once: status 202, the `running` result record, and a `locati
 | 404 | No Release with this ID is installed. |
 | 409 | The Run for this `Idempotency-Key` is still being handed to its owner. Retry after the `retry-after` seconds with the same key. |
 | 422 | This `Idempotency-Key` was already used with a different input. Nothing ran. |
-| 503 | The Run could not be handed to its owner. Nothing ran. |
+| 503 | The instance could not confirm the start. The Run may already be running. |
 
 #### Idempotency-Key
 
@@ -101,7 +101,7 @@ curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/scwrap/earthquakes/run" \
 - **Same key, other input:** 422. Inputs compare as JSON values, so key order and whitespace do not matter.
 - **Scope:** a key belongs to one token and one Scraper. Another token, even of the same user, or another Scraper, using the same key starts its own Run.
 - **Retention:** a key is kept for 24 hours after its first request. After that, the same key starts a new Run.
-- **Failed hand-off:** when the first request answers 503, the key is released, and a retry with it starts the Run.
+- **Interrupted handoff:** after a 503, retry with the same key and input. If the instance already assigned a result ID, the retry resumes that handoff or returns the existing Run. A lost reply does not free the key.
 
 > [!WARNING]
 > **Without an `Idempotency-Key`, do not retry a Run whose response was lost.** The Run may already have executed, and its result ID is unknown to you.
@@ -257,7 +257,7 @@ Every error answer from `/scrapers`, `/results` and `/mcp` has `content-type: ap
 | 500 | `stored_result_unreadable` | A stored result record does not decode. |
 | 503 | `instance_not_initialized` | The instance has no admin token. |
 | 503 | `release_unavailable` | The Release's sandbox could not check the input. Nothing ran. `reason` says why: `artifact_read_failed` (the bucket read failed three times), `artifact_missing`, `artifact_digest_mismatch`, `sandbox_failed` (the sandbox loaded but failed), or `no_sandbox` (the instance runs no sandboxes). |
-| 503 | `run_owner_unavailable` | The Run could not be handed to its owner, or its owner did not answer. Nothing ran. |
+| 503 | `run_owner_unavailable` | The Run owner did not confirm the handoff. Retry only with the same `Idempotency-Key` and input. |
 | 503 | `result_storage_unavailable` | The results bucket, or for a source the artifact bucket, did not answer. |
 
 The schema is `ErrorBody` in [`@scwrap/client/protocol`](../client/client.md#the-protocol). The [deployment routes](deployment-service.md#errors) answer with the same body, and an [MCP tool](mcp.md#errors) that fails carries the same `code`.
@@ -294,7 +294,7 @@ What stops a request is a Cloudflare platform limit ([Workers limits](https://de
 
 | Answer | When |
 | --- | --- |
-| 503 `run_owner_unavailable` | The Run could not be handed to its Run owner, for example while Cloudflare is overloaded or resets the object. Nothing ran; retry with the same `Idempotency-Key`. |
+| 503 `run_owner_unavailable` | The Run owner did not confirm the handoff. It may already have accepted the Run. Retry only with the same `Idempotency-Key` and input. |
 | 503 `release_unavailable` | The Release's sandbox could not check the input. Nothing ran. Its `reason` says why ([Errors](#errors)). |
 | 503 `result_storage_unavailable` | R2 refused a read or write. |
 | A Cloudflare error page, such as error 1102 `Worker exceeded resource limits` | The release Worker ran out of CPU time or memory for that request. It is HTML, not the instance's JSON. |

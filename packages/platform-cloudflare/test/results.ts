@@ -155,6 +155,14 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
     live.get(resultId) ??
     runOwner(
       {
+        accept: (ownership) =>
+          Ref.update(storage, (stored) =>
+            new Map(stored).set(resultId, ownership)
+          ).pipe(
+            Effect.andThen(
+              Ref.update(alarms, (set) => new Set(set).add(resultId))
+            )
+          ),
         clear: Ref.update(storage, (stored) => {
           const next = new Map(stored);
 
@@ -278,8 +286,6 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
         Effect.flatMap(Schema.decodeUnknownEffect(IdempotencyClaim)),
         Effect.orDie
       ),
-    release: (scope, resultId) =>
-      viaRunner({ keeper: scope }, "release", { resultId }).pipe(Effect.asVoid),
     settle: (resultId) =>
       viaRunner({ owner: resultId }, "settle", { resultId }).pipe(
         Effect.asVoid

@@ -11,7 +11,7 @@ Whatever the scheduler, send an [`Idempotency-Key`](http-api.md#idempotency-key)
 | --- | --- |
 | 202 | The Run started. |
 | 200 | A repeat of the same key: the Run already started. |
-| 409, 503 | Retry after a few seconds with the same key. Nothing ran yet, or the Run for this key is still starting. |
+| 409, 503 | Retry after a few seconds with the same key and input. The Run may already have started. |
 | 400, 401, 404, 422 | Fail the job and alert. Retrying does not help. |
 
 Give each scheduler its own token with `scwrap tokens create`, such as `christof/nightly` ([Users](infrastructure.md#users)). Every Run it starts then carries that token's name as `tokenName`, and you can revoke it alone.

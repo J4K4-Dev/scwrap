@@ -1,4 +1,4 @@
-import { Clock, Effect, Option, Schema } from "effect";
+import { Clock, Effect, Option, Schema, Semaphore } from "effect";
 
 import type { ResultStorageFailure } from "./runtime.js";
 
@@ -9,8 +9,10 @@ export const IdempotencyKey = Schema.String.check(
 );
 
 const ClaimRequest = Schema.Struct({
+  digest: Schema.optionalKey(Schema.String),
   input: Schema.String,
   resultId: Schema.String,
+  revision: Schema.optionalKey(Schema.String),
 });
 
 export const IdempotencyClaim = Schema.Struct({
@@ -22,8 +24,6 @@ export class IdempotencyConflict extends Schema.TaggedError<IdempotencyConflict>
   "IdempotencyConflict",
   { reason: Schema.Literals(["input changed", "starting"]) }
 ) {}
-
-const ReleaseRequest = Schema.Struct({ resultId: Schema.String });
 
 export interface IdempotencyStorage {
   readonly read: Effect.Effect<unknown, ResultStorageFailure>;
@@ -37,6 +37,8 @@ export interface IdempotencyStorage {
 }
 
 export const idempotencyKeeper = (storage: IdempotencyStorage) => {
+  const lock = Semaphore.makeUnsafe(1);
+
   const current = Effect.gen(function* current() {
     const stored = yield* storage.read;
 
@@ -55,7 +57,8 @@ export const idempotencyKeeper = (storage: IdempotencyStorage) => {
     alarm: current.pipe(
       Effect.flatMap((claim) =>
         Option.isNone(claim) ? storage.clear : Effect.void
-      )
+      ),
+      lock.withPermits(1)
     ),
     claim: (body: Schema.Json) =>
       Effect.gen(function* claim() {
@@ -76,17 +79,6 @@ export const idempotencyKeeper = (storage: IdempotencyStorage) => {
         yield* storage.setAlarm(fresh.expiresAt);
 
         return fresh;
-      }),
-    release: (body: Schema.Json) =>
-      Effect.gen(function* release() {
-        const { resultId } =
-          yield* Schema.decodeUnknownEffect(ReleaseRequest)(body);
-
-        const held = yield* current;
-
-        if (Option.isSome(held) && held.value.resultId === resultId) {
-          yield* storage.clear;
-        }
-      }),
+      }).pipe(lock.withPermits(1)),
   };
 };

@@ -13,6 +13,7 @@ import {
   Layer,
   Ref,
   Schema,
+  Semaphore,
   Stream,
   Struct,
 } from "effect";
@@ -63,13 +64,14 @@ export const RunStart = Schema.Struct({
 });
 
 const StartRequest = Schema.Struct({
-  record: Schema.Json,
+  record: Schema.Struct({ revision: Schema.String }),
   run: RunStart,
 });
 
 const Ownership = Schema.Struct({
   attempted: Schema.Boolean,
   generation: Schema.optionalKey(Schema.String),
+  publishing: Schema.optionalKey(Schema.String),
   releaseChecks: Schema.optionalKey(Schema.Int),
   run: RunStart,
 });
@@ -95,6 +97,10 @@ const sessionStopBackoffMillis = (attempts: number) =>
   Math.min(15_000 * 2 ** attempts, 10 * 60 * 1000);
 
 export interface RunOwnerStorage {
+  readonly accept: (
+    ownership: typeof Ownership.Encoded,
+    atMillis: number
+  ) => Effect.Effect<void, ResultStorageFailure>;
   readonly read: Effect.Effect<unknown, ResultStorageFailure>;
   readonly write: (
     ownership: typeof Ownership.Encoded
@@ -282,6 +288,22 @@ const endAttributes = <A, E>(
       };
 };
 
+const initialRecord = (run: typeof RunStart.Type, revision: string) => ({
+  count: 0,
+  digest: run.digest,
+  endedAt: null,
+  error: null,
+  implementationDigest: run.digest,
+  input: run.input,
+  resultId: run.resultId,
+  revision,
+  scraper: run.scraper,
+  startedAt: run.startedAt,
+  status: "running" as const,
+  tokenName: run.tokenName,
+  ...Struct.pick(run, ["traceId", "traceUrl"]),
+});
+
 const execute = Effect.fn("Runtime.run")(function* execute(
   spec: InstalledRelease,
   run: typeof RunStart.Type,
@@ -319,21 +341,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
   });
   const prefix = `runs/${resultId}`;
 
-  const initial = {
-    count: 0,
-    digest: spec.identity.digest,
-    endedAt: null,
-    error: null,
-    implementationDigest: spec.identity.digest,
-    input: run.input,
-    resultId,
-    revision: spec.identity.revision,
-    scraper: spec.identity.id,
-    startedAt: run.startedAt,
-    status: "running" as const,
-    tokenName: run.tokenName,
-    ...Struct.pick(run, ["traceId", "traceUrl"]),
-  };
+  const initial = initialRecord(run, spec.identity.revision);
 
   const errorSchema = Schema.Union([
     RunTimeout,
@@ -652,8 +660,64 @@ export const runOwner = (
     }
   );
 
+  const admission = Semaphore.makeUnsafe(1);
+
+  const publish = Effect.fnUntraced(function* publish({
+    run,
+    publishing,
+  }: typeof Ownership.Type) {
+    if (publishing === undefined) {
+      return;
+    }
+
+    yield* put(
+      env.RESULTS,
+      `runs/${run.resultId}/metadata`,
+      initialRecord(run, publishing)
+    );
+    yield* env.RESULTS.put(
+      runIndexKey(run.scraper, run.startedAt, run.resultId),
+      ""
+    );
+    yield* storage.write({ attempted: false, run });
+  });
+
+  const resumePublication = Effect.fnUntraced(function* resumePublication(
+    current: typeof Ownership.Type
+  ) {
+    if (current.publishing !== undefined) {
+      yield* storage.setAlarm(yield* Clock.currentTimeMillis);
+      yield* publish(current);
+    }
+  });
+
+  const start = Effect.fnUntraced(function* start(body: Schema.Json) {
+    const { record, run } =
+      yield* Schema.decodeUnknownEffect(StartRequest)(body);
+
+    const current = yield* owned;
+
+    if (Option.isSome(current)) {
+      yield* resumePublication(current.value);
+
+      return;
+    }
+
+    if ((yield* env.RESULTS.get(`runs/${run.resultId}/metadata`)) !== null) {
+      return;
+    }
+
+    const pending = { attempted: false, publishing: record.revision, run };
+    yield* storage.accept(pending, yield* Clock.currentTimeMillis);
+    yield* publish(pending);
+  });
+
   const alarm = Effect.gen(function* alarm() {
-    const ownership = yield* owned;
+    const ownership = yield* admission.withPermit(
+      owned.pipe(
+        Effect.tap(Option.match({ onNone: () => Effect.void, onSome: publish }))
+      )
+    );
 
     if (Option.isNone(ownership)) {
       yield* stopSessions();
@@ -771,30 +835,12 @@ export const runOwner = (
       owned.pipe(
         Effect.flatMap((ownership) =>
           Option.isSome(ownership)
-            ? Effect.void
+            ? resumePublication(ownership.value)
             : abandon(env.RESULTS, resultId, abandonedReason)
-        )
-      ),
-    start: (body: Schema.Json) =>
-      Schema.decodeUnknownEffect(StartRequest)(body).pipe(
-        Effect.flatMap(({ record, run }) =>
-          storage
-            .write({ attempted: false, run })
-            .pipe(
-              Effect.andThen(
-                put(env.RESULTS, `runs/${run.resultId}/metadata`, record)
-              ),
-              Effect.andThen(
-                env.RESULTS.put(
-                  runIndexKey(run.scraper, run.startedAt, run.resultId),
-                  ""
-                )
-              )
-            )
         ),
-        Effect.andThen(Clock.currentTimeMillis),
-        Effect.flatMap(storage.setAlarm)
+        admission.withPermits(1)
       ),
+    start: (body: Schema.Json) => admission.withPermit(start(body)),
     stop: (reason: string) =>
       Ref.get(executing).pipe(
         Effect.flatMap((active) =>
@@ -847,11 +893,6 @@ const runnerApp = frontDoor(
           ({ keeper }, body) => keeper().claim(body),
           answered
         )
-      ),
-      HttpRouter.add(
-        "POST",
-        "/release",
-        runnerStep(JsonBody, ({ keeper }, body) => keeper().release(body), done)
       ),
       HttpRouter.add(
         "POST",

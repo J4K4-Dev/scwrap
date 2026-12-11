@@ -168,12 +168,8 @@ interface RunOwners {
   readonly settle: (resultId: string) => Effect.Effect<void, RunOwnerFailure>;
   readonly claim: (
     scope: string,
-    claim: { readonly input: string; readonly resultId: string }
+    claim: Omit<typeof IdempotencyClaim.Type, "expiresAt">
   ) => Effect.Effect<unknown, RunOwnerFailure>;
-  readonly release: (
-    scope: string,
-    resultId: string
-  ) => Effect.Effect<void, RunOwnerFailure>;
 }
 
 export interface RuntimeEnvironment {
@@ -440,7 +436,12 @@ export const startRun = Effect.fn("Runtime.trigger")(function* startRun(
   );
 
   const held = yield* env.owners
-    .claim(scope, { input: inputDigest, resultId })
+    .claim(scope, {
+      digest: spec.identity.digest,
+      input: inputDigest,
+      resultId,
+      revision: spec.identity.revision,
+    })
     .pipe(Effect.flatMap(Schema.decodeUnknownEffect(IdempotencyClaim)));
 
   const replayed = held.resultId !== resultId;
@@ -452,11 +453,7 @@ export const startRun = Effect.fn("Runtime.trigger")(function* startRun(
 
   if (!replayed) {
     return {
-      record: yield* begin(spec, input, token, env, resultId).pipe(
-        Effect.tapError(() =>
-          env.owners.release(scope, resultId).pipe(Effect.ignore)
-        )
-      ),
+      record: yield* begin(spec, input, token, env, resultId),
       replayed,
     };
   }
@@ -465,7 +462,29 @@ export const startRun = Effect.fn("Runtime.trigger")(function* startRun(
     return yield* new IdempotencyConflict({ reason: "input changed" });
   }
 
-  const stored = yield* readResultRecord(env, held.resultId);
+  let stored = yield* readResultRecord(env, held.resultId);
+
+  if (
+    Option.isNone(stored) &&
+    held.digest !== undefined &&
+    held.revision !== undefined
+  ) {
+    yield* begin(
+      {
+        ...spec,
+        identity: {
+          ...spec.identity,
+          digest: held.digest,
+          revision: held.revision,
+        },
+      },
+      input,
+      token,
+      env,
+      held.resultId
+    );
+    stored = yield* readResultRecord(env, held.resultId);
+  }
 
   if (Option.isNone(stored)) {
     return yield* new IdempotencyConflict({ reason: "starting" });

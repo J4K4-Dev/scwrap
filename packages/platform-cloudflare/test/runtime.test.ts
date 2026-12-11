@@ -44,6 +44,7 @@ import {
   abandonedReason,
   activeRuns,
   cutByDeployReason,
+  RunOwnerFailure,
 } from "../src/run-owner.js";
 import { readRunnerItems } from "../src/runner-protocol.js";
 import {
@@ -1398,6 +1399,128 @@ describe("runtime", () => {
           error: "Result storage unavailable",
         });
       }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "repairs interrupted publication on alarm and ignores late starts",
+    () =>
+      Effect.gen(function* repairPublication() {
+        const { owning, objects } = yield* environment;
+        const specs = installed(Stream.make({ price: "1", sku: "a" }));
+        const { storage, alarms, env, fire } = yield* owning(specs);
+        const { revision } = specs.catalog.identity;
+
+        const run = {
+          digest: specs.catalog.identity.digest,
+          input: { date: "ok" },
+          resultId: "repair",
+          scraper: "catalog",
+          startedAt: 1,
+          tokenName: "default",
+          trace: {},
+        };
+
+        yield* Ref.set(
+          storage,
+          new Map([
+            [run.resultId, { attempted: false, publishing: revision, run }],
+          ])
+        );
+        yield* fire(run.resultId);
+        yield* env.owners.start(run, { revision });
+        expect((yield* Ref.get(alarms)).size).toBe(0);
+        expect(
+          (yield* Ref.get(objects)).has("index/catalog/9999999999998-repair")
+        ).toBe(true);
+        expect(yield* readRecord(env, run.resultId)).toMatchObject({
+          count: 1,
+          status: "completed",
+        });
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  const handoff = Effect.gen(function* handoff() {
+    const { owning } = yield* environment;
+    const specs = installed(Stream.make({ price: "1", sku: "a" }));
+    const { alarms, drain, env } = yield* owning(specs);
+
+    const post = (start: RuntimeEnvironment["owners"]["start"]) =>
+      serveRuntimeRequest(
+        specs,
+        "v1",
+        request("/scrapers/catalog/run", '{"date":"ok"}', {
+          "idempotency-key": "retry",
+        }),
+        { ...env, owners: { ...env.owners, start } }
+      );
+
+    return { alarms, drain, env, post };
+  });
+
+  it.effect(
+    "a concurrent retry can finish before the original handoff arrives",
+    () =>
+      Effect.gen(function* delayedStart() {
+        const { alarms, drain, env, post } = yield* handoff;
+        const claimed = yield* Deferred.make<string>();
+        const resume = yield* Latch.make(false);
+
+        const first = yield* post((run, record) =>
+          Deferred.succeed(claimed, run.resultId).pipe(
+            Effect.andThen(resume.await),
+            Effect.andThen(env.owners.start(run, record))
+          )
+        ).pipe(Effect.forkChild);
+
+        const id = yield* Deferred.await(claimed);
+        const retry = yield* post(env.owners.start);
+        expect(retry.status).toBe(200);
+        expect([...(yield* Ref.get(alarms))]).toEqual([id]);
+        yield* drain;
+        yield* resume.open;
+        expect((yield* Fiber.join(first)).status).toBe(202);
+        expect((yield* Ref.get(alarms)).size).toBe(0);
+        expect(yield* readRecord(env, id)).toMatchObject({
+          count: 1,
+          status: "completed",
+        });
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect("resumes a dropped start and replays a lost owner reply", () =>
+    Effect.gen(function* resumeStart() {
+      const { alarms, drain, env, post } = yield* handoff;
+      const lost = Effect.fail(new RunOwnerFailure({ reason: "lost" }));
+      const assigned: string[] = [];
+
+      expect(
+        (yield* post((run) => {
+          assigned.push(run.resultId);
+
+          return lost;
+        })).status
+      ).toBe(503);
+      expect(
+        (yield* post((...args) =>
+          env.owners.start(...args).pipe(Effect.andThen(lost))
+        )).status
+      ).toBe(503);
+      const ids = [...(yield* Ref.get(alarms))];
+      expect(ids).toHaveLength(1);
+      expect(ids).toEqual(assigned);
+      const replay = yield* post(env.owners.start);
+      expect(replay.status).toBe(200);
+      expect(yield* Effect.promise(replay.json.bind(replay))).toMatchObject({
+        resultId: ids[0],
+      });
+      expect([...(yield* Ref.get(alarms))]).toEqual(ids);
+      yield* drain;
+      const ended = yield* post(env.owners.start);
+      expect(yield* Effect.promise(ended.json.bind(ended))).toMatchObject({
+        resultId: ids[0],
+        status: "completed",
+      });
+    }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
   it.effect(

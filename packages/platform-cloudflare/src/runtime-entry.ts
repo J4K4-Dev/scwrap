@@ -85,7 +85,6 @@ const ownersOf = env => ({
   start:(start,record)=>objectCall(env,'run-'+start.resultId,'http://owner/start',{run:start,record}).pipe(Effect.asVoid),
   settle:resultId=>objectCall(env,'run-'+resultId,'http://owner/settle',{resultId}).pipe(Effect.asVoid),
   claim:(scope,claim)=>objectCall(env,'idempotency-'+scope,'http://idempotency/claim',claim),
-  release:(scope,resultId)=>objectCall(env,'idempotency-'+scope,'http://idempotency/release',{resultId}).pipe(Effect.asVoid),
 });
 
 export class Runner extends DurableObject {
@@ -93,6 +92,7 @@ export class Runner extends DurableObject {
     const ctx = this.ctx;
     const io = operation => Effect.tryPromise({try: operation, catch: () => new ResultStorageFailure({operation:'owner'})});
     return this.runOwner ??= runOwner({
+      accept: (ownership, at) => io(() => ctx.storage.transaction(async txn => { await txn.put('run', ownership); await txn.setAlarm(at); })),
       read: io(() => ctx.storage.get('run')),
       write: ownership => io(() => ctx.storage.put('run', ownership)),
       clear: io(() => ctx.storage.delete('run').then(() => ctx.storage.deleteAlarm())).pipe(Effect.asVoid),
