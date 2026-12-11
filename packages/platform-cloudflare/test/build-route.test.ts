@@ -2,6 +2,7 @@ import { NodeCrypto } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import type { ConnectionEntry } from "@scwrap/deploy/protocol";
 import {
+  BuildStatus,
   BuildSummary,
   connectionsDeclaration,
   connectionsFile,
@@ -66,7 +67,14 @@ const instance = Effect.fn("instance")(function* instance(options: {
         generation,
         pendingDeploymentId: null,
         platformDigest: null,
-        releases: [],
+        releases: [
+          {
+            digest: generation,
+            id: "anna/hn-top",
+            revision: "v1",
+            sharing: "edit",
+          },
+        ],
       }),
     check: () => Effect.die("Unexpected check"),
     completeConnection: () => Effect.die("Unexpected completion"),
@@ -184,6 +192,13 @@ const instance = Effect.fn("instance")(function* instance(options: {
         return Promise.resolve(new Response(null));
       }
 
+      if (
+        request.method === "GET" &&
+        !/^\/builds\/b1(?:\/log)?$/u.test(new URL(request.url).pathname)
+      ) {
+        return Promise.resolve(Response.json({}, { status: 404 }));
+      }
+
       return request.url.endsWith("/log")
         ? Promise.resolve(
             Response.json({
@@ -264,12 +279,19 @@ const instance = Effect.fn("instance")(function* instance(options: {
     toolchain: "c".repeat(64),
   };
 
-  const send = (token: string, method = "GET") =>
+  const send = (
+    token: string,
+    method = "GET",
+    path = "/b1",
+    payload?: Schema.Json
+  ) =>
     serveBuildRequest(
       route,
-      new Request("https://instance.test/builds/b1", {
+      new Request(`https://instance.test/builds${path}`, {
         headers: { authorization: `Bearer ${token}` },
-        method,
+        ...(method === "POST"
+          ? { body: JSON.stringify(payload), method }
+          : { method }),
       })
     ).pipe(
       Effect.flatMap((response) =>
@@ -380,7 +402,26 @@ const instance = Effect.fn("instance")(function* instance(options: {
     );
   });
 
-  return { built, deployed, failure, listed, mcp, route, runtime, send, tool };
+  const submit = (owner: string) =>
+    send("ci-secret", "POST", "", {
+      deploy: true,
+      files: { "hn-top.ts": "export default {};" },
+      owner,
+    });
+
+  return {
+    bucket,
+    built,
+    deployed,
+    failure,
+    listed,
+    mcp,
+    route,
+    runtime,
+    send,
+    submit,
+    tool,
+  };
 });
 
 const names = (tools: typeof ListedTools.Type.tools) =>
@@ -610,36 +651,114 @@ describe("serveBuildRequest", () => {
   );
 
   it.effect(
-    "deploys a build that finishes after its submit under the owner the submit named",
+    "keeps concurrent deploying submissions separate while polling one cached compilation",
     () =>
       Effect.gen(function* later() {
-        const { deployed, route, send } = yield* instance({
+        const { built, deployed, listed, submit, send } = yield* instance({
           deploy: true,
           running: true,
         });
 
-        const submitted = yield* serveBuildRequest(
-          route,
-          new Request("https://instance.test/builds", {
-            body: JSON.stringify({
-              deploy: true,
-              files: { "hn-top.ts": "export default {};" },
-              owner: "anna",
-            }),
-            headers: { authorization: "Bearer ci-secret" },
-            method: "POST",
-          })
-        );
+        const submitting = Effect.fnUntraced(function* submitting(
+          owner: string
+        ) {
+          const submitted = yield* submit(owner);
+          expect(submitted.status).toBe(202);
 
-        expect(submitted.status).toBe(202);
-        expect((yield* send("ci-secret")).body).toMatchObject({
-          scraper: { id: "anna/hn-top", revision: "v2" },
+          return (yield* Schema.decodeUnknownEffect(BuildStatus)(
+            submitted.body
+          )).buildId;
         });
+
+        const anna = yield* submitting("anna");
+        const bob = yield* submitting("bob");
+        expect(anna).not.toBe(bob);
+        expect(yield* submitting("anna")).toBe(anna);
+        expect(new Set(built).size).toBe(1);
+        expect(yield* listed("ci-secret")).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              buildId: anna,
+              scraper: { id: "anna/hn-top", revision: "v2" },
+              status: "passed",
+            }),
+            expect.objectContaining({
+              buildId: bob,
+              scraper: { id: "bob/hn-top", revision: "v2" },
+              status: "passed",
+            }),
+          ])
+        );
+        expect(
+          (yield* send("ci-secret", "GET", `/${anna}/log`)).body
+        ).toMatchObject({ buildId: anna, status: "passed" });
+        expect((yield* send("other-secret", "GET", `/${bob}`)).status).toBe(
+          403
+        );
+        expect(deployed).toEqual([]);
+
+        for (const [buildId, owner] of [
+          [anna, "anna"],
+          [bob, "bob"],
+          [anna, "anna"],
+        ]) {
+          expect(
+            (yield* send("ci-secret", "GET", `/${buildId}`)).body
+          ).toMatchObject({
+            buildId,
+            deployment: { deploymentId: `build-${buildId}_${owner}` },
+            scraper: { id: `${owner}/hn-top`, revision: "v2" },
+          });
+        }
+
+        expect((yield* send("other-secret", "GET", `/${bob}`)).status).toBe(
+          403
+        );
+        expect(
+          (yield* send("ci-secret", "POST", `/${anna}/deploy`, {
+            owner: "eve",
+          })).body
+        ).toMatchObject({ buildId: anna, scraper: { id: "eve/hn-top" } });
         expect(
           deployed
             .filter(Schema.is(DeploymentCommand))
-            .map(({ artifact, owner }) => ({ id: artifact.id, owner }))
-        ).toEqual([{ id: "hn-top", owner: "anna" }]);
+            .map(({ owner }) => owner)
+        ).toEqual(["anna", "bob", "eve"]);
+      })
+  );
+
+  it.effect(
+    "never falls back to the polling user if deployment staging fails or disappears",
+    () =>
+      Effect.gen(function* staging() {
+        const { bucket, deployed, route, send, submit } = yield* instance({
+          deploy: true,
+          running: true,
+        });
+
+        const { buildId } = yield* Schema.decodeUnknownEffect(BuildStatus)(
+          (yield* submit("anna")).body
+        );
+
+        const key = `builds/${buildId}/source.json`;
+        bucket.delete(key);
+        expect((yield* send("ci-secret", "GET", `/${buildId}`)).status).toBe(
+          404
+        );
+        expect(
+          (yield* send("ci-secret", "POST", `/${buildId}/deploy`)).status
+        ).toBe(404);
+        bucket.set(key, { metadata: {}, value: "{}" });
+        expect((yield* send("ci-secret", "GET", `/${buildId}`)).status).toBe(
+          503
+        );
+        route.sources.put = () => {
+          throw new Error("Cannot stage");
+        };
+
+        expect((yield* submit("bob")).status).toBe(503);
+        expect((yield* submit("!bad")).status).toBe(400);
+        expect(deployed).toEqual([]);
       })
   );
 
@@ -681,7 +800,9 @@ describe("serveBuildRequest", () => {
         });
 
         expect(status).toBe(200);
-        expect(text).toContain('"deploymentId":"build-b1_jakob"');
+        const id = deployed[0]?.deploymentId;
+        expect(id).toMatch(/^build-deploy-[a-f0-9]+_jakob$/u);
+        expect(text).toContain(`"deploymentId":"${id}"`);
         expect(built).toHaveLength(1);
         expect(
           yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(
@@ -702,7 +823,7 @@ describe("serveBuildRequest", () => {
         });
         expect(
           deployed.map(({ deploymentId, force }) => ({ deploymentId, force }))
-        ).toEqual([{ deploymentId: "build-b1_jakob", force: true }]);
+        ).toEqual([{ deploymentId: id, force: true }]);
       })
   );
 
@@ -710,7 +831,7 @@ describe("serveBuildRequest", () => {
     "reads deployment state through the deploy tools of /mcp from the controller's routes",
     () =>
       Effect.gen(function* readDeployments() {
-        const { failure, tool } = yield* instance({ deploy: true });
+        const { deployed, failure, tool } = yield* instance({ deploy: true });
 
         const listed = yield* tool("other-secret", "list_deployments", {});
         expect(listed.status).toBe(200);
@@ -725,7 +846,7 @@ describe("serveBuildRequest", () => {
         });
         expect(
           (yield* tool("ci-secret", "get_deployment", {
-            deploymentId: "build-b1_jakob",
+            deploymentId: deployed[0]?.deploymentId ?? "",
           })).text
         ).toContain('"status":"active"');
         expect(
