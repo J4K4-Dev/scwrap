@@ -145,6 +145,10 @@ const chunkBytes = 4 * outputLimit;
 
 const chunkAgeMillis = 5000;
 
+const chunkWriteConcurrency = 4;
+
+const progressDelay = Duration.seconds(1);
+
 const watchdogMillis = 16 * 60 * 1000;
 
 const stopWaitMillis = 45_000;
@@ -166,10 +170,11 @@ interface StoreState {
   readonly bufferBytes: number;
   readonly bufferedAt: number;
   readonly chunkEnds: readonly number[];
+  readonly chunkWrites: readonly Fiber.Fiber<void, ResultStorageFailure>[];
   readonly itemWrites: Duration.Duration;
   readonly metadataWrites: Duration.Duration;
+  readonly progress: readonly Fiber.Fiber<void>[];
   readonly span: Option.Option<Tracer.Span>;
-  readonly writing: Option.Option<Fiber.Fiber<void, ResultStorageFailure>>;
 }
 
 const put = (bucket: ResultBucket, key: string, value: Schema.Json) =>
@@ -403,11 +408,15 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     bufferBytes: 0,
     bufferedAt: 0,
     chunkEnds: [],
+    chunkWrites: [],
     itemWrites: Duration.zero,
     metadataWrites: Duration.zero,
+    progress: [],
     span: Option.none<Tracer.Span>(),
-    writing: Option.none(),
   });
+
+  const chunkWriters = yield* Semaphore.make(chunkWriteConcurrency);
+  const chunkFailed = yield* Deferred.make<never, ResultStorageFailure>();
 
   const write = Effect.fnUntraced(function* write(
     kind: "itemWrites" | "metadataWrites",
@@ -437,15 +446,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     }));
   });
 
-  const flush = Effect.fnUntraced(function* flush(
-    then: "recordChunk" | "storeResult"
-  ) {
-    const { writing } = yield* Ref.get(storing);
-
-    if (Option.isSome(writing)) {
-      yield* Fiber.join(writing.value);
-    }
-
+  const flush = Effect.fnUntraced(function* flush() {
     const { buffer, chunkEnds } = yield* Ref.get(storing);
 
     if (buffer.length === 0) {
@@ -455,47 +456,64 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     const chunk = chunkEnds.length;
     const ends = [...chunkEnds, (chunkEnds.at(-1) ?? 0) + buffer.length];
 
-    const writeChunk = write(
-      "itemWrites",
-      chunk,
-      env.RESULTS.put(`${prefix}/chunks/${chunk}`, `${buffer.join("\n")}\n`)
-    ).pipe(
-      Effect.andThen(
-        then === "recordChunk"
-          ? write(
-              "metadataWrites",
-              chunk,
-              put(env.RESULTS, `${prefix}/metadata`, {
-                ...initial,
-                chunkEnds: ends,
-                count: ends.at(-1) ?? 0,
-              })
-            )
-          : Effect.void
-      ),
-      Effect.andThen(
-        Ref.update(storing, (state) => ({ ...state, chunkEnds: ends }))
-      )
-    );
-
-    if (then === "storeResult") {
-      yield* writeChunk;
-
-      return;
-    }
-
+    yield* Semaphore.take(chunkWriters, 1);
     yield* Effect.uninterruptible(
-      Effect.forkDetach(writeChunk).pipe(
+      Effect.forkDetach(
+        write(
+          "itemWrites",
+          chunk,
+          env.RESULTS.put(`${prefix}/chunks/${chunk}`, `${buffer.join("\n")}\n`)
+        ).pipe(
+          Effect.tapError((failure) => Deferred.fail(chunkFailed, failure)),
+          Effect.ensuring(Semaphore.release(chunkWriters, 1))
+        )
+      ).pipe(
         Effect.flatMap((fiber) =>
           Ref.update(storing, (state) => ({
             ...state,
             buffer: [],
             bufferBytes: 0,
-            writing: Option.some(fiber),
+            chunkEnds: ends,
+            chunkWrites: [...state.chunkWrites, fiber],
           }))
         )
       )
     );
+  });
+
+  const recordProgress = Effect.fnUntraced(function* recordProgress() {
+    const { chunkEnds, chunkWrites } = yield* Ref.get(storing);
+
+    const fiber = yield* Effect.forkDetach(
+      Effect.sleep(progressDelay).pipe(
+        Effect.andThen(Ref.get(storing)),
+        Effect.flatMap((latest) =>
+          latest.chunkEnds.length === chunkEnds.length
+            ? Effect.uninterruptible(
+                Effect.forEach(chunkWrites, Fiber.join, { discard: true }).pipe(
+                  Effect.andThen(
+                    write(
+                      "metadataWrites",
+                      chunkEnds.length - 1,
+                      put(env.RESULTS, `${prefix}/metadata`, {
+                        ...initial,
+                        chunkEnds,
+                        count: chunkEnds.at(-1) ?? 0,
+                      })
+                    )
+                  )
+                )
+              )
+            : Effect.void
+        ),
+        Effect.ignore
+      )
+    );
+
+    yield* Ref.update(storing, (state) => ({
+      ...state,
+      progress: [...state.progress, fiber],
+    }));
   });
 
   const exit = yield* stream.pipe(
@@ -531,7 +549,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
         return yield* state.buffer.length >= chunkItems ||
         state.bufferBytes >= chunkBytes ||
         now - state.bufferedAt >= chunkAgeMillis
-          ? flush("recordChunk")
+          ? flush().pipe(Effect.andThen(recordProgress()))
           : Effect.void;
       })
     ),
@@ -546,11 +564,20 @@ const execute = Effect.fn("Runtime.run")(function* execute(
         Effect.flatMap((reason) => Effect.fail(new RunOwnerFailure({ reason })))
       )
     ),
+    Effect.raceFirst(Deferred.await(chunkFailed)),
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),
     Effect.exit
   );
 
-  const flushed = yield* Effect.exit(flush("storeResult"));
+  yield* flush();
+
+  const { chunkWrites, progress } = yield* Ref.get(storing);
+  yield* Fiber.interruptAll(progress);
+
+  const written = yield* Fiber.awaitAll(chunkWrites);
+
+  const lost = written.findIndex(Exit.isFailure);
+  const flushed = written.find(Exit.isFailure) ?? Exit.void;
 
   const outcome = runOutcome(
     (yield* Deferred.isDone(stopping))
@@ -561,11 +588,15 @@ const execute = Effect.fn("Runtime.run")(function* execute(
   );
 
   const stored = yield* Ref.get(storing);
-  const storedCount = stored.chunkEnds.at(-1) ?? 0;
+
+  const storedEnds =
+    lost === -1 ? stored.chunkEnds : stored.chunkEnds.slice(0, lost);
+
+  const storedCount = storedEnds.at(-1) ?? 0;
 
   if (Option.isSome(stored.span)) {
     stored.span.value.attribute("scwrap.store.items", storedCount);
-    stored.span.value.attribute("scwrap.store.chunks", stored.chunkEnds.length);
+    stored.span.value.attribute("scwrap.store.chunks", storedEnds.length);
     stored.span.value.attribute(
       "scwrap.store.item_write_ms",
       Math.round(Duration.toMillis(stored.itemWrites))
@@ -579,7 +610,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
 
   const ended = {
     ...initial,
-    chunkEnds: stored.chunkEnds,
+    chunkEnds: storedEnds,
     count: storedCount,
     endedAt: yield* Clock.currentTimeMillis,
     error: Exit.isFailure(outcome) ? describeFailure(outcome.cause) : null,

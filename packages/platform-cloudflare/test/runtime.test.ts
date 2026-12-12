@@ -786,7 +786,7 @@ describe("runtime", () => {
     "keeps a Run going after its caller leaves and fails it when its owner dies mid-Run",
     () =>
       Effect.gen(function* ownedRun() {
-        const { owning } = yield* environment;
+        const { objects, owning } = yield* environment;
 
         const rows: Schema.Json[] = Array.from({ length: 150 }, (_, index) => ({
           price: String(index + 1),
@@ -807,6 +807,13 @@ describe("runtime", () => {
         ).pipe(Effect.flatMap(triggered));
 
         const owner = yield* Effect.forkChild(fire(caller.resultId));
+
+        yield* Ref.get(objects).pipe(
+          Effect.repeat({
+            until: (stored) => stored.has(`runs/${caller.resultId}/chunks/0`),
+          })
+        );
+        yield* TestClock.adjust("1 second");
 
         const midRun = yield* readRecord(env, caller.resultId).pipe(
           Effect.flatMap(Schema.decodeUnknownEffect(summary)),
