@@ -41,6 +41,7 @@ const listening = (server: Server) =>
 
 interface OriginRequest {
   readonly body: string;
+  readonly headers: Record<string, string | string[] | undefined>;
   readonly method: string | undefined;
   readonly servername: string | false | null;
   readonly url: string | undefined;
@@ -59,6 +60,7 @@ const stack = Effect.gen(function* stack() {
     request.on("end", () => {
       seen.push({
         body: Buffer.concat(parts).toString("utf-8"),
+        headers: request.headers,
         method: request.method,
         servername:
           request.socket instanceof TLSSocket
@@ -122,6 +124,7 @@ const stack = Effect.gen(function* stack() {
         headers: {
           [`${relayHeader.forwarded}accept`]: "text/plain",
           [`${relayHeader.forwarded}connection`]: "keep-alive",
+          [`${relayHeader.forwarded}sec-fetch-mode`]: "navigate",
           [relayHeader.method]: "POST",
           [relayHeader.proxy]: `http://${encodeURIComponent("groups-RESIDENTIAL,session-run1")}:${encodeURIComponent(password)}@127.0.0.1:${proxyPort}`,
           [relayHeader.url]: `https://upstream.test:${originPort}/schedule?week=2`,
@@ -167,9 +170,15 @@ describe("proxy relay", () => {
             credentials: "groups-RESIDENTIAL,session-run1:p@ss:word",
           },
         ]);
-        expect(seen).toEqual([
+        expect(seen).toMatchObject([
           {
             body: "q=1",
+            headers: {
+              accept: "text/plain",
+              "accept-encoding": "gzip, deflate",
+              connection: "close",
+              "sec-fetch-mode": "navigate",
+            },
             method: "POST",
             servername: "upstream.test",
             url: "/schedule?week=2",

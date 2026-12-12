@@ -111,6 +111,7 @@ export default Deployment.worker({
 The Worker version holds no proxy settings. Each request goes to the instance's front desk, which resolves the connection, builds the route's username with the Run's own session and hands the request to the proxy relay, a small Node Container. The relay opens the `CONNECT` tunnel and speaks TLS with the site's own name, which a Worker cannot do: `startTls` sends no SNI ([workerd #6903](https://github.com/cloudflare/workerd/issues/6903)). The Release never sees the password or the relay ([Credentials](../instance/credentials.md)).
 
 - The relay reads the whole request body before it sends it, and the site's response streams back. Compressed responses arrive decoded.
+- The relay sends HTTP/1.1 over a new connection per request, with `Connection: close`; it replaces a Scraper's own `Connection` header. Like Node's fetch, it adds `Accept-Encoding: gzip, deflate` and `Sec-Fetch-Mode: cors` unless the Scraper sets them, because bot managers such as Akamai refuse HTTP/1.1 requests without them.
 - Outside an instance, in a test or a script, every request fails with a transport error that names the Node version. Tests use `FakeSite` or provide `Connection.make` themselves.
 
 ### In Node

@@ -35,6 +35,11 @@ const hopByHop = new Set([
   "upgrade",
 ]);
 
+const headersFetchClientsAdd: OutgoingHttpHeaders = {
+  "accept-encoding": "gzip, deflate",
+  "sec-fetch-mode": "cors",
+};
+
 const timeoutMillis = 120_000;
 
 const headerOf = (incoming: IncomingMessage, name: string) =>
@@ -157,9 +162,12 @@ const relay = async (
   const proxy = new URL(headerOf(incoming, relayHeader.proxy) ?? "");
   const method = headerOf(incoming, relayHeader.method) ?? "GET";
   const body = await buffer(incoming);
-  const headers = forwardedHeaders(incoming);
 
-  headers.host = target.host;
+  const headers = {
+    ...headersFetchClientsAdd,
+    ...forwardedHeaders(incoming),
+    host: target.host,
+  };
 
   if (body.length > 0 || !["GET", "HEAD"].includes(method)) {
     headers["content-length"] = String(body.length);
