@@ -1,5 +1,7 @@
 import { ErrorBody } from "@scwrap/client/protocol";
 import {
+  BuildBatch,
+  BuildDeployment,
   BuildList,
   BuildLog,
   BuildRequest,
@@ -110,6 +112,14 @@ const tools = Toolkit.make(
     parameters: Schema.Struct(source),
     success: BuildStatus,
   }).annotate(Tool.Readonly, true),
+  Tool.make("deploy_batch", {
+    ...answers,
+    description: `Deploy several passed check_scraper builds together in production. Supply one buildId per distinct Scraper in buildIds. Choose a fresh batchId for each deployment and reuse it with the same arguments on retry. Only admins may set force to stop active Runs. ${commandNote}`,
+    parameters: BuildBatch,
+    success: BuildDeployment,
+  })
+    .annotate(Tool.Idempotent, true)
+    .annotate(Tool.Destructive, true),
   Tool.make("deploy_build", {
     ...answers,
     description: `Deploy the Release a passed check_scraper or deploy_scraper build bundled, by its buildId, without uploading or building the source again, replacing the installed Release with the same scraper id. A build still running answers status running: call deploy_build again with the same buildId once get_build shows it passed. A failed build deploys nothing. Calling again with the same buildId never deploys it twice. ${commandNote}`,
@@ -691,6 +701,8 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
         send((api) => api.controller.connections.request({ payload })),
       create_token: (payload) =>
         send((api) => api.controller.accounts.createToken({ payload })),
+      deploy_batch: (payload) =>
+        send((api) => api.builds.builds.batch({ payload })),
       deploy_build: ({ buildId: id, force, owner: chosen }) => {
         const target: Types.Mutable<
           Parameters<

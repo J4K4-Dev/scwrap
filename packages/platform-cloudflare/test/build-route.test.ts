@@ -623,6 +623,13 @@ describe("serveBuildRequest", () => {
             force: true,
           })
         ).toMatchObject({ code: "out_of_scope", status: 403 });
+        expect(
+          yield* failure("other-secret", "deploy_batch", {
+            batchId: "forced",
+            buildIds: ["b1"],
+            force: true,
+          })
+        ).toMatchObject({ code: "out_of_scope", status: 403 });
         expect(deployed).toEqual([]);
 
         expect((yield* send("other-secret")).body).toMatchObject({
@@ -1168,6 +1175,7 @@ describe("serveBuildRequest", () => {
           "GET /users": ["list_users"],
           "POST /builds": ["check_scraper", "deploy_scraper"],
           "POST /builds/<buildId>/deploy": ["deploy_build"],
+          "POST /builds/batch": ["deploy_batch"],
           "POST /connections": [],
           "POST /connections/requests": ["create_connection"],
           "POST /deployments": [

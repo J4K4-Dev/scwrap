@@ -86,6 +86,13 @@ export const DeploymentCommand = Schema.Struct({
   owner: Schema.optionalKey(UserName),
 });
 
+export const BatchCommand = Schema.Struct({
+  ...commandFields,
+  artifacts: Schema.NonEmptyArray(
+    Schema.Struct({ artifact: Artifact, owner: UserName })
+  ),
+});
+
 export const RemovalCommand = Schema.Struct({
   ...commandFields,
   remove: ScraperId,
@@ -491,15 +498,24 @@ export const DeploymentStatus = Schema.Struct({
   versionId: Schema.optionalKey(Schema.NonEmptyString),
 });
 
+export const BuildDeployment = Schema.Struct({
+  deploymentId: Schema.optionalKey(Id),
+  generation: Schema.NullOr(Digest),
+  status: Schema.Literals(["pending", "active"]),
+});
+
+export const BuildBatch = Schema.Struct({
+  batchId: Id,
+  buildIds: Schema.NonEmptyArray(
+    Schema.String.check(Schema.isPattern(/^[\w-]{1,128}$/u))
+  ),
+  force: Schema.optionalKey(Schema.Literal(true)),
+  owner: Schema.optionalKey(UserName),
+});
+
 export const BuildStatus = Schema.Struct({
   buildId: Schema.String,
-  deployment: Schema.optionalKey(
-    Schema.Struct({
-      deploymentId: Schema.optionalKey(Id),
-      generation: Schema.NullOr(Digest),
-      status: Schema.Literals(["pending", "active"]),
-    })
-  ),
+  deployment: Schema.optionalKey(BuildDeployment),
   diagnostics: Schema.String,
   scraper: Schema.optionalKey(
     Schema.Struct({ id: ScraperId, revision: Schema.NonEmptyString })
@@ -640,6 +656,7 @@ export const ControllerApi = HttpApi.make("controller")
             ShareCommand,
             ForkCommand,
             DeploymentCommand,
+            BatchCommand,
           ]),
           success: DeploymentStatus,
         }),
@@ -735,6 +752,13 @@ export const BuildsApi = HttpApi.make("builds").add(
       HttpApiEndpoint.post("submit", "/builds", {
         payload: BuildRequest,
         success: buildStatus,
+      }),
+      HttpApiEndpoint.post("batch", "/builds/batch", {
+        payload: BuildBatch,
+        success: [
+          BuildDeployment,
+          BuildDeployment.pipe(HttpApiSchema.status(202)),
+        ],
       }),
       HttpApiEndpoint.get("get", "/builds/:buildId", {
         params: { buildId: Schema.String },

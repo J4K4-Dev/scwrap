@@ -114,7 +114,7 @@ const uploadedFromOutside = (
   request: Request,
   command: Readonly<Record<string, Schema.Json>>
 ) =>
-  Object.hasOwn(command, "artifact") &&
+  (Object.hasOwn(command, "artifact") || Object.hasOwn(command, "artifacts")) &&
   request.headers.get(callerHeader) === "external";
 
 const readBody = Effect.fn("readBody")(function* readBody(request: Request) {
@@ -243,7 +243,7 @@ const deployCommand = Effect.fn("deployCommand")(function* deployCommand(
   const fields =
     path === "/platform-deployments"
       ? ["users", "platform", "rollbackPlatform", "clearAliases"]
-      : ["artifact", "fork", "remove", "rollback", "share"];
+      : ["artifact", "artifacts", "fork", "remove", "rollback", "share"];
 
   if (!fields.some((field) => Object.hasOwn(command, field))) {
     return yield* refused(400, `This command is not accepted at ${path}`);

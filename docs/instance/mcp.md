@@ -37,6 +37,7 @@ Give each agent its own token with `create_token`, such as `christof/hermes`, so
 | `get_authoring_guide` | Returns how to write a Scraper this instance builds: `Scraper.make`, `Scraper.layer`, `Download`, `Deployment.worker` with its `revision` and `maxRunDuration`, the Capabilities with the [connection](credentials.md#connections) each needs, the imports a file may use, that a fix starts from the deployed source `get_scraper_source` returns, how long builds take, and the [`hn-top.ts`](../deploy/one-file.md) example. | Yes | Deploy |
 | `check_scraper` | Typechecks and bundles a Scraper on the instance, without deploying it. | Yes | Deploy |
 | `deploy_build` | Deploys a passed build by its `buildId`, through [`POST /builds/<buildId>/deploy`](deployment-service.md#routes), without building it again, as `scwrap builds deploy` does. | No, idempotent | Deploy |
+| `deploy_batch` | Deploys passed `check_scraper` builds together through [`POST /builds/batch`](deployment-service.md#batch-activation). Pass their `buildIds` and a new `batchId`. Reuse the same arguments on retry. Poll `get_deployment` if pending. | No, idempotent | Deploy |
 | `deploy_scraper` | Builds a Scraper like `check_scraper` and deploys the Release it built. | No, idempotent | Deploy |
 | `get_build` | Reads a build by `buildId`. | Yes | Deploy |
 | `get_build_log` | Returns what [`GET /builds/<buildId>/log`](deployment-service.md#reading-builds) does: a build's steps with their seconds, the bundler's output, why a broken build stopped, and its diagnostics. | Yes | Deploy |
@@ -149,9 +150,9 @@ Each tool calls the instance's deployment route in process and answers its body,
 | --- | --- |
 | `files` | The source, by relative `.ts` path: the Release file, whose default export is `Deployment.worker({ ... })`, and every local file it imports by relative path. Up to 100 files and 1 MiB. |
 | `entry` | The Release file. Optional for one file; needed for several. |
-| `force` | `deploy_scraper`, `deploy_build`, `remove_scraper` and `rollback_scraper`. `true` stops the instance's active Runs first ([Forcing a deploy](deployment-service.md#forcing-a-deploy)). |
+| `force` | `deploy_scraper`, `deploy_build`, `deploy_batch`, `remove_scraper` and `rollback_scraper`. `true` stops the instance's active Runs first ([Forcing a deploy](deployment-service.md#forcing-a-deploy)). |
 | `scraperId` | `remove_scraper`, `rollback_scraper`, `share_scraper` and `fork_scraper`. The Scraper, `<owner>/<name>`, such as `scwrap/earthquakes`. |
-| `owner` | `deploy_scraper`, `deploy_build` and `remove_connection`. Optional. In the deploy tools, the user whose prefix the Release goes under; the token's own user unless given. `scwrap` deploys an instance Scraper, which needs an admin; another user's prefix needs that Scraper shared as `edit`. In `remove_connection`, another user's connection, for an admin. |
+| `owner` | `deploy_scraper`, `deploy_build`, `deploy_batch` and `remove_connection`. Optional. In the deploy tools, the user whose prefix the Release goes under; the token's own user unless given. `scwrap` deploys an instance Scraper, which needs an admin; another user's prefix needs that Scraper shared as `edit`. In `remove_connection`, another user's connection, for an admin. |
 | `sharing` | `share_scraper` only. `private`, `run` or `edit`. |
 | `name`, `user` | `add_user`, `create_token` and `revoke_token`. The user or token name. `add_user` also takes `admin: true`. `create_token` and `revoke_token` take `user` for an admin acting on someone else. |
 | `revision` | `rollback_scraper` only. Optional. The revision to reinstall. |

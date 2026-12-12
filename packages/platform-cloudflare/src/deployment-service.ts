@@ -1,5 +1,6 @@
 import type { DeploymentHistory, Users } from "@scwrap/deploy/protocol";
 import {
+  BatchCommand,
   ClearAliasesCommand,
   ConnectionEntry,
   ConnectionLinkRequest,
@@ -210,6 +211,7 @@ const connectBody = (link: typeof StoredLink.Type, key?: string) =>
   });
 
 const DeploymentCommand = Schema.Union([
+  BatchCommand,
   ScraperDeploymentCommand,
   PlatformCommand,
   RemovalCommand,
@@ -1200,38 +1202,57 @@ export const deploymentService = Effect.fn("deploymentService")(
             yield* sharedConnectionsOnly(identity.digest);
           }
 
-          return [
-            ...installed.filter((release) => release.id !== identity.id),
-            stamped(
-              {
-                ...identity,
-                forkedFrom: previous?.forkedFrom ?? identity.forkedFrom,
-                sharing,
-              },
-              stamp
-            ),
-          ].toSorted((a, b) => a.id.localeCompare(b.id));
+          return stamped(
+            {
+              ...identity,
+              forkedFrom: previous?.forkedFrom ?? identity.forkedFrom,
+              sharing,
+            },
+            stamp
+          );
         });
 
-        if ("artifact" in command) {
-          const owner = command.owner ?? caller?.user ?? instanceOwner;
-          const id = `${owner}/${command.artifact.id}`;
+        const updated = new Map(
+          installed.map((release) => [release.id, release])
+        );
 
-          if (!allowed(id)) {
-            return yield* refused(
-              current(id) === undefined
-                ? `Only ${owner === instanceOwner ? "an admin" : owner} deploys under ${owner}/`
-                : `${id} belongs to ${owner} and is not shared for editing`
+        const sorted = () =>
+          [...updated.values()].toSorted((a, b) => a.id.localeCompare(b.id));
+
+        if ("artifact" in command || "artifacts" in command) {
+          const entries =
+            "artifacts" in command ? command.artifacts : [command];
+
+          const seen = new Set<string>();
+
+          for (const entry of entries) {
+            const owner = entry.owner ?? caller?.user ?? instanceOwner;
+            const id = `${owner}/${entry.artifact.id}`;
+
+            if (seen.has(id)) {
+              return yield* invalid(`Duplicate Release ${id}`);
+            }
+
+            seen.add(id);
+
+            if (!allowed(id)) {
+              return yield* refused(
+                current(id) === undefined
+                  ? `Only ${owner === instanceOwner ? "an admin" : owner} deploys under ${owner}/`
+                  : `${id} belongs to ${owner} and is not shared for editing`
+              );
+            }
+
+            const retained = yield* retainRelease(
+              entry.artifact,
+              id,
+              artifacts
             );
+
+            updated.set(id, yield* replacing(retained));
           }
 
-          const retained = yield* retainRelease(
-            command.artifact,
-            id,
-            artifacts
-          );
-
-          return yield* replacing(retained);
+          return sorted();
         }
 
         if ("remove" in command) {
@@ -1265,7 +1286,9 @@ export const deploymentService = Effect.fn("deploymentService")(
             current(rollback)
           );
 
-          return yield* replacing(restored);
+          updated.set(restored.id, yield* replacing(restored));
+
+          return sorted();
         }
 
         if ("share" in command) {

@@ -1,4 +1,4 @@
-import type { BuildSummary } from "@scwrap/deploy/protocol";
+import type { BuildBatch, BuildSummary } from "@scwrap/deploy/protocol";
 import {
   UserName,
   Artifact,
@@ -197,86 +197,178 @@ const inBucket = <A>(operation: () => PromiseLike<A>) =>
     try: operation,
   });
 
-const deployArtifact = Effect.fn("Build.deploy")(function* deployArtifact(
-  route: BuildRoute,
-  request: Request,
-  buildId: string,
-  artifact: typeof Artifact.Type,
-  caller: Caller,
-  force: boolean,
-  requirements: typeof ConnectionRequirements.Type | undefined
-) {
-  const id = `${caller.owner}/${artifact.id}`;
-  const authorization = request.headers.get("authorization") ?? "";
-  const deploymentId = `build-${buildId}_${caller.owner}`;
+interface Prepared {
+  readonly buildId: string;
+  readonly artifact: typeof Artifact.Type;
+  readonly requirements: typeof ConnectionRequirements.Type | undefined;
+}
 
-  const send = (path: string, init: RequestInit = {}) =>
-    call(
-      // oxlint-disable-next-line typescript/promise-function-async -- the controller is a Durable Object stub, a Promise boundary.
-      () =>
-        route.controller(
-          new Request(new URL(path, request.url).href, {
-            ...init,
-            headers: { authorization, "content-type": "application/json" },
-          })
-        ),
-      "The deployment controller"
-    );
+const targetOwner = ({ owner, admin, user }: Submitter) =>
+  owner ?? (admin ? null : user);
 
-  if (force && !caller.admin) {
-    return statusErrorResponse(403, "Only an admin may force a deployment");
+const selectChanges = (
+  entries: readonly Prepared[],
+  caller: Submitter,
+  state: typeof DeploymentState.Type
+) => {
+  const targets = entries.map((entry) => ({
+    ...entry,
+    owner:
+      targetOwner(caller) ??
+      state.aliases?.[entry.artifact.id]?.split("/")[0] ??
+      caller.user,
+  }));
+
+  const changed = [];
+  const seen = new Set<string>();
+
+  for (const target of targets) {
+    const { artifact, owner } = target;
+    const id = `${owner}/${artifact.id}`;
+
+    if (seen.has(id)) {
+      return statusErrorResponse(400, `Duplicate Release ${id}`);
+    }
+
+    seen.add(id);
+    const installed = state.releases.find((release) => release.id === id);
+
+    if (!may(caller, "deploy", id, installed?.sharing)) {
+      return statusErrorResponse(
+        403,
+        `${id} belongs to ${owner} and is not shared for editing`
+      );
+    }
+
+    if (installed?.digest !== artifact.digest) {
+      changed.push(target);
+    }
   }
 
-  const state = yield* send("/deployments").pipe(
-    Effect.flatMap((response) =>
-      json(response, DeploymentState, "The deployment controller")
-    )
-  );
+  return { changed, targets };
+};
 
-  const installed = state.releases.find((release) => release.id === id);
-
-  if (!may(caller, "deploy", id, installed?.sharing)) {
-    return statusErrorResponse(
-      403,
-      `${id} belongs to ${caller.owner} and is not shared for editing`
-    );
-  }
-
-  const existing = yield* send(`/deployments/${deploymentId}`);
-
-  if (existing.status !== 404) {
-    return existing;
-  }
-
-  if (
-    (state.pendingDeploymentId ?? null) === null &&
-    installed?.digest === artifact.digest
+const submitArtifacts = Effect.fn("Build.submitArtifacts")(
+  function* submitArtifacts(
+    route: BuildRoute,
+    request: Request,
+    entries: readonly Prepared[],
+    caller: Submitter,
+    force: boolean,
+    deploymentId: string
   ) {
-    return { generation: state.generation };
-  }
+    const authorization = request.headers.get("authorization") ?? "";
 
-  if (requirements !== undefined) {
-    yield* inBucket(
-      route.sources.put.bind(
-        undefined,
-        requirementsKey(artifact.digest),
-        JSON.stringify(requirements),
-        {}
-      )
-    );
-  }
+    const send = (path: string, init: RequestInit = {}) =>
+      call(
+        // oxlint-disable-next-line typescript/promise-function-async -- the controller is a Durable Object stub, a Promise boundary.
+        () =>
+          route.controller(
+            new Request(new URL(path, request.url).href, {
+              ...init,
+              headers: { authorization, "content-type": "application/json" },
+            })
+          ),
+        "The deployment controller"
+      );
 
-  return yield* send("/deployments", {
-    body: JSON.stringify({
-      artifact,
-      deploymentId,
-      expectedGeneration: state.generation,
-      force: force ? true : undefined,
-      owner: caller.owner,
-    }),
-    method: "POST",
-  });
-});
+    if (force && !caller.admin) {
+      return statusErrorResponse(403, "Only an admin may force a deployment");
+    }
+
+    for (let attempt = 0; ; attempt += 1) {
+      const state = yield* send("/deployments").pipe(
+        Effect.flatMap((response) =>
+          json(response, DeploymentState, "The deployment controller")
+        )
+      );
+
+      const selection = selectChanges(entries, caller, state);
+
+      if (selection instanceof Response) {
+        return selection;
+      }
+
+      const { targets, changed } = selection;
+      let response = yield* send(`/deployments/${deploymentId}`);
+
+      if (response.status === 404) {
+        if (changed.length === 0) {
+          return {
+            deployment: {
+              generation: state.generation,
+              status: "active" as const,
+            },
+            targets,
+          };
+        }
+
+        if ((state.pendingDeploymentId ?? null) !== null && attempt < 3) {
+          const pending = yield* send(
+            `/deployments/${state.pendingDeploymentId}`
+          );
+
+          if (pending.status !== 200) {
+            return pending;
+          }
+
+          continue;
+        }
+
+        for (const { artifact, requirements } of changed) {
+          if (requirements !== undefined) {
+            yield* inBucket(
+              route.sources.put.bind(
+                undefined,
+                requirementsKey(artifact.digest),
+                JSON.stringify(requirements),
+                {}
+              )
+            );
+          }
+        }
+
+        const artifacts = changed.map(({ artifact, owner }) => ({
+          artifact,
+          owner,
+        }));
+
+        response = yield* send("/deployments", {
+          body: JSON.stringify({
+            ...(entries.length === 1 ? artifacts[0] : { artifacts }),
+            deploymentId,
+            expectedGeneration: state.generation,
+            force: force ? true : undefined,
+          }),
+          method: "POST",
+        });
+
+        if (response.status === 409 && attempt < 3) {
+          const conflict = yield* json(
+            response.clone(),
+            Schema.Struct({ error: Schema.String }),
+            "The deployment controller"
+          );
+
+          if (conflict.error === "Stale expectedGeneration") {
+            continue;
+          }
+        }
+      }
+
+      if (response.status !== 200) {
+        return response;
+      }
+
+      const deployment = Struct.pick(
+        yield* json(response, DeploymentStatus, "The deployment controller"),
+        ["deploymentId", "generation", "status"]
+      );
+
+      return { deployment, targets };
+    }
+  }
+);
 
 const Target = Schema.Struct({
   builderId: Schema.String.check(Schema.isPattern(/^[\w-]{1,128}$/u)),
@@ -284,9 +376,6 @@ const Target = Schema.Struct({
   token: Schema.String,
   user: UserName,
 });
-
-const targetOwner = ({ owner, admin, user }: Submitter) =>
-  owner ?? (admin ? null : user);
 
 const publicId = ({ builderId, owner, token, user }: typeof Target.Type) =>
   digest(JSON.stringify([builderId, owner, token, user])).pipe(
@@ -382,6 +471,37 @@ const keepSource = Effect.fn("Build.keepSource")(
   Effect.ignore({ log: "Warn" })
 );
 
+const deployArtifacts = Effect.fn("Build.deploy")(function* deployArtifacts(
+  route: BuildRoute,
+  request: Request,
+  entries: readonly Prepared[],
+  caller: Submitter,
+  force: boolean,
+  deploymentId: string
+) {
+  const result = yield* submitArtifacts(
+    route,
+    request,
+    entries,
+    caller,
+    force,
+    deploymentId
+  );
+
+  if (result instanceof Response) {
+    return result;
+  }
+
+  yield* Effect.forEach(
+    result.targets,
+    ({ buildId, artifact, owner }) =>
+      keepSource(route, buildId, artifact, owner, caller.name),
+    { concurrency: 4, discard: true }
+  );
+
+  return result.deployment;
+});
+
 const transitionOwner = Effect.fn("Build.transitionOwner")(
   function* transitionOwner(
     route: BuildRoute,
@@ -474,46 +594,18 @@ const settle = Effect.fn("Build.settle")(function* settle(
     return Response.json({ ...warned, scraper });
   }
 
-  const deployed = yield* deployArtifact(
+  const deployed = yield* deployArtifacts(
     route,
     request,
-    status.buildId,
-    artifact,
+    [{ buildId: status.buildId, ...release.success }],
     caller,
     force === true,
-    release.success.requirements
+    `build-${status.buildId}_${caller.owner}`
   );
 
-  if (!(deployed instanceof Response) || deployed.status === 200) {
-    yield* keepSource(
-      route,
-      status.buildId,
-      artifact,
-      caller.owner,
-      caller.name
-    );
-  }
-
-  if (!(deployed instanceof Response)) {
-    return Response.json({
-      ...warned,
-      deployment: { generation: deployed.generation, status: "active" },
-      scraper,
-    });
-  }
-
-  if (deployed.status !== 200) {
-    return deployed;
-  }
-
-  return Response.json({
-    ...warned,
-    deployment: Struct.pick(
-      yield* json(deployed, DeploymentStatus, "The deployment controller"),
-      ["deploymentId", "generation", "status"]
-    ),
-    scraper,
-  });
+  return deployed instanceof Response
+    ? deployed
+    : Response.json({ ...warned, deployment: deployed, scraper });
 });
 
 const DeployBuild = Schema.fromJsonString(
@@ -853,6 +945,71 @@ const forward = (
     "The builder"
   );
 
+const deployBatch = Effect.fn("Build.batch")(function* deployBatch(
+  batch: typeof BuildBatch.Type
+) {
+  const current = yield* BuildCall;
+  const { request, route, token } = current;
+
+  const entries = yield* Effect.forEach(
+    batch.buildIds,
+    Effect.fnUntraced(function* prepare(buildId) {
+      const response = yield* forward(
+        current,
+        new URL(`/builds/${buildId}`, request.url).href,
+        { method: "GET" }
+      );
+
+      if (response.status !== 200) {
+        return yield* new DeploymentError({
+          message: `Build ${buildId} is not available`,
+          status: response.status === 404 ? 404 : 503,
+        });
+      }
+
+      const built = yield* json(response, Built, "The builder");
+
+      if (
+        built.status !== "passed" ||
+        built.code === undefined ||
+        built.buildId !== buildId ||
+        built.deploy === true
+      ) {
+        return yield* new DeploymentError({
+          message: `Expected a passed check for ${buildId}`,
+          status: 400,
+        });
+      }
+
+      const release = yield* releaseOf(route, built.code).pipe(
+        Effect.mapError(
+          (message) => new DeploymentError({ message, status: 400 })
+        )
+      );
+
+      return { buildId, ...release };
+    }),
+    { concurrency: 4 }
+  );
+
+  const hash = yield* digest(
+    JSON.stringify([token.name, token.user, batch])
+  ).pipe(Effect.orDie);
+
+  const result = yield* deployArtifacts(
+    route,
+    request,
+    entries,
+    { ...token, owner: batch.owner },
+    batch.force === true,
+    `batch-${hash}`
+  );
+
+  return passThrough(
+    result instanceof Response ? result : Response.json(result)
+  );
+});
+
 const builtFor = Effect.fn("Build.get")(function* builtFor(
   buildId: string,
   deployNow?: typeof DeployBuild.Type
@@ -1005,6 +1162,11 @@ const BuildHandlers = HttpApiBuilder.group(BuildsApi, "builds", (handlers) =>
     .handleRaw("submit", () =>
       submitBuild().pipe(Effect.catchTag("DeploymentError", deployerFailure))
     )
+    .handle("batch", ({ payload }) =>
+      deployBatch(payload).pipe(
+        Effect.catchTag("DeploymentError", deployerFailure)
+      )
+    )
     .handle("get", ({ params }) =>
       builtFor(params.buildId).pipe(
         Effect.catchTag("DeploymentError", deployerFailure)
@@ -1066,8 +1228,13 @@ export const serveBuildRequest = Effect.fn("serveBuildRequest")(
     headers.delete("authorization");
     headers.set("x-scwrap-toolchain", route.toolchain);
 
-    return yield* serveApi(buildsApp, request, () =>
-      statusErrorResponse(400, "limit is a whole number from 1 to 100")
+    return yield* serveApi(buildsApp, request, (kind) =>
+      statusErrorResponse(
+        400,
+        kind === "Payload"
+          ? "Invalid build batch"
+          : "limit is a whole number from 1 to 100"
+      )
     ).pipe(
       Effect.provideService(BuildCall, {
         headers,

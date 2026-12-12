@@ -301,6 +301,9 @@ describe("HttpApi definitions against today's handlers", () => {
       const h = yield* harness();
       const tokens = yield* admin();
       const release = yield* artifact("numbers", "v1");
+      const other = yield* artifact("letters", "v2");
+      const concurrent = yield* artifact("unrelated", "v3");
+      let race = false;
       const index = new Map<string, typeof BuildSummary.Type>();
       const sources = new Map<string, string>();
 
@@ -321,6 +324,15 @@ describe("HttpApi definitions against today's handlers", () => {
             buildId: "b1",
             diagnostics: "",
             log: "0.0s checked",
+            status: "passed",
+          });
+        }
+
+        if (pathname === "/builds/b3") {
+          return Response.json({
+            buildId: "b3",
+            code: other.code,
+            diagnostics: "",
             status: "passed",
           });
         }
@@ -358,15 +370,30 @@ describe("HttpApi definitions against today's handlers", () => {
         },
         // oxlint-disable-next-line typescript/promise-function-async -- the controller is a Durable Object stub, a Promise boundary.
         controller: (request: Request) =>
-          run(serveDeploymentRequest(h.service, request, tokens)),
+          run(
+            Effect.gen(function* compete() {
+              if (race && request.method === "POST") {
+                race = false;
+                yield* h.service.deploy(
+                  JSON.stringify({
+                    artifact: concurrent,
+                    deploymentId: "concurrent",
+                    expectedGeneration: (yield* h.service.catalog()).generation,
+                  })
+                );
+              }
+
+              return yield* serveDeploymentRequest(h.service, request, tokens);
+            }).pipe(Effect.orDie)
+          ),
         deployers: tokens,
         // oxlint-disable-next-line typescript/promise-function-async -- identify is a sandbox RPC, a Promise boundary.
-        identify: () =>
+        identify: (code: string) =>
           Promise.resolve({
-            id: release.id,
+            id: code === other.code ? other.id : release.id,
             maxRunDuration: null,
             requirements: [],
-            revision: release.revision,
+            revision: code === other.code ? other.revision : release.revision,
           }),
         sources: {
           // oxlint-disable-next-line typescript/promise-function-async -- the artifact bucket is a Promise boundary.
@@ -422,6 +449,68 @@ describe("HttpApi definitions against today's handlers", () => {
           ({ buildId }) => buildId
         )
       ).toStrictEqual(["b1"]);
+
+      const before = h.remote.uploads;
+
+      const batch = (batchId: string, ...rest: string[]) =>
+        api.builds.batch({ payload: { batchId, buildIds: ["b1", ...rest] } });
+
+      expect(yield* Effect.flip(batch("missing", "b2"))).toMatchObject({
+        status: 404,
+      });
+      expect(yield* Effect.flip(batch("duplicate", "b1"))).toMatchObject({
+        status: 400,
+      });
+      expect(h.remote.uploads).toBe(before);
+
+      race = true;
+      const active = yield* batch("first", "b3");
+      expect(active.status).toBe("active");
+      expect(h.remote.uploads).toBe(before + 2);
+      expect((yield* h.service.catalog()).releases.map(({ id }) => id)).toEqual(
+        ["jakob/letters", "jakob/numbers", "scwrap/numbers", "scwrap/unrelated"]
+      );
+      expect(yield* batch("first", "b3")).toEqual(active);
+      h.remote.loseUpload = true;
+
+      expect(
+        yield* Effect.flip(
+          h.service.deploy(
+            JSON.stringify({
+              artifact: yield* artifact("next", "v4"),
+              deploymentId: "interrupted",
+              expectedGeneration: active.generation,
+            })
+          )
+        )
+      ).toMatchObject({ status: 503 });
+      expect(yield* batch("unchanged", "b3")).toEqual({
+        generation: active.generation,
+        status: "active",
+      });
+      expect((yield* h.service.catalog()).pendingDeploymentId).toBe(
+        "interrupted"
+      );
+      expect(h.remote.uploads).toBe(before + 3);
+
+      const mixed = yield* api.builds.batch({
+        payload: { batchId: "mixed", buildIds: ["b1", "b3"], owner: "scwrap" },
+      });
+
+      expect(mixed.status).toBe("active");
+      expect(h.remote.uploads).toBe(before + 4);
+
+      const installed = yield* h.service.catalog({ deployed: true });
+
+      expect(installed.pendingDeploymentId).toBeNull();
+      expect(installed.releases).toMatchObject([
+        { deploymentId: active.deploymentId, id: "jakob/letters" },
+        { deploymentId: active.deploymentId, id: "jakob/numbers" },
+        { deploymentId: mixed.deploymentId, id: "scwrap/letters" },
+        { deploymentId: "interrupted", id: "scwrap/next" },
+        { deploymentId: "build-b1_scwrap", id: "scwrap/numbers" },
+        { deploymentId: "concurrent", id: "scwrap/unrelated" },
+      ]);
 
       expect(
         yield* Effect.flip(api.builds.get({ params: { buildId: "b2" } }))

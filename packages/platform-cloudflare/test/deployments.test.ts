@@ -594,6 +594,17 @@ describe("deploy service", () => {
           )
         ).toBe(400);
         expect(
+          yield* post(
+            {
+              artifacts: [
+                { artifact: yield* artifact("uploaded", "v1"), owner: "jakob" },
+              ],
+              deploymentId: "upload-batch",
+            },
+            external
+          )
+        ).toBe(400);
+        expect(
           (yield* h.service.catalog()).releases.map((release) => release.id)
         ).toEqual(["jakob/built"]);
         expect(

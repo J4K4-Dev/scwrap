@@ -46,6 +46,7 @@ const Release = Schema.Struct({
 });
 
 const Plan = Schema.Struct({
+  batchId: Schema.optionalKey(Schema.String),
   builds: Schema.NonEmptyArray(BuildRequest),
   force: Schema.optionalKey(Schema.Literal(true)),
   instance: Schema.String,
@@ -250,10 +251,19 @@ const resume = Effect.fn("DeploymentCli.resume")(function* resume(
     plan.force === true
   );
 
-  for (const request of plan.builds) {
+  const build = Effect.fnUntraced(function* build(
+    request: typeof BuildRequest.Type
+  ) {
     const status = yield* client.build(request);
 
     yield* reportBuild(status, request.entry ?? "The Release");
+
+    return status;
+  });
+
+  const report = Effect.fnUntraced(function* report(
+    status: typeof BuildStatus.Type
+  ) {
     yield* Console.log(JSON.stringify(Struct.omit(status, ["diagnostics"])));
 
     if (status.deployment?.status !== "active") {
@@ -261,9 +271,37 @@ const resume = Effect.fn("DeploymentCli.resume")(function* resume(
         reason: `Deployment pending; run \`scwrap retry --journal ${directory}\` to reconcile before continuing`,
       });
     }
+
+    return yield* Effect.void;
+  });
+
+  if (plan.batchId === undefined) {
+    return yield* Effect.forEach(
+      plan.builds,
+      (request) => build(request).pipe(Effect.flatMap(report)),
+      { discard: true }
+    );
   }
 
-  return yield* Effect.void;
+  const statuses = yield* Effect.forEach(plan.builds, build, {
+    concurrency: 4,
+  });
+
+  const [{ owner }] = plan.builds;
+  const [first, ...rest] = statuses;
+
+  const deployment = yield* client.deployBatch({
+    batchId: plan.batchId,
+    buildIds: [first.buildId, ...rest.map(({ buildId }) => buildId)],
+    ...(plan.force ? { force: true } : undefined),
+    ...(owner === undefined ? undefined : { owner }),
+  });
+
+  return yield* Effect.forEach(
+    statuses,
+    (status) => report({ ...status, deployment }),
+    { discard: true }
+  );
 });
 
 const deploymentHistory = Command.make(
@@ -359,10 +397,10 @@ const deploy = Command.make(
     journal,
     owner,
   }) {
-    const [only] = selected;
-    const oneFile = selected.length === 1 && only?.endsWith(".ts") === true;
+    const files =
+      selected.length > 0 && selected.every((file) => file.endsWith(".ts"));
 
-    const releases = oneFile
+    const releases = files
       ? []
       : yield* loadCatalog(
           yield* Effect.fromOption(catalog).pipe(
@@ -370,7 +408,7 @@ const deploy = Command.make(
               () =>
                 new DeploymentFailure({
                   reason:
-                    "Name a catalog with --catalog or SCWRAP_CATALOG, or deploy one file: scwrap deploy <file.ts>",
+                    "Name a catalog with --catalog or SCWRAP_CATALOG, or deploy files: scwrap deploy <file.ts>…",
                 })
             )
           ),
@@ -381,7 +419,7 @@ const deploy = Command.make(
       changed && selected.length === 0
         ? releases.map((release) => release.module)
         : selected.map((id) =>
-            oneFile ? id : releases.find((release) => release.id === id)?.module
+            files ? id : releases.find((release) => release.id === id)?.module
           );
 
     if (
@@ -403,8 +441,8 @@ const deploy = Command.make(
           Effect.map((source) =>
             BuildRequest.make({
               ...source,
-              deploy: true,
-              ...(force ? { force: true } : undefined),
+              deploy: modules.length === 1,
+              ...(force && modules.length === 1 ? { force: true } : undefined),
               ...(Option.isSome(owner) ? { owner: owner.value } : undefined),
             })
           )
@@ -412,6 +450,9 @@ const deploy = Command.make(
     );
 
     const plan = yield* Schema.decodeUnknownEffect(Plan)({
+      ...(modules.length > 1
+        ? { batchId: yield* (yield* SecureRandom.SecureRandom).uuidV4() }
+        : undefined),
       builds,
       instance,
       ...(force ? { force: true } : undefined),
@@ -432,7 +473,7 @@ const deploy = Command.make(
   }, Effect.scoped)
 ).pipe(
   Command.withDescription(
-    "Build selected releases, or the one Release a .ts file exports, on the instance from their source and deploy them one at a time through a journal"
+    "Build selected releases or .ts files on the instance and deploy all changes together through a journal"
   )
 );
 

@@ -23,7 +23,7 @@ import { build } from "esbuild";
 
 import { command } from "../src/cli.js";
 import { buildSharedModule, createDeployer } from "../src/client.js";
-import { BuildRequest, sharedImportsOf } from "../src/protocol.js";
+import { BuildBatch, BuildRequest, sharedImportsOf } from "../src/protocol.js";
 
 const run = Command.runWith(command, { renderErrors: false, version: "0.1.0" });
 
@@ -131,6 +131,7 @@ it.effect(
       );
 
       const posted: (typeof BuildRequest.Type)[] = [];
+      const batches: (typeof BuildBatch.Type)[] = [];
       const polled: string[] = [];
       let unavailable = true;
 
@@ -150,12 +151,36 @@ it.effect(
           if (request.method === "GET") {
             polled.push(request.url);
 
+            if (request.url.endsWith("/deployments/batch-one")) {
+              return yield* answer(request, {
+                deploymentId: "batch-one",
+                generation: betaGeneration,
+                status: "active",
+              });
+            }
+
             return yield* answer(request, {
               buildId: "beta-build",
-              deployment: { generation: betaGeneration, status: "active" },
               diagnostics: "",
               scraper: { id: "beta", revision: "v7" },
               status: "passed",
+            });
+          }
+
+          if (
+            request.url.endsWith("/builds/batch") &&
+            Predicate.isTagged(request.body, "Uint8Array")
+          ) {
+            batches.push(
+              yield* Schema.decodeEffect(Schema.fromJsonString(BuildBatch))(
+                new TextDecoder().decode(request.body.body)
+              ).pipe(Effect.orDie)
+            );
+
+            return yield* answer(request, {
+              deploymentId: "batch-one",
+              generation: betaGeneration,
+              status: "pending",
             });
           }
 
@@ -181,11 +206,6 @@ it.effect(
 
           return yield* answer(request, {
             buildId: "tff-build",
-            deployment: {
-              deploymentId: "build-tff-build",
-              generation: alphaGeneration,
-              status: "active",
-            },
             diagnostics: "",
             scraper: { id: "tff", revision: "v2" },
             status: "passed",
@@ -206,15 +226,15 @@ it.effect(
             "projectReleases",
             "--journal",
             journal,
-            "tff",
-            "beta",
+            "--changed",
           ])
         )
       ).toBe(true);
 
-      expect(posted).toHaveLength(1);
-      expect(posted[0]).toEqual({
-        deploy: true,
+      expect(batches).toEqual([]);
+      const first = posted.find(({ entry }) => entry === "releases/src/tff.ts");
+      expect(first).toEqual({
+        deploy: false,
         entry: "releases/src/tff.ts",
         files: {
           "packages/tff/src/definition.ts":
@@ -230,18 +250,23 @@ it.effect(
       yield* fs.remove(`${directory}/releases`, { recursive: true });
       yield* fs.remove(`${directory}/packages`, { recursive: true });
 
+      posted.length = 0;
       yield* withPassingTime(execute(["retry", "--journal", journal]));
 
-      expect(posted.slice(1)).toEqual([
-        posted[0],
+      expect(batches.map(({ buildIds }) => buildIds)).toEqual([
+        ["tff-build", "beta-build"],
+      ]);
+      expect(posted).toEqual([
+        first,
         {
-          deploy: true,
+          deploy: false,
           entry: "beta.ts",
           files: { "beta.ts": "export default {};\n" },
         },
       ]);
       expect(polled).toEqual([
         "https://instance.example/base/builds/beta-build",
+        "https://instance.example/base/deployments/batch-one",
       ]);
 
       for (const file of yield* fs.readDirectory(journal)) {
@@ -261,7 +286,7 @@ it.effect(
           ])
         )
       ).toBe(true);
-      expect(posted).toHaveLength(3);
+      expect(posted).toHaveLength(2);
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),

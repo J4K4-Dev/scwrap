@@ -29,7 +29,7 @@ import { build } from "esbuild";
 import type { BuildOptions, Plugin, PluginBuild } from "esbuild";
 
 import type { ReleaseSource } from "./index.js";
-import type { BuildStatus, ConnectionEntry } from "./protocol.js";
+import type { BuildBatch, BuildStatus, ConnectionEntry } from "./protocol.js";
 import {
   ClearAliasesCommand,
   ForkCommand,
@@ -870,6 +870,36 @@ export const createDeployer = (options: {
     }
   );
 
+  const deployBatch = Effect.fn("Deployment.deployBatch")(function* deployBatch(
+    payload: typeof BuildBatch.Type
+  ) {
+    const first = yield* builds.pipe(
+      Effect.flatMap((api) => api.builds.batch({ payload })),
+      Effect.matchEffect({
+        onFailure: buildRefused,
+        onSuccess: Effect.succeed,
+      }),
+      untilConflictClears,
+      Effect.catchTag("BuildConflict", ({ reason }) =>
+        Effect.fail(new DeploymentFailure({ reason }))
+      )
+    );
+
+    if (first.status === "active" || first.deploymentId === undefined) {
+      return first;
+    }
+
+    return yield* readDeployment(first.deploymentId).pipe(
+      Effect.delay("2 seconds"),
+      Effect.repeat({
+        schedule: Schedule.spaced("2 seconds"),
+        while: (result) => result.status === "pending",
+      }),
+      Effect.timeoutOption(buildWait),
+      Effect.map(Option.getOrElse(() => first))
+    );
+  });
+
   const readHistory = Effect.fn("Deployment.readHistory")(
     function* readHistory() {
       const api = yield* controller;
@@ -1003,6 +1033,7 @@ export const createDeployer = (options: {
     build: submitBuild,
     connect,
     createToken,
+    deployBatch,
     deployBuild,
     disconnect,
     listBuilds,

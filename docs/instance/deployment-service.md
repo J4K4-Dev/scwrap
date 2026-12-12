@@ -28,6 +28,7 @@ Every route needs a user's token or the admin token ([Users](infrastructure.md#u
 | `GET /t/<requestId>` | The page a token link opens: it shows the token once. Needs no token: the request ID in the link is the credential. A link already opened, or older than 24 hours, answers 410. |
 | `POST /platform-deployments/check` | Takes a platform's `scwrap-sdk.mjs` as the body and answers `{ "incompatible": [...] }`: each installed Release that imports a name it lacks, with `id`, `revision`, `digest` and the `missing` names. Changes nothing ([Compatibility check](#compatibility-check)). |
 | `POST /builds` | Typechecks and bundles a Scraper's source on the instance, and with `deploy: true` deploys it ([Builds](#builds)). Every user may send it; the Release goes under their own prefix unless `owner` names another ([Builds](#builds)). |
+| `POST /builds/batch` | Takes `{ "batchId": "…", "buildIds": ["…", "…"] }` with optional `owner` and `force: true`. All IDs must name passed check-only builds for distinct Scrapers. The instance checks every permission and activates all changes together. Repeat the same request to reconcile a pending deployment. |
 | `GET /builds` | Lists the token's recent builds, newest first, as `{ builds }`; an admin sees every token's. `?limit=` takes 1 to 100, 20 unless given ([Reading builds](#reading-builds)). |
 | `GET /builds/<buildId>/log` | Returns that build's log: its steps with their seconds, the bundler's output, why a broken build stopped, and the diagnostics of a finished build ([Reading builds](#reading-builds)). Unknown IDs answer 404. |
 | `GET /builds/<buildId>` | Returns that build's status, and deploys a passed deploying build that is not deployed yet. Unknown IDs answer 404. |
@@ -102,6 +103,12 @@ The controller saves the deployment target with the submitted source before retu
 **Where it runs.** The controller authenticates the request and forwards it, with the digest of the instance's toolchain, to `scwrap-instance-<stage>-builder`, a Worker that holds no secrets and that nothing else can reach. Each build is a run of the `Check` workflow, Effect's `effect/workflow` on Durable Objects: a build that a restart cuts short runs again, and the same request on the same toolchain is the same build, so sending it twice returns the first build unless that build died. The workflow's one step runs in one of four `BuildBox` Containers, `basic` and without internet access, picked from the source's digest; a build sent again after one died moves to the next. Each Container runs one build at a time, and builds that land on a busy one wait their turn, so parallel builds queue instead of crowding one Container until it runs out of memory. On its first build after a start or an upgrade a Container unpacks the toolchain from the `Toolchains` bucket, which takes up to a minute; a warm Container answers in about 10 seconds. It sleeps 10 minutes after its last build.
 
 The toolchain is built from the instance's own SDKs whenever the Stack applies a change to them ([What the Stack creates](infrastructure.md#what-the-stack-creates)), so a build always checks against the SDK version the instance runs.
+
+### Batch activation
+
+The instance retrieves each bundle from its builder. Only the internal handoff can submit `artifacts` to `POST /deployments`. The controller retains unrelated Releases and installs the changes under a single generation. When all digests already match, the instance returns `active` without a new deployment ID, even while a different deployment is pending.
+
+For both single builds and batches, a stale generation triggers up to three server-side retries. Each retry reads the current catalog, checks permissions again and drops changes that are already live. An explicit controller command with `expectedGeneration` still rejects a stale generation.
 
 ### Reading builds
 

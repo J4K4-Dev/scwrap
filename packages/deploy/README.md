@@ -41,7 +41,7 @@ pnpm scwrap share <scraper-id> private|run|edit
 pnpm scwrap aliases clear
 ```
 
-`check` and `deploy` build on the instance: the CLI collects each Release's source, its module plus the relative `.ts` files and workspace packages with `.ts` source it imports, and sends it to the instance's `POST /builds`, which typechecks, bundles and, for `deploy`, deploys it under `<owner>/<name>`, then polls `GET /builds/<buildId>` until the build ends. The CLI installs no toolchain. `check <file.ts>` and `deploy <file.ts>` take a Release file directly; a Release goes under the deploying user's prefix unless `--owner` or `SCWRAP_OWNER` names another, such as `scwrap` for an instance Scraper, such as a one-file Scraper ([One-file Scrapers](https://scwrap.dev/deploy/one-file), [What the CLI sends](https://scwrap.dev/deploy/cli#what-the-cli-sends)).
+`check` and `deploy` build on the instance. The CLI sends each Release's source and local TypeScript imports to `POST /builds` and polls `GET /builds/<buildId>` until the build ends. The CLI installs no toolchain. `check <file.ts>` and `deploy <file.ts>` take a Release file directly. A Release goes under the deploying user's prefix unless `--owner` or `SCWRAP_OWNER` names another, such as `scwrap` for an instance Scraper ([One-file Scrapers](https://scwrap.dev/deploy/one-file), [What the CLI sends](https://scwrap.dev/deploy/cli#what-the-cli-sends)).
 
 `rollback` reinstalls the most recent identity of a Release that a deploy replaced, or the most recent with the given revision; `platform rollback` reinstalls the platform the last upgrade replaced, or a retained one by digest, and needs an admin's token. Both, like `remove`, take `--deployment-id` to resubmit a pending command.
 
@@ -49,7 +49,7 @@ pnpm scwrap aliases clear
 
 `--changed` without scraper IDs selects the whole catalog; the instance skips every Release it already runs with the same `id` and `digest`. All selected sources are collected before the first build. `--journal` names a new directory whose parent exists; without it `deploy` creates one under `$XDG_STATE_HOME/scwrap/journals` (or `$HOME/.local/state/scwrap/journals`) and prints its path on standard error. The CLI saves the instance URL and the build requests in `plan.json` (mode 0600, directory 0700) and prints one JSON line per Release with its build status and deployment. Keep the journal outside the repository: it contains source, though never connection tokens. An existing journal is never overwritten by `deploy`.
 
-Multiple releases are **sequential, not atomic**. A failed build stops the batch with its diagnostics; a deployment still pending after the CLI's wait stops it with the `retry` command to run. `retry` needs only the journal and connection flags/environment, not the catalog or source files: it sends the saved build requests again, which the instance recognises as the same builds and deployments, so nothing deploys twice.
+Multiple Releases deploy **together in one Worker version**. Upgrade the instance first. Pass catalog IDs or files together (`scwrap deploy scrapers/*.ts`). The CLI checks up to four at once, then sends the passed build IDs to `POST /builds/batch`. If a build fails, nothing in the batch goes live. `retry` needs only the journal and connection flags/environment. It reuses the batch ID so an interrupted deployment can finish without installing it twice.
 
 ## One shared Effect module
 

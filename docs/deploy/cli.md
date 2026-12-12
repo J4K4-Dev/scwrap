@@ -10,7 +10,7 @@ scwrap deployments [history | get <deploymentId>]
 scwrap check <file.ts>
 scwrap builds [--limit <n>] [log <buildId>]
 scwrap builds deploy [--force] [--owner <user>] <buildId>
-scwrap deploy <file.ts>
+scwrap deploy <file.ts>…
 scwrap deploy [--changed] [--force] [--owner <user>] [--catalog <module>] [--export <name>] [--journal <dir>] [scraper-id…]
 scwrap source [--digest <digest>] [--out <dir>] <scraper-id>
 scwrap run [--input <json>] <scraper-id>
@@ -130,7 +130,7 @@ pnpm scwrap builds log <buildId>
 
 `scwrap deploy <file.ts>` deploys the Release a `.ts` file exports by default, such as a [one-file Scraper](one-file.md), without reading a catalog. `--force` and `--journal` work the same.
 
-Without a file, it collects the source of the selected Releases, saves the build requests to a journal and has the instance build and deploy them one at a time.
+Pass multiple files together, such as `scwrap deploy scrapers/*.ts`, or select Releases by catalog ID. The CLI saves their source in one journal and deploys the changes together. Upgrade the instance before using the new CLI for batches.
 
 ```sh
 pnpm scwrap deploy quotes
@@ -157,7 +157,7 @@ Then it prints one line per Release, on standard output, the instance's build st
 {"buildId":"…","status":"passed","scraper":{"id":"christof/quotes","revision":"v1"},"deployment":{"deploymentId":"build-…","generation":"…","status":"active"}}
 ```
 
-A Release the instance already ran as built answers `deployment` without a `deploymentId`. `scwrap deployments` shows each Release's `digest`, which every result record it produces carries.
+All lines in a batch report the same deployment. If nothing changed, there is no `deploymentId`. `scwrap deployments` shows each Release's `digest`, which every result record it produces carries.
 
 A Release that imports a [deprecated name](how-releases-are-built.md#the-shared-module-is-a-versioned-contract) from `scwrap-sdk.mjs` still deploys; the instance names it in the build's diagnostics, which the CLI prints on standard error:
 
@@ -171,10 +171,8 @@ A Release that names a [connection](../instance/credentials.md#connections) the 
 
 1. **Collects every source first.** Every selected Release's files are read before the first request. A local import the CLI cannot send stops the deploy before anything changed.
 2. **Writes the journal.** `plan.json` holds the instance URL and the build requests.
-3. **Builds and deploys one Release at a time.** Each request goes to `POST /builds` with `deploy: true`. While the build answers `running` or its deployment `pending`, the CLI reads `GET /builds/<buildId>` every 2 seconds, for up to 10 minutes; the instance hands a passed build to its deployment controller on the first read that sees it pass. A 409 is read again every 5 seconds, for up to 2 minutes.
-4. **Stops at the first failure.** A build that fails stops the batch with its diagnostics.
-
-A batch is sequential, not atomic. If the third of five Releases fails, the first two are installed. The same files always make the same build on the same instance toolchain, so a repeated request deploys nothing twice.
+3. **Builds up to four Releases at once.** For multiple Releases the CLI sends check-only requests to `POST /builds`. If any build fails, none of the batch goes live. A single Release still uses `deploy: true`.
+4. **Activates the changed Releases together.** The CLI sends the passed build IDs and the journal's batch ID to `POST /builds/batch`. The instance skips unchanged Releases and installs the rest in one Worker version. If another deployment wins the race, the instance reads the new generation and retries up to three times. `retry` uses the saved batch ID. Older journals still finish one Release at a time.
 
 ### Statuses
 
@@ -415,7 +413,7 @@ pnpm scwrap deploy --changed --journal "$journal"
 
 It passes `--journal` because it uploads that directory afterwards. When `deploy` does not finish, it runs `retry` up to five times with the same journal, waiting 15 seconds before the first and 15 seconds longer before each next one, keeps the journal as a workflow artifact, and then checks with `scwrap deployments` that nothing is pending.
 
-[scwrap-scrapers-template](https://github.com/J4K4-Dev/scwrap-scrapers-template) is a repository of one-file Scrapers set up this way for an existing instance: its deploy script runs `scwrap check` or `scwrap deploy <file>` for each file in `scrapers/`, on your machine and in its GitHub Actions workflow, with `SCWRAP_INSTANCE_URL` and `SCWRAP_INSTANCE_TOKEN`.
+For one-file Scrapers, replace the per-file deployment loop with `pnpm exec scwrap deploy --journal "$journal" scrapers/*.ts`. Give the whole workflow one concurrency group per branch with `cancel-in-progress: false`. GitHub can replace a waiting push with a newer one. Passing the full catalog or file list ensures the next run also picks up changes from those skipped pushes.
 
 ## Source
 
