@@ -14,7 +14,11 @@ import {
 import type { ReleaseSandbox } from "../src/release-contract.js";
 import { sandboxFrames } from "../src/release-sandbox.js";
 import type { ReleaseModule } from "../src/release-sandbox.js";
-import { runOwner, serveRunnerRequest } from "../src/run-owner.js";
+import {
+  runOwner,
+  RunOwnerFailure,
+  serveRunnerRequest,
+} from "../src/run-owner.js";
 import type { RunOwnerEnvironment } from "../src/run-owner.js";
 import type { InstalledRelease, RuntimeEnvironment } from "../src/runtime.js";
 
@@ -288,6 +292,9 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
       ),
     settle: (resultId) =>
       viaRunner({ owner: resultId }, "settle", { resultId }).pipe(
+        Effect.catchDefect(() =>
+          Effect.fail(new RunOwnerFailure({ reason: "Run owner unavailable" }))
+        ),
         Effect.asVoid
       ),
     start: (run, record) =>

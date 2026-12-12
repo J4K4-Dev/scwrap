@@ -8,10 +8,12 @@ import {
   Duration,
   Effect,
   Exit,
+  Fiber,
   Latch,
   Option,
   Layer,
   Ref,
+  Schedule,
   Schema,
   Semaphore,
   Stream,
@@ -70,6 +72,7 @@ const StartRequest = Schema.Struct({
 
 const Ownership = Schema.Struct({
   attempted: Schema.Boolean,
+  ended: Schema.optionalKey(Schema.Json),
   generation: Schema.optionalKey(Schema.String),
   publishing: Schema.optionalKey(Schema.String),
   releaseChecks: Schema.optionalKey(Schema.Int),
@@ -150,6 +153,8 @@ const releaseCheckMillis = 5000;
 
 const releaseChecks = 12;
 
+const endRetryMillis = 30_000;
+
 export const abandonedReason =
   "Run abandoned: its owner stopped before the Run ended";
 
@@ -164,10 +169,21 @@ interface StoreState {
   readonly itemWrites: Duration.Duration;
   readonly metadataWrites: Duration.Duration;
   readonly span: Option.Option<Tracer.Span>;
+  readonly writing: Option.Option<Fiber.Fiber<void, ResultStorageFailure>>;
 }
 
 const put = (bucket: ResultBucket, key: string, value: Schema.Json) =>
   bucket.put(key, JSON.stringify(value));
+
+const storeEnded = (
+  results: ResultBucket,
+  resultId: string,
+  ended: Schema.Json
+) =>
+  put(results, `runs/${resultId}/metadata`, ended).pipe(
+    Effect.retry({ schedule: Schedule.exponential("200 millis"), times: 4 }),
+    Effect.withSpan("Runtime.storeResult")
+  );
 
 const StoredMetadata = Schema.fromJsonString(
   Schema.Record(Schema.String, Schema.Json)
@@ -390,6 +406,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     itemWrites: Duration.zero,
     metadataWrites: Duration.zero,
     span: Option.none<Tracer.Span>(),
+    writing: Option.none(),
   });
 
   const write = Effect.fnUntraced(function* write(
@@ -423,6 +440,12 @@ const execute = Effect.fn("Runtime.run")(function* execute(
   const flush = Effect.fnUntraced(function* flush(
     then: "recordChunk" | "storeResult"
   ) {
+    const { writing } = yield* Ref.get(storing);
+
+    if (Option.isSome(writing)) {
+      yield* Fiber.join(writing.value);
+    }
+
     const { buffer, chunkEnds } = yield* Ref.get(storing);
 
     if (buffer.length === 0) {
@@ -432,30 +455,47 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     const chunk = chunkEnds.length;
     const ends = [...chunkEnds, (chunkEnds.at(-1) ?? 0) + buffer.length];
 
-    yield* write(
+    const writeChunk = write(
       "itemWrites",
       chunk,
       env.RESULTS.put(`${prefix}/chunks/${chunk}`, `${buffer.join("\n")}\n`)
+    ).pipe(
+      Effect.andThen(
+        then === "recordChunk"
+          ? write(
+              "metadataWrites",
+              chunk,
+              put(env.RESULTS, `${prefix}/metadata`, {
+                ...initial,
+                chunkEnds: ends,
+                count: ends.at(-1) ?? 0,
+              })
+            )
+          : Effect.void
+      ),
+      Effect.andThen(
+        Ref.update(storing, (state) => ({ ...state, chunkEnds: ends }))
+      )
     );
 
-    if (then === "recordChunk") {
-      yield* write(
-        "metadataWrites",
-        chunk,
-        put(env.RESULTS, `${prefix}/metadata`, {
-          ...initial,
-          chunkEnds: ends,
-          count: ends.at(-1) ?? 0,
-        })
-      );
+    if (then === "storeResult") {
+      yield* writeChunk;
+
+      return;
     }
 
-    yield* Ref.update(storing, (state) => ({
-      ...state,
-      buffer: [],
-      bufferBytes: 0,
-      chunkEnds: ends,
-    }));
+    yield* Effect.uninterruptible(
+      Effect.forkDetach(writeChunk).pipe(
+        Effect.flatMap((fiber) =>
+          Ref.update(storing, (state) => ({
+            ...state,
+            buffer: [],
+            bufferBytes: 0,
+            writing: Option.some(fiber),
+          }))
+        )
+      )
+    );
   });
 
   const exit = yield* stream.pipe(
@@ -556,11 +596,12 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     endAttributes(outcome, failure, storedCount)
   );
 
-  yield* put(
-    env.RESULTS,
-    `${prefix}/metadata`,
-    failure === undefined ? ended : { ...ended, failure }
-  ).pipe(Effect.withSpan("Runtime.storeResult"));
+  const record = failure === undefined ? ended : { ...ended, failure };
+
+  return yield* storeEnded(env.RESULTS, resultId, record).pipe(
+    Effect.as(Option.none<Schema.Json>()),
+    Effect.orElseSucceed(() => Option.some<Schema.Json>(record))
+  );
 });
 
 const replaced = Effect.fn("RunOwner.releaseReplaced")(function* replaced(
@@ -660,6 +701,15 @@ export const runOwner = (
     }
   );
 
+  const storeKept = Effect.fnUntraced(function* storeKept(
+    run: typeof RunStart.Type,
+    ended: Schema.Json
+  ) {
+    yield* storeEnded(env.RESULTS, run.resultId, ended);
+    yield* storage.clear;
+    yield* stopSessions();
+  });
+
   const admission = Semaphore.makeUnsafe(1);
 
   const publish = Effect.fnUntraced(function* publish({
@@ -725,6 +775,25 @@ export const runOwner = (
       return;
     }
 
+    const { ended } = ownership.value;
+
+    if (ended !== undefined) {
+      yield* storage.setAlarm(
+        (yield* Clock.currentTimeMillis) + endRetryMillis
+      );
+      yield* storeKept(ownership.value.run, ended).pipe(
+        Effect.tapCause((cause) =>
+          Effect.logWarning(
+            "The Run's result record could not be stored yet; its Run owner retries",
+            cause
+          )
+        ),
+        Effect.ignore
+      );
+
+      return;
+    }
+
     const {
       attempted,
       generation,
@@ -765,19 +834,32 @@ export const runOwner = (
       return;
     }
 
-    yield* storage.write(
+    const attempt =
       env.generation === undefined
         ? { attempted: true, run }
-        : { attempted: true, generation: env.generation, run }
-    );
+        : { attempted: true, generation: env.generation, run };
+
+    yield* storage.write(attempt);
     yield* storage.setAlarm((yield* Clock.currentTimeMillis) + watchdogMillis);
 
     const running =
       spec?.identity.digest === run.digest
         ? Ref.set(executing, true).pipe(
-            Effect.andThen(execute(spec, run, env, stopping))
+            Effect.andThen(execute(spec, run, env, stopping)),
+            Effect.flatMap(
+              Option.match({
+                onNone: () => storage.clear,
+                onSome: (unstored) =>
+                  storage.write({ ...attempt, ended: unstored }).pipe(
+                    Effect.andThen(Clock.currentTimeMillis),
+                    Effect.flatMap((now) =>
+                      storage.setAlarm(now + endRetryMillis)
+                    )
+                  ),
+              })
+            )
           )
-        : replaced(env.RESULTS, run);
+        : replaced(env.RESULTS, run).pipe(Effect.andThen(storage.clear));
 
     const parent = HttpTraceContext.fromHeaders(Headers.fromInput(run.trace));
 
@@ -786,7 +868,6 @@ export const runOwner = (
         ? running.pipe(Effect.withParentSpan(parent.value))
         : running
     ).pipe(
-      Effect.andThen(storage.clear),
       Effect.ensuring(
         stopSessions().pipe(
           Effect.tapCause((cause) =>
@@ -833,10 +914,14 @@ export const runOwner = (
       ),
     settle: (resultId: string) =>
       owned.pipe(
-        Effect.flatMap((ownership) =>
-          Option.isSome(ownership)
-            ? resumePublication(ownership.value)
-            : abandon(env.RESULTS, resultId, abandonedReason)
+        Effect.flatMap(
+          Option.match({
+            onNone: () => abandon(env.RESULTS, resultId, abandonedReason),
+            onSome: (current) =>
+              current.ended === undefined
+                ? resumePublication(current)
+                : storeKept(current.run, current.ended),
+          })
         ),
         admission.withPermits(1)
       ),

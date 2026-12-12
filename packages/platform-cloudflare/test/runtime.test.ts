@@ -167,6 +167,21 @@ const triggered = Effect.fnUntraced(function* triggered(response: Response) {
   return record;
 });
 
+const advancedUntilDone = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.forkChild(effect).pipe(
+    Effect.tap((fiber) =>
+      TestClock.adjust("100 millis").pipe(
+        Effect.andThen(
+          Effect.promise(async () => {
+            await Promise.resolve();
+          })
+        ),
+        Effect.repeat({ until: () => fiber.pollUnsafe() !== undefined })
+      )
+    ),
+    Effect.flatMap(Fiber.join)
+  );
+
 const readRecord = Effect.fnUntraced(function* readRecord(
   env: RuntimeEnvironment,
   resultId: string
@@ -1280,6 +1295,72 @@ describe("runtime", () => {
         expect(record).toMatchObject({ count: 0, status: "failed" });
         expect(JSON.stringify(record)).toContain("ResultStorageFailure");
         expect(JSON.stringify(record)).not.toContain(abandonedReason);
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "answers a storage failure while a Run's result record cannot be stored, and stores it once storage recovers",
+    () =>
+      Effect.gen(function* unstoredResult() {
+        const objects = yield* Ref.make(new Map<string, string>());
+        const broken = yield* Ref.make(true);
+        const stored = resultsIn(objects);
+
+        const results: RuntimeEnvironment["RESULTS"] = {
+          ...stored,
+          put: (key, value) =>
+            Ref.get(broken).pipe(
+              Effect.flatMap((failing) =>
+                failing && value.includes('"status":"completed"')
+                  ? Effect.fail(new ResultStorageFailure({ operation: "put" }))
+                  : stored.put(key, value)
+              )
+            ),
+        };
+
+        const specs = installed(
+          Stream.make({ price: "1", sku: "a" }, { price: "2", sku: "b" })
+        );
+
+        const { drain, owners } = yield* ownersIn(results, specs);
+
+        const env: RuntimeEnvironment = {
+          RESULTS: results,
+          owners,
+          runTokens: [
+            {
+              admin: true,
+              name: "default",
+              sha256: yield* digest("test-instance"),
+              user: "jakob",
+            },
+          ],
+          sandbox: () => definitionContract(definition),
+        };
+
+        const { resultId } = yield* serveRuntimeRequest(
+          specs,
+          "v1",
+          request("/scrapers/catalog/run", JSON.stringify({ date: "ok" })),
+          env
+        ).pipe(Effect.flatMap(triggered));
+
+        yield* advancedUntilDone(drain);
+
+        const unavailable = yield* advancedUntilDone(
+          serveRuntimeRequest({}, "v2", request(`/results/${resultId}`), env)
+        );
+
+        expect(unavailable.status).toBe(503);
+
+        yield* Ref.set(broken, false);
+        yield* drain;
+
+        expect(yield* readRecord(env, resultId)).toMatchObject({
+          count: 2,
+          error: null,
+          status: "completed",
+        });
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
