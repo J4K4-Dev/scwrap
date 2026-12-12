@@ -51,7 +51,7 @@ The client needs an `HttpClient`. Provide `FetchHttpClient.layer`, plain, withou
 | Call | Does |
 | --- | --- |
 | `client.catalog()` | Reads the installed Release identities and the instance's generation. |
-| `client.scraper(Definition, { owner? })` | Picks the Scraper `<owner>/<tag>`: the Definition's tag under `owner`, `"scwrap"` unless given. Pass your user, such as `{ owner: "christof" }`, for your own Scraper. The calls below act on it. |
+| `client.scraper(Definition)` | Picks the Scraper named by the Definition's tag. The calls below act on it. |
 | `client.scraper(Definition).stream(input, { idempotencyKey? })` | Starts a Run, waits for it to end and streams its items; fails with the Scraper's declared error if the Run failed. |
 | `client.scraper(Definition).start(input, { idempotencyKey? })` | Starts a Run and returns its `running` result record at once. A repeat with the same `idempotencyKey` returns the original Run's record as stored now. |
 | `client.scraper(Definition).run(input, { idempotencyKey? })` | Starts a Run, reads its record every 2 seconds until it ends and returns the final record. |

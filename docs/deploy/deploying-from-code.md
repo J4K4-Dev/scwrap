@@ -32,7 +32,7 @@ const deployer = createDeployer({
 | `submit(command)` | Sends one removal or rollback command and returns its status. | `HttpClient` |
 | `listBuilds(limit?)` | Reads [`GET /builds`](../instance/deployment-service.md#reading-builds): the token's recent builds as a `BuildList`. What `scwrap builds` uses. | `HttpClient` |
 | `readBuildLog(buildId)` | Reads [`GET /builds/<buildId>/log`](../instance/deployment-service.md#reading-builds) as a `BuildLog`. What `scwrap builds log` uses. | `HttpClient` |
-| `deployBuild(buildId, { force?, owner? })` | Sends [`POST /builds/<buildId>/deploy`](../instance/deployment-service.md#routes) every 2 seconds, for up to 10 minutes, until the build ended and any deployment is `active`; returns the last `BuildStatus`. What `scwrap builds deploy` uses. | `HttpClient` |
+| `deployBuild(buildId, { force? })` | Sends [`POST /builds/<buildId>/deploy`](../instance/deployment-service.md#routes) every 2 seconds, for up to 10 minutes, until the build ended and any deployment is `active`; returns the last `BuildStatus`. What `scwrap builds deploy` uses. | `HttpClient` |
 | `readDeployment(deploymentId)` | Reads [`GET /deployments/<deploymentId>`](../instance/deployment-service.md#routes) as a `DeploymentStatus`. What `scwrap deployments get` uses. | `HttpClient` |
 | `startRun(id, input)` | Sends [`POST /scrapers/<id>/run`](../instance/http-api.md#post-scrapers-lt-id-gt-run) and returns `{ resultId, status, record }`. What `scwrap run` uses. | `HttpClient` |
 | `readResult(resultId)`, `readItems(resultId)` | Read [`GET /results/<resultId>`](../instance/http-api.md#get-results-lt-resultid-gt) like `startRun`, and its items as NDJSON text. | `HttpClient` |
@@ -105,21 +105,20 @@ The CLI's journal exists to keep these two promises across process restarts. If 
 | Schema | Describes |
 | --- | --- |
 | `Artifact` | A built Release: `id`, `revision`, `code`, `digest`, the SDK and Effect versions. |
-| `DeploymentCommand` | `artifact`, `deploymentId`, `expectedGeneration`, an optional `force` and an optional `owner`, the user whose prefix the Release goes under. |
+| `DeploymentCommand` | `artifact`, `deploymentId`, `expectedGeneration`, and an optional `force`. The Release is installed under its `artifact.id`. |
 | `RemovalCommand` | `remove`, the Scraper ID, plus `deploymentId`, `expectedGeneration` and an optional `force`. |
 | `RollbackCommand` | `rollback`, the Scraper ID, an optional `revision`, plus `deploymentId`, `expectedGeneration` and an optional `force` ([scwrap rollback](cli.md#scwrap-rollback)). |
-| `ShareCommand` | `share`, the Scraper ID, and `sharing`, `private`, `run` or `edit`, plus `deploymentId` and `expectedGeneration` ([scwrap share](cli.md#scwrap-share)). |
 | `UsersCommand`, `ClearAliasesCommand` | `users`, a whole `Users` table, or `clearAliases: true`, plus `deploymentId` and `expectedGeneration`. Sent to `/platform-deployments` ([scwrap users](cli.md#scwrap-users)). |
 | `Users`, `UserList`, `TokenLink` | The users table, what `GET /users` answers, and the one-time link `POST /users` and `POST /tokens` answer. |
 | `PlatformRollbackCommand` | `rollbackPlatform`, a platform digest or `null` for the previous platform, plus `deploymentId`, `expectedGeneration` and an optional `force`. Sent to `/platform-deployments`. |
 | `Incompatibility` | A Release a platform would break: `id`, `revision`, `digest` and the `missing` names. |
-| `BuildRequest` | What `POST /builds` takes: `files`, an optional `entry`, `deploy`, `force` and `owner`. |
+| `BuildRequest` | What `POST /builds` takes: `files`, an optional `entry`, `deploy` and `force`. |
 | `BuildStatus` | What a build answers: `buildId`, `status`, `diagnostics`, and optional `scraper` and `deployment`. |
 | `BuildSummary`, `BuildList` | One recent build, and what `GET /builds` answers, `{ builds }`. |
 | `BuildLog` | What `GET /builds/<buildId>/log` answers: `buildId`, `status`, `log` and `diagnostics`. |
 | `DeploymentStatus` | `deploymentId`, `status` (`pending` or `active`), `generation`, optional `versionId`. |
 | `DeploymentState` | What `GET /deployments?include=isolation,runs` answers: `activeRuns`, one `{ scraper, count }` per Scraper with running Runs, `generation`, `releases` with each one's `isolation`, `platformDigest`, `pendingDeploymentId`. |
-| `ReleaseIdentity` | `id`, `<owner>/<name>`, `revision`, `digest`, and an optional `isolation` and `sharing`. |
+| `ReleaseIdentity` | `id`, the Scraper's plain name, `revision`, `digest`, and an optional `isolation`. |
 | `DeploymentFailure` | The error every deployer method fails with. |
 
 It also exports `digest`, the SHA-256 function used for artifacts; `sharedImportsOf`, `sharedExportsOf` and `missingSharedImports`, which read the names a built module imports from and exports to `scwrap-sdk.mjs`; and the constants `sdkVersion`, `effectVersion` and `sharedModule`.

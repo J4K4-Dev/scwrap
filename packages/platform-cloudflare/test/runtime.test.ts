@@ -515,7 +515,6 @@ describe("runtime", () => {
           {
             connection: "default",
             identity: {
-              connectionOwner: null,
               deployedBy: "anna",
               runId: record.resultId,
               scraperId: "catalog",
@@ -1101,7 +1100,7 @@ describe("runtime", () => {
 
       const page = Effect.fnUntraced(function* page(query: string) {
         const response = yield* serveRuntimeRequest(
-          {},
+          specs,
           "v2",
           request(`/scrapers/catalog/runs${query}`),
           env
@@ -1129,7 +1128,7 @@ describe("runtime", () => {
       expect((yield* page("")).runs).toHaveLength(3);
       expect(
         (yield* serveRuntimeRequest(
-          {},
+          specs,
           "v2",
           request("/scrapers/catalog/runs?limit=51"),
           env
@@ -1139,20 +1138,19 @@ describe("runtime", () => {
   );
 
   it.effect(
-    "describes one Scraper with its schemas, run limit and deploy time, and hides it from a token scoped elsewhere",
+    "describes one Scraper with its schemas, run limit and deploy time to every token",
     () =>
       Effect.gen(function* describeScraper() {
         const { env } = yield* environment;
 
         const specs = {
-          "jakob/catalog": {
+          catalog: {
             deployedAt: 1_765_000_000_000,
             identity: {
               digest: "release-v1",
-              id: "jakob/catalog",
+              id: "catalog",
               revision: "v1",
             },
-            sharing: "private" as const,
           },
         };
 
@@ -1177,23 +1175,22 @@ describe("runtime", () => {
             scoped
           );
 
-        const described = yield* read("/scrapers/jakob/catalog");
+        const described = yield* read("/scrapers/catalog");
         const body = yield* Effect.tryPromise(described.json.bind(described));
 
         expect(described.status).toBe(200);
         expect(body).toMatchObject({
           deployedAt: 1_765_000_000_000,
           digest: "release-v1",
-          id: "jakob/catalog",
+          id: "catalog",
           maxRunDuration: 10 * 60_000,
           revision: "v1",
-          sharing: "private",
         });
         expect(JSON.stringify(body)).toContain('"inputSchema"');
         expect(JSON.stringify(body)).toContain('"date"');
-        expect(
-          (yield* read("/scrapers/jakob/catalog", "elsewhere")).status
-        ).toBe(404);
+        expect((yield* read("/scrapers/catalog", "elsewhere")).status).toBe(
+          200
+        );
         expect((yield* read("/scrapers/missing")).status).toBe(404);
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
@@ -1431,6 +1428,84 @@ describe("runtime", () => {
   );
 
   it.effect(
+    "lists the runs recorded under a former ID after the current ones, page by page across both",
+    () =>
+      Effect.gen(function* formerRuns() {
+        const { objects, owning } = yield* environment;
+        const specs = installed(Stream.make({ price: "1", sku: "a" }));
+        const { drain, env } = yield* owning(specs);
+        const started: string[] = [];
+
+        for (const date of ["first", "second", "third"]) {
+          const record = yield* serveRuntimeRequest(
+            specs,
+            "v1",
+            request("/scrapers/catalog/run", JSON.stringify({ date })),
+            env
+          ).pipe(Effect.flatMap(triggered));
+
+          started.push(record.resultId);
+          yield* TestClock.adjust("1 second");
+        }
+
+        yield* drain;
+
+        yield* Ref.update(objects, (stored) => {
+          const moved = new Map(stored);
+
+          for (const [key, value] of stored) {
+            if (
+              key.startsWith("index/catalog/") &&
+              !key.endsWith(started[2] ?? "")
+            ) {
+              moved.delete(key);
+              moved.set(
+                key.replace("index/catalog/", "index/scwrap/catalog/"),
+                value
+              );
+            }
+          }
+
+          return moved;
+        });
+
+        const aliased = { ...env, aliases: { "scwrap/catalog": "catalog" } };
+
+        const page = Effect.fnUntraced(function* page(cursor: string | null) {
+          const response = yield* serveRuntimeRequest(
+            specs,
+            "v2",
+            request(
+              `/scrapers/catalog/runs?limit=1${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`
+            ),
+            aliased
+          );
+
+          return yield* Effect.tryPromise(response.json.bind(response)).pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(RunList))
+          );
+        });
+
+        const listed: string[] = [];
+        let cursor: string | null = null;
+
+        for (let pages = 0; pages < 6; pages += 1) {
+          const next: typeof RunList.Type = yield* page(cursor);
+
+          listed.push(...next.runs.map(({ resultId }) => resultId));
+          cursor = next.nextCursor;
+
+          if (cursor === null) {
+            break;
+          }
+        }
+
+        expect(listed).toEqual([started[2], started[1], started[0]]);
+        expect(cursor).toBeNull();
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
     "lists the readable runs past a corrupt record and answers storage failures with JSON",
     () =>
       Effect.gen(function* degradedStorage() {
@@ -1450,7 +1525,7 @@ describe("runtime", () => {
         yield* env.RESULTS.put("runs/corrupt/metadata", "{not json");
 
         const listed = yield* serveRuntimeRequest(
-          {},
+          specs,
           "v2",
           request("/scrapers/catalog/runs"),
           env

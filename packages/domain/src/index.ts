@@ -79,7 +79,7 @@ export type ConnectedLayer<
 > = [Name] extends [ConnectionName<P>]
   ? L
   : {
-      readonly "scwrap connections lists the ones it can use": `This token has no ${P} connection named "${Name}"`;
+      readonly "scwrap connections lists the ones it can use": `The instance has no ${P} connection named "${Name}"`;
     };
 
 export {

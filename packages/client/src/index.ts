@@ -24,6 +24,9 @@ export class ClientFailure extends Schema.TaggedError<ClientFailure>()(
   }
 ) {}
 
+const sameScraper = (recorded: string, tag: string) =>
+  recorded.slice(recorded.lastIndexOf("/") + 1) === tag;
+
 interface RunOptions {
   readonly idempotencyKey?: string;
 }
@@ -146,19 +149,16 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
     Output extends Schema.Top,
     Error extends Schema.Top,
   >(
-    definition: ScraperDefinition<Tag, Input, Output, Error>,
-    placement: { readonly owner?: string } = {}
+    definition: ScraperDefinition<Tag, Input, Output, Error>
   ) => {
     const target = Scraper.rpc(definition);
-    const owner = placement.owner ?? "scwrap";
-    const idOf = (tag: string) => `${owner}/${tag}`;
 
     const check = Effect.fn("Client.checkResult")(function* check(
       record: typeof ResultRecord.Type
     ) {
       const rpc = yield* target;
 
-      if (record.scraper !== idOf(rpc._tag)) {
+      if (!sameScraper(record.scraper, rpc._tag)) {
         return yield* new ClientFailure({ reason: "Result identity mismatch" });
       }
 
@@ -201,7 +201,7 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
               runOptions.idempotencyKey === undefined
                 ? {}
                 : { "idempotency-key": runOptions.idempotencyKey },
-            params: { name: rpc._tag, owner },
+            params: { id: rpc._tag },
             payload: encoded,
             responseMode: "decoded-and-response",
           })
@@ -292,7 +292,7 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
 
         const listed = yield* call("Invalid run list", (client) =>
           client.runs.list({
-            params: { name: rpc._tag, owner },
+            params: { id: rpc._tag },
             query:
               page.cursor === undefined
                 ? { limit: page.limit ?? 50 }
@@ -300,7 +300,9 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
           })
         );
 
-        if (listed.runs.some((record) => record.scraper !== idOf(rpc._tag))) {
+        if (
+          listed.runs.some((record) => !sameScraper(record.scraper, rpc._tag))
+        ) {
           return yield* new ClientFailure({
             reason: "Result identity mismatch",
           });

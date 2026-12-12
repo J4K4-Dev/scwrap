@@ -208,16 +208,15 @@ const definition = Scraper.make("letters", {
   output: Schema.Struct({ letter: Schema.String }),
 });
 
-const letters = (id: string, sharing: "private" | "run" | "edit") => ({
-  identity: { digest: `${id.replace("/", "-")}-v1`, id, revision: "v1" },
+const letters = (id: string, deployedBy: string | null) => ({
+  deployedBy,
+  identity: { digest: `${id}-v1`, id, revision: "v1" },
   release: { definition, stream: () => Stream.make({ letter: id }) },
-  sharing,
 });
 
 const installed = {
-  "anna/private": letters("anna/private", "private"),
-  "anna/shared": letters("anna/shared", "run"),
-  "scwrap/letters": letters("scwrap/letters", "run"),
+  letters: letters("letters", null),
+  quotes: letters("quotes", "anna/default"),
 };
 
 const RunRecord = Schema.Struct({
@@ -285,9 +284,9 @@ const runRoutes = Effect.fn("runRoutes")(function* runRoutes(
 });
 
 it.effect(
-  "keeps a private Scraper to its owner and admins on every run route, lets everyone run a shared or scwrap/ one, and names the token on the record",
+  "lets every token list, describe, run and read every Scraper and its results, and names the running token on the record",
   () =>
-    Effect.gen(function* privateScrapers() {
+    Effect.gen(function* instanceWide() {
       const route = yield* runRoutes({
         anna: { tokens: ["default"] },
         bob: { tokens: ["default"] },
@@ -296,94 +295,91 @@ it.effect(
       const own = yield* route.json(
         RunRecord,
         "anna-default-secret",
-        "/scrapers/anna/private/run",
+        "/scrapers/quotes/run",
         "POST"
       );
 
       expect(own).toMatchObject({
-        scraper: "anna/private",
+        scraper: "quotes",
         tokenName: "anna/default",
       });
-      expect(
-        yield* route.json(RunRecord, "admin-secret", `/results/${own.resultId}`)
-      ).toMatchObject({ tokenName: "anna/default" });
-      expect(
-        yield* route.status("admin-secret", "/scrapers/anna/private")
-      ).toBe(200);
 
-      const everything = {
-        scrapers: [
-          { id: "anna/private" },
-          { id: "anna/shared" },
-          { id: "scwrap/letters" },
-        ],
-      };
+      const everything = { scrapers: [{ id: "letters" }, { id: "quotes" }] };
 
-      expect(
-        yield* route.json(Listed, "anna-default-secret", "/scrapers")
-      ).toMatchObject(everything);
-      expect(
-        yield* route.json(Listed, "admin-secret", "/scrapers")
-      ).toMatchObject(everything);
-      expect(
-        yield* route.json(Listed, "bob-default-secret", "/scrapers")
-      ).toMatchObject({
-        scrapers: [{ id: "anna/shared" }, { id: "scwrap/letters" }],
-      });
-
-      for (const [path, method] of [
-        ["/scrapers/anna/private", "GET"],
-        ["/scrapers/anna/private/run", "POST"],
-        ["/scrapers/anna/private/runs", "GET"],
-        [`/results/${own.resultId}`, "GET"],
-        [`/results/${own.resultId}/items`, "GET"],
-      ] as const) {
-        expect(
-          yield* route.status("bob-default-secret", path, method),
-          path
-        ).toBe(404);
+      for (const token of ["anna-default-secret", "bob-default-secret"]) {
+        expect(yield* route.json(Listed, token, "/scrapers")).toMatchObject(
+          everything
+        );
       }
 
-      for (const id of ["anna/shared", "scwrap/letters"]) {
-        expect(
-          yield* route.json(
-            RunRecord,
-            "bob-default-secret",
-            `/scrapers/${id}/run`,
-            "POST"
-          )
-        ).toMatchObject({ scraper: id, tokenName: "bob/default" });
+      for (const path of [
+        "/scrapers/quotes",
+        "/scrapers/quotes/runs",
+        `/results/${own.resultId}`,
+        `/results/${own.resultId}/items`,
+      ]) {
+        expect(yield* route.status("bob-default-secret", path), path).toBe(200);
       }
+
+      expect(
+        yield* route.json(
+          RunRecord,
+          "bob-default-secret",
+          `/results/${own.resultId}`
+        )
+      ).toMatchObject({ scraper: "quotes", tokenName: "anna/default" });
+      expect(
+        yield* route.json(
+          RunRecord,
+          "bob-default-secret",
+          "/scrapers/quotes/run",
+          "POST"
+        )
+      ).toMatchObject({ scraper: "quotes", tokenName: "bob/default" });
     })
 );
 
 it.effect(
-  "runs a migrated Release under its old bare ID, recorded under its scwrap/ ID",
+  "resolves an old <owner>/<name> run route through the aliases to its plain name, and answers 404 for one no alias names",
   () =>
-    Effect.gen(function* bareId() {
+    Effect.gen(function* ownerAndName() {
       const route = yield* runRoutes(
         { bob: { tokens: ["default"] } },
-        { letters: "scwrap/letters" }
+        { "scwrap/letters": "letters" }
       );
 
       expect(
         yield* route.json(
           RunRecord,
           "bob-default-secret",
-          "/scrapers/letters/run",
+          "/scrapers/scwrap/letters/run",
           "POST"
         )
-      ).toMatchObject({ scraper: "scwrap/letters", tokenName: "bob/default" });
+      ).toMatchObject({ scraper: "letters", tokenName: "bob/default" });
       expect(
         yield* route.json(
           Schema.Struct({ id: Schema.String }),
           "bob-default-secret",
-          "/scrapers/letters"
+          "/scrapers/scwrap/letters"
         )
-      ).toEqual({ id: "scwrap/letters" });
+      ).toMatchObject({ id: "letters" });
       expect(
-        yield* route.status("bob-default-secret", "/scrapers/letters/runs")
+        yield* route.status(
+          "bob-default-secret",
+          "/scrapers/scwrap/letters/runs"
+        )
       ).toBe(200);
+
+      for (const [path, method] of [
+        ["/scrapers/christof/letters/run", "POST"],
+        ["/scrapers/christof/letters", "GET"],
+        ["/scrapers/scwrap/unknown/run", "POST"],
+      ] as const) {
+        expect(
+          yield* route.status("bob-default-secret", path, method),
+          path
+        ).toBe(404);
+      }
     })
 );
 
@@ -461,20 +457,17 @@ it.effect(
         );
 
       expect(
-        yield* send("anna-ci-secret", "/deployments", {
-          share: "anna/quotes",
-          sharing: "run",
-        })
+        yield* send("anna-ci-secret", "/deployments", { remove: "quotes" })
       ).toBe(200);
       expect(yield* Ref.get(accepted)).toEqual([
         {
-          body: { share: "anna/quotes", sharing: "run" },
+          body: { remove: "quotes" },
           caller: { admin: false, name: "anna/ci", user: "anna" },
         },
       ]);
 
       for (const [path, body, method] of [
-        ["/deployments", { force: true, remove: "anna/quotes" }, "POST"],
+        ["/deployments", { force: true, remove: "quotes" }, "POST"],
         ["/platform-deployments", { platform: {} }, "POST"],
         ["/platform-deployments", { rollbackPlatform: null }, "POST"],
         ["/platform-deployments", { users: {} }, "POST"],

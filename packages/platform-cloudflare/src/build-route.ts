@@ -39,24 +39,15 @@ import {
   passThrough,
   serveApi,
 } from "./api-host.js";
-import { authorizedToken, isAdmin, may } from "./bearer.js";
+import { authorizedToken, isAdmin } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
-import {
-  ConnectionRequirements,
-  DeploymentError,
-  requirementsKey,
-} from "./deployment-service.js";
+import { DeploymentError } from "./deployment-service.js";
 import { statusErrorResponse, unauthorized } from "./error-body.js";
 
 interface Caller {
   readonly admin: boolean;
   readonly name: string;
-  readonly owner: string;
   readonly user: string;
-}
-
-interface Submitter extends Omit<Caller, "owner"> {
-  readonly owner?: string | undefined;
 }
 
 type BuildRecord = Pick<typeof BuildSummary.Type, "buildId"> &
@@ -94,7 +85,6 @@ const Built = Schema.Struct({
 interface SandboxIdentity {
   readonly id: string | null;
   readonly maxRunDuration: number | null;
-  readonly requirements?: unknown;
   readonly revision: string | null;
 }
 
@@ -171,24 +161,7 @@ const releaseOf = Effect.fn("Build.release")(function* releaseOf(
     sdkVersion,
   }).pipe(Effect.mapError((issue) => `Invalid Release: ${issue.message}`));
 
-  const requirements = yield* Schema.decodeUnknownEffect(
-    Schema.UndefinedOr(ConnectionRequirements)
-  )(loaded.requirements).pipe(
-    Effect.mapError(() => "Invalid Release connection requirements")
-  );
-
-  return {
-    artifact,
-    requirements,
-    warnings: [
-      deprecationWarning(artifact),
-      requirements === undefined
-        ? "Warning: this platform cannot inspect Release connections."
-        : "",
-    ]
-      .filter((warning) => warning !== "")
-      .join("\n"),
-  };
+  return { artifact, warnings: deprecationWarning(artifact) };
 });
 
 const inBucket = <A>(operation: () => PromiseLike<A>) =>
@@ -200,47 +173,27 @@ const inBucket = <A>(operation: () => PromiseLike<A>) =>
 interface Prepared {
   readonly buildId: string;
   readonly artifact: typeof Artifact.Type;
-  readonly requirements: typeof ConnectionRequirements.Type | undefined;
 }
 
-const targetOwner = ({ owner, admin, user }: Submitter) =>
-  owner ?? (admin ? null : user);
-
 const selectChanges = (
-  entries: readonly Prepared[],
-  caller: Submitter,
+  targets: readonly Prepared[],
   state: typeof DeploymentState.Type
 ) => {
-  const targets = entries.map((entry) => ({
-    ...entry,
-    owner:
-      targetOwner(caller) ??
-      state.aliases?.[entry.artifact.id]?.split("/")[0] ??
-      caller.user,
-  }));
-
   const changed = [];
   const seen = new Set<string>();
 
   for (const target of targets) {
-    const { artifact, owner } = target;
-    const id = `${owner}/${artifact.id}`;
+    const { id } = target.artifact;
 
     if (seen.has(id)) {
       return statusErrorResponse(400, `Duplicate Release ${id}`);
     }
 
     seen.add(id);
+
     const installed = state.releases.find((release) => release.id === id);
 
-    if (!may(caller, "deploy", id, installed?.sharing)) {
-      return statusErrorResponse(
-        403,
-        `${id} belongs to ${owner} and is not shared for editing`
-      );
-    }
-
-    if (installed?.digest !== artifact.digest) {
+    if (installed?.digest !== target.artifact.digest) {
       changed.push(target);
     }
   }
@@ -253,7 +206,7 @@ const submitArtifacts = Effect.fn("Build.submitArtifacts")(
     route: BuildRoute,
     request: Request,
     entries: readonly Prepared[],
-    caller: Submitter,
+    caller: Caller,
     force: boolean,
     deploymentId: string
   ) {
@@ -283,7 +236,7 @@ const submitArtifacts = Effect.fn("Build.submitArtifacts")(
         )
       );
 
-      const selection = selectChanges(entries, caller, state);
+      const selection = selectChanges(entries, state);
 
       if (selection instanceof Response) {
         return selection;
@@ -315,23 +268,7 @@ const submitArtifacts = Effect.fn("Build.submitArtifacts")(
           continue;
         }
 
-        for (const { artifact, requirements } of changed) {
-          if (requirements !== undefined) {
-            yield* inBucket(
-              route.sources.put.bind(
-                undefined,
-                requirementsKey(artifact.digest),
-                JSON.stringify(requirements),
-                {}
-              )
-            );
-          }
-        }
-
-        const artifacts = changed.map(({ artifact, owner }) => ({
-          artifact,
-          owner,
-        }));
+        const artifacts = changed.map(({ artifact }) => ({ artifact }));
 
         response = yield* send("/deployments", {
           body: JSON.stringify({
@@ -372,13 +309,13 @@ const submitArtifacts = Effect.fn("Build.submitArtifacts")(
 
 const Target = Schema.Struct({
   builderId: Schema.String.check(Schema.isPattern(/^[\w-]{1,128}$/u)),
-  owner: Schema.NullOr(UserName),
+  owner: Schema.optionalKey(Schema.NullOr(UserName)),
   token: Schema.String,
   user: UserName,
 });
 
 const publicId = ({ builderId, owner, token, user }: typeof Target.Type) =>
-  digest(JSON.stringify([builderId, owner, token, user])).pipe(
+  digest(JSON.stringify([builderId, owner ?? null, token, user])).pipe(
     Effect.orDie,
     Effect.map((hash) => `deploy-${hash.slice(0, 46)}`)
   );
@@ -387,7 +324,6 @@ const StagedSource = Schema.fromJsonString(
   Schema.Struct({
     entry: KeptSource.fields.entry,
     files: KeptSource.fields.files,
-    owner: Schema.optionalKey(UserName),
     target: Schema.optionalKey(Target),
   })
 );
@@ -429,10 +365,9 @@ const keepSource = Effect.fn("Build.keepSource")(
     route: BuildRoute,
     buildId: string,
     artifact: typeof Artifact.Type,
-    owner: string,
     deployedBy: string
   ) {
-    const id = `${owner}/${artifact.id}`;
+    const { id } = artifact;
     const key = `sources/${id}/${artifact.digest}.json`;
 
     if ((yield* inBucket(route.sources.get.bind(undefined, key))) !== null) {
@@ -475,7 +410,7 @@ const deployArtifacts = Effect.fn("Build.deploy")(function* deployArtifacts(
   route: BuildRoute,
   request: Request,
   entries: readonly Prepared[],
-  caller: Submitter,
+  caller: Caller,
   force: boolean,
   deploymentId: string
 ) {
@@ -494,51 +429,19 @@ const deployArtifacts = Effect.fn("Build.deploy")(function* deployArtifacts(
 
   yield* Effect.forEach(
     result.targets,
-    ({ buildId, artifact, owner }) =>
-      keepSource(route, buildId, artifact, owner, caller.name),
+    ({ buildId, artifact }) =>
+      keepSource(route, buildId, artifact, caller.name),
     { concurrency: 4, discard: true }
   );
 
   return result.deployment;
 });
 
-const transitionOwner = Effect.fn("Build.transitionOwner")(
-  function* transitionOwner(
-    route: BuildRoute,
-    request: Request,
-    fallback: string,
-    name: string
-  ) {
-    const response = yield* call(
-      // oxlint-disable-next-line typescript/promise-function-async -- the controller is a Durable Object stub, a Promise boundary.
-      () =>
-        route.controller(
-          new Request(new URL("/deployments", request.url).href, {
-            headers: {
-              authorization: request.headers.get("authorization") ?? "",
-            },
-          })
-        ),
-      "The deployment controller"
-    );
-
-    const { aliases } = yield* json(
-      response,
-      DeploymentState,
-      "The deployment controller"
-    );
-
-    return aliases?.[name] === undefined
-      ? fallback
-      : aliases[name].slice(0, aliases[name].indexOf("/"));
-  }
-);
-
 const settle = Effect.fn("Build.settle")(function* settle(
   route: BuildRoute,
   request: Request,
   response: Response,
-  submitter: Submitter,
+  caller: Caller,
   target: typeof Target.Type | null,
   deployNow?: { readonly force: boolean }
 ) {
@@ -565,28 +468,7 @@ const settle = Effect.fn("Build.settle")(function* settle(
   }
 
   const { artifact, warnings } = release.success;
-
-  const owner =
-    target === null
-      ? targetOwner(submitter)
-      : (submitter.owner ?? target.owner);
-
-  const caller: Caller = {
-    ...submitter,
-    owner:
-      owner ??
-      (yield* transitionOwner(
-        route,
-        request,
-        target?.user ?? submitter.user,
-        artifact.id
-      )),
-  };
-
-  const scraper = {
-    id: `${caller.owner}/${artifact.id}`,
-    revision: artifact.revision,
-  };
+  const scraper = { id: artifact.id, revision: artifact.revision };
 
   const warned = { ...status, diagnostics: warnings };
 
@@ -600,7 +482,7 @@ const settle = Effect.fn("Build.settle")(function* settle(
     [{ buildId: status.buildId, ...release.success }],
     caller,
     force === true,
-    `build-${status.buildId}_${caller.owner}`
+    `build-${status.buildId}`
   );
 
   return deployed instanceof Response
@@ -609,10 +491,7 @@ const settle = Effect.fn("Build.settle")(function* settle(
 });
 
 const DeployBuild = Schema.fromJsonString(
-  Schema.Struct({
-    force: Schema.optionalKey(Schema.Boolean),
-    owner: Schema.optionalKey(UserName),
-  })
+  Schema.Struct({ force: Schema.optionalKey(Schema.Boolean) })
 );
 
 const BuildBody = Schema.StructWithRest(
@@ -631,10 +510,12 @@ const submission = (text: string) => {
   const body = Schema.decodeUnknownOption(BuildBody)(parsed);
 
   if (Option.isNone(body)) {
-    return { owner: undefined, source: undefined };
+    return null;
   }
 
-  const { entry, files, owner, ...rest } = body.value;
+  const { entry, files, ...rest } = body.value;
+
+  Reflect.deleteProperty(rest, "owner");
 
   const original = Object.fromEntries(
     Object.entries(files).filter(([name]) => name !== connectionsFile)
@@ -643,17 +524,14 @@ const submission = (text: string) => {
   const names = Object.keys(original).toSorted();
 
   return {
-    owner,
-    source: {
-      entry: entry ?? (names.length === 1 ? names[0] : undefined),
-      files: original,
-      names,
-      rest,
-    },
+    entry: entry ?? (names.length === 1 ? names[0] : undefined),
+    files: original,
+    names,
+    rest,
   };
 };
 
-type Source = NonNullable<ReturnType<typeof submission>["source"]>;
+type Source = NonNullable<ReturnType<typeof submission>>;
 
 const withConnections = Effect.fn("Build.connections")(
   function* withConnections(
@@ -831,22 +709,6 @@ const listBuilds = Effect.fn("Build.list")(function* listBuilds(
       const updatedAt = yield* Clock.currentTimeMillis;
       const state = { ...status.value };
 
-      if (state.scraper !== undefined && target.success !== null) {
-        const owner =
-          target.success.owner ??
-          (yield* transitionOwner(
-            route,
-            request,
-            target.success.user,
-            state.scraper.id
-          ));
-
-        state.scraper = {
-          ...state.scraper,
-          id: `${owner}/${state.scraper.id}`,
-        };
-      }
-
       yield* Effect.tryPromise(
         // oxlint-disable-next-line typescript/promise-function-async -- the index lives in the controller Durable Object, a Promise boundary.
         () =>
@@ -869,7 +731,7 @@ const stageSource = Effect.fn("Build.stageSource")(function* stageSource(
   route: BuildRoute,
   response: Response,
   { entry, files, rest }: Source,
-  submitter: Submitter
+  caller: Caller
 ) {
   if (response.status !== 200 && response.status !== 202) {
     return null;
@@ -885,27 +747,17 @@ const stageSource = Effect.fn("Build.stageSource")(function* stageSource(
 
   const { buildId } = yield* json(response.clone(), BuildStatus, "The builder");
 
-  const { owner, name, user } = submitter;
-
   const target =
     rest.deploy === true
-      ? {
-          builderId: buildId,
-          owner: targetOwner(submitter),
-          token: name,
-          user,
-        }
+      ? { builderId: buildId, token: caller.name, user: caller.user }
       : null;
 
   const key = stagedSourceKey(
     target === null ? buildId : yield* publicId(target)
   );
 
-  const source =
-    owner === undefined ? { entry, files } : { entry, files, owner };
-
   const staged = Schema.encodeEffect(StagedSource)(
-    target === null ? source : { entry, files, target }
+    target === null ? { entry, files } : { entry, files, target }
   ).pipe(
     Effect.mapError(() => unavailable("Cannot stage the build source")),
     Effect.flatMap((value) =>
@@ -1000,7 +852,7 @@ const deployBatch = Effect.fn("Build.batch")(function* deployBatch(
     route,
     request,
     entries,
-    { ...token, owner: batch.owner },
+    token,
     batch.force === true,
     `batch-${hash}`
   );
@@ -1028,25 +880,11 @@ const builtFor = Effect.fn("Build.get")(function* builtFor(
     { method: "GET" }
   );
 
-  const staged =
-    target !== null || deployNow !== undefined
-      ? null
-      : yield* inBucket(
-          route.sources.get.bind(undefined, stagedSourceKey(buildId))
-        );
-
-  const owner =
-    staged === null
-      ? deployNow?.owner
-      : (yield* Schema.decodeEffect(StagedSource)(staged).pipe(
-          Effect.mapError(() => unavailable("Invalid build staging"))
-        )).owner;
-
   const settled = yield* settle(
     route,
     request,
     response,
-    { ...token, owner },
+    token,
     target,
     deployNow === undefined ? undefined : { force: deployNow.force === true }
   );
@@ -1077,7 +915,7 @@ const deployBuilt = Effect.fn("Build.deployBuilt")(function* deployBuilt(
     Effect.mapError(
       () =>
         new DeploymentError({
-          message: 'The body is { "force"?: boolean, "owner"?: string }',
+          message: 'The body is { "force"?: boolean }',
           status: 400,
         })
     )
@@ -1096,14 +934,10 @@ const submitBuild = Effect.fn("Build.submit")(function* submitBuild() {
     try: request.text.bind(request),
   });
 
-  const { owner, source } = submission(submitted);
-
-  if (owner !== undefined && !Schema.is(UserName)(owner)) {
-    return passThrough(statusErrorResponse(400, "Invalid build owner"));
-  }
+  const source = submission(submitted);
 
   const body =
-    source === undefined
+    source === null
       ? submitted
       : yield* withConnections(route, request, source);
 
@@ -1112,17 +946,13 @@ const submitBuild = Effect.fn("Build.submit")(function* submitBuild() {
     method: "POST",
   });
 
-  const submitter = { ...token, owner };
-
   const target =
-    source === undefined
-      ? null
-      : yield* stageSource(route, response, source, submitter);
+    source === null ? null : yield* stageSource(route, response, source, token);
 
-  const settled = yield* settle(route, request, response, submitter, target);
+  const settled = yield* settle(route, request, response, token, target);
 
   if (
-    source === undefined ||
+    source === null ||
     !Schema.is(Schema.UndefinedOr(Schema.Boolean))(source.rest.deploy)
   ) {
     return passThrough(settled);

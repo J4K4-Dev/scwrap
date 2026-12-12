@@ -35,7 +35,7 @@ const Clef = CloudflareDecisionModel.layer({ model: "clef" }).pipe(
 On an instance, `AiGateway.layerConfig` sends every request through the [front desk](../instance/credentials.md), which accepts only the Workers AI API and puts the connection's account in the URL and its token in `Authorization`. The Release reads only its gateway through `Config`, from its entry of [`SCRAPER_SETTINGS`](../instance/credentials.md#settings). A refusal fails the request as an `AiError`.
 
 ```sh
-scwrap connect workers-ai --share --set account=0123abcd   # the token at the prompt
+scwrap connect workers-ai --set account=0123abcd   # the token at the prompt
 ```
 
 Outside an instance, `Connection.local` reads `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_AI_TOKEN` instead.

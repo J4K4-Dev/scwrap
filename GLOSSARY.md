@@ -16,7 +16,7 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 **Front desk**: The instance service that alone holds vendor credentials, such as the Apify Proxy password, and hands Releases Capabilities instead of values, resolving a Connection on every call. _Avoid_: Credentials broker, vault, secret service
 
-**Connection**: One provider's key the instance holds, such as a Browser Use API key, with a name, an owner User and a shared flag; only Admins share one. A private Scraper uses its Owner's own Connection by name, else the shared one; a shared or Instance Scraper uses only shared ones. _Avoid_: Grant, credential, integration
+**Connection**: One provider's key the instance holds, such as a Browser Use API key, under a name such as `default`. Every Scraper on the Instance can use every Connection; the Instance records which Token stored it. _Avoid_: Grant, credential, integration
 
 **Proxy route**: Where a Scraper's requests must leave from: an optional ISO 3166-1 alpha-2 country code such as `BR`, typed so a provider that cannot reach the country cannot satisfy the Scraper. It belongs to the Scraper because it is a fact about the site, not deployment configuration. _Avoid_: Egress, proxy country, region
 
@@ -34,19 +34,13 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 **Instance**: A private Scwrap installation in one Cloudflare account: a release Worker that runs every Release, a controller Worker that deploys it and two R2 buckets, one for artifacts and docs and one for Run results, with its own admin token. Scrapers are deployed into it as Releases and called over HTTPS or MCP. _Avoid_: Tenant, environment, stage
 
-**User**: One person on an Instance, with their own Tokens, created by an Admin with `add_user` or `scwrap users add`, who gets a one-time link to their first Token. Their Scrapers go under their name as Owner prefix. _Avoid_: Account, member, tenant
+**User**: One person on an Instance, with their own Tokens, created by an Admin with `add_user` or `scwrap users add`, who gets a one-time link to their first Token. Every User sees, runs and updates every Scraper. _Avoid_: Account, member, tenant
 
-**Admin**: A User who may add Users, upgrade the platform, set secrets, share Connections and change every Scraper. The Instance's own bearer, `ADMIN_TOKEN_SHA256`, is always an Admin's Token. Not the Cloudflare token the Instance deploys itself with. _Avoid_: root, superuser
+**Admin**: A User who may add Users, upgrade the platform, set secrets and force a deploy. The Instance's own bearer, `ADMIN_TOKEN_SHA256`, is always an Admin's Token. Not the Cloudflare token the Instance deploys itself with. _Avoid_: root, superuser
 
 **Token**: A bearer named `<user>/<label>`, such as `christof/hermes`, that acts as its User. A User makes and revokes their own with `create_token` and `revoke_token`; the Instance keeps only its digest. Traces name the Token, so each agent's usage stays visible. _Avoid_: API key, access entry
 
-**Scraper ID**: `<owner>/<name>`, such as `christof/sa-transfers`. A deploy goes under the deploying User's prefix unless it names another Owner. _Avoid_: Slug, handle
-
-**Instance Scraper**: A Scraper under the fixed prefix `scwrap/`, the same on every Instance. Everyone runs it; only Admins deploy, roll back or remove it. It uses only shared Connections. _Avoid_: Global Scraper, system Scraper
-
-**Sharing**: Who besides its Owner and Admins may use a Scraper: `private` (no one, the default), `run` (everyone sees and runs it) or `edit` (everyone may also deploy it). Set with `share_scraper`. A shared Scraper uses only shared Connections. _Avoid_: Visibility, permissions, ACL
-
-**Fork**: A private Scraper copied from one the User may run into their own prefix under the same name, with its source and a `forkedFrom` naming the Scraper and Release it came from. Made with `fork_scraper`. _Avoid_: Clone, copy
+**Scraper ID**: A Scraper's plain name, such as `sa-transfers`, the tag of its Definition. One list per Instance, shared by every Token: deploying a Release with a name that is installed replaces it. The old `<owner>/<name>` IDs resolve to the plain name until an Admin runs `scwrap aliases clear`. _Avoid_: Slug, handle
 
 **Release**: One immutable build of one Scraper installed on an Instance, identified by scraper ID, a chosen revision label and the digest of its Worker module. Declared with `Deployment.worker`. _Avoid_: Scraper deployment, version, artifact
 

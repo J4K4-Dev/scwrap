@@ -20,11 +20,7 @@ import type { Cause } from "effect";
 import type { HttpClient } from "effect/http";
 
 import { openBrowserUse, stopBrowserUse } from "./browser-use.js";
-import {
-  connectionBinding,
-  sharedOwner,
-  StoredConnection,
-} from "./connection-binding.js";
+import { connectionBinding, StoredConnection } from "./connection-binding.js";
 import { relayHeader } from "./relay-protocol.js";
 
 const ReleaseEnv = Schema.fromJsonString(
@@ -68,7 +64,13 @@ export const scraperSettings = Effect.fn("Credentials.settings")(
       env.SCRAPER_SETTINGS
     );
 
-    return Object.hasOwn(table, scraperId) ? (table[scraperId] ?? {}) : {};
+    const key = Object.hasOwn(table, scraperId)
+      ? scraperId
+      : Object.keys(table).find(
+          (former) => former.slice(former.lastIndexOf("/") + 1) === scraperId
+        );
+
+    return key === undefined ? {} : (table[key] ?? {});
   }
 );
 
@@ -86,18 +88,12 @@ export interface CredentialsIdentity {
   readonly runId: string;
   readonly tokenName: string;
   readonly deployedBy: string | null;
-  readonly connectionOwner: string | null;
 }
 
 const connectionLabel = (
   provider: typeof ConnectionProvider.Type,
-  connection: {
-    readonly owner: string;
-    readonly name: string;
-    readonly shared?: boolean;
-  }
-) =>
-  `${provider}/${connection.shared === true ? sharedOwner : connection.owner}/${connection.name}`;
+  connection: { readonly name: string }
+) => `${provider}/${connection.name}`;
 
 const annotateCall = Effect.fnUntraced(function* annotateCall(
   identity: CredentialsIdentity,
@@ -185,11 +181,6 @@ const RelayedHeaders = Schema.fromJsonString(
   Schema.Array(Schema.Tuple([Schema.String, Schema.String]))
 );
 
-const sharedConnectionBinding = (
-  provider: typeof ConnectionProvider.Type,
-  name: string
-) => connectionBinding(provider, sharedOwner, name);
-
 const decodeStored = Schema.decodeUnknownOption(StoredConnection);
 
 const legacyConnection = (
@@ -230,9 +221,7 @@ const legacyConnection = (
     ? Option.some({
         binding: "legacy",
         name: "default",
-        owner: "legacy",
         secret: present,
-        shared: true,
       })
     : Option.none();
 };
@@ -240,9 +229,7 @@ const legacyConnection = (
 export interface ResolvedConnection {
   readonly binding: string;
   readonly name: string;
-  readonly owner: string;
   readonly secret: Readonly<Record<string, string>>;
-  readonly shared: boolean;
 }
 
 export const resolveConnection = Effect.fnUntraced(function* resolveConnection(
@@ -251,31 +238,19 @@ export const resolveConnection = Effect.fnUntraced(function* resolveConnection(
   provider: typeof ConnectionProvider.Type,
   name: string
 ): Effect.fn.Return<ResolvedConnection, CredentialsRefused> {
-  const bindings = [
-    ...(identity.connectionOwner === null
-      ? []
-      : [yield* connectionBinding(provider, identity.connectionOwner, name)]),
-    yield* sharedConnectionBinding(provider, name),
-  ];
+  const binding = yield* connectionBinding(provider, name);
 
-  const found = bindings
-    .map((binding) =>
-      decodeStored(env.secret(binding) ?? "").pipe(
-        Option.map((stored) => ({ ...stored, binding }))
-      )
-    )
-    .find(Option.isSome);
+  const found = decodeStored(env.secret(binding) ?? "").pipe(
+    Option.map((stored) => ({ ...stored, binding }))
+  );
 
-  const resolved =
-    found ??
-    (name === "default" ? legacyConnection(env, provider) : Option.none());
+  const resolved = Option.orElse(found, () =>
+    name === "default" ? legacyConnection(env, provider) : Option.none()
+  );
 
   if (Option.isNone(resolved)) {
     return yield* new CredentialsRefused({
-      reason:
-        identity.connectionOwner === null
-          ? `No shared ${provider} connection named "${name}" reaches Scraper ${identity.scraperId}, which is shared or the instance's and so uses only shared connections; an admin adds one with scwrap connect ${provider} --share.`
-          : `No ${provider} connection named "${name}" reaches Scraper ${identity.scraperId}: neither ${identity.connectionOwner}'s own nor a shared one. scwrap connect ${provider} adds one.`,
+      reason: `Scraper ${identity.scraperId} asks for the ${provider} connection "${name}", which the instance does not have; scwrap connect ${provider} adds it.`,
     });
   }
 
@@ -293,9 +268,7 @@ const storedConnection = (env: FrontDeskEnvironment, binding: string) =>
     Option.map((stored): ResolvedConnection => ({
       binding,
       name: stored.name,
-      owner: stored.owner,
       secret: stored.secret,
-      shared: stored.shared,
     }))
   );
 
@@ -635,7 +608,7 @@ export const browserClose = Effect.fn("Credentials.browserClose")(
     const connection = Option.orElse(
       storedConnection(
         env,
-        binding ?? (yield* sharedConnectionBinding("browser-use", "default"))
+        binding ?? (yield* connectionBinding("browser-use", "default"))
       ),
       () => legacyConnection(env, "browser-use")
     );

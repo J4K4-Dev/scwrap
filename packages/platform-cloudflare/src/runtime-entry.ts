@@ -15,7 +15,6 @@ import { aiFetch, browserClose, browserOpen, firecrawlFetch, heldKeys, proxyFetc
 import { sandboxContract, verifiedArtifact } from "./release-contract.js";
 import { digest as artifactDigest } from "@scwrap/deploy/protocol";
 import { accessTokens } from "./bearer.js";
-import { inspectionSdk } from "./inspection-sdk.js";
 
 const secureRandom = SecureRandom.make(size => crypto.getRandomValues(new Uint8Array(size)));
 const run = effect => Effect.runPromise(effect.pipe(Effect.provideService(SecureRandom.SecureRandom, secureRandom)));
@@ -50,9 +49,7 @@ const loadSandbox = (env, name, releaseCode, globalOutbound) => env.LOADER.get(n
     modules: {
       'sandbox.mjs':{js:__SANDBOX_SOURCE__},
       'release.mjs':{js:code},
-      ...(globalOutbound === null
-        ? {'scwrap-sdk.mjs':{js:inspectionSdk},'original-sdk.mjs':{js:shared}}
-        : {'scwrap-sdk.mjs':{js:shared}}),
+      'scwrap-sdk.mjs':{js:shared},
     },
     env: {},
     globalOutbound,
@@ -66,7 +63,7 @@ const sandboxOf = (env, exports, spec) => () => {
     checkInput: input => release.checkInput(input),
     schemas: () => release.schemas(),
     maxRunDuration: () => release.maxRunDuration(),
-    run: (input, {tokenName, deployedBy, connectionOwner, ...options}) => release.run(input, {...options, credentials:exports.Credentials({props:{runId:options.runId,scraperId,tokenName,deployedBy,connectionOwner,trace:options.trace}}), ...(env.TRACES_URL ? {traces:exports.Traces({props:{runId:options.runId,scraperId}}),tracesProtocol:env.TRACES_PROTOCOL||'http/json'} : {})}),
+    run: (input, {tokenName, deployedBy, ...options}) => release.run(input, {...options, credentials:exports.Credentials({props:{runId:options.runId,scraperId,tokenName,deployedBy,trace:options.trace}}), ...(env.TRACES_URL ? {traces:exports.Traces({props:{runId:options.runId,scraperId}}),tracesProtocol:env.TRACES_PROTOCOL||'http/json'} : {})}),
   };
 };
 
@@ -135,7 +132,7 @@ const sessionCall = (env, runId, path, body) => env.RUNNER.get(env.RUNNER.idFrom
 });
 const answered = promise => promise.catch(error=>{throw new Error(String(error?.message??error))});
 const fetching = effect => run(effect.pipe(Effect.provide(FetchHttpClient.layer)));
-const identityOf = ({runId, scraperId, tokenName, deployedBy, connectionOwner}) => ({runId,scraperId,tokenName:tokenName ?? 'default',deployedBy:deployedBy ?? null,connectionOwner:connectionOwner ?? null});
+const identityOf = ({runId, scraperId, tokenName, deployedBy}) => ({runId,scraperId,tokenName:tokenName ?? 'default',deployedBy:deployedBy ?? null});
 const atDesk = (entrypoint, effect, settle) => answered(traced(entrypoint.env, entrypoint.ctx, () => withinRun(entrypoint.ctx.props.trace)(effect.pipe(Effect.provide(FetchHttpClient.layer))), settle));
 export class Credentials extends WorkerEntrypoint {
   async proxyFetch(connection, request, route) {
@@ -219,7 +216,7 @@ export default class extends WorkerEntrypoint {
     return runtimeGeneration;
   }
   async activeRuns() {
-    return run(activeRuns(resultsOf(this.env), Object.keys(installed)));
+    return (await run(activeRuns(resultsOf(this.env), [...Object.keys(installed), ...Object.keys(aliases)]))).map(active => ({...active, scraper: aliases[active.scraper] ?? active.scraper}));
   }
   heldKeys(bindings) {
     return heldKeys(deskOf(this.env).secret, bindings);

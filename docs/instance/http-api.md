@@ -15,7 +15,7 @@ Authorization: Bearer <token>
 
 A missing or wrong token answers 401 with the [error body](#errors). An admin's token can also change the instance, so give each caller its own user's token, such as `christof/reporting`, instead. Keep a token on servers or in your own browser tab, as the [dashboard](dashboard.md) does. [Tokens](infrastructure.md#tokens) lists which token each route takes.
 
-A Scraper ID is `<owner>/<name>`, such as `scwrap/earthquakes`, and appears in paths as is: `/scrapers/scwrap/earthquakes/run`. A user's token sees their own Scrapers, the `scwrap/` ones and those [shared](infrastructure.md#scraper-ids-and-sharing) as `run` or `edit`: `GET /scrapers` lists only them, and every other Scraper's description, source, run, runs list, results and items answer 404, as if it were not installed. Until an admin runs `scwrap aliases clear`, an old bare ID such as `earthquakes` still resolves to `scwrap/earthquakes`, and answers name the new ID ([Upgrading to users](infrastructure.md#upgrading-to-users)).
+A Scraper ID is the Scraper's plain name, such as `earthquakes`, and appears in paths as is: `/scrapers/earthquakes/run`. Every token sees, runs and reads every Scraper and every result; the record's `tokenName` says which token started a Run. Until an admin runs `scwrap aliases clear`, an old `<owner>/<name>` ID such as `scwrap/earthquakes` still resolves to the plain name, in paths such as `/scrapers/scwrap/earthquakes/run` too, and answers name the new ID ([Upgrading to plain names](infrastructure.md#upgrading-to-plain-names)). The old IDs are deprecated and stop resolving in 0.18.0.
 
 ## Routes
 
@@ -37,13 +37,13 @@ The deployment routes, `/deployments` and `/platform-deployments`, are described
 {
   "generation": "…",
   "scrapers": [
-    { "deployedAt": 1764852000000, "digest": "…", "id": "scwrap/earthquakes", "owner": "scwrap", "revision": "v1", "sharing": "run" },
-    { "deployedAt": null, "digest": "…", "id": "christof/quotes", "owner": "christof", "revision": "v1", "sharing": "private" }
+    { "deployedAt": 1764852000000, "digest": "…", "id": "earthquakes", "revision": "v1" },
+    { "deployedAt": null, "digest": "…", "id": "quotes", "revision": "v1" }
   ]
 }
 ```
 
-`generation` identifies everything installed and changes with every deploy. Every result record carries the `revision` and `digest` of the Release that produced it. `deployedAt` is when that Release was installed, in milliseconds since the epoch, or `null` for a Release installed before the instance recorded it. `owner` is the ID's prefix, and `sharing` is `private`, `run` or `edit`.
+`generation` identifies everything installed and changes with every deploy. Every result record carries the `revision` and `digest` of the Release that produced it. `deployedAt` is when that Release was installed, in milliseconds since the epoch, or `null` for a Release installed before the instance recorded it.
 
 ### GET /scrapers/&lt;id&gt;
 
@@ -52,7 +52,7 @@ The deployment routes, `/deployments` and `/platform-deployments`, are described
   "deployedAt": 1764852000000,
   "digest": "…",
   "errorSchema": { "…": "…" },
-  "id": "scwrap/earthquakes",
+  "id": "earthquakes",
   "inputSchema": { "…": "…" },
   "maxRunDuration": 600000,
   "outputSchema": { "…": "…" },
@@ -60,14 +60,14 @@ The deployment routes, `/deployments` and `/platform-deployments`, are described
 }
 ```
 
-The installed Release of one Scraper: its identity and `deployedAt` as in `GET /scrapers`, the input, output and error JSON Schemas of its Definition, and its [maximum Run duration](#run-duration) in milliseconds. A Scraper that is not installed, or that the token may not use, answers 404. A Release that cannot describe itself answers 503 with `release_unavailable`.
+The installed Release of one Scraper: its identity and `deployedAt` as in `GET /scrapers`, the input, output and error JSON Schemas of its Definition, and its [maximum Run duration](#run-duration) in milliseconds. A Scraper that is not installed answers 404. A Release that cannot describe itself answers 503 with `release_unavailable`.
 
 ### POST /scrapers/&lt;id&gt;/run
 
 The body is the raw JSON input of the Scraper.
 
 ```sh
-curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/scwrap/earthquakes/run" \
+curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run" \
   -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN" \
   -H "content-type: application/json" \
   -d '{"minMagnitude": "significant", "period": "week"}'
@@ -90,7 +90,7 @@ The answer comes at once: status 202, the `running` result record, and a `locati
 Send an `Idempotency-Key` header to make the request safe to retry. The key is 1 to 255 printable ASCII characters without spaces; a scheduler can use the job name and its planned time, such as `nightly-2026-11-28`.
 
 ```sh
-curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/scwrap/earthquakes/run" \
+curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run" \
   -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN" \
   -H "Idempotency-Key: nightly-2026-11-28" \
   -H "content-type: application/json" \
@@ -111,7 +111,7 @@ curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/scwrap/earthquakes/run" \
 The Scraper's stored Runs, newest first by `startedAt`, one page at a time.
 
 ```sh
-curl -sS "$SCWRAP_INSTANCE_URL/scrapers/scwrap/earthquakes/runs?limit=20" \
+curl -sS "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/runs?limit=20" \
   -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN"
 ```
 
@@ -127,7 +127,7 @@ The answer is `{ "runs": [ <result record>, … ], "nextCursor": "…" }`, with 
 The TypeScript files a Release was built from, exactly as they were sent to the [build](deployment-service.md#builds) that deployed it. Read it to fix or extend a Scraper someone else deployed: edit the files and deploy them again.
 
 ```sh
-curl -sS "$SCWRAP_INSTANCE_URL/scrapers/scwrap/earthquakes/source" \
+curl -sS "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/source" \
   -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN"
 ```
 
@@ -142,7 +142,7 @@ curl -sS "$SCWRAP_INSTANCE_URL/scrapers/scwrap/earthquakes/source" \
   "digest": "…",
   "entry": "earthquakes.ts",
   "files": { "earthquakes.ts": "import { Deployment } from \"@scwrap/deploy\"; …" },
-  "id": "scwrap/earthquakes",
+  "id": "earthquakes",
   "installed": true,
   "releases": [
     { "digest": "…", "installed": true, "revision": "v2", "storedAt": 1764852000000 },
@@ -162,7 +162,7 @@ curl -sS "$SCWRAP_INSTANCE_URL/scrapers/scwrap/earthquakes/source" \
 | `storedAt` | When the instance kept this source, in milliseconds since the epoch. |
 | `releases` | Every Release of this Scraper whose source the instance keeps, newest first. |
 
-The instance keeps the source of every Release a build deploys, next to its artifact, for as long as it keeps the artifact ([What is stored where](deployment-service.md#what-is-stored-where)), so a Release a later deploy replaced keeps its source too. A Release deployed before `@scwrap/instance` 0.14.0 has none until it is deployed again: reading it answers 404 `source_not_found`, as does a digest whose source is not kept. A Scraper the token's user may not see answers 404 `unknown_scraper`, and a `digest` that is not 64 hexadecimal characters answers 400 `invalid_digest`.
+The instance keeps the source of every Release a build deploys, next to its artifact, for as long as it keeps the artifact ([What is stored where](deployment-service.md#what-is-stored-where)), so a Release a later deploy replaced keeps its source too. A Release deployed before `@scwrap/instance` 0.14.0 has none until it is deployed again: reading it answers 404 `source_not_found`, as does a digest whose source is not kept. A Scraper with no kept source answers 404 `source_not_found` too, and a `digest` that is not 64 hexadecimal characters answers 400 `invalid_digest`.
 
 ### GET /results/&lt;resultId&gt;
 
@@ -176,7 +176,7 @@ The instance keeps the source of every Release a build deploys, next to its arti
   "input": { "minMagnitude": "significant", "period": "week" },
   "resultId": "…",
   "revision": "v1",
-  "scraper": "scwrap/earthquakes",
+  "scraper": "earthquakes",
   "startedAt": 1795099990000,
   "status": "completed",
   "tokenName": "christof/nightly",
@@ -247,9 +247,9 @@ Every error answer from `/scrapers`, `/results` and `/mcp` has `content-type: ap
 | 400 | `invalid_limit` | The runs list `limit` is not 1 to 50. |
 | 400 | `invalid_digest` | The source's `digest` is not a 64-character SHA-256 digest. |
 | 401 | `unauthorized` | The bearer token is missing or wrong. |
-| 404 | `unknown_scraper` | No Release with this ID is installed, or the token may not use it. |
+| 404 | `unknown_scraper` | No Release with this ID is installed. |
 | 404 | `source_not_found` | The instance keeps no source for that Release ([`GET /scrapers/<id>/source`](#get-scrapers-lt-id-gt-source)). |
-| 404 | `not_found` | An unknown or expired result, a Scraper the token may not use on the runs list, or an unknown route. |
+| 404 | `not_found` | An unknown or expired result, a Scraper that is not installed on the runs list, or an unknown route. |
 | 404 | `unknown_session` | `/mcp` only: the `Mcp-Session-Id` is not one this instance issued. |
 | 409 | `run_starting` | The Run for this `Idempotency-Key` is still being handed to its owner. Retry after `retry-after` seconds with the same key. |
 | 422 | `idempotency_key_reused` | The `Idempotency-Key` was already used with a different input. Nothing ran. |
@@ -267,7 +267,7 @@ The schema is `ErrorBody` in [`@scwrap/client/protocol`](../client/client.md#the
 Run records and items are deleted when the instance's result retention runs out: `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` days after they were written, 30 by default and at most 3650 ([Variables](infrastructure.md#variables)). Changing the setting changes the lifecycle rule for objects already stored too. The instance keeps no archive, so to keep results longer, copy them out before then: page through a Scraper's runs list and save the items of every Run that has ended.
 
 ```sh
-scraper=scwrap/earthquakes
+scraper=earthquakes
 cursor=""
 mkdir -p "export/$scraper"
 while :; do

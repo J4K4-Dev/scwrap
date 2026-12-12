@@ -30,18 +30,17 @@ pnpm scwrap check hn-top.ts
 pnpm scwrap builds [log <build-id> | deploy <build-id>]
 pnpm scwrap deploy hn-top.ts
 pnpm scwrap run <scraper-id> --input '{}' | results <result-id>
-SCWRAP_OWNER=scwrap pnpm scwrap deploy earthquakes
+pnpm scwrap deploy earthquakes
 pnpm scwrap retry --journal <the journal directory deploy printed>
 pnpm scwrap remove <scraper-id>
 pnpm scwrap rollback <scraper-id> [revision]
 pnpm scwrap platform rollback [platform-digest]
 pnpm scwrap users list | add <name> [--admin] | apply <file>
 pnpm scwrap tokens create | revoke <name>
-pnpm scwrap share <scraper-id> private|run|edit
 pnpm scwrap aliases clear
 ```
 
-`check` and `deploy` build on the instance. The CLI sends each Release's source and local TypeScript imports to `POST /builds` and polls `GET /builds/<buildId>` until the build ends. The CLI installs no toolchain. `check <file.ts>` and `deploy <file.ts>` take a Release file directly. A Release goes under the deploying user's prefix unless `--owner` or `SCWRAP_OWNER` names another, such as `scwrap` for an instance Scraper ([One-file Scrapers](https://scwrap.dev/deploy/one-file), [What the CLI sends](https://scwrap.dev/deploy/cli#what-the-cli-sends)).
+`check` and `deploy` build on the instance. The CLI sends each Release's source and local TypeScript imports to `POST /builds` and polls `GET /builds/<buildId>` until the build ends. The CLI installs no toolchain. `check <file.ts>` and `deploy <file.ts>` take a Release file directly. A Release is installed under its plain name, one list per instance that every token may update ([One-file Scrapers](https://scwrap.dev/deploy/one-file), [What the CLI sends](https://scwrap.dev/deploy/cli#what-the-cli-sends)).
 
 `rollback` reinstalls the most recent identity of a Release that a deploy replaced, or the most recent with the given revision; `platform rollback` reinstalls the platform the last upgrade replaced, or a retained one by digest, and needs an admin's token. Both, like `remove`, take `--deployment-id` to resubmit a pending command.
 

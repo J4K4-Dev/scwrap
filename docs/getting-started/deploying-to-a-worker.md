@@ -88,7 +88,7 @@ The `scwrap` CLI sends the selected Releases' source to the instance, which type
 | Variable | Value |
 | --- | --- |
 | `SCWRAP_INSTANCE_URL` | Your instance's HTTPS origin, such as `https://scwrap.example.com`. |
-| `SCWRAP_INSTANCE_TOKEN` | One of your [user's](../instance/infrastructure.md#users) tokens. The Release goes under your user, such as `christof/quotes`, and stays private until you [share](../deploy/cli.md#scwrap-share) it. Keep it in the environment, never in a command argument. |
+| `SCWRAP_INSTANCE_TOKEN` | One of your [user's](../instance/infrastructure.md#users) tokens. The Release is installed as `quotes`, which every token on the instance can run and update. Keep it in the environment, never in a command argument. |
 
 Build the packages the catalog imports, then deploy `quotes`:
 
@@ -105,7 +105,7 @@ Journal: /home/you/.local/state/scwrap/journals/2026-11-22T16-21-07-512Z-3f9a1c2
 ```
 
 ```json
-{"buildId":"…","status":"passed","scraper":{"id":"christof/quotes","revision":"v1"},"deployment":{"deploymentId":"build-…","generation":"…","status":"active"}}
+{"buildId":"…","status":"passed","scraper":{"id":"quotes","revision":"v1"},"deployment":{"deploymentId":"build-…","generation":"…","status":"active"}}
 ```
 
 `active` means the instance now runs this Release. A build that fails prints the TypeScript diagnostics instead, and nothing changes.

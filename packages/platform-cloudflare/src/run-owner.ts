@@ -29,7 +29,6 @@ import {
 } from "effect/http";
 
 import { frontDoor, serveRoutes } from "./api-host.js";
-import { connectionOwner } from "./bearer.js";
 import { scraperSettings } from "./credentials.js";
 import type { CredentialsRefused, SettingsEnvironment } from "./credentials.js";
 import type { idempotencyKeeper } from "./idempotency.js";
@@ -387,10 +386,6 @@ const execute = Effect.fn("Runtime.run")(function* execute(
             ),
             Effect.map((settings) =>
               sandboxItems(sandbox, run.input, {
-                connectionOwner: connectionOwner(
-                  spec.identity.id,
-                  spec.sharing
-                ),
                 deployedBy: spec.deployedBy ?? null,
                 runId: resultId,
                 settings,

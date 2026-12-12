@@ -5,14 +5,11 @@ import {
 } from "@scwrap/deploy/protocol";
 import { Effect, Schema } from "effect";
 
-export const sharedOwner = "*";
-
 export const connectionBinding = Effect.fnUntraced(function* connectionBinding(
   provider: typeof ConnectionProvider.Type,
-  owner: string,
   name: string
 ) {
-  const hash = yield* digest(`${provider}/${owner}/${name}`).pipe(Effect.orDie);
+  const hash = yield* digest(`${provider}/*/${name}`).pipe(Effect.orDie);
 
   return `CONNECTION_${hash.slice(0, 52).toUpperCase()}`;
 });

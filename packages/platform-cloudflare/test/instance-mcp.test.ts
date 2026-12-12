@@ -162,16 +162,15 @@ const harness = Effect.gen(function* harness() {
 });
 
 it.effect(
-  "shows another user none of a private Scraper's tools or results",
+  "lets another user's token list, run and read a Scraper and its results",
   () =>
-    Effect.gen(function* privateScraper() {
+    Effect.gen(function* instanceWide() {
       const { installed, withRelease } = yield* harness;
 
       const owned = {
         "shop-team/shop": {
           ...installed.shop,
           identity: { ...installed.shop.identity, id: "shop-team/shop" },
-          sharing: "private" as const,
         },
       };
 
@@ -204,14 +203,13 @@ it.effect(
 
       expect(
         (yield* callAs("elsewhere-token", "list_scrapers")).structuredContent
-      ).toEqual({ generation: "generation-one", scrapers: [] });
+      ).toMatchObject({
+        generation: "generation-one",
+        scrapers: [{ id: "shop-team/shop" }],
+      });
 
       for (const [tool, args] of [
         ["get_scraper", { scraperId: "shop-team/shop" }],
-        [
-          "run_scraper",
-          { input: { multiplier: 2 }, scraperId: "shop-team/shop" },
-        ],
         ["list_runs", { scraperId: "shop-team/shop" }],
         ["get_run", { resultId }],
         ["get_run_items", { resultId }],
@@ -219,9 +217,15 @@ it.effect(
         expect(
           (yield* callAs("elsewhere-token", tool, args)).isError,
           tool
-        ).toBe(true);
+        ).not.toBe(true);
       }
 
+      expect(
+        (yield* callAs("elsewhere-token", "run_scraper", {
+          input: { multiplier: 2 },
+          scraperId: "shop-team/shop",
+        })).structuredContent
+      ).toMatchObject({ result: { tokenName: "elsewhere/default" } });
       expect(
         (yield* callAs("test-token", "get_run", { resultId })).structuredContent
       ).toMatchObject({ resultId, tokenName: "shop-team/default" });

@@ -22,7 +22,7 @@ const program = Effect.gen(function* () {
 ## Operations
 
 - `client.catalog()` reads installed identities and generation.
-- `client.scraper(Definition, { owner })` names the Scraper `<owner>/<tag>`; `owner` defaults to `"scwrap"`, the instance's own Scrapers.
+- `client.scraper(Definition)` names the Scraper by the Definition's tag, its ID on the instance.
 - `client.scraper(Definition).stream(input)` runs, then streams the items decoded with the output schema, then fails with the Run's `failure` decoded against the error schema; an undecodable failure becomes `ClientFailure` with the record's `error` string.
 - `.start(input)` takes the encoded input, sends it as raw JSON, and returns the `running` result record from the instance's 202 answer. `run(input)` starts the same way, then polls the result record every 2 seconds until it is `completed` or `failed`; a failed Run is a result, not an error.
 - `.result(resultId)` reads metadata and checks the result ID and scraper ID.

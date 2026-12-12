@@ -1,6 +1,6 @@
 ---
 title: The scwrap CLI
-description: scwrap deployments shows what an instance runs, one deployment and the rollback history, scwrap check builds a Release on the instance without deploying it, scwrap builds lists recent builds, shows a build's log and deploys a passed build, scwrap deploy has the instance build and deploy Releases through a journal, scwrap source reads the source a Release was built from, scwrap run runs a Scraper and prints its items, scwrap results reads a Run's result, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, scwrap users and scwrap tokens manage people and their tokens, scwrap share shares a Scraper, scwrap fork copies one into your prefix, scwrap connect stores a provider's key, and scwrap secrets set rotates a secret.
+description: scwrap deployments shows what an instance runs, one deployment and the rollback history, scwrap check builds a Release on the instance without deploying it, scwrap builds lists recent builds, shows a build's log and deploys a passed build, scwrap deploy has the instance build and deploy Releases through a journal, scwrap source reads the source a Release was built from, scwrap run runs a Scraper and prints its items, scwrap results reads a Run's result, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, scwrap users and scwrap tokens manage people and their tokens, scwrap connect stores a provider's key, and scwrap secrets set rotates a secret.
 ---
 
 `scwrap` is the command-line tool for an instance's Releases. It is the bin of `@scwrap/deploy`. A Scraper repository and the Scwrap repository both run it as `pnpm scwrap`, whose script sets the default catalog ([Installation](../getting-started/installation.md#the-root-package-json)).
@@ -9,9 +9,9 @@ description: scwrap deployments shows what an instance runs, one deployment and 
 scwrap deployments [history | get <deploymentId>]
 scwrap check <file.ts>
 scwrap builds [--limit <n>] [log <buildId>]
-scwrap builds deploy [--force] [--owner <user>] <buildId>
+scwrap builds deploy [--force] <buildId>
 scwrap deploy <file.ts>…
-scwrap deploy [--changed] [--force] [--owner <user>] [--catalog <module>] [--export <name>] [--journal <dir>] [scraper-id…]
+scwrap deploy [--changed] [--force] [--catalog <module>] [--export <name>] [--journal <dir>] [scraper-id…]
 scwrap source [--digest <digest>] [--out <dir>] <scraper-id>
 scwrap run [--input <json>] <scraper-id>
 scwrap results <resultId>
@@ -21,17 +21,15 @@ scwrap rollback [--force] [--deployment-id <id>] <scraper-id> [revision]
 scwrap platform rollback [--force] [--deployment-id <id>] [platform-digest]
 scwrap users list | add <name> [--admin] | apply <file>
 scwrap tokens create | revoke <name> [--user <user>]
-scwrap share <scraper-id> private|run|edit
-scwrap fork <scraper-id>
 scwrap aliases clear
-scwrap connect <provider> [--name <name>] [--share] [--set name=value…]
+scwrap connect <provider> [--name <name>] [--set name=value…]
 scwrap connections [pull [--out <file>]]
-scwrap disconnect <provider> [--name <name>] [--owner <user>]
+scwrap disconnect <provider> [--name <name>]
 scwrap secrets set <name>
 ```
 
 > [!WARNING]
-> `deploy`, `builds deploy`, `retry`, `remove`, `rollback`, `platform rollback`, `users`, `tokens`, `share`, `fork`, `aliases clear`, `connect`, `disconnect` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
+> `deploy`, `builds deploy`, `retry`, `remove`, `rollback`, `platform rollback`, `users`, `tokens`, `aliases clear`, `connect`, `disconnect` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
 
 ## Connecting to an instance
 
@@ -40,8 +38,7 @@ Every command needs the instance's URL and a token: one of your [user's](../inst
 | Flag | Environment variable | Meaning |
 | --- | --- | --- |
 | `--instance` | `SCWRAP_INSTANCE_URL` | The instance's HTTPS origin. |
-| `--token` | `SCWRAP_INSTANCE_TOKEN` | The token, sent as a bearer token. `SCWRAP_INSTANCE_DEPLOYER_TOKEN` was its name before 0.14.0. The token acts as its user: it deploys, removes and rolls back only that user's Scrapers and those shared as `edit`. Only an admin's token upgrades or rolls back the platform, sets secrets, adds users and forces a deploy. |
-| `--owner` | `SCWRAP_OWNER` | `deploy` only. The user whose prefix the Releases go under; your own user unless given. `scwrap` deploys instance Scrapers, which needs an admin; another user's prefix needs that Scraper shared as `edit`. |
+| `--token` | `SCWRAP_INSTANCE_TOKEN` | The token, sent as a bearer token. `SCWRAP_INSTANCE_DEPLOYER_TOKEN` was its name before 0.14.0. The token acts as its user, and every user deploys, removes and rolls back every Scraper; the instance records which token did it. Only an admin's token upgrades or rolls back the platform, sets secrets, adds users and forces a deploy. |
 
 Flags override the environment. Prefer the environment for the token, so it does not end up in your shell history or in the process list.
 
@@ -81,13 +78,13 @@ pnpm scwrap deployments
 
 ```json
 {
-  "activeRuns": [{ "count": 2, "scraper": "christof/quotes" }],
+  "activeRuns": [{ "count": 2, "scraper": "quotes" }],
   "generation": "…",
   "pendingDeploymentId": null,
   "platformDigest": "…",
   "releases": [
-    { "digest": "…", "id": "scwrap/earthquakes", "isolation": "dynamic-worker", "revision": "v1" },
-    { "digest": "…", "id": "christof/quotes", "isolation": "dynamic-worker", "revision": "v1" }
+    { "digest": "…", "id": "earthquakes", "isolation": "dynamic-worker", "revision": "v1" },
+    { "digest": "…", "id": "quotes", "isolation": "dynamic-worker", "revision": "v1" }
   ]
 }
 ```
@@ -122,7 +119,7 @@ pnpm scwrap builds
 pnpm scwrap builds log <buildId>
 ```
 
-`scwrap builds deploy <buildId>` deploys the Release a passed build bundled, such as the one `scwrap check` names, without sending or building the source again ([`POST /builds/<buildId>/deploy`](../instance/deployment-service.md#routes)). `--force` and `--owner` work as for `deploy`. It waits like `deploy` and prints the same line; running it again never deploys the build twice, so it also finishes a `pending` one.
+`scwrap builds deploy <buildId>` deploys the Release a passed build bundled, such as the one `scwrap check` names, without sending or building the source again ([`POST /builds/<buildId>/deploy`](../instance/deployment-service.md#routes)). `--force` works as for `deploy`. It waits like `deploy` and prints the same line; running it again never deploys the build twice, so it also finishes a `pending` one.
 
 `scwrap builds log <buildId>` prints a build's status, its log, one line per step with its seconds and the bundler's output, and its TypeScript diagnostics. For a build that failed with `unavailable`, the last line says which step stopped and why.
 
@@ -138,7 +135,7 @@ pnpm scwrap deploy quotes
 
 | Argument | Meaning |
 | --- | --- |
-| `scraper-id…` | The Releases to deploy, by their name in the catalog. Each goes under your own prefix, or `--owner`'s, as `<owner>/<name>`. |
+| `scraper-id…` | The Releases to deploy, by their name in the catalog. Each is installed under its name, replacing a Release of that name whoever deployed it. |
 | `--changed` | Without Scraper IDs, select the whole catalog. The instance builds each and skips every Release it already runs with the same `id` and `digest`, with or without the flag. It never removes an installed Release, so Releases from other catalogs stay. |
 | `--catalog` | A module that exports an array of Releases. It is imported and executed, so use only modules you trust. Defaults to the `SCWRAP_CATALOG` environment variable, which `pnpm scwrap` sets unless it is already set: to `releases/src/catalog.ts` in a Scraper repository, to `apps/infra/src/instance-scrapers.ts` in the Scwrap repository. |
 | `--export` | The name of the exported array. Defaults to the module's default export. |
@@ -154,7 +151,7 @@ Journal: /home/you/.local/state/scwrap/journals/2026-11-22T16-21-07-512Z-3f9a1c2
 Then it prints one line per Release, on standard output, the instance's build status without its diagnostics:
 
 ```json
-{"buildId":"…","status":"passed","scraper":{"id":"christof/quotes","revision":"v1"},"deployment":{"deploymentId":"build-…","generation":"…","status":"active"}}
+{"buildId":"…","status":"passed","scraper":{"id":"quotes","revision":"v1"},"deployment":{"deploymentId":"build-…","generation":"…","status":"active"}}
 ```
 
 All lines in a batch report the same deployment. If nothing changed, there is no `deploymentId`. `scwrap deployments` shows each Release's `digest`, which every result record it produces carries.
@@ -188,7 +185,7 @@ A Release that names a [connection](../instance/credentials.md#connections) the 
 `deploy`, `remove`, `rollback` and `platform rollback` first say on standard error how many Runs are active:
 
 ```text
-3 Runs are active (scwrap/earthquakes: 2, christof/quotes: 1). They finish on the version they started on, for up to 15 minutes after the deploy. Pass --force to stop them now instead.
+3 Runs are active (earthquakes: 2, quotes: 1). They finish on the version they started on, for up to 15 minutes after the deploy. Pass --force to stop them now instead.
 ```
 
 Without `--force` the deploy goes ahead at once and those Runs finish with all their items on the code they started on ([Runs during a deploy](../instance/deployment-service.md#runs-during-a-deploy)). With `--force` the instance stops them first: each keeps the items it produced, ends `failed` and says which deploy stopped it. Every Scraper's Runs are counted and stopped, because every deploy replaces the Run owners of all of them, so `--force` needs an admin.
@@ -200,7 +197,7 @@ When the instance cannot count its Runs, the CLI warns `the instance could not c
 Reads the source the instance kept for a Scraper's installed Release, or with `--digest` for an earlier Release, through [`GET /scrapers/<id>/source`](../instance/http-api.md#get-scrapers-lt-id-gt-source). It needs a token whose user may see the Scraper.
 
 ```sh
-pnpm scwrap source scwrap/earthquakes --out ./earthquakes
+pnpm scwrap source earthquakes --out ./earthquakes
 ```
 
 With `--out`, it writes the files, by their relative paths, into that directory, which must not exist yet, prints the Release's identity, `entry` and who deployed it as one JSON line, and names the `scwrap check` command for the entry, so a change can be checked and then deployed with `scwrap deploy <entry>`. Without `--out`, it prints the whole answer as JSON, with the files and `releases`, every Release of the Scraper whose source is kept. A Release deployed before the instance kept sources answers 404 `source_not_found`; deploying it again keeps its source.
@@ -210,7 +207,7 @@ With `--out`, it writes the files, by their relative paths, into that directory,
 Runs a Scraper through [`POST /scrapers/<id>/run`](../instance/http-api.md#post-scrapers-lt-id-gt-run), waits for the Run to end, and prints its result record on standard error and its items on standard output as NDJSON, one item per line, through [`GET /results/<resultId>/items`](../instance/http-api.md#get-results-lt-resultid-gt-items). It needs a token whose user may run the Scraper.
 
 ```sh
-pnpm scwrap run scwrap/earthquakes --input '{"minMagnitude":"significant","period":"week"}' > quakes.ndjson
+pnpm scwrap run earthquakes --input '{"minMagnitude":"significant","period":"week"}' > quakes.ndjson
 ```
 
 `--input` is the Scraper's JSON input, `{}` unless given; an input that does not match its Definition fails with the instance's 400 and nothing runs. The CLI first names the Run's `resultId` on standard error. It reads the record every 2 seconds for up to 15 minutes, a Run's longest [duration](../instance/http-api.md#run-duration) plus a minute. A Run that ends `failed` prints its record, whose `error` says why, and the items checked before the failure, then exits unsuccessfully.
@@ -235,7 +232,7 @@ Sends a journal's saved commands again and continues the batch.
 pnpm scwrap retry --journal "$HOME/.local/state/scwrap/journals/2026-11-22T16-21-07-512Z-3f9a1c2e"
 ```
 
-`--journal` is required here: it is the path `deploy` printed. `retry` needs only the journal and the connection. It does not read the catalog or the source: it sends the saved build requests again. The instance recognises a repeated request as the same build, and that build's deployment by its ID `build-<buildId>_<owner>`, so it answers with the saved outcome instead of deploying twice.
+`--journal` is required here: it is the path `deploy` printed. `retry` needs only the journal and the connection. It does not read the catalog or the source: it sends the saved build requests again. The instance recognises a repeated request as the same build, and that build's deployment by its ID `build-<buildId>`, so it answers with the saved outcome instead of deploying twice.
 
 Run it until every Release is `active`.
 
@@ -244,7 +241,7 @@ Run it until every Release is `active`.
 Removes one installed Release from the instance. The controller deploys a new release Worker version without it, so its Definition leaves the catalog, the MCP tools and the run routes. Its stored results stay in the results bucket until they expire.
 
 ```sh
-pnpm scwrap remove christof/quotes
+pnpm scwrap remove quotes
 ```
 
 The instance answers 404 for a Release it does not run. `remove` uses no journal: when the activation is not confirmed, it exits unsuccessfully with the same command plus `--deployment-id`, which resubmits the removal under its original ID. Remove the Release from the catalog too, or the next `deploy --changed` installs it again.
@@ -254,8 +251,8 @@ The instance answers 404 for a Release it does not run. `remove` uses no journal
 Reinstalls a Release identity that a later deploy replaced: its `revision` and `digest` come back, and so does its exact code, which the instance keeps by digest. It builds nothing and reads no catalog.
 
 ```sh
-pnpm scwrap rollback christof/quotes
-pnpm scwrap rollback christof/quotes v3
+pnpm scwrap rollback quotes
+pnpm scwrap rollback quotes v3
 ```
 
 | Argument | Meaning |
@@ -265,7 +262,7 @@ pnpm scwrap rollback christof/quotes v3
 | `--deployment-id` | Resubmit a pending rollback under its original ID. |
 
 ```json
-{"id":"christof/quotes","deploymentId":"…","generation":"…","status":"active"}
+{"id":"quotes","deploymentId":"…","generation":"…","status":"active"}
 ```
 
 The instance records the identity every deploy, removal and rollback replaces, the last 20 per Scraper, so a rollback can be rolled forward again by naming the newer revision, and a removed Release can be reinstalled. Identities replaced before the instance kept this record cannot be rolled back to.
@@ -317,38 +314,9 @@ pnpm scwrap tokens revoke hermes
 
 An admin passes `--user <user>` to make or revoke someone else's token.
 
-## scwrap share
-
-Sets who may use a Scraper you own ([Scraper IDs and sharing](../instance/infrastructure.md#scraper-ids-and-sharing)).
-
-```sh
-pnpm scwrap share christof/quotes run
-```
-
-| Sharing | Lets everyone on the instance |
-| --- | --- |
-| `private` | Nothing. Only you and admins see it. A new Scraper starts here. |
-| `run` | List and run it, and read its source. |
-| `edit` | Everything `run` does, and deploy, roll back and remove it. |
-
-A shared Scraper uses only shared [connections](../instance/credentials.md#connections). Sharing fails with `no_shared_connection` when one of its connections has no shared counterpart; an admin adds one with `scwrap connect <provider> --share`. `scwrap/` Scrapers stay shared as `run`. Only the owner or an admin shares a Scraper. A pending share is finished with `--deployment-id <id>`.
-
-## scwrap fork
-
-Copies a Scraper you may run into your own prefix as a private Scraper with the same name, to change it for yourself ([Scraper IDs and sharing](../instance/infrastructure.md#scraper-ids-and-sharing)).
-
-```sh
-pnpm scwrap fork scwrap/flashscore
-pnpm scwrap source christof/flashscore --out flashscore
-# edit flashscore/…, then
-pnpm scwrap deploy flashscore/flashscore.ts
-```
-
-The fork runs the original's Release at once, on your own connections and then the shared ones, and records where it came from as `forkedFrom`. Your deploys land on the fork, never on the original. Forking again while you have that fork of the same Release succeeds and changes nothing. Forking fails when the fork's ID is taken by another Scraper or Release, or the instance keeps no source for the original. A pending fork is finished with `--deployment-id <id>`.
-
 ## scwrap aliases clear
 
-Ends the transition to `<owner>/<name>` IDs. After the upgrade to users, an old bare ID such as `earthquakes` still resolves to `scwrap/earthquakes`; once every caller uses the new IDs, an admin runs this and bare IDs stop resolving ([Upgrading to users](../instance/infrastructure.md#upgrading-to-users)).
+Ends the transition to plain Scraper names. After the upgrade to 0.17.0, an old `<owner>/<name>` ID such as `scwrap/earthquakes` still resolves to `earthquakes`; once every caller uses the plain names, an admin runs this and old IDs answer 404 ([Upgrading to plain names](../instance/infrastructure.md#upgrading-to-plain-names)). The aliases go away in 0.18.0 anyway.
 
 ```sh
 pnpm scwrap aliases clear
@@ -361,16 +329,15 @@ Stores a provider's key on the instance as a [connection](../instance/credential
 ```sh
 scwrap connect browser-use
 printf %s "$KEY" | scwrap connect firecrawl --name self --set url=https://fc.example
-scwrap connect apify-proxy --share --set groups=RESIDENTIAL
+scwrap connect apify-proxy --set groups=RESIDENTIAL
 ```
 
 | Flag | Meaning |
 | --- | --- |
 | `--name` | The connection's name; without it `default`, then `default-2`, `default-3`, …. |
-| `--share` | Makes it reach every user's private Releases and every shared and `scwrap/` Release, which use only shared connections. Only an admin may share. |
 | `--set name=value` | A provider setting: `groups`, `hostname` and `port` for `apify-proxy`, `url` for `firecrawl`, `account` for `workers-ai`. |
 
-`scwrap connections` lists the connections your user's private Releases can use, with whether each holds a key and when it was stored, never the key itself; `scwrap connections pull` writes them as `scwrap-connections.d.ts`, so your editor refuses a name the instance would. `scwrap disconnect <provider> [--name] [--owner]` removes one; Releases that used it change on their next call.
+`scwrap connections` lists the instance's connections, which every Release can use, with whether each holds a key and when it was stored, never the key itself; `scwrap connections pull` writes them as `scwrap-connections.d.ts`, so your editor refuses a name the instance would. `scwrap disconnect <provider> [--name]` removes one; Releases that used it change on their next call.
 
 ## scwrap secrets set
 

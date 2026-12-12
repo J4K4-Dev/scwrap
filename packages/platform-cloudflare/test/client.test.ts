@@ -47,7 +47,7 @@ describe("remote typed client", () => {
 
         const identity = {
           digest: "worker-v1",
-          id: "scwrap/numbers",
+          id: "numbers",
           revision: "v1",
         };
 
@@ -76,7 +76,7 @@ describe("remote typed client", () => {
         const ending = outcome === "declared" ? failing : Stream.empty;
 
         const installed = {
-          "scwrap/numbers": {
+          numbers: {
             identity,
             release: {
               definition,
@@ -127,8 +127,6 @@ describe("remote typed client", () => {
             {
               ...identity,
               deployedAt: null,
-              owner: "scwrap",
-              sharing: "private",
             },
           ]);
           const result = yield* scraper.run({ limit: String(limit) });

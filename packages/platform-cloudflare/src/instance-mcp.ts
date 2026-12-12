@@ -39,7 +39,6 @@ import {
   startRun,
   releaseContract,
   resolvedScraper,
-  scraperRole,
   unknownScraperMessage,
   visibleRelease,
 } from "./runtime.js";
@@ -61,7 +60,7 @@ const scraperId = Schema.String.check(
   )
 ).annotate({
   description:
-    "The Scraper's ID, <owner>/<name>, such as scwrap/earthquakes for an instance Scraper or christof/sa-transfers for a person's own",
+    "The Scraper's ID, its plain name, such as earthquakes. An old <owner>/<name> ID still resolves until an admin clears the aliases.",
 });
 
 const pageItems = 100;
@@ -367,11 +366,6 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
 
     const record = (id: string) =>
       readResultRecord(env, id).pipe(
-        Effect.map(
-          Option.filter(({ scraper }) =>
-            scraperRole(token, "read", installed, scraper)
-          )
-        ),
         Effect.flatMap(
           Option.match({
             onNone: () =>
@@ -395,10 +389,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
     ) {
       const stored = yield* readResultItems(env, id, offset);
 
-      if (
-        Option.isNone(stored) ||
-        !scraperRole(token, "read", installed, stored.value.record.scraper)
-      ) {
+      if (Option.isNone(stored)) {
         return yield* new McpFailure({
           code: "not_found",
           reason: "Unknown result",
@@ -450,7 +441,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
       id: string,
       input: Schema.Json
     ) {
-      const spec = visibleRelease(installed, id, token);
+      const spec = visibleRelease(installed, id);
 
       if (spec === undefined) {
         return yield* Effect.void;
@@ -482,12 +473,12 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
       get_scraper: ({ scraperId: raw }) =>
         ((id: string) =>
           Effect.gen(function* scraper() {
-            const spec = visibleRelease(installed, id, token);
+            const spec = visibleRelease(installed, id);
 
             if (spec === undefined) {
               return yield* new McpFailure({
                 code: "unknown_scraper",
-                reason: unknownScraperMessage(installed, id, token),
+                reason: unknownScraperMessage(installed, id),
                 status: 404,
               });
             }
@@ -497,14 +488,6 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
       get_scraper_source: ({ digest: chosen, scraperId: raw }) =>
         ((id: string) =>
           Effect.gen(function* source() {
-            if (!scraperRole(token, "read", installed, id)) {
-              return yield* new McpFailure({
-                code: "unknown_scraper",
-                reason: unknownScraperMessage(installed, id, token),
-                status: 404,
-              });
-            }
-
             const kept = yield* readScraperSource(installed, id, chosen, env);
 
             if (Option.isNone(kept)) {
@@ -518,40 +501,22 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
             return kept.value;
           }).pipe(answer))(resolvedScraper(raw, env.aliases)),
       list_runs: ({ cursor, limit: runs, scraperId: raw }) =>
-        ((id: string) =>
-          (scraperRole(token, "read", installed, id)
-            ? listRunPage(env, id, {
-                cursor: cursor ?? undefined,
-                limit: runs ?? 50,
-              })
-            : Effect.fail(
-                new McpFailure({
-                  code: "unknown_scraper",
-                  reason: unknownScraperMessage(installed, id, token),
-                  status: 404,
-                })
-              )
-          ).pipe(answer))(resolvedScraper(raw, env.aliases)),
+        listRunPage(env, resolvedScraper(raw, env.aliases), {
+          cursor: cursor ?? undefined,
+          limit: runs ?? 50,
+        }).pipe(answer),
       list_scrapers: () =>
-        Effect.succeed(scraperCatalog(installed, generation, token)),
+        Effect.succeed(scraperCatalog(installed, generation)),
       run_scraper: ({ idempotencyKey, input, limit: rows, scraperId: raw }) =>
         ((id: string) =>
           Effect.gen(function* run() {
-            const spec = visibleRelease(installed, id, token);
+            const spec = visibleRelease(installed, id);
 
             if (spec === undefined) {
               return yield* new McpFailure({
                 code: "unknown_scraper",
-                reason: unknownScraperMessage(installed, id, token),
+                reason: unknownScraperMessage(installed, id),
                 status: 404,
-              });
-            }
-
-            if (!scraperRole(token, "run", installed, id)) {
-              return yield* new McpFailure({
-                code: "out_of_scope",
-                reason: `This token may read ${id} but not run it`,
-                status: 403,
               });
             }
 

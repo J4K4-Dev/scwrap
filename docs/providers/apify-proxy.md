@@ -18,7 +18,7 @@ Both versions of `apifyProxy` cover every country and apply a route the same way
 The Node version reads these settings through Effect's `Config`. On an instance the front desk reads them from an `apify-proxy` [connection](../instance/credentials.md#connections) and keeps them away from Worker releases: the password is its key, and `groups`, `hostname` and `port` its settings.
 
 ```sh
-scwrap connect apify-proxy --share --set groups=RESIDENTIAL
+scwrap connect apify-proxy --set groups=RESIDENTIAL
 ```
 
 | Variable | Default | Meaning |

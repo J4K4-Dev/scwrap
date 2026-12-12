@@ -17,7 +17,6 @@ import {
   DeploymentHistory,
   DeploymentState,
   DeploymentStatus,
-  Sharing,
   TokenLink,
   UserList,
   UserName,
@@ -68,15 +67,8 @@ const scraperId = Schema.String.check(
   )
 ).annotate({
   description:
-    "The Scraper's ID, <owner>/<name>, such as christof/sa-transfers or scwrap/earthquakes for an instance Scraper",
+    "The Scraper's ID, its plain name such as earthquakes or fff-schedule. An old <owner>/<name> ID still resolves until an admin clears the aliases.",
 });
-
-const ownerParameter = Schema.optionalKey(
-  UserName.annotate({
-    description:
-      "Whose prefix the Scraper goes under; your own user unless given. Admins pass scwrap for an instance Scraper. Deploying under someone else's prefix needs their Scraper shared for editing.",
-  })
-);
 
 const buildTimes =
   "A warm build takes about 10 seconds and a cold one up to a minute, so a cold build still answers status running after the 20-second wait: call get_build with its buildId about every 10 seconds, and get_build_log to see which step it is on. An error with code unavailable means the build service failed, not the source; submit the same files again to start a new build.";
@@ -126,7 +118,6 @@ const tools = Toolkit.make(
     parameters: Schema.Struct({
       buildId,
       force: command.force,
-      owner: ownerParameter,
     }),
     success: BuildStatus,
   })
@@ -134,11 +125,10 @@ const tools = Toolkit.make(
     .annotate(Tool.Destructive, true),
   Tool.make("deploy_scraper", {
     ...answers,
-    description: `Build a Scraper like check_scraper and deploy the Release it built, replacing the installed Release with the same scraper id. The Release file's Scraper name goes under your own prefix, <user>/<name>, unless owner says otherwise; a new Scraper is private until share_scraper shares it. Status running, or a deployment whose status is pending, means poll get_build with its buildId until the build failed or its deployment is active: a running build deploys on the first get_build that sees it pass. Calling again with the same files returns the same build and never deploys it twice. ${buildTimes}`,
+    description: `Build a Scraper like check_scraper and deploy the Release it built, replacing the installed Release with the same scraper id. The Release file's Scraper name is its ID on the instance; every token can run and update it. Status running, or a deployment whose status is pending, means poll get_build with its buildId until the build failed or its deployment is active: a running build deploys on the first get_build that sees it pass. Calling again with the same files returns the same build and never deploys it twice. ${buildTimes}`,
     parameters: Schema.Struct({
       ...source,
       force: command.force,
-      owner: ownerParameter,
     }),
     success: BuildStatus,
   })
@@ -204,23 +194,22 @@ const tools = Toolkit.make(
   Tool.make("list_connections", {
     ...answers,
     description:
-      'Read the connections this token\'s Releases can use: each provider\'s key the instance holds, with provider, name, owner, shared, keySet and keySetAt, never the key. keySet true means the connection holds a key; false means it has none, as browser-run never needs one and a self-hosted Firecrawl may not; null means the instance cannot tell. keySetAt is when the key was stored, in milliseconds since the epoch, null if stored before the instance recorded it. A Run uses the personal connection of whoever deployed its Release, else the shared one with the requested name. A Layer such as browserUse({ connection: "name" }) asks for a name, "default" unless given; a name this token cannot reach fails the build\'s typecheck. create_connection adds or changes one.',
+      'Read the instance\'s connections, which every Release can use: each provider\'s key the instance holds, with provider, name, owner (the token that stored it), keySet and keySetAt, never the key. keySet true means the connection holds a key; false means it has none, as browser-run never needs one and a self-hosted Firecrawl may not; null means the instance cannot tell. keySetAt is when the key was stored, in milliseconds since the epoch, null if stored before the instance recorded it. A Layer such as browserUse({ connection: "name" }) asks for a name, "default" unless given; a name the instance does not have fails the build\'s typecheck. create_connection adds or changes one.',
     success: ConnectionList,
   }).annotate(Tool.Readonly, true),
   Tool.make("create_connection", {
     ...answers,
     description:
-      "Add a connection, or change one by naming an existing one, which replaces its key and settings. The key never passes through this call: the answer carries a url, valid for 30 minutes and usable once, where the person who holds the key enters it. Give them the url, then call get_connection_request with the requestId until status is connected or expired. A provider without a key, browser-run, connects at once with status connected. settings are the provider's other values: url for a self-hosted Firecrawl, account (required) for workers-ai, groups, hostname or port for apify-proxy. shared: true lets every token's Releases use it and needs the admin token.",
+      "Add a connection, or change one by naming an existing one, which replaces its key and settings. The key never passes through this call: the answer carries a url, valid for 30 minutes and usable once, where the person who holds the key enters it. Give them the url, then call get_connection_request with the requestId until status is connected or expired. A provider without a key, browser-run, connects at once with status connected. settings are the provider's other values: url for a self-hosted Firecrawl, account (required) for workers-ai, groups, hostname or port for apify-proxy. Every Release on the instance can use it.",
     parameters: Schema.Struct({
       name: Schema.optionalKey(
         ConnectionName.annotate({
           description:
-            "The connection's name; without it default, then default-2, default-3 and so on. Naming an existing connection of this token replaces it once the key is entered.",
+            "The connection's name; without it default, then default-2, default-3 and so on. Naming an existing connection replaces it once the key is entered.",
         })
       ),
       provider: ConnectionProvider,
       settings: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-      shared: Schema.optionalKey(Schema.Boolean),
     }),
     success: ConnectionLink,
   }),
@@ -234,33 +223,13 @@ const tools = Toolkit.make(
   Tool.make("remove_connection", {
     ...answers,
     description:
-      "Remove a connection and its key by provider and name. Releases that used it switch on their next call, to the shared connection of that name or to none. owner removes another token's connection, which only the admin token may.",
+      "Remove a connection and its key by provider and name. Releases that used it fail their next call that needs it.",
     parameters: Schema.Struct({
       name: ConnectionName,
-      owner: Schema.optionalKey(Schema.NonEmptyString),
       provider: ConnectionProvider,
     }),
     success: ConnectionEntry,
   }).annotate(Tool.Destructive, true),
-  Tool.make("share_scraper", {
-    ...answers,
-    description: `Set who may use a Scraper you own: private (only you and admins), run (everyone on the instance may see and run it) or edit (everyone may also deploy, roll back and remove it). A shared Scraper runs only on shared connections, never on its owner's own keys, so sharing fails with no_shared_connection when one of its connections has no shared counterpart; an admin shares one with create_connection shared: true. scwrap/ Scrapers stay runnable by everyone and editable by admins. ${commandNote}`,
-    parameters: Schema.Struct({
-      deploymentId: command.deploymentId,
-      scraperId,
-      sharing: Sharing,
-    }),
-    success: DeploymentStatus,
-  }).annotate(Tool.Destructive, true),
-  Tool.make("fork_scraper", {
-    ...answers,
-    description: `Copy a Scraper you may run, such as scwrap/flashscore, into your own prefix as a private Scraper with the same name, christof/flashscore, to change it for yourself. The fork runs the same Release at once, on your own connections and then the shared ones, and records which Scraper and Release it came from; list_deployments shows it as forkedFrom. Read its source with get_scraper_source on the fork's ID, edit it, and deploy it with deploy_scraper: your build lands on the fork, never on the original. Calling it again while you have that fork of the same Release answers success and changes nothing; it fails when the fork's ID is taken by another Scraper or Release, or no source is kept for the original. ${commandNote}`,
-    parameters: Schema.Struct({
-      deploymentId: command.deploymentId,
-      scraperId,
-    }),
-    success: DeploymentStatus,
-  }),
   Tool.make("list_users", {
     ...answers,
     description:
@@ -270,7 +239,7 @@ const tools = Toolkit.make(
   Tool.make("add_user", {
     ...answers,
     description:
-      "Admin only. Add a person as a user and make their first token, <name>/default. The answer carries a url, valid for 24 hours and usable once, that shows the token; give it to the person. They then make more tokens for their agents and CI with create_token. Their Scrapers go under <name>/ and are private until they share them.",
+      "Admin only. Add a person as a user and make their first token, <name>/default. The answer carries a url, valid for 24 hours and usable once, that shows the token; give it to the person. They then make more tokens for their agents and CI with create_token. Every token sees, runs and updates every Scraper on the instance.",
     parameters: Schema.Struct({
       admin: Schema.optionalKey(Schema.Boolean),
       name: UserName,
@@ -306,7 +275,7 @@ const tools = Toolkit.make(
 );
 
 const instructions =
-  "Builds, deploys, removes and rolls back Scrapers on this private instance from their TypeScript source. Read get_authoring_guide before writing a Scraper. check_scraper typechecks and bundles, and deploy_build deploys a passed build by its buildId; deploy_scraper does both in one call. Builds answer a buildId to poll with get_build while the status is running; get_build_log shows a build's steps, compiler and bundler output, and list_builds lists recent builds. remove_scraper and rollback_scraper change the installed Releases; list_deployments, get_deployment and deployment_history read them, list_connections reads the provider connections a Release can use; create_connection answers a link where the person enters a provider key, get_connection_request tells when they did, and remove_connection removes one. deploy_build, deploy_scraper, remove_scraper and rollback_scraper change production. Each person has their own user and tokens: Scraper IDs are <owner>/<name>, a new Scraper is private to its owner, and share_scraper shares it with the instance as run or edit; scwrap/ Scrapers belong to the instance. fork_scraper copies a Scraper you may run into your own prefix as a private Scraper to change for yourself. list_users shows who you are, create_token and revoke_token manage your tokens, and add_user (admins) adds a person.";
+  "Builds, deploys, removes and rolls back Scrapers on this private instance from their TypeScript source. Read get_authoring_guide before writing a Scraper. check_scraper typechecks and bundles, and deploy_build deploys a passed build by its buildId; deploy_scraper does both in one call. Builds answer a buildId to poll with get_build while the status is running; get_build_log shows a build's steps, compiler and bundler output, and list_builds lists recent builds. remove_scraper and rollback_scraper change the installed Releases; list_deployments, get_deployment and deployment_history read them, list_connections reads the provider connections a Release can use; create_connection answers a link where the person enters a provider key, get_connection_request tells when they did, and remove_connection removes one. deploy_build, deploy_scraper, remove_scraper and rollback_scraper change production. Scraper IDs are plain names in one list for the whole instance: every token sees, runs and updates every Scraper, and each Run and deploy records the token that made it. list_users shows who you are, create_token and revoke_token manage your tokens, and add_user (admins) adds a person.";
 
 export interface McpRoute extends BuildRoute {
   readonly release: (request: Request) => Promise<Response>;
@@ -703,7 +672,7 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
         send((api) => api.controller.accounts.createToken({ payload })),
       deploy_batch: (payload) =>
         send((api) => api.builds.builds.batch({ payload })),
-      deploy_build: ({ buildId: id, force, owner: chosen }) => {
+      deploy_build: ({ buildId: id, force }) => {
         const target: Types.Mutable<
           Parameters<
             Effect.Success<typeof instance>["builds"]["builds"]["deploy"]
@@ -712,10 +681,6 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
 
         if (force === true) {
           target.force = true;
-        }
-
-        if (chosen !== undefined) {
-          target.owner = chosen;
         }
 
         return send((api) =>
@@ -736,18 +701,6 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
       },
       deployment_history: () =>
         send((api) => api.controller.deployments.history()),
-      fork_scraper: ({ deploymentId: chosen, scraperId: id }) =>
-        Effect.gen(function* fork() {
-          const expectedGeneration = yield* generation;
-
-          return yield* deploy({
-            deploymentId:
-              chosen ??
-              `fork-${id.replace("/", "_").slice(0, 60)}-${(expectedGeneration ?? "initial").slice(0, 16)}`,
-            expectedGeneration,
-            fork: id,
-          });
-        }),
       get_authoring_guide: () => Effect.succeed(scraperGuide),
       get_build: ({ buildId: id }) =>
         send((api) => api.builds.builds.get({ params: { buildId: id } })),
@@ -773,12 +726,9 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
           })
         ),
       list_users: () => send((api) => api.controller.accounts.listUsers()),
-      remove_connection: ({ name, owner, provider }) =>
+      remove_connection: ({ name, provider }) =>
         send((api) =>
-          api.controller.connections.disconnect({
-            params: { name, provider },
-            query: owner === undefined ? {} : { owner },
-          })
+          api.controller.connections.disconnect({ params: { name, provider } })
         ),
       remove_scraper: (input) => submit("remove", input),
       revoke_token: ({ name, user }) =>
@@ -788,19 +738,6 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
           })
         ),
       rollback_scraper: (input) => submit("rollback", input),
-      share_scraper: ({ deploymentId: chosen, scraperId: id, sharing }) =>
-        Effect.gen(function* share() {
-          const expectedGeneration = yield* generation;
-
-          return yield* deploy({
-            deploymentId:
-              chosen ??
-              `share-${id.replace("/", "_").slice(0, 60)}-${sharing}-${(expectedGeneration ?? "initial").slice(0, 16)}`,
-            expectedGeneration,
-            share: id,
-            sharing,
-          });
-        }),
     });
 
     return yield* serveMcp(

@@ -17,7 +17,7 @@ It serves five providers, all to Worker releases:
 
 ## How a Run reaches it
 
-1. The Run owner creates a `Credentials` stub for the Run with `ctx.exports.Credentials({ props: { scraperId, runId, deployedBy, connectionOwner } })`. A Release cannot choose or change the props.
+1. The Run owner creates a `Credentials` stub for the Run with `ctx.exports.Credentials({ props: { scraperId, runId, tokenName, deployedBy } })`. A Release cannot choose or change the props.
 2. The sandbox provides each provider's `Connection` service from `@scwrap/domain` over that stub.
 3. `apifyProxy()` sends each request to the stub's `proxyFetch(connection, request, route)` with the connection's name and the Scraper's `ProxyRoute`.
 4. The front desk [resolves the connection](#connections), builds the Apify Proxy username from the route and the Run's session ([Apify Proxy](../providers/apify-proxy.md#how-a-route-becomes-a-proxy)), and passes the request and the proxy address to the proxy relay.
@@ -57,14 +57,14 @@ The controller refuses an artifact a `scwrap` CLI before 0.4.0 built ([Versions 
 
 ## Connections
 
-A connection is one provider's key on the instance, with a `name` (`default`, then `default-2`, …), an `owner`, the user whose token added it, and `shared`, off unless an admin adds it with `--share`. The key is a release Worker secret and never leaves the front desk.
+A connection is one provider's key on the instance, with a `name` (`default`, then `default-2`, …) and an `owner`, the token that stored it. Every Scraper on the instance can use every connection. The key is a release Worker secret and never leaves the front desk.
 
 ```sh
 scwrap connect browser-use                 # key at a prompt, or piped
-scwrap connect apify-proxy --share --set groups=RESIDENTIAL
+scwrap connect apify-proxy --set groups=RESIDENTIAL
 scwrap connect firecrawl --name self --set url=https://firecrawl.example
-scwrap connect workers-ai --share --set account=0123abcd
-scwrap connections                         # what this user's Releases can use, and whether each holds a key
+scwrap connect workers-ai --set account=0123abcd
+scwrap connections                         # the instance's connections, and whether each holds a key
 scwrap disconnect browser-use --name eu
 ```
 
@@ -74,11 +74,9 @@ A Layer asks for a connection by name, `"default"` unless given:
 services: Layer.mergeAll(browserUse({ connection: "eu" }), apifyProxy()),
 ```
 
-On every call of a private Scraper, the front desk uses its owner's own connection with that name, else the shared one. A Scraper shared as `run` or `edit`, and every `scwrap/` Scraper, uses only the shared one, never a person's keys ([Scraper IDs and sharing](infrastructure.md#scraper-ids-and-sharing)). Sharing a Scraper, or deploying a new Release of a shared one, fails with `no_shared_connection` when one of its connections has no shared counterpart; an admin adds one with `scwrap connect <provider> --share`. So a connection added, replaced or removed applies to the next call, without a redeploy. A call that no connection reaches is refused with `No <provider> connection named "<name>" reaches Scraper <id> …`, as a transport failure of that request.
+On every call, the front desk looks up the instance's connection with that provider and name, so a connection added, replaced or removed applies to the next call, without a redeploy. A call for a name the instance does not have is refused with `Scraper <id> asks for the <provider> connection "<name>", which the instance does not have …`, as a transport failure of that request. Each call's span names the connection, `<provider>/<name>`, and the token that started the Run ([Tracing](tracing.md)), so usage of a paid provider stays traceable per token.
 
-The sharing check sees the `Connection.layer` calls the bundle makes when it loads in the inspection sandbox, including imported helpers, aliases and computed names. It can count a layer you construct but never use. It cannot see layers first constructed inside a Run. If the release Worker predates inspection, the controller logs a warning and the build reports it in diagnostics. The front desk still enforces shared-only access on every call.
-
-A build also typechecks against `scwrap-connections.d.ts` for the deploying user ([Builds](deployment-service.md#builds)), so a name the user cannot reach fails it. `scwrap connections pull` writes the same file for your editor. Outside an instance, `Connection.local` provides every connection from the environment for scripts and tests ([Testing](../getting-started/testing-your-scraper.md)).
+A build also typechecks against `scwrap-connections.d.ts`, the instance's connection names ([Builds](deployment-service.md#builds)), so a name the instance does not have fails it. `scwrap connections pull` writes the same file for your editor. Outside an instance, `Connection.local` provides every connection from the environment for scripts and tests ([Testing](../getting-started/testing-your-scraper.md)).
 
 ### Connecting through a link
 
@@ -88,19 +86,19 @@ An agent with the [MCP server's deploy tools](mcp.md#deploy-tools) adds a connec
 { "requestId": "…", "status": "pending", "url": "https://scwrap.j4k4.dev/connect/…", "expiresAt": 1765100000000 }
 ```
 
-The person who holds the key opens the link and enters it there. The form checks it with the provider like `scwrap connect` and stores it for the user who asked; the agent polls `get_connection_request` until `status` is `connected`. A link works once and for 30 minutes. Asking again for an existing name replaces that connection once the key is entered.
+The person who holds the key opens the link and enters it there. The form checks it with the provider like `scwrap connect` and stores it, recording the token that asked; the agent polls `get_connection_request` until `status` is `connected`. A link works once and for 30 minutes. Asking again for an existing name replaces that connection once the key is entered.
 
 ## Settings
 
-A setting the front desk does not cover, such as the site's own API key or an AI Gateway name, goes in the instance's `SCRAPER_SETTINGS` secret: a JSON object from Scraper IDs, `<owner>/<name>`, to objects of strings.
+A setting the front desk does not cover, such as the site's own API key or an AI Gateway name, goes in the instance's `SCRAPER_SETTINGS` secret: a JSON object from Scraper IDs to objects of strings. An entry under an old `<owner>/<name>` ID still applies to the Scraper of that name until it is renamed in the secret.
 
 ```json
 {
-  "christof/cbf-bid-publications": {
+  "cbf-bid-publications": {
     "CLOUDFLARE_ACCOUNT_ID": "0123abcd",
     "SCWRAP_CAPTCHA_GATEWAY_ID": "scwrap-captcha"
   },
-  "scwrap/hn-top-stories": { "HN_SERVICE_TOKEN": "…" }
+  "hn-top-stories": { "HN_SERVICE_TOKEN": "…" }
 }
 ```
 

@@ -342,12 +342,12 @@ it.effect(
             return yield* answer(request, {
               buildId: "b1",
               deployment: {
-                deploymentId: "build-b1_anna",
+                deploymentId: "build-b1",
                 generation: alphaGeneration,
                 status: redeployed.length === 1 ? "pending" : "active",
               },
               diagnostics: "",
-              scraper: { id: "anna/hn-top", revision: "v1" },
+              scraper: { id: "hn-top", revision: "v1" },
               status: "passed",
             });
           }
@@ -421,11 +421,9 @@ it.effect(
         files: { "hn-top.ts": source },
       });
 
-      yield* withPassingTime(
-        execute(["builds", "deploy", "--owner", "anna", "b1"])
-      );
+      yield* withPassingTime(execute(["builds", "deploy", "b1"]));
 
-      expect(redeployed).toEqual([{ owner: "anna" }, { owner: "anna" }]);
+      expect(redeployed).toEqual([{}, {}]);
       expect(posted).toHaveLength(3);
     }).pipe(
       Effect.scoped,
@@ -1136,7 +1134,7 @@ const runRecord = (resultId: string, status: string) => ({
   input: { limit: 2 },
   resultId,
   revision: "v1",
-  scraper: "anna/hn-top",
+  scraper: "hn-top",
   startedAt: 1,
   status,
 });
@@ -1214,11 +1212,11 @@ it.effect(
         );
 
       yield* withPassingTime(
-        execute(["run", "anna/hn-top", "--input", '{"limit":2}'])
+        execute(["run", "hn-top", "--input", '{"limit":2}'])
       );
 
       expect(requests).toEqual([
-        'POST https://instance.example/base/scrapers/anna/hn-top/run {"limit":2}',
+        'POST https://instance.example/base/scrapers/hn-top/run {"limit":2}',
         "GET https://instance.example/base/results/r1",
         "GET https://instance.example/base/results/r1",
         "GET https://instance.example/base/results/r1",
@@ -1231,15 +1229,14 @@ it.effect(
       });
 
       const failed = yield* Effect.flip(
-        execute(["run", "anna/hn-top", "--input", '{"bad":true}'])
+        execute(["run", "hn-top", "--input", '{"bad":true}'])
       );
 
       expect(failed.message).toBe("Run r2 failed; its record above says why");
       expect(out.join("")).toBe('{"title":"a"}\n{"title":"b"}\n'.repeat(2));
       expect(err.at(-1)).toContain("Blocked: no");
       expect(
-        (yield* Effect.flip(execute(["run", "anna/hn-top", "--input", "{"])))
-          .message
+        (yield* Effect.flip(execute(["run", "hn-top", "--input", "{"]))).message
       ).toBe("--input must be JSON");
     }).pipe(
       Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),

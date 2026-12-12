@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import nodePath from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ServedRunsApi } from "@scwrap/client/protocol";
+import { RunsApi } from "@scwrap/client/protocol";
 import {
   Duration,
   Effect,
@@ -32,8 +32,6 @@ import type { ReleaseSource } from "./index.js";
 import type { BuildBatch, BuildStatus, ConnectionEntry } from "./protocol.js";
 import {
   ClearAliasesCommand,
-  ForkCommand,
-  ShareCommand,
   UsersCommand,
   allowedBuildImport,
   Artifact,
@@ -590,11 +588,6 @@ const resultOf = (record: Schema.Json) =>
     Effect.map((state) => ({ ...state, record }))
   );
 
-const scraperParams = (id: string) => ({
-  name: id.slice(id.indexOf("/") + 1),
-  owner: id.slice(0, id.indexOf("/")),
-});
-
 export const Instance = Schema.URLFromString.check(
   Schema.makeFilter(
     (url) =>
@@ -652,8 +645,6 @@ export const createDeployer = (options: {
       | typeof RollbackCommand.Type
       | typeof PlatformRollbackCommand.Type
       | typeof UsersCommand.Type
-      | typeof ShareCommand.Type
-      | typeof ForkCommand.Type
       | typeof ClearAliasesCommand.Type
   ) {
     const checked = yield* Schema.decodeEffect(
@@ -662,8 +653,6 @@ export const createDeployer = (options: {
         RollbackCommand,
         PlatformRollbackCommand,
         UsersCommand,
-        ShareCommand,
-        ForkCommand,
         ClearAliasesCommand,
       ]),
       { onExcessProperty: "error" }
@@ -753,14 +742,13 @@ export const createDeployer = (options: {
   });
 
   const disconnect = Effect.fn("Deployment.disconnect")(function* disconnect(
-    connection: Omit<typeof ConnectionEntry.Type, "shared">
+    connection: Pick<typeof ConnectionEntry.Type, "name" | "provider">
   ) {
     const api = yield* controller;
 
     return yield* api.connections
       .disconnect({
         params: { name: connection.name, provider: connection.provider },
-        query: { owner: connection.owner },
       })
       .pipe(Effect.catch(refused(`Disconnecting ${connection.provider}`)));
   });
@@ -817,10 +805,7 @@ export const createDeployer = (options: {
   );
 
   const deployBuild = Effect.fn("Deployment.deployBuild")(
-    function* deployBuild(
-      buildId: string,
-      target: { readonly force?: true; readonly owner?: string }
-    ) {
+    function* deployBuild(buildId: string, target: { readonly force?: true }) {
       const deployOnce = builds.pipe(
         Effect.flatMap((api) =>
           api.builds.deploy({ params: { buildId }, payload: target })
@@ -932,7 +917,7 @@ export const createDeployer = (options: {
 
   const runs = instance.pipe(
     Effect.flatMap((baseUrl) =>
-      HttpApiClient.make(ServedRunsApi, { baseUrl, transformClient })
+      HttpApiClient.make(RunsApi, { baseUrl, transformClient })
     )
   );
 
@@ -955,11 +940,9 @@ export const createDeployer = (options: {
     const api = yield* runs;
     const query = releaseDigest === undefined ? {} : { digest: releaseDigest };
 
-    const source = yield* (
-      id.includes("/")
-        ? api.runs.source({ params: scraperParams(id), query })
-        : api.oneSegmentId.source({ params: { id }, query })
-    ).pipe(Effect.catch(refused(`Reading the source of ${id}`)));
+    const source = yield* api.runs
+      .source({ params: { id }, query })
+      .pipe(Effect.catch(refused(`Reading the source of ${id}`)));
 
     return yield* Schema.decodeUnknownEffect(ScraperSource)(source);
   });
@@ -970,34 +953,23 @@ export const createDeployer = (options: {
   ) {
     const api = yield* runs;
 
-    if (!id.includes("/")) {
-      const response = yield* api.oneSegmentId
-        .run({
-          headers: {},
-          params: { id },
-          payload: input,
-          responseMode: "response-only",
-        })
-        .pipe(Effect.catch(refused(`Running ${id}`)));
-
-      if (response.status < 200 || response.status >= 300) {
-        return yield* rejected(`Running ${id}`, response);
-      }
-
-      return yield* response.json.pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
-        Effect.flatMap(resultOf)
-      );
-    }
-
-    return yield* api.runs
+    const response = yield* api.runs
       .run({
         headers: {},
-        params: scraperParams(id),
+        params: { id },
         payload: input,
-        responseMode: "decoded-and-response",
+        responseMode: "response-only",
       })
-      .pipe(Effect.catch(refused(`Running ${id}`)), answeredRecord);
+      .pipe(Effect.catch(refused(`Running ${id}`)));
+
+    if (response.status < 200 || response.status >= 300) {
+      return yield* rejected(`Running ${id}`, response);
+    }
+
+    return yield* response.json.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
+      Effect.flatMap(resultOf)
+    );
   });
 
   const readResult = Effect.fn("Deployment.readResult")(function* readResult(

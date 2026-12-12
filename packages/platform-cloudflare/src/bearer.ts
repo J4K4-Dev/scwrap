@@ -1,5 +1,4 @@
-import { digest, instanceOwner, ownerOf, Users } from "@scwrap/deploy/protocol";
-import type { Sharing } from "@scwrap/deploy/protocol";
+import { digest, Users } from "@scwrap/deploy/protocol";
 import { Effect, Option, Schema } from "effect";
 
 export interface AccessToken {
@@ -70,36 +69,6 @@ export const accessTokens = (
 };
 
 export const isAdmin = (token: AccessToken) => token.admin;
-
-export const may = (
-  token: Pick<AccessToken, "admin" | "user">,
-  role: "read" | "run" | "deploy",
-  scraper: string,
-  sharing: typeof Sharing.Type | undefined
-) => {
-  const owner = ownerOf(scraper);
-
-  if (token.admin || owner === token.user) {
-    return true;
-  }
-
-  if (role === "deploy") {
-    return owner !== instanceOwner && sharing === "edit";
-  }
-
-  return owner === instanceOwner || (sharing ?? "private") !== "private";
-};
-
-export const connectionOwner = (
-  scraper: string,
-  sharing: typeof Sharing.Type | undefined
-) => {
-  const owner = ownerOf(scraper);
-
-  return owner === instanceOwner || (sharing ?? "private") !== "private"
-    ? null
-    : owner;
-};
 
 const bearerDigest = Effect.fnUntraced(function* bearerDigest(
   authorization: string | null | undefined

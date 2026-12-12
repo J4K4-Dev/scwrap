@@ -1,5 +1,5 @@
 import { ResultRecord, RunToken, ServedRunsApi } from "@scwrap/client/protocol";
-import { digest, KeptSource, ownerOf } from "@scwrap/deploy/protocol";
+import { digest, KeptSource } from "@scwrap/deploy/protocol";
 import type { PlatformError } from "effect";
 import {
   Clock,
@@ -23,7 +23,7 @@ import {
   serveApi,
   serveRoutes,
 } from "./api-host.js";
-import { authorizedToken, may } from "./bearer.js";
+import { authorizedToken } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
 import {
   errorResponse,
@@ -48,21 +48,18 @@ export interface InstalledRelease {
   };
   readonly deployedAt?: number | null | undefined;
   readonly deployedBy?: string | null | undefined;
-  readonly sharing?: "private" | "run" | "edit" | undefined;
 }
 
-export const scraperRole = (
-  token: AccessToken,
-  role: "read" | "run",
-  installed: Readonly<Record<string, InstalledRelease>>,
-  id: string
-) =>
-  may(
-    token,
-    role,
-    id,
-    Object.hasOwn(installed, id) ? installed[id]?.sharing : undefined
-  );
+const formerIds = (
+  id: string,
+  aliases: Readonly<Record<string, string>> | undefined
+) => [
+  id,
+  ...Object.entries(aliases ?? {})
+    .filter(([, current]) => current === id)
+    .map(([former]) => former)
+    .toSorted(),
+];
 
 export const resolvedScraper = (
   id: string,
@@ -70,7 +67,7 @@ export const resolvedScraper = (
 ) => {
   const decoded = decodeURIComponent(id);
 
-  return decoded.includes("/") ? decoded : (aliases?.[decoded] ?? decoded);
+  return aliases?.[decoded] ?? decoded;
 };
 
 const noSandboxes = new ReleaseUnavailable({
@@ -583,30 +580,19 @@ const invoke = Effect.fnUntraced(function* invoke(
 
 export const scraperCatalog = (
   installed: Readonly<Record<string, InstalledRelease>>,
-  generation: string | null,
-  token: AccessToken
+  generation: string | null
 ) => ({
   generation,
-  scrapers: Object.values(installed)
-    .filter(({ identity }) =>
-      scraperRole(token, "read", installed, identity.id)
-    )
-    .map(({ deployedAt, identity, sharing }) => ({
-      ...identity,
-      deployedAt: deployedAt ?? null,
-      owner: ownerOf(identity.id),
-      sharing: sharing ?? "private",
-    })),
+  scrapers: Object.values(installed).map(({ deployedAt, identity }) => ({
+    ...identity,
+    deployedAt: deployedAt ?? null,
+  })),
 });
 
 export const visibleRelease = (
   installed: Readonly<Record<string, InstalledRelease>>,
-  id: string,
-  token: AccessToken
-) =>
-  Object.hasOwn(installed, id) && scraperRole(token, "read", installed, id)
-    ? installed[id]
-    : undefined;
+  id: string
+) => (Object.hasOwn(installed, id) ? installed[id] : undefined);
 
 export const scraperDetails = Effect.fnUntraced(function* scraperDetails(
   spec: InstalledRelease,
@@ -617,7 +603,6 @@ export const scraperDetails = Effect.fnUntraced(function* scraperDetails(
   return {
     ...spec.identity,
     deployedAt: spec.deployedAt ?? null,
-    sharing: spec.sharing ?? "private",
     ...(yield* contract.schemas),
     maxRunDuration: yield* contract.maxRunDuration,
   };
@@ -637,51 +622,62 @@ export const readScraperSource = Effect.fn("Runtime.source")(
     installed: Readonly<Record<string, InstalledRelease>>,
     id: string,
     chosen: string | undefined,
-    env: Pick<RuntimeEnvironment, "sources">
+    env: Pick<RuntimeEnvironment, "aliases" | "sources">
   ) {
-    if (env.sources === undefined) {
+    const { sources } = env;
+
+    if (sources === undefined) {
       return Option.none();
     }
-
-    const bare = id.startsWith("scwrap/") ? id.slice("scwrap/".length) : null;
-    const listed = yield* env.sources.list(`sources/${id}/`);
-
-    const prefix =
-      listed.length === 0 && bare !== null
-        ? `sources/${bare}/`
-        : `sources/${id}/`;
 
     const current = Object.hasOwn(installed, id)
       ? installed[id]?.identity.digest
       : undefined;
 
-    const releases = (
-      prefix === `sources/${id}/` ? listed : yield* env.sources.list(prefix)
-    )
-      .flatMap(({ key, metadata }) =>
-        Option.toArray(
-          Schema.decodeUnknownOption(KeptSourceMetadata)(metadata)
-        ).map((kept) => {
-          const keptDigest = key.slice(prefix.length, -".json".length);
+    const kept = new Map<
+      string,
+      {
+        readonly key: string;
+        readonly revision: string;
+        readonly storedAt: number;
+      }
+    >();
 
-          return {
-            digest: keptDigest,
-            installed: keptDigest === current,
-            revision: kept.revision,
-            storedAt: kept.storedAt,
-          };
-        })
-      )
-      .filter((release) => Schema.is(SourceDigest)(release.digest))
+    for (const former of formerIds(id, env.aliases)) {
+      const prefix = `sources/${former}/`;
+
+      for (const { key, metadata } of yield* sources.list(prefix)) {
+        const keptDigest = key.slice(prefix.length, -".json".length);
+
+        const decoded =
+          Schema.decodeUnknownOption(KeptSourceMetadata)(metadata);
+
+        if (
+          Option.isSome(decoded) &&
+          Schema.is(SourceDigest)(keptDigest) &&
+          !kept.has(keptDigest)
+        ) {
+          kept.set(keptDigest, { key, ...decoded.value });
+        }
+      }
+    }
+
+    const releases = [...kept.entries()]
+      .map(([keptDigest, { revision, storedAt }]) => ({
+        digest: keptDigest,
+        installed: keptDigest === current,
+        revision,
+        storedAt,
+      }))
       .toSorted((a, b) => b.storedAt - a.storedAt);
 
-    const wanted = chosen ?? current ?? releases[0]?.digest;
+    const wanted = kept.get(chosen ?? current ?? releases[0]?.digest ?? "");
 
     if (wanted === undefined) {
       return Option.none();
     }
 
-    const text = yield* env.sources.get(`${prefix}${wanted}.json`);
+    const text = yield* sources.get(wanted.key);
 
     if (text === null) {
       return Option.none();
@@ -728,34 +724,22 @@ const scraperSource = Effect.fnUntraced(function* scraperSource(
 
 export const unknownScraperMessage = (
   installed: Readonly<Record<string, InstalledRelease>>,
-  id: string,
-  token: AccessToken
+  id: string
 ) => {
-  if (id.includes("/")) {
-    return "Unknown scraper";
-  }
+  const name = id.slice(id.lastIndexOf("/") + 1);
 
-  const named = Object.keys(installed).filter(
-    (candidate) =>
-      candidate.endsWith(`/${id}`) &&
-      visibleRelease(installed, candidate, token) !== undefined
-  );
-
-  const [only] = named;
-
-  return named.length === 1 && only !== undefined
-    ? `Unknown scraper ${id}: Scraper IDs are <owner>/<name>; did you mean ${only}?`
-    : `Unknown scraper ${id}: Scraper IDs are <owner>/<name>, such as scwrap/earthquakes`;
+  return id.includes("/") && Object.hasOwn(installed, name)
+    ? `Unknown scraper ${id}: Scraper IDs are plain names now; did you mean ${name}?`
+    : `Unknown scraper ${id}`;
 };
 
 const unknownScraper = (
   installed: Readonly<Record<string, InstalledRelease>>,
-  id: string,
-  token: AccessToken
+  id: string
 ) =>
   runError(404, {
     code: "unknown_scraper",
-    error: unknownScraperMessage(installed, id, token),
+    error: unknownScraperMessage(installed, id),
   });
 
 const notFoundHere = () =>
@@ -767,10 +751,10 @@ const describeScraper = Effect.fnUntraced(function* describeScraper(
   token: AccessToken,
   env: RuntimeEnvironment
 ) {
-  const spec = visibleRelease(installed, id, token);
+  const spec = visibleRelease(installed, id);
 
   if (spec === undefined) {
-    return yield* unknownScraper(installed, id, token);
+    return yield* unknownScraper(installed, id);
   }
 
   return yield* scraperDetails(spec, env).pipe(
@@ -791,28 +775,42 @@ const trigger = Effect.fnUntraced(function* trigger(
   token: AccessToken,
   env: RuntimeEnvironment
 ) {
-  const spec = visibleRelease(installed, run, token);
+  const spec = visibleRelease(installed, run);
 
   if (spec === undefined) {
-    return yield* unknownScraper(installed, run, token);
-  }
-
-  if (!scraperRole(token, "run", installed, run)) {
-    return yield* runError(403, {
-      code: "out_of_scope",
-      error: `This token may read ${run} but not run it`,
-    });
+    return yield* unknownScraper(installed, run);
   }
 
   return yield* invoke(spec, request, token, env);
 });
 
 export const listRunPage = Effect.fn("Runtime.listRuns")(function* listRunPage(
-  env: Pick<RuntimeEnvironment, "RESULTS" | "owners">,
+  env: Pick<RuntimeEnvironment, "RESULTS" | "aliases" | "owners">,
   scraper: string,
   query: { readonly cursor: string | undefined; readonly limit: number }
 ) {
-  const page = yield* env.RESULTS.list(`index/${scraper}/`, query);
+  const prefixes = formerIds(scraper, env.aliases);
+
+  const parsed = /^p(?<step>\d+):(?<cursor>.*)$/u.exec(
+    query.cursor ?? ""
+  )?.groups;
+
+  const index = Number(parsed?.step ?? 0);
+  const prefix = prefixes[index] ?? scraper;
+  const resumed = parsed === undefined ? query.cursor : parsed.cursor;
+
+  const page = yield* env.RESULTS.list(`index/${prefix}/`, {
+    cursor: resumed === "" ? undefined : resumed,
+    limit: query.limit,
+  });
+
+  let nextCursor: string | null = null;
+
+  if (page.cursor !== null) {
+    nextCursor = `p${index}:${page.cursor}`;
+  } else if (index + 1 < prefixes.length) {
+    nextCursor = `p${index + 1}:`;
+  }
 
   const runs = yield* Effect.forEach(
     page.keys,
@@ -824,7 +822,7 @@ export const listRunPage = Effect.fn("Runtime.listRuns")(function* listRunPage(
   );
 
   return {
-    nextCursor: page.cursor,
+    nextCursor,
     runs: runs.flatMap((record) => Option.toArray(record)),
   };
 });
@@ -839,10 +837,7 @@ const resultItems = Effect.fnUntraced(function* resultItems(
     ? yield* openResult(env, id)
     : Option.none();
 
-  if (
-    Option.isNone(stored) ||
-    !scraperRole(token, "read", installed, stored.value.record.scraper)
-  ) {
+  if (Option.isNone(stored)) {
     return yield* notFoundHere();
   }
 
@@ -913,11 +908,9 @@ const describeById = (id: string) =>
 const sourceById = (id: string, chosen: string | undefined) =>
   answered(
     Effect.gen(function* source() {
-      const { env, installed, token } = yield* RunsCall;
+      const { env, installed } = yield* RunsCall;
 
-      return scraperRole(token, "read", installed, id)
-        ? yield* scraperSource(installed, id, chosen, env)
-        : yield* unknownScraper(installed, id, token);
+      return yield* scraperSource(installed, id, chosen, env);
     })
   );
 
@@ -927,12 +920,8 @@ const runsById = (
 ) =>
   answered(
     Effect.gen(function* list() {
-      const { env, installed, token } = yield* RunsCall;
+      const { env } = yield* RunsCall;
       const limit = query.limit ?? listLimit;
-
-      if (!scraperRole(token, "read", installed, id)) {
-        return yield* notFoundHere();
-      }
 
       if (limit < 1 || limit > listLimit) {
         return yield* invalidLimit();
@@ -951,32 +940,44 @@ const runById = (id: string) =>
     })
   );
 
-const ownerAndName = (params: {
-  readonly name: string;
-  readonly owner: string;
-}) => `${params.owner}/${params.name}`;
+const scraperOf = Effect.fnUntraced(function* scraperOf(params: {
+  readonly id?: string;
+  readonly name?: string;
+  readonly owner?: string;
+}) {
+  const { env } = yield* RunsCall;
+
+  return resolvedScraper(
+    params.id ?? `${params.owner ?? ""}/${params.name ?? ""}`,
+    env.aliases
+  );
+});
 
 const RunHandlers = HttpApiBuilder.group(ServedRunsApi, "runs", (handlers) =>
   handlers
     .handle("catalog", () =>
       RunsCall.pipe(
-        Effect.map(({ generation, installed, token }) =>
-          scraperCatalog(installed, generation, token)
+        Effect.map(({ generation, installed }) =>
+          scraperCatalog(installed, generation)
         )
       )
     )
-    .handle("describe", ({ params }) => describeById(ownerAndName(params)))
+    .handle("describe", ({ params }) =>
+      Effect.flatMap(scraperOf(params), describeById)
+    )
     .handle("source", ({ params, query }) =>
-      sourceById(ownerAndName(params), query.digest)
+      Effect.flatMap(scraperOf(params), (id) => sourceById(id, query.digest))
     )
     .handle("list", ({ params, query }) =>
-      runsById(ownerAndName(params), query)
+      Effect.flatMap(scraperOf(params), (id) => runsById(id, query))
     )
-    .handleRaw("run", ({ params }) => runById(ownerAndName(params)))
+    .handleRaw("run", ({ params }) =>
+      Effect.flatMap(scraperOf(params), runById)
+    )
     .handle("result", ({ params }) =>
       answered(
         Effect.gen(function* result() {
-          const { env, installed, token } = yield* RunsCall;
+          const { env } = yield* RunsCall;
 
           if (!/^[\w-]+$/u.test(params.resultId)) {
             return yield* notFoundHere();
@@ -984,10 +985,7 @@ const RunHandlers = HttpApiBuilder.group(ServedRunsApi, "runs", (handlers) =>
 
           const stored = yield* readResultRecord(env, params.resultId);
 
-          return Option.isSome(stored) &&
-            scraperRole(token, "read", installed, stored.value.scraper)
-            ? stored.value
-            : yield* notFoundHere();
+          return Option.isSome(stored) ? stored.value : yield* notFoundHere();
         })
       )
     )
@@ -1002,32 +1000,22 @@ const RunHandlers = HttpApiBuilder.group(ServedRunsApi, "runs", (handlers) =>
     )
 );
 
-const oneSegmentScraper = Effect.fnUntraced(
-  function* oneSegmentScraper(params: { readonly id: string }) {
-    const { env } = yield* RunsCall;
-
-    return resolvedScraper(params.id, env.aliases);
-  }
-);
-
-const OneSegmentHandlers = HttpApiBuilder.group(
+const OwnerAndNameHandlers = HttpApiBuilder.group(
   ServedRunsApi,
-  "oneSegmentId",
+  "ownerAndName",
   (handlers) =>
     handlers
       .handle("describe", ({ params }) =>
-        Effect.flatMap(oneSegmentScraper(params), describeById)
+        Effect.flatMap(scraperOf(params), describeById)
       )
       .handle("source", ({ params, query }) =>
-        Effect.flatMap(oneSegmentScraper(params), (id) =>
-          sourceById(id, query.digest)
-        )
+        Effect.flatMap(scraperOf(params), (id) => sourceById(id, query.digest))
       )
       .handle("list", ({ params, query }) =>
-        Effect.flatMap(oneSegmentScraper(params), (id) => runsById(id, query))
+        Effect.flatMap(scraperOf(params), (id) => runsById(id, query))
       )
       .handleRaw("run", ({ params }) =>
-        Effect.flatMap(oneSegmentScraper(params), runById)
+        Effect.flatMap(scraperOf(params), runById)
       )
 );
 
@@ -1036,7 +1024,7 @@ const runsApp = Effect.runSync(
     HttpRouter.toHttpEffect(
       HttpApiBuilder.layer(ServedRunsApi).pipe(
         Layer.provide(
-          Layer.mergeAll(RunHandlers, OneSegmentHandlers).pipe(
+          Layer.mergeAll(RunHandlers, OwnerAndNameHandlers).pipe(
             Layer.provide(
               Layer.succeed(RunToken, { bearer: (effect) => effect })
             )

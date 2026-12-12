@@ -136,7 +136,7 @@ The release Worker runs with the `nodejs_compat` compatibility flag and is confi
 | `ACCESS` | The [users table](#users), once the instance has users. The controller sets it with every version it uploads; the Stack never does. |
 | `LOADER` | The Worker Loader that runs each [isolated Release](credentials.md#each-release-in-its-own-sandbox) in its own Dynamic Worker. |
 | `BROWSER` | The account's [Browser Run](https://developers.cloudflare.com/browser-run/), which `browserRun` launches Chromium through in Worker releases ([Providing a Browser](../browser/providing-a-browser.md#browserrun)). |
-| `CONNECTION_<hash>` | Secrets the controller writes, one per [connection](credentials.md#connections): its provider, name, owner and key. Only the front desk reads them. |
+| `CONNECTION_<hash>` | Secrets the controller writes, one per [connection](credentials.md#connections): its provider, name, the token that stored it and key. Only the front desk reads them. |
 | `SCRAPER_SETTINGS` | Optional secret. A JSON object from Scraper IDs to objects of strings, the only `Config` a Worker release reads: each Run gets its own Scraper's entry plus its own `SCWRAP_RUN_ID`, its result ID ([Settings](credentials.md#settings)). A value that is not such an object fails every Worker Run. While it is unset, an instance from before it gets `RELEASE_ENV` without the provider keys ([Settings](credentials.md#settings)). |
 | `TRACES_URL`, `TRACES_PROTOCOL`, `TRACES_LINK` | Only while the instance exports traces: the OTLP/HTTP traces endpoint, `http/protobuf` when set, and the URL template of a trace ([Tracing](tracing.md)). |
 | `TRACES_HEADERS`, `TRACES_TOKEN` | Optional. Secrets Store secrets `scwrap-instance-<stage>-traces-headers` and `-traces-token`: the headers sent with every export and the bearer token. Unlike the secrets above, applying the Stack updates them. |
@@ -166,9 +166,9 @@ Each person who uses an instance is a [user](#users) with tokens of their own. T
 | Token | Variable | Accepted on | Held by |
 | --- | --- | --- | --- |
 | Admin token | `SCWRAP_INSTANCE_TOKEN` | Every route: `/scrapers`, `/results`, `/deployments`, `/platform-deployments`, `/builds`, `/secrets`, `/users`, `/tokens` and every tool of `/mcp` | The instance's owner, CI, the `scwrap` CLI and the Stack's installer |
-| A user's token | none, it lives only with its holder | Every route and `/mcp` tool, on the Scrapers its user may reach | People and their callers: `@scwrap/client`, MCP clients, raw HTTP, the [dashboard](dashboard.md), schedulers, CI |
+| A user's token | none, it lives only with its holder | Every route and `/mcp` tool except the admin-only ones below | People and their callers: `@scwrap/client`, MCP clients, raw HTTP, the [dashboard](dashboard.md), schedulers, CI |
 
-The admin token is an admin. When no user holds it, it appears as `admin/default`. Only admins add users, upgrade or roll back the platform, set secrets, share connections and force a deploy. Whoever gets an admin's token is an admin of the instance, so give people and programs their own user's token instead. A bearer the instance does not know answers 401. The dashboard page at `/dashboard/` takes no token: it is static and holds no data. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digests it holds, so a leaked digest does not authenticate.
+The admin token is an admin. When no user holds it, it appears as `admin/default`. Only admins add users, upgrade or roll back the platform, set secrets and force a deploy. Whoever gets an admin's token is an admin of the instance, so give people and programs their own user's token instead. A bearer the instance does not know answers 401. The dashboard page at `/dashboard/` takes no token: it is static and holds no data. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digests it holds, so a leaked digest does not authenticate.
 
 To rotate the admin token, store a new random value under `SCWRAP_INSTANCE_TOKEN` and apply the Stack. The platform upgrade binds the new digest and the old value stops working.
 
@@ -183,31 +183,17 @@ To rotate the admin token, store a new random value under `SCWRAP_INSTANCE_TOKEN
 
 Everyone, such as a colleague, a scheduler or another repository's CI, acts as a user. A user name is lowercase letters, digits and hyphens. `scwrap` and `admin` are reserved. A user has one or more tokens, named `<user>/<label>`, such as `christof/default`, `christof/hermes` and `christof/ci`. Every token acts as its user.
 
-| A user may | On |
-| --- | --- |
-| See, run and read the source, Runs, results and items | Their own Scrapers, every `scwrap/` Scraper and every Scraper shared as `run` or `edit` |
-| Deploy, roll back and remove | Their own Scrapers and every Scraper shared as `edit` |
-| Share | Their own Scrapers |
+Every user sees, runs and updates every Scraper on the instance: there are no owners, no private Scrapers and no sharing. Separate tokens keep usage traceable instead. Each result record carries the name of the token that started it as `tokenName`, each installed Release the token that deployed it as `deployedBy`, each kept source the same, and every request's span carries `scwrap.token.name` and `scwrap.user` ([Tracing](tracing.md)), so the cost of paid Capabilities can be split by token.
 
-An admin may do all of this on every Scraper.
+#### Scraper IDs
 
-#### Scraper IDs and sharing
+A Scraper ID is the Scraper's plain name, the tag of its Definition, such as `sa-transfers`. All Scrapers share one list per instance. Deploying a Release whose name is installed replaces it, whoever deployed it before, so pick a name for what the Scraper scrapes and check `GET /scrapers` before using a new one.
 
-A Scraper ID is `<owner>/<name>`, such as `christof/sa-transfers`. A deploy goes under the deploying user's prefix. `--owner <user>`, or `SCWRAP_OWNER`, deploys under another prefix. That needs the Scraper there to be shared as `edit`, or an admin. Instance Scrapers live under the fixed prefix `scwrap/` on every instance. Everyone can run them, and only admins deploy, roll back or remove them. The Scwrap repository's CI deploys them with `SCWRAP_OWNER=scwrap`.
+#### Upgrading to plain names
 
-A new Scraper is private: only its owner and admins see it, and everyone else gets 404, on HTTP and MCP alike, as if it were not installed. The owner shares it with `scwrap share <id> private|run|edit` ([`scwrap share`](../deploy/cli.md#scwrap-share)):
+Before `@scwrap/instance` 0.17.0 a Scraper ID was `<owner>/<name>`, such as `christof/fff-schedule` or `scwrap/earthquakes`. The first platform upgrade to 0.17.0 renames every installed Scraper to its name, keeping its Release, history, kept sources and Runs, and drops sharing and forks. When two installed Scrapers have the same name, both keep their old IDs until one of them is removed. The old IDs keep working as aliases: `/scrapers/christof/fff-schedule/run`, MCP `scraperId` `christof/fff-schedule` and `scwrap remove christof/fff-schedule` all reach `fff-schedule`, and answers name the new ID. A [`SCRAPER_SETTINGS`](credentials.md#settings) entry under an old ID still applies to the renamed Scraper. Personal connections are gone: every connection is the instance's, and only the shared ones from before carry over.
 
-| Sharing | Lets everyone |
-| --- | --- |
-| `private` | Nothing. Only the owner and admins see it. |
-| `run` | List and run it, and read its source, Runs, results and items. |
-| `edit` | Everything `run` does, and deploy, roll back and remove it. |
-
-`scwrap/` Scrapers are always shared as `run`. A private Scraper uses its owner's own [connections](credentials.md#connections) by name, else the shared one. A shared Scraper and every `scwrap/` Scraper use only shared connections, never a person's keys. Sharing a Scraper, or deploying a new Release of a shared one, fails with `no_shared_connection` when one of its connections has no shared counterpart; an admin adds one with `scwrap connect <provider> --share`. A Scraper's entry in [`SCRAPER_SETTINGS`](credentials.md#settings) stays the admins'.
-
-A user who may run a Scraper but not edit it forks it to change it for themselves: `scwrap fork scwrap/flashscore` ([`scwrap fork`](../deploy/cli.md#scwrap-fork)) installs the same Release as `christof/flashscore`, private and on christof's own connections, and copies its source there. Christof then edits that source and deploys it as his own Scraper; the original stays as it was. The fork records the Scraper ID, revision and digest it came from as `forkedFrom`, which `GET /deployments?include=deployed` shows and its kept source carries. Forking again while that fork of the same Release exists succeeds and changes nothing, so a retried fork is safe. Forking fails with 409 when the fork's ID is taken by another Scraper or Release, or no source is kept for the original.
-
-Each result record carries the name of the token that started it as `tokenName`, each installed Release the token that deployed it as `deployedBy`, and every request's span carries `scwrap.token.name` and `scwrap.user` ([Tracing](tracing.md)).
+Update callers to the plain names, then end the transition with `scwrap aliases clear` (an admin); old IDs then answer 404. The aliases are deprecated in 0.17.0 and removed in 0.18.0.
 
 #### Adding someone
 
@@ -243,7 +229,7 @@ No two tokens share a digest. The controller changes the users like a deploy, un
 
 #### Upgrading to users
 
-After the upgrade, every installed Scraper becomes `scwrap/<id>`, shared as `run`. Old bare IDs, such as `earthquakes`, still resolve to `scwrap/<id>` until an admin runs `scwrap aliases clear`, and responses report the new ID. Each entry of the old access table becomes a user of the same name, its token `<name>/default`, and its rules no longer apply. Update callers to the new IDs, then clear the aliases.
+After the upgrade to users (0.15.0), every installed Scraper became `scwrap/<id>`; 0.17.0 then renames it back to `<id>` ([Upgrading to plain names](#upgrading-to-plain-names)). Each entry of the old access table became a user of the same name, its token `<name>/default`.
 
 ## A dedicated account
 
@@ -286,7 +272,7 @@ A relay kept awake all month by steady proxied traffic adds about $7 for memory 
 
 1. It runs `infra:instance:setup` without prompts, which generates the admin token and applies the Stack.
 2. It deploys the earthquakes example as a Worker release, runs it once and reads back its stored items.
-3. It applies [users](#users) with `scwrap users apply` and checks them: a user who is not an admin may not add a user, rotate a secret or share a connection, another user does not see or run that user's private `anna/earthquakes`, sharing it as `run` lets them run it and as `edit` lets them deploy it with `--owner anna`, and revoking one user at runtime leaves the others working.
+3. It applies [users](#users) with `scwrap users apply` and checks them: a user who is not an admin may not add a user or rotate a secret, another user runs `earthquakes`, reads its source and that user's result and deploys it again, the Run record names the token, and revoking one user at runtime leaves the others working.
 4. It deploys the Capability probes from [`fresh-instance/catalog.ts`](../../apps/infra/fresh-instance/catalog.ts), one Worker release per documented Capability, and runs each whose credential it has:
 
    | Probe | Checks | Runs when set |
@@ -297,7 +283,7 @@ A relay kept awake all month by steady proxied traffic adds about $7 for memory 
    | `fresh-captcha` | captcha-templates, `firstConfident` and Clef through `AiGateway` read a [fixture captcha](../../apps/infra/fresh-instance/fixtures/captcha.jpg). | `CLOUDFLARE_AI_TOKEN` |
    | `fresh-throughput` | Three Runs: `SCWRAP_FRESH_ITEMS` items without requests (20,000), `SCWRAP_FRESH_FETCHES` items with one direct request each (2,000), and `SCWRAP_FRESH_PROXIED` items with one Apify Proxy request each (50, when `APIFY_PROXY_PASSWORD` is set). Each must store every item. | Always |
 
-   `SCWRAP_PROXY_GROUPS` chooses the Apify Proxy group, as on any instance. The three credentials become shared `default` [connections](credentials.md#connections) with `scwrap connect --share`, and `fresh-captcha`'s gateway goes into its entry of `SCRAPER_SETTINGS`; none is required.
+   `SCWRAP_PROXY_GROUPS` chooses the Apify Proxy group, as on any instance. The three credentials become `default` [connections](credentials.md#connections) with `scwrap connect`, and `fresh-captcha`'s gateway goes into its entry of `SCRAPER_SETTINGS`; none is required.
 5. It removes the stage with `infra:instance:destroy`, which fails if anything of the stage is left.
 
 It takes the three required [variables](#variables) from the environment, and it refuses a stage name that does not start with `fresh-`. One run takes 8 to 13 minutes. The [Fresh instance](../../.github/workflows/fresh-instance.yml) workflow runs it on demand and for every `v*` tag, with the variables as secrets of the GitHub environment `fresh-instance`. Set `SCWRAP_FRESH_KEEP=1` to keep the stage for inspection; remove it with `infra:instance:destroy` afterwards. Each run creates the instance's hostname anew; running stages back to back on one hostname can meet resolvers that still cache it as missing, for up to the zone's 30-minute negative TTL. The workflow therefore resolves through Cloudflare's 1.1.1.1, which answered for a recreated hostname within seconds where other resolvers still cached it as missing; elsewhere, point the machine at it too or wait out the TTL.

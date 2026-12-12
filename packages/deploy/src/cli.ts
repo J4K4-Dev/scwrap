@@ -28,7 +28,6 @@ import {
   connectionsDeclaration,
   connectionsFile,
   DeploymentFailure,
-  Sharing,
   TokenName,
   UserName,
   Users,
@@ -287,14 +286,12 @@ const resume = Effect.fn("DeploymentCli.resume")(function* resume(
     concurrency: 4,
   });
 
-  const [{ owner }] = plan.builds;
   const [first, ...rest] = statuses;
 
   const deployment = yield* client.deployBatch({
     batchId: plan.batchId,
     buildIds: [first.buildId, ...rest.map(({ buildId }) => buildId)],
     ...(plan.force ? { force: true } : undefined),
-    ...(owner === undefined ? undefined : { owner }),
   });
 
   return yield* Effect.forEach(
@@ -378,15 +375,6 @@ const deploy = Command.make(
         )
       )
     ),
-    owner: Flag.optional(
-      Flag.String("owner").pipe(
-        Flag.withFallbackConfig(Config.String("SCWRAP_OWNER")),
-        Flag.withSchema(UserName),
-        Flag.withDescription(
-          "Whose prefix the Releases go under, such as scwrap for an instance Scraper (or SCWRAP_OWNER); your own user unless given"
-        )
-      )
-    ),
   },
   Effect.fn(function* deploy({
     catalog,
@@ -395,7 +383,6 @@ const deploy = Command.make(
     force,
     ids: selected,
     journal,
-    owner,
   }) {
     const files =
       selected.length > 0 && selected.every((file) => file.endsWith(".ts"));
@@ -443,7 +430,6 @@ const deploy = Command.make(
               ...source,
               deploy: modules.length === 1,
               ...(force && modules.length === 1 ? { force: true } : undefined),
-              ...(Option.isSome(owner) ? { owner: owner.value } : undefined),
             })
           )
         )
@@ -520,17 +506,8 @@ const buildDeploy = Command.make(
   {
     buildId: Argument.String("buildId"),
     force: forceFlag,
-    owner: Flag.optional(
-      Flag.String("owner").pipe(
-        Flag.withFallbackConfig(Config.String("SCWRAP_OWNER")),
-        Flag.withSchema(UserName),
-        Flag.withDescription(
-          "Whose prefix the Release goes under (or SCWRAP_OWNER); your own user unless given"
-        )
-      )
-    ),
   },
-  Effect.fn(function* buildDeploy({ buildId, force, owner }) {
+  Effect.fn(function* buildDeploy({ buildId, force }) {
     const { client } = yield* deployer();
 
     yield* announceActiveRuns(
@@ -540,7 +517,6 @@ const buildDeploy = Command.make(
 
     const status = yield* client.deployBuild(buildId, {
       ...(force ? { force: true as const } : undefined),
-      ...(Option.isSome(owner) ? { owner: owner.value } : undefined),
     });
 
     yield* reportBuild(status, `Build ${buildId}`);
@@ -1044,55 +1020,6 @@ const tokensCommand = Command.make("tokens").pipe(
   Command.withSubcommands([tokensCreate, tokensRevoke])
 );
 
-const shareCommand = Command.make(
-  "share",
-  {
-    deploymentId: resubmission,
-    id: Argument.String("scraper-id"),
-    sharing: Argument.Literals("sharing", Sharing.literals),
-  },
-  Effect.fn(function* share({ deploymentId, id, sharing }) {
-    return yield* submitOnce(
-      deploymentId,
-      (submitted, expectedGeneration) => ({
-        deploymentId: submitted,
-        expectedGeneration,
-        share: id,
-        sharing,
-      }),
-      { scraper: id, sharing },
-      `scwrap share ${id} ${sharing}`,
-      false
-    );
-  })
-).pipe(
-  Command.withDescription(
-    "Share a Scraper you own with the instance: private, run (everyone runs it) or edit (everyone may also deploy it). Shared Scrapers use only shared connections"
-  )
-);
-
-const forkCommand = Command.make(
-  "fork",
-  { deploymentId: resubmission, id: Argument.String("scraper-id") },
-  Effect.fn(function* fork({ deploymentId, id }) {
-    return yield* submitOnce(
-      deploymentId,
-      (submitted, expectedGeneration) => ({
-        deploymentId: submitted,
-        expectedGeneration,
-        fork: id,
-      }),
-      { fork: id },
-      `scwrap fork ${id}`,
-      false
-    );
-  })
-).pipe(
-  Command.withDescription(
-    "Copy a Scraper you may run into your own prefix as a private Scraper with the same name, such as scwrap/flashscore to christof/flashscore; edit it from `scwrap source <your-id> --out <dir>` and deploy it as your own"
-  )
-);
-
 const aliasesClear = Command.make(
   "clear",
   { deploymentId: resubmission },
@@ -1111,12 +1038,14 @@ const aliasesClear = Command.make(
   })
 ).pipe(
   Command.withDescription(
-    "End the transition after the owner-prefix rename: old bare Scraper IDs stop resolving; needs an admin token"
+    "End the transition to plain Scraper names: old <owner>/<name> IDs stop resolving; needs an admin token"
   )
 );
 
 const aliasesCommand = Command.make("aliases").pipe(
-  Command.withDescription("Manage the bare Scraper IDs kept during the rename"),
+  Command.withDescription(
+    "Manage the old <owner>/<name> IDs kept during the switch to plain names"
+  ),
   Command.withSubcommands([aliasesClear])
 );
 
@@ -1204,14 +1133,8 @@ const connect = Command.make(
       ),
       Flag.withDefault({})
     ),
-    share: Flag.Boolean("share").pipe(
-      Flag.withDescription(
-        "Let every token's Releases use it; needs the admin token"
-      ),
-      Flag.withDefault(false)
-    ),
   },
-  Effect.fn(function* connect({ name, provider, settings, share }) {
+  Effect.fn(function* connect({ name, provider, settings }) {
     const { client } = yield* deployer();
     const key = yield* readKey(provider);
 
@@ -1226,7 +1149,6 @@ const connect = Command.make(
       provider,
       secret,
       ...(Option.isSome(name) ? { name: name.value } : undefined),
-      ...(share ? { shared: true } : undefined),
     });
 
     yield* Console.log(JSON.stringify(entry));
@@ -1272,12 +1194,11 @@ const connectionsCommand = Command.make(
 
     yield* Console.log(
       [
-        ["provider", "name", "owner", "shared", "key", "key set at"],
+        ["provider", "name", "added by", "key", "key set at"],
         ...reachable.connections.map((entry) => [
           entry.provider,
           entry.name,
           entry.owner,
-          entry.shared ? "yes" : "no",
           Match.value(entry.keySet).pipe(
             Match.when(true, () => "set"),
             Match.when(false, () => "none"),
@@ -1299,7 +1220,7 @@ const connectionsCommand = Command.make(
   })
 ).pipe(
   Command.withDescription(
-    "List the connections this token's Releases can use, its own and the shared ones, with whether each holds a key and since when; never the key itself"
+    "List the instance's connections, which every Release can use, with whether each holds a key and since when; never the key itself"
   ),
   Command.withSubcommands([connectionsPull])
 );
@@ -1311,27 +1232,13 @@ const disconnect = Command.make(
       Flag.withSchema(ConnectionName),
       Flag.withDefault("default")
     ),
-    owner: Flag.optional(
-      Flag.String("owner").pipe(
-        Flag.withDescription(
-          "The connection's owner, for the admin token removing another token's"
-        )
-      )
-    ),
     provider: providerArgument,
   },
-  Effect.fn(function* disconnect({ name, owner, provider }) {
+  Effect.fn(function* disconnect({ name, provider }) {
     const { client } = yield* deployer();
-    const { token } = yield* client.readConnections();
 
     yield* Console.log(
-      JSON.stringify(
-        yield* client.disconnect({
-          name,
-          owner: Option.getOrElse(owner, () => token),
-          provider,
-        })
-      )
+      JSON.stringify(yield* client.disconnect({ name, provider }))
     );
   })
 ).pipe(
@@ -1360,8 +1267,6 @@ export const command = root.pipe(
     platformCommand,
     usersCommand,
     tokensCommand,
-    shareCommand,
-    forkCommand,
     aliasesCommand,
     connect,
     connectionsCommand,

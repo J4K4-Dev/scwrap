@@ -37,7 +37,7 @@ import {
   serveApi,
   serveRoutes,
 } from "./api-host.js";
-import { authorizedToken, isAdmin, may } from "./bearer.js";
+import { authorizedToken, isAdmin } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
 import { deploymentCloud } from "./deployment-cloud.js";
 import type { DeploymentTarget } from "./deployment-cloud.js";
@@ -153,7 +153,7 @@ const readText = Effect.fn("readText")(function* readText(
 const catalog = Effect.fn("catalog")(function* catalog(
   include: string | undefined
 ) {
-  const { service, token } = yield* ControllerCall;
+  const { service } = yield* ControllerCall;
   const included = new Set(include?.split(","));
 
   const installed = yield* service.catalog({
@@ -161,46 +161,17 @@ const catalog = Effect.fn("catalog")(function* catalog(
     isolation: included.has("isolation"),
   });
 
-  const visible = {
-    ...installed,
-    releases: installed.releases.filter(({ id, sharing }) =>
-      may(token, "read", id, sharing)
-    ),
-  };
-
   if (!included.has("runs")) {
-    return visible;
+    return installed;
   }
 
-  const activeRuns = yield* service.activeRuns;
-
-  return {
-    ...visible,
-    activeRuns:
-      activeRuns?.filter(({ scraper }) =>
-        visible.releases.some(({ id }) => id === scraper)
-      ) ?? null,
-  };
+  return { ...installed, activeRuns: yield* service.activeRuns };
 });
 
 const history = Effect.fn("history")(function* history() {
-  const { service, token } = yield* ControllerCall;
-  const { platforms, releases } = yield* service.history;
-  const { releases: installed } = yield* service.catalog();
+  const { service } = yield* ControllerCall;
 
-  return {
-    platforms,
-    releases: Object.fromEntries(
-      Object.entries(releases).filter(([id]) =>
-        may(
-          token,
-          "deploy",
-          id,
-          installed.find((release) => release.id === id)?.sharing
-        )
-      )
-    ),
-  };
+  return yield* service.history;
 });
 
 const deploymentStatus = Effect.fn("deploymentStatus")(
@@ -243,7 +214,7 @@ const deployCommand = Effect.fn("deployCommand")(function* deployCommand(
   const fields =
     path === "/platform-deployments"
       ? ["users", "platform", "rollbackPlatform", "clearAliases"]
-      : ["artifact", "artifacts", "fork", "remove", "rollback", "share"];
+      : ["artifact", "artifacts", "remove", "rollback"];
 
   if (!fields.some((field) => Object.hasOwn(command, field))) {
     return yield* refused(400, `This command is not accepted at ${path}`);
@@ -391,10 +362,10 @@ const listConnections = Effect.fn("listConnections")(
     const connections = yield* service.connections;
 
     return {
-      connections: connections.filter(
-        (connection) =>
-          token.admin || connection.shared || connection.owner === token.user
-      ),
+      connections: connections.map((connection) => ({
+        ...connection,
+        shared: true,
+      })),
       token: token.name,
       user: token.user,
     };
@@ -441,10 +412,9 @@ const readConnectionRequest = Effect.fn("readConnectionRequest")(
 
 const disconnect = Effect.fn("disconnect")(function* disconnect(
   provider: string,
-  name: string,
-  owner: string | undefined
+  name: string
 ) {
-  const { service, token } = yield* ControllerCall;
+  const { service } = yield* ControllerCall;
 
   if (
     !/^[a-z-]{1,32}$/u.test(provider) ||
@@ -453,12 +423,7 @@ const disconnect = Effect.fn("disconnect")(function* disconnect(
     return yield* notFoundHere();
   }
 
-  return yield* service.disconnect(
-    connectionCaller(token),
-    provider,
-    name,
-    owner ?? token.user
-  );
+  return yield* service.disconnect(provider, name);
 });
 
 const answered = <A, R>(effect: Effect.Effect<A, DeploymentError, R>) =>
@@ -516,8 +481,8 @@ const ConnectionHandlers = HttpApiBuilder.group(
       .handle("getRequest", ({ params }) =>
         answered(readConnectionRequest(params.requestId))
       )
-      .handle("disconnect", ({ params, query }) =>
-        answered(disconnect(params.provider, params.name, query.owner))
+      .handle("disconnect", ({ params }) =>
+        answered(disconnect(params.provider, params.name))
       )
 );
 
@@ -604,7 +569,7 @@ const connectForm = Effect.fn("serveConnectForm")(function* connectForm<R>(
     const link = yield* service.connectionLink(requestId, null);
 
     const describe = (view: typeof link) =>
-      `<dl><dt>Provider</dt><dd>${escapeHtml(view.provider)}</dd><dt>Name</dt><dd>${escapeHtml(view.name ?? "default, or the first free default-2, default-3, …")}</dd><dt>For the token</dt><dd>${escapeHtml(view.owner)}${view.shared ? ", shared with every token" : ""}</dd>${Object.entries(
+      `<dl><dt>Provider</dt><dd>${escapeHtml(view.provider)}</dd><dt>Name</dt><dd>${escapeHtml(view.name ?? "default, or the first free default-2, default-3, …")}</dd><dt>Requested by</dt><dd>${escapeHtml(view.owner)}; every Scraper on the instance can use it</dd>${Object.entries(
         view.settings
       )
         .map(

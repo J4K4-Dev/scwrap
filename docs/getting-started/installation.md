@@ -5,7 +5,7 @@ description: One repository holds your instance and your Scrapers. Start from sc
 
 One repository holds your instance and your Scrapers. Its `alchemy.run.ts` declares the instance with [`@scwrap/instance`](https://www.npmjs.com/package/@scwrap/instance) and deploys every Release in `scrapers/` to it, so one `alchemy deploy` brings up both.
 
-To add Scrapers to an instance that already runs, such as one a colleague administers, start from [scwrap-scrapers-template](https://github.com/J4K4-Dev/scwrap-scrapers-template) instead. It needs only the instance's URL and your own token, which an admin creates with `scwrap users add`; your Scrapers deploy under your name and stay private until you share them. Its GitHub Actions workflow runs `scwrap check` on every push and [`scwrap deploy`](../deploy/cli.md#scwrap-deploy) on `main`.
+To add Scrapers to an instance that already runs, such as one a colleague administers, start from [scwrap-scrapers-template](https://github.com/J4K4-Dev/scwrap-scrapers-template) instead. It needs only the instance's URL and your own token, which an admin creates with `scwrap users add`; your Scrapers deploy under their plain names, next to everyone else's. Its GitHub Actions workflow runs `scwrap check` on every push and [`scwrap deploy`](../deploy/cli.md#scwrap-deploy) on `main`.
 
 ## Requirements
 
@@ -74,7 +74,7 @@ The first deploy takes about three minutes and prints the instance's URL, `https
 URL=https://scwrap-instance-acme-controller.<your subdomain>.workers.dev
 TOKEN=$(pnpm -s alchemy state read Scrapers/acme/ScwrapTokens --reveal | sed -n '/^{/,$p' | jq -r .attr.adminToken.__redacted__)
 curl -sS -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-  -d '{"limit":3}' "$URL/scrapers/scwrap/hn-top/run"
+  -d '{"limit":3}' "$URL/scrapers/hn-top/run"
 ```
 
 Read the Run with `GET /results/<resultId>/items` ([HTTP API](../instance/http-api.md)), or connect an MCP client to `/mcp` ([MCP](../instance/mcp.md)). Provider keys are runtime data, not infrastructure: store them with [`scwrap connect`](../deploy/cli.md) and the same token.

@@ -44,9 +44,8 @@ apply_users() {
     --args "$1" >"$users_file"
   (cd "$repo" && pnpm -s scwrap users apply "$users_file" </dev/null)
 }
-export SCWRAP_OWNER=scwrap
 SCWRAP_INSTANCE_SCRAPER_SETTINGS=$(jq -cn --arg gateway "scwrap-captcha-$stage" \
-  '{"scwrap/fresh-captcha": {CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID, SCWRAP_CAPTCHA_GATEWAY_ID: $gateway}}')
+  '{"fresh-captcha": {CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID, SCWRAP_CAPTCHA_GATEWAY_ID: $gateway}}')
 export SCWRAP_INSTANCE_SCRAPER_SETTINGS
 
 url=${SCWRAP_INSTANCE_URL%/}
@@ -93,7 +92,7 @@ start_run() {
   local attempt
   for attempt in $(seq 1 30); do
     if instance -X POST -H 'content-type: application/json' \
-      -d '{"minMagnitude":"2.5","period":"day"}' "$url/scrapers/scwrap/earthquakes/run" 2>/dev/null; then
+      -d '{"minMagnitude":"2.5","period":"day"}' "$url/scrapers/earthquakes/run" 2>/dev/null; then
       return 0
     fi
     sleep 2
@@ -106,7 +105,7 @@ run_once() {
   local kind=$1 expected=$2 field=$3 record id status
   step "Waiting until the edge serves the $kind release"
   for _ in $(seq 1 30); do
-    [ "$(instance "$url/scrapers" | jq -r --arg f "$field" '.scrapers[] | select(.id == "scwrap/earthquakes") | .[$f] // empty')" = "$expected" ] && break
+    [ "$(instance "$url/scrapers" | jq -r --arg f "$field" '.scrapers[] | select(.id == "earthquakes") | .[$f] // empty')" = "$expected" ] && break
     sleep 2
   done
   step "Running the $kind release"
@@ -135,7 +134,7 @@ deploy_release() {
     printf '%s\n' "$output" >&2
     return 1
   fi
-  (cd "$repo" && pnpm -s scwrap deployments </dev/null) | jq -r '.releases[] | select(.id == "scwrap/earthquakes") | .digest'
+  (cd "$repo" && pnpm -s scwrap deployments </dev/null) | jq -r '.releases[] | select(.id == "earthquakes") | .digest'
 }
 
 install() { (cd "$repo" && pnpm infra:instance:deploy --stage "$stage" --no-input --yes </dev/null); }
@@ -172,7 +171,7 @@ expect_status() {
 }
 
 quake='{"minMagnitude":"significant","period":"week"}'
-as_user() { local token=$1; shift; (cd "$repo" && SCWRAP_INSTANCE_TOKEN=$token SCWRAP_OWNER= pnpm -s scwrap "$@" </dev/null); }
+as_user() { local token=$1; shift; (cd "$repo" && SCWRAP_INSTANCE_TOKEN=$token pnpm -s scwrap "$@" </dev/null); }
 
 step "Applying users: jakob (admin), anna and bob"
 apply_users with-bob
@@ -181,45 +180,27 @@ settle 45 200 as_token "$bob_token" "$url/scrapers" ||
 [ "$(as_user "$anna_token" users list | jq -r .user)" = anna ] || { echo "anna's token is not anna" >&2; exit 1; }
 expect_status 403 "anna adding a user" "$anna_token" -X POST -H 'content-type: application/json' -d '{"name":"eve"}' "$url/users"
 expect_status 403 "anna rotating a secret" "$anna_token" -X PUT --data-binary '{}' "$url/secrets/SCRAPER_SETTINGS"
-expect_status 403 "anna sharing a connection" "$anna_token" -X POST -H 'content-type: application/json' \
-  -d '{"provider":"browser-run","secret":{},"shared":true}' "$url/connections"
 
-step "Checking that an instance Scraper is runnable by everyone and editable by admins only"
-scoped=$(curl -fsS -K <(bearer "$bob_token") -X POST -H 'content-type: application/json' -d "$quake" "$url/scrapers/scwrap/earthquakes/run")
+step "Checking that every token runs and updates every Scraper and is named on what it does"
+scoped=$(curl -fsS -K <(bearer "$bob_token") -X POST -H 'content-type: application/json' -d "$quake" "$url/scrapers/earthquakes/run")
 scoped_id=$(jq -r .resultId <<<"$scoped")
 [ "$(jq -r .tokenName <<<"$scoped")" = bob/default ] || { echo "The Run record does not name bob/default" >&2; exit 1; }
-generation=$(curl -fsS -K <(bearer "$bob_token") "$url/deployments" | jq -c .generation)
-expect_status 403 "bob removing scwrap/earthquakes" "$bob_token" -X POST -H 'content-type: application/json' \
-  -d "{\"deploymentId\":\"bob-removal\",\"expectedGeneration\":$generation,\"remove\":\"scwrap/earthquakes\"}" "$url/deployments"
-
-step "Deploying anna's private Scraper and checking bob cannot see it"
+expect_status 200 "anna reading bob's result" "$anna_token" "$url/results/$scoped_id"
+expect_status 200 "anna reading the source of earthquakes" "$anna_token" "$url/scrapers/earthquakes/source"
 as_user "$anna_token" deploy --catalog apps/infra/src/instance-scrapers.ts earthquakes >&2
-settle 45 200 as_token "$anna_token" "$url/scrapers/anna/earthquakes" || { echo "anna cannot read anna/earthquakes" >&2; exit 1; }
-[ "$(curl -fsS -K <(bearer "$bob_token") "$url/scrapers" | jq '[.scrapers[].id | select(. == "anna/earthquakes")] | length')" = 0 ] ||
-  { echo "bob sees anna's private Scraper" >&2; exit 1; }
-expect_status 404 "bob running anna's private Scraper" "$bob_token" -X POST -H 'content-type: application/json' -d "$quake" "$url/scrapers/anna/earthquakes/run"
-expect_status 404 "bob reading anna's result" "$bob_token" "$url/results/$(curl -fsS -K <(bearer "$anna_token") -X POST -H 'content-type: application/json' -d "$quake" "$url/scrapers/anna/earthquakes/run" | jq -r .resultId)"
-
-step "Sharing anna/earthquakes as run, then edit"
-as_user "$anna_token" share anna/earthquakes run >&2
-settle 45 202 as_token "$bob_token" -X POST -H 'content-type: application/json' -d "$quake" "$url/scrapers/anna/earthquakes/run" ||
-  { echo "bob cannot run anna's shared Scraper" >&2; exit 1; }
-if as_user "$bob_token" deploy --owner anna --catalog apps/infra/src/instance-scrapers.ts earthquakes >/dev/null 2>&1; then
-  echo "bob deployed anna's run-only Scraper" >&2; exit 1
-fi
-as_user "$anna_token" share anna/earthquakes edit >&2
-as_user "$bob_token" deploy --owner anna --catalog apps/infra/src/instance-scrapers.ts earthquakes >&2
+[ "$(curl -fsS -K <(bearer "$bob_token") "$url/scrapers" | jq '[.scrapers[].id | select(. == "earthquakes")] | length')" = 1 ] ||
+  { echo "bob does not see earthquakes" >&2; exit 1; }
 
 step "Revoking bob at runtime"
 apply_users without-bob
 settle 45 401 as_token "$bob_token" "$url/scrapers" || true
 expect_status 401 "bob's revoked token" "$bob_token" "$url/scrapers"
-expect_status 200 "anna after revoking bob" "$anna_token" "$url/scrapers/anna/earthquakes"
+expect_status 200 "anna after revoking bob" "$anna_token" "$url/scrapers/earthquakes"
 expect_status 200 "The admin token after revoking bob" "$SCWRAP_INSTANCE_TOKEN" "$url/results/$scoped_id"
-echo "Users see only their own and shared Scrapers; sharing as run and edit works; revoking one at runtime left the others working" >&2
+echo "Every token runs, reads and deploys every Scraper; records name the token; revoking one at runtime left the others working" >&2
 
-step "Connecting the providers as shared default connections"
-connect() { (cd "$repo" && pnpm -s scwrap connect "$@" --share); }
+step "Connecting the providers as default connections"
+connect() { (cd "$repo" && pnpm -s scwrap connect "$@"); }
 connect browser-run </dev/null
 [ -z "${APIFY_PROXY_PASSWORD:-}" ] || printf %s "$APIFY_PROXY_PASSWORD" | connect apify-proxy ${SCWRAP_PROXY_GROUPS:+--set "groups=$SCWRAP_PROXY_GROUPS"}
 [ -z "${BROWSER_USE_API_KEY:-}" ] || printf %s "$BROWSER_USE_API_KEY" | connect browser-use
@@ -234,7 +215,7 @@ if ! output=$(cd "$repo" && SCWRAP_CATALOG=apps/infra/fresh-instance/catalog.ts 
   exit 1
 fi
 for _ in $(seq 1 30); do
-  [ "$(instance "$url/scrapers" | jq '[.scrapers[].id | select(startswith("scwrap/fresh-"))] | length')" = "${#probe_ids[@]}" ] && break
+  [ "$(instance "$url/scrapers" | jq '[.scrapers[].id | select(startswith("fresh-"))] | length')" = "${#probe_ids[@]}" ] && break
   sleep 2
 done
 
@@ -242,7 +223,7 @@ probe() {
   local id=$1 input=$2 polls=${3:-120} record result status
   record=
   for _ in $(seq 1 30); do
-    record=$(instance -X POST -H 'content-type: application/json' -d "$input" "$url/scrapers/scwrap/$id/run" 2>/dev/null) && break
+    record=$(instance -X POST -H 'content-type: application/json' -d "$input" "$url/scrapers/$id/run" 2>/dev/null) && break
     sleep 2
   done
   [ -n "$record" ] || { echo "The instance did not accept a $id Run" >&2; return 1; }

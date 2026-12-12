@@ -162,7 +162,7 @@ export default Deployment.worker({
 });
 ```
 
-In the release Worker, `apifyProxy` holds no proxy settings. It hands each request to the instance's [front desk](../instance/credentials.md), which keeps the Apify Proxy password in an `apify-proxy` [connection](../instance/credentials.md#connections) and sends the request through its proxy relay. Your own connection, or the instance's shared one, does:
+In the release Worker, `apifyProxy` holds no proxy settings. It hands each request to the instance's [front desk](../instance/credentials.md), which keeps the Apify Proxy password in an `apify-proxy` [connection](../instance/credentials.md#connections) and sends the request through its proxy relay. The instance's connection does:
 
 ```sh
 scwrap connect apify-proxy --set groups=RESIDENTIAL   # the password at the prompt

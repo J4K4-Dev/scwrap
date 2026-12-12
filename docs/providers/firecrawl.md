@@ -83,7 +83,7 @@ Firecrawl's own 401 is `UpstreamDown`, not `Blocked`: a rejected key is a fault 
 In a Worker release, `firecrawl()` sends every request to the instance's [front desk](../instance/credentials.md) with `firecrawlFetch(connection, request)` and reads no key. The front desk refuses anything but `POST /v2/scrape` and `POST /v2/map`, and sends the request to the connection's `url`, or `https://api.firecrawl.dev` without one, with the connection's key in `Authorization`.
 
 ```sh
-scwrap connect firecrawl --share                                    # Firecrawl Cloud
+scwrap connect firecrawl                                            # Firecrawl Cloud
 scwrap connect firecrawl --name self --set url=https://fc.example   # your own server
 ```
 

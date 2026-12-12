@@ -64,7 +64,7 @@ describe("deploy service", () => {
             "/t/abc",
             "/users/anna",
             "/usersx",
-            "/scrapers/scwrap/earthquakes",
+            "/scrapers/earthquakes",
           ],
           (path) => servedBy(path)
         )
@@ -251,9 +251,7 @@ describe("deploy service", () => {
         expect(h.records.get("rotating")).toBe("null");
         h.remote.loseActivation = true;
         expect(
-          (yield* Effect.flip(
-            restarted.disconnect(owner, "browser-use", "eu", "anna")
-          )).status
+          (yield* Effect.flip(restarted.disconnect("browser-use", "eu"))).status
         ).toBe(503);
         expect(yield* h.service.connections).toEqual([]);
         expect(h.remote.uploads).toBe(3);
@@ -292,49 +290,6 @@ describe("deploy service", () => {
         );
 
         expect(deployed.phase).toBe("active");
-      })
-  );
-
-  it.effect(
-    "inspects and caches an older bundle without relying on its source",
-    () =>
-      Effect.gen(function* inspectRetained() {
-        const h = yield* harness();
-        const release = yield* artifact("quotes", "v1");
-        const anna = { admin: false, name: "anna/default", user: "anna" };
-
-        const installed = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: release,
-            deploymentId: "private",
-            expectedGeneration: h.initial.manifest.generation,
-          }),
-          anna
-        );
-
-        const service = yield* deploymentService(h.state, h.store, h.cloud, {
-          active: Effect.succeed([]),
-          requirements: (code) => {
-            expect(code).toBe(release.code);
-
-            return Effect.succeed([{ name: "eu", provider: "browser-use" }]);
-          },
-          stop: () => Effect.void,
-        });
-
-        const share = JSON.stringify({
-          deploymentId: "share",
-          expectedGeneration: installed.manifest.generation,
-          share: "anna/quotes",
-          sharing: "run",
-        });
-
-        expect(
-          (yield* Effect.flip(service.deploy(share, anna))).message
-        ).toContain('browser-use "eu"');
-        expect(
-          (yield* Effect.flip(h.service.deploy(share, anna))).message
-        ).toContain('browser-use "eu"');
       })
   );
 
@@ -418,10 +373,9 @@ describe("deploy service", () => {
         expect(state.releases).toEqual([
           {
             digest: release.digest,
-            id: "scwrap/source",
+            id: "source",
             isolation: "dynamic-worker",
             revision: "v3",
-            sharing: "run",
           },
         ]);
         expect(state).toMatchObject({ pendingDeploymentId: null });
@@ -512,13 +466,13 @@ describe("deploy service", () => {
         expect(yield* read("/deployments/history", "ci-secret")).toEqual({
           platforms: [],
           releases: {
-            "jakob/source": [
+            source: [
               {
                 deployedAt: 0,
                 deployedBy: "laptop",
                 deploymentId: "two",
                 digest: v2.digest,
-                id: "jakob/source",
+                id: "source",
                 revision: "v2",
               },
               {
@@ -526,7 +480,7 @@ describe("deploy service", () => {
                 deployedBy: "ci",
                 deploymentId: "one",
                 digest: v1.digest,
-                id: "jakob/source",
+                id: "source",
                 revision: "v1",
               },
             ],
@@ -596,9 +550,7 @@ describe("deploy service", () => {
         expect(
           yield* post(
             {
-              artifacts: [
-                { artifact: yield* artifact("uploaded", "v1"), owner: "jakob" },
-              ],
+              artifacts: [{ artifact: yield* artifact("uploaded", "v1") }],
               deploymentId: "upload-batch",
             },
             external
@@ -606,12 +558,9 @@ describe("deploy service", () => {
         ).toBe(400);
         expect(
           (yield* h.service.catalog()).releases.map((release) => release.id)
-        ).toEqual(["jakob/built"]);
+        ).toEqual(["built"]);
         expect(
-          yield* post(
-            { deploymentId: "removal", remove: "jakob/built" },
-            external
-          )
+          yield* post({ deploymentId: "removal", remove: "built" }, external)
         ).toBe(200);
         expect((yield* h.service.catalog()).releases).toEqual([]);
       })
@@ -741,9 +690,7 @@ describe("deploy service", () => {
 
         const catalog = yield* h.service.catalog();
 
-        expect(catalog.releases.map((release) => release.id)).toEqual([
-          "scwrap/kept",
-        ]);
+        expect(catalog.releases.map((release) => release.id)).toEqual(["kept"]);
 
         const installed = [...h.versions.values()]
           .find((version) => version.id === status.versionId)
@@ -1387,20 +1334,18 @@ describe("deploy service", () => {
             deployedBy: null,
             deploymentId: "c",
             digest: next.digest,
-            id: "scwrap/earthquakes",
+            id: "earthquakes",
             isolation: "dynamic-worker",
             revision: "v2",
-            sharing: "run",
           },
           {
             deployedAt: 0,
             deployedBy: null,
             deploymentId: "b",
             digest: browser.digest,
-            id: "scwrap/rendered",
+            id: "rendered",
             isolation: "dynamic-worker",
             revision: "browser-v1",
-            sharing: "run",
           },
         ]);
         expect(d.manifest.generation).not.toBe(c.manifest.generation);
@@ -1775,7 +1720,7 @@ describe("Release isolation", () => {
 
         expect(uploaded).not.toContain(`release-${isolated.digest}.mjs`);
         expect(installed).toContain(
-          `"scwrap/isolated":{isolated:true,identity:{"digest":"${isolated.digest}","id":"scwrap/isolated","revision":"v2"},deployedAt:0,deployedBy:null,sharing:"run"}`
+          `"isolated":{isolated:true,identity:{"digest":"${isolated.digest}","id":"isolated","revision":"v2"},deployedAt:0,deployedBy:null}`
         );
         expect(h.artifacts.get(`releases/${isolated.digest}.mjs`)).toBe(
           isolated.code
@@ -1786,9 +1731,8 @@ describe("Release isolation", () => {
         expect((yield* h.service.catalog()).releases).toEqual([
           {
             digest: isolated.digest,
-            id: "scwrap/isolated",
+            id: "isolated",
             revision: "v2",
-            sharing: "run",
           },
         ]);
         expect(
@@ -1796,10 +1740,9 @@ describe("Release isolation", () => {
         ).toEqual([
           {
             digest: isolated.digest,
-            id: "scwrap/isolated",
+            id: "isolated",
             isolation: "dynamic-worker",
             revision: "v2",
-            sharing: "run",
           },
         ]);
       })
@@ -1876,7 +1819,7 @@ describe("rollback and platform compatibility", () => {
 
         expect(named.status).toBe(404);
         expect(named.message).toBe(
-          "No earlier scwrap/alpha revision v0 that this instance can run is recorded; recorded revisions: v1; skipped Node releases, which an instance no longer runs: v0"
+          "No earlier alpha revision v0 that this instance can run is recorded; recorded revisions: v1; skipped Node releases, which an instance no longer runs: v0"
         );
 
         yield* h.service.deploy(
@@ -1890,9 +1833,8 @@ describe("rollback and platform compatibility", () => {
         expect((yield* h.service.catalog()).releases).toEqual([
           {
             digest: first.digest,
-            id: "scwrap/alpha",
+            id: "alpha",
             revision: "v1",
-            sharing: "run",
           },
         ]);
       })
@@ -1931,15 +1873,13 @@ describe("rollback and platform compatibility", () => {
         expect((yield* h.service.catalog()).releases).toEqual([
           {
             digest: first.digest,
-            id: "scwrap/alpha",
+            id: "alpha",
             revision: "v1",
-            sharing: "run",
           },
           {
             digest: other.digest,
-            id: "scwrap/beta",
+            id: "beta",
             revision: "v1",
-            sharing: "run",
           },
         ]);
         expect(installedOf(h, back.manifest.versionId)).toContain(
@@ -1960,9 +1900,8 @@ describe("rollback and platform compatibility", () => {
 
         expect((yield* h.service.catalog()).releases[0]).toEqual({
           digest: second.digest,
-          id: "scwrap/alpha",
+          id: "alpha",
           revision: "v2",
-          sharing: "run",
         });
 
         const unknown = yield* Effect.flip(
@@ -2037,9 +1976,8 @@ describe("rollback and platform compatibility", () => {
           releases: [
             {
               digest: release.digest,
-              id: "scwrap/alpha",
+              id: "alpha",
               revision: "v1",
-              sharing: "run",
             },
           ],
         });
@@ -2151,7 +2089,7 @@ describe("rollback and platform compatibility", () => {
         ).toEqual([
           {
             digest: release.digest,
-            id: "scwrap/alpha",
+            id: "alpha",
             missing: ["Stream"],
             revision: "v4",
           },
@@ -2196,7 +2134,7 @@ describe("rollback and platform compatibility", () => {
   );
 });
 
-describe("users and sharing", () => {
+describe("users and instance-wide Scrapers", () => {
   it.effect(
     "an admin adds a user whose link shows the token once, and only admins add users",
     () =>
@@ -2345,7 +2283,7 @@ describe("users and sharing", () => {
 
         expect(accessOf()).toEqual([table("ci")]);
         expect(replaced.manifest.releases.map(({ id }) => id)).toEqual([
-          "anna/quotes",
+          "quotes",
         ]);
 
         const { uploads } = h.remote;
@@ -2358,15 +2296,14 @@ describe("users and sharing", () => {
   );
 
   it.effect(
-    "keeps a user's Scraper private until they share it, lets others deploy it only once shared for editing, and keeps scwrap/ Scrapers to admins",
+    "lets every token list, deploy, roll back and remove any Scraper, and records the token that did",
     () =>
-      Effect.gen(function* sharing() {
+      Effect.gen(function* instanceWide() {
         const h = yield* harness();
         const anna = { admin: false, name: "anna/ci", user: "anna" };
         const bob = { admin: false, name: "bob/ci", user: "bob" };
-        const admin = { admin: true, name: "admin/default", user: "admin" };
 
-        const tokens = yield* Effect.forEach([anna, bob, admin], (caller) =>
+        const tokens = yield* Effect.forEach([anna, bob], (caller) =>
           digest(`${caller.user}-secret`).pipe(
             Effect.map((sha256) => ({ ...caller, sha256 }))
           )
@@ -2374,7 +2311,7 @@ describe("users and sharing", () => {
 
         const command = Effect.fnUntraced(function* command(
           body: Readonly<Record<string, Schema.Json>>,
-          caller: typeof anna | null,
+          caller: typeof anna,
           deploymentId: string
         ) {
           return yield* h.service.deploy(
@@ -2387,320 +2324,197 @@ describe("users and sharing", () => {
           );
         });
 
-        const refusal = (
-          body: Readonly<Record<string, Schema.Json>>,
-          caller: typeof anna | null,
-          deploymentId: string
-        ) =>
-          Effect.flip(command(body, caller, deploymentId)).pipe(
-            Effect.map(({ message, status }) => ({ message, status }))
-          );
-
-        const listedBy = (user: string) =>
+        const readAs = (user: string, path: string) =>
           serveDeploymentRequest(
             h.service,
-            new Request("https://instance.example/deployments", {
+            new Request(`https://instance.example${path}`, {
               headers: { authorization: `Bearer ${user}-secret` },
             }),
             tokens
           ).pipe(
             Effect.flatMap((response) =>
               Effect.tryPromise(response.json.bind(response))
-            ),
-            Effect.map((body) =>
-              Schema.decodeUnknownSync(
-                Schema.Struct({
-                  releases: Schema.Array(
-                    Schema.Struct({ id: Schema.String, sharing: Schema.String })
-                  ),
-                })
-              )(body).releases.map(
-                (release) => `${release.id} ${release.sharing}`
-              )
             )
           );
 
-        const quotes = yield* artifact("quotes", "v1");
-
-        yield* command({ artifact: quotes }, anna, "anna-v1");
-
-        expect(yield* listedBy("anna")).toEqual(["anna/quotes private"]);
-        expect(yield* listedBy("admin")).toEqual(["anna/quotes private"]);
-        expect(yield* listedBy("bob")).toEqual([]);
-
+        const v1 = yield* artifact("quotes", "v1");
         const v2 = yield* artifact("quotes", "v2");
 
+        yield* command({ artifact: v1 }, anna, "anna-v1");
+
         expect(
-          (yield* refusal({ artifact: v2, owner: "anna" }, bob, "bob-private"))
-            .status
-        ).toBe(403);
+          yield* readAs("bob", "/deployments?include=deployed")
+        ).toMatchObject({
+          releases: [{ deployedBy: "anna/ci", id: "quotes", revision: "v1" }],
+        });
+
+        yield* command({ artifact: v2 }, bob, "bob-v2");
+
+        expect((yield* h.service.catalog({ deployed: true })).releases).toEqual(
+          [
+            {
+              deployedAt: 0,
+              deployedBy: "bob/ci",
+              deploymentId: "bob-v2",
+              digest: v2.digest,
+              id: "quotes",
+              revision: "v2",
+            },
+          ]
+        );
+        expect(yield* readAs("anna", "/deployments/history")).toMatchObject({
+          releases: { quotes: [{ deployedBy: "anna/ci", revision: "v1" }] },
+        });
+
+        yield* command({ rollback: "quotes" }, anna, "anna-back");
+
         expect(
-          (yield* refusal(
-            { share: "anna/quotes", sharing: "run" },
-            bob,
-            "bob-share"
-          )).status
-        ).toBe(403);
+          (yield* h.service.catalog({ deployed: true })).releases
+        ).toMatchObject([{ deployedBy: "anna/ci", revision: "v1" }]);
 
-        const needsEu = JSON.stringify([
-          { name: "eu", provider: "browser-use" },
-        ]);
+        yield* command({ remove: "quotes" }, bob, "bob-remove");
 
-        h.artifacts.set(`requirements/${quotes.digest}.json`, needsEu);
+        expect((yield* h.service.catalog()).releases).toEqual([]);
+      })
+  );
+});
 
-        const unshared = yield* refusal(
-          { share: "anna/quotes", sharing: "run" },
-          anna,
-          "share-unshared"
+const legacyManifest = (
+  h: Effect.Success<ReturnType<typeof harness>>,
+  ids: Readonly<Record<string, string>>,
+  aliases: Readonly<Record<string, string>> = {}
+) => {
+  const active = Schema.decodeUnknownSync(
+    Schema.fromJsonString(
+      Schema.Struct({
+        releases: Schema.Array(
+          Schema.StructWithRest(Schema.Struct({ id: Schema.String }), [
+            Schema.Record(Schema.String, Schema.Json),
+          ])
+        ),
+      })
+    )
+  )(h.records.get("active"));
+
+  h.records.set(
+    "active",
+    JSON.stringify({
+      ...JSON.parse(h.records.get("active") ?? "{}"),
+      aliases,
+      releases: active.releases.map((release) => ({
+        ...release,
+        id: ids[release.id] ?? release.id,
+        sharing: "run",
+      })),
+    })
+  );
+};
+
+describe("plain Scraper IDs", () => {
+  it.effect(
+    "flattens owner-prefixed and bare IDs to plain names, keeps the old IDs as aliases, and deploys, rolls back and removes by an old ID",
+    () =>
+      Effect.gen(function* flattening() {
+        const h = yield* harness();
+
+        for (const [index, next] of [
+          yield* artifact("a", "v0"),
+          yield* artifact("a", "v1"),
+          yield* artifact("b", "v1"),
+          yield* artifact("c", "v1"),
+        ].entries()) {
+          yield* h.service.deploy(
+            JSON.stringify({
+              artifact: next,
+              deploymentId: `legacy-${index}`,
+              expectedGeneration: (yield* h.service.catalog()).generation,
+            })
+          );
+        }
+
+        h.records.set(
+          "history/releases/christof/a",
+          h.records.get("history/releases/a") ?? ""
+        );
+        h.records.delete("history/releases/a");
+        legacyManifest(
+          h,
+          { a: "christof/a", b: "scwrap/b" },
+          { b: "scwrap/b" }
         );
 
-        expect(unshared.status).toBe(409);
-        expect(unshared.message).toContain("no_shared_connection");
-        expect(unshared.message).toContain('browser-use "eu"');
-        expect(yield* listedBy("bob")).toEqual([]);
+        const migrated = yield* h.service.catalog();
 
-        h.artifacts.delete(`requirements/${quotes.digest}.json`);
+        expect(migrated.releases.map(({ id }) => id)).toEqual(["a", "b", "c"]);
+        expect(migrated.aliases).toEqual({
+          "christof/a": "a",
+          "scwrap/b": "b",
+        });
 
-        yield* command(
-          { share: "anna/quotes", sharing: "run" },
-          anna,
-          "share-run"
-        );
-
-        expect(yield* listedBy("bob")).toEqual(["anna/quotes run"]);
-        expect(
-          (yield* refusal({ artifact: v2, owner: "anna" }, bob, "bob-run"))
-            .status
-        ).toBe(403);
-
-        const builtWithEu = yield* artifact("quotes", "v3");
-
-        h.artifacts.set(`requirements/${builtWithEu.digest}.json`, needsEu);
-
-        const builtUnshared = yield* refusal(
-          { artifact: builtWithEu },
-          anna,
-          "build-b3_anna"
-        );
-
-        expect(builtUnshared.status).toBe(409);
-        expect(builtUnshared.message).toContain("no_shared_connection");
-        expect(builtUnshared.message).toContain('browser-use "eu"');
-        expect(
-          (yield* h.service.catalog()).releases.map(({ revision }) => revision)
-        ).toEqual(["v1"]);
-
-        const builtPlain = yield* artifact("quotes", "v4");
-
-        h.artifacts.set(`requirements/${builtPlain.digest}.json`, "[]");
-        h.artifacts.set(
-          "builds/b4/source.json",
+        const redeployed = yield* h.service.deploy(
           JSON.stringify({
-            files: { "quotes.ts": '// browserUse({ connection: "eu" });' },
+            artifact: yield* artifact("a", "v2"),
+            deploymentId: "redeploy",
+            expectedGeneration: migrated.generation,
           })
         );
-        yield* command({ artifact: builtPlain }, anna, "build-b4");
 
-        expect(
-          (yield* h.service.catalog()).releases.map(({ revision }) => revision)
-        ).toEqual(["v4"]);
-
-        yield* h.service.connect(
-          { admin: true, name: "admin" },
+        const back = yield* h.service.deploy(
           JSON.stringify({
-            name: "eu",
-            provider: "browser-use",
-            secret: { key: "bu-shared" },
-            shared: true,
+            deploymentId: "rollback-old-id",
+            expectedGeneration: redeployed.manifest.generation,
+            rollback: "christof/a",
           })
         );
-        yield* command({ artifact: builtWithEu }, anna, "build-b3_anna");
 
-        expect((yield* h.service.catalog()).releases).toEqual([
-          {
-            digest: builtWithEu.digest,
-            id: "anna/quotes",
-            revision: "v3",
-            sharing: "run",
-          },
+        expect(
+          back.manifest.releases.map(({ id, revision }) => [id, revision])
+        ).toEqual([
+          ["a", "v1"],
+          ["b", "v1"],
+          ["c", "v1"],
         ]);
 
-        yield* command(
-          { share: "anna/quotes", sharing: "edit" },
-          anna,
-          "share-edit"
+        const removed = yield* h.service.deploy(
+          JSON.stringify({
+            deploymentId: "remove-old-id",
+            expectedGeneration: back.manifest.generation,
+            remove: "scwrap/b",
+          })
         );
-        yield* command({ artifact: v2, owner: "anna" }, bob, "bob-edit");
 
-        expect((yield* h.service.catalog()).releases).toEqual([
-          {
-            digest: v2.digest,
-            id: "anna/quotes",
-            revision: "v2",
-            sharing: "edit",
-          },
+        expect(removed.manifest.releases.map(({ id }) => id)).toEqual([
+          "a",
+          "c",
         ]);
-
-        const letters = yield* artifact("letters", "v1");
-
-        yield* command({ artifact: letters }, null, "instance");
-
-        expect(yield* listedBy("bob")).toEqual([
-          "anna/quotes edit",
-          "scwrap/letters run",
-        ]);
-        expect(
-          (yield* refusal(
-            { artifact: letters, owner: "scwrap" },
-            bob,
-            "bob-scwrap"
-          )).status
-        ).toBe(403);
-        expect(
-          (yield* refusal(
-            { share: "scwrap/letters", sharing: "edit" },
-            null,
-            "scwrap-edit"
-          )).status
-        ).toBe(400);
-
-        yield* command({ artifact: letters, owner: "scwrap" }, admin, "admin");
-
-        expect(
-          (yield* h.service.catalog()).releases.map(({ id }) => id)
-        ).toEqual(["anna/quotes", "scwrap/letters"]);
       })
   );
 
   it.effect(
-    "forks a Scraper the caller may run into a private copy under their prefix that keeps its origin through later deploys",
+    "keeps the qualified IDs of installed Releases whose names collide",
     () =>
-      Effect.gen(function* forking() {
+      Effect.gen(function* collision() {
         const h = yield* harness();
-        const anna = { admin: false, name: "anna/ci", user: "anna" };
-        const bob = { admin: false, name: "bob/ci", user: "bob" };
 
-        const command = Effect.fnUntraced(function* command(
-          body: Readonly<Record<string, Schema.Json>>,
-          caller: typeof anna | null,
-          deploymentId: string
-        ) {
-          return yield* h.service.deploy(
+        for (const [index, id] of ["x", "y"].entries()) {
+          yield* h.service.deploy(
             JSON.stringify({
-              ...body,
-              deploymentId,
+              artifact: yield* artifact(id, "v1"),
+              deploymentId: `collide-${index}`,
               expectedGeneration: (yield* h.service.catalog()).generation,
-            }),
-            caller
+            })
           );
-        });
+        }
 
-        const refusal = (
-          body: Readonly<Record<string, Schema.Json>>,
-          caller: typeof anna | null,
-          deploymentId: string
-        ) =>
-          Effect.flip(command(body, caller, deploymentId)).pipe(
-            Effect.map(({ status }) => status)
-          );
+        legacyManifest(h, { x: "anna/x", y: "bob/x" });
 
-        const quotes = yield* artifact("quotes", "v1");
-        const letters = yield* artifact("letters", "v1");
+        const catalog = yield* h.service.catalog();
 
-        yield* command({ artifact: quotes }, anna, "anna-v1");
-        yield* command({ artifact: letters }, null, "instance");
-
-        const kept = {
-          buildId: "b1",
-          deployedBy: "anna/ci",
-          digest: quotes.digest,
-          entry: "quotes.ts",
-          files: { "quotes.ts": "export default 1;" },
-          id: "anna/quotes",
-          revision: "v1",
-          storedAt: 1,
-        };
-
-        h.artifacts.set(
-          `sources/anna/quotes/${quotes.digest}.json`,
-          JSON.stringify(kept)
-        );
-
-        expect(yield* refusal({ fork: "anna/quotes" }, bob, "private")).toBe(
-          404
-        );
-
-        yield* command({ share: "anna/quotes", sharing: "run" }, anna, "share");
-
-        expect(yield* refusal({ fork: "anna/quotes" }, anna, "own")).toBe(409);
-        expect(yield* refusal({ fork: "scwrap/letters" }, bob, "unkept")).toBe(
-          409
-        );
-
-        yield* command({ fork: "anna/quotes" }, bob, "fork");
-
-        const origin = {
-          digest: quotes.digest,
-          id: "anna/quotes",
-          revision: "v1",
-        };
-
-        const forkOf = Effect.gen(function* forkOf() {
-          return (yield* h.service.catalog({ deployed: true })).releases.find(
-            ({ id }) => id === "bob/quotes"
-          );
-        });
-
-        expect(yield* forkOf).toMatchObject({
-          digest: quotes.digest,
-          forkedFrom: origin,
-          revision: "v1",
-          sharing: "private",
-        });
-        expect(
-          JSON.parse(
-            String(h.artifacts.get(`sources/bob/quotes/${quotes.digest}.json`))
-          )
-        ).toMatchObject({
-          files: kept.files,
-          forkedFrom: origin,
-          id: "bob/quotes",
-        });
-        yield* command({ fork: "anna/quotes" }, bob, "fork-retried");
-
-        expect(yield* forkOf).toMatchObject({
-          forkedFrom: origin,
-          revision: "v1",
-        });
-
-        yield* command(
-          { artifact: yield* artifact("quotes", "v2") },
-          bob,
-          "bob-v2"
-        );
-
-        expect(yield* forkOf).toMatchObject({
-          forkedFrom: origin,
-          revision: "v2",
-          sharing: "private",
-        });
-        expect(
-          (yield* h.service.catalog()).releases.find(
-            ({ id }) => id === "anna/quotes"
-          )?.revision
-        ).toBe("v1");
-
-        yield* command({ fork: "anna/quotes" }, bob, "fork-after-change");
-
-        expect(yield* forkOf).toMatchObject({ revision: "v2" });
-
-        yield* command(
-          { artifact: yield* artifact("quotes", "v3") },
-          anna,
-          "anna-v3"
-        );
-
-        expect(yield* refusal({ fork: "anna/quotes" }, bob, "newer")).toBe(409);
+        expect(catalog.releases.map(({ id }) => id)).toEqual([
+          "anna/x",
+          "bob/x",
+        ]);
+        expect(catalog.aliases).toEqual({});
       })
   );
 });
@@ -2969,11 +2783,7 @@ describe("connection links", () => {
             )
           );
 
-        const binding = yield* connectionBinding(
-          "browser-use",
-          "anna",
-          "probe"
-        );
+        const binding = yield* connectionBinding("browser-use", "probe");
 
         expect(
           (yield* api("anna", "/connections/requests", {
@@ -2988,10 +2798,11 @@ describe("connection links", () => {
         ).toBe(400);
         expect(
           (yield* api("anna", "/connections/requests", {
+            name: "ignored-share",
             provider: "browser-use",
             shared: true,
-          })).status
-        ).toBe(403);
+          })).body
+        ).toMatchObject({ shared: true, status: "pending" });
 
         const requested = yield* api("anna", "/connections/requests", {
           name: "probe",
@@ -3047,7 +2858,7 @@ describe("connection links", () => {
           name: "probe",
           owner: "anna",
           secret: { key: "bu-right" },
-          shared: false,
+          shared: true,
         });
 
         const done = yield* api("anna", `/connections/requests/${requestId}`);
@@ -3057,7 +2868,7 @@ describe("connection links", () => {
             name: "probe",
             owner: "anna",
             provider: "browser-use",
-            shared: false,
+            shared: true,
           },
           status: "connected",
           url: null,
@@ -3077,7 +2888,7 @@ describe("connection links", () => {
             name: "probe",
             owner: "anna",
             provider: "browser-use",
-            shared: false,
+            shared: true,
           },
         ]);
         expect(JSON.stringify(listed.body)).not.toContain("bu-right");

@@ -1,10 +1,11 @@
 // @effect-diagnostics asyncFunction:off -- The fake relay stands in for the proxy Container's Promise-based fetch.
 import { describe, expect, it } from "@effect/vitest";
+import { digest } from "@scwrap/deploy/protocol";
 import { Cause, Effect, Latch, Predicate, Tracer } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { connectionBinding, sharedOwner } from "../src/connection-binding.js";
+import { connectionBinding } from "../src/connection-binding.js";
 import {
   aiFetch,
   browserClose,
@@ -29,7 +30,6 @@ interface Stored {
   readonly owner: string;
   readonly name?: string;
   readonly secret?: Readonly<Record<string, string>>;
-  readonly shared?: boolean;
 }
 
 const frontDesk = (
@@ -44,13 +44,8 @@ const frontDesk = (
       owner,
       provider,
       secret = {},
-      shared = false,
     } of connections) {
-      const binding = yield* connectionBinding(
-        provider,
-        shared ? sharedOwner : owner,
-        name
-      );
+      const binding = yield* connectionBinding(provider, name);
 
       bound.set(
         binding,
@@ -59,7 +54,7 @@ const frontDesk = (
           owner,
           provider,
           secret,
-          shared,
+          shared: true,
         })
       );
     }
@@ -90,19 +85,20 @@ const frontDesk = (
   });
 
 const identity = {
-  connectionOwner: "anna",
   deployedBy: "anna",
   runId: "run-7.Ab",
   scraperId: "cbf-bid-publications",
   tokenName: "ci",
 };
 
-const apify = (key: string, shared = false): Stored => ({
-  owner: shared ? "jakob" : "anna",
+const apify = (key: string): Stored => ({
+  owner: "anna",
   provider: "apify-proxy",
   secret: { groups: "RESIDENTIAL", key },
-  shared,
 });
+
+const missing = (provider: Provider, name: string) =>
+  `Scraper cbf-bid-publications asks for the ${provider} connection "${name}", which the instance does not have; scwrap connect ${provider} adds it.`;
 
 const outgoing = () =>
   new Request("https://bid.test/publications", {
@@ -113,7 +109,7 @@ const outgoing = () =>
 
 describe("front desk connection resolution", () => {
   it.effect(
-    "uses the deployer's own connection over the shared one, the shared one when the deployer has none, and never another owner's",
+    "resolves a connection by provider and name whoever stored it, under the binding shared connections used before",
     () =>
       Effect.gen(function* resolution() {
         const key = (connections: readonly Stored[], name = "default") =>
@@ -131,62 +127,20 @@ describe("front desk connection resolution", () => {
             );
           });
 
-        const none = `No apify-proxy connection named "default" reaches Scraper cbf-bid-publications: neither anna's own nor a shared one. scwrap connect apify-proxy adds one.`;
-
         expect([
-          yield* key([apify("own"), apify("shared", true)]),
-          yield* key([apify("shared", true)]),
+          yield* key([apify("own")]),
           yield* key([{ ...apify("bob's"), owner: "bob" }]),
-          yield* key(
-            [apify("default", true), { ...apify("eu", true), name: "eu" }],
-            "eu"
-          ),
-          yield* key([apify("default", true)], "eu"),
-        ]).toEqual([
-          "own",
-          "shared",
-          none,
-          "eu",
-          none.replace('"default"', '"eu"'),
-        ]);
-      })
-  );
+          yield* key([apify("default"), { ...apify("eu"), name: "eu" }], "eu"),
+          yield* key([apify("default")], "eu"),
+        ]).toEqual(["own", "bob's", "eu", missing("apify-proxy", "eu")]);
 
-  it.effect(
-    "resolves a shared or scwrap/ Scraper only to shared connections, whoever deployed it, and a private one to its owner's first",
-    () =>
-      Effect.gen(function* connectionOwners() {
-        const desk = yield* frontDesk([apify("own"), apify("shared", true)]);
+        const formerlyShared = yield* digest("apify-proxy/*/default").pipe(
+          Effect.orDie
+        );
 
-        const key = (connectionOwner: string | null) =>
-          resolveConnection(
-            desk.env,
-            { ...identity, connectionOwner },
-            "apify-proxy",
-            "default"
-          ).pipe(
-            Effect.map(({ secret }) => secret.key),
-            Effect.catch(({ message }) => Effect.succeed(message))
-          );
-
-        expect([yield* key(null), yield* key("anna")]).toEqual([
-          "shared",
-          "own",
-        ]);
-
-        const ownOnly = yield* frontDesk([apify("own")]);
-
-        expect(
-          yield* resolveConnection(
-            ownOnly.env,
-            { ...identity, connectionOwner: null },
-            "apify-proxy",
-            "default"
-          ).pipe(
-            Effect.map(({ secret }) => secret.key),
-            Effect.catch(({ message }) => Effect.succeed(message))
-          )
-        ).toContain("No shared apify-proxy connection");
+        expect(yield* connectionBinding("apify-proxy", "default")).toBe(
+          `CONNECTION_${formerlyShared.slice(0, 52).toUpperCase()}`
+        );
       })
   );
 
@@ -203,9 +157,9 @@ describe("front desk connection resolution", () => {
         const desk = yield* frontDesk([apify("held"), keyless]);
 
         const bindings = yield* Effect.all([
-          connectionBinding("apify-proxy", "anna", "default"),
-          connectionBinding("firecrawl", "anna", "default"),
-          connectionBinding("browser-use", "anna", "default"),
+          connectionBinding("apify-proxy", "default"),
+          connectionBinding("firecrawl", "default"),
+          connectionBinding("browser-use", "default"),
         ]);
 
         expect(heldKeys(desk.env.secret, bindings)).toEqual([
@@ -299,13 +253,13 @@ describe("front desk proxy capability", () => {
     "refuses a Scraper no connection reaches before relaying anything",
     () =>
       Effect.gen(function* refused() {
-        const desk = yield* frontDesk([{ ...apify("bob's"), owner: "bob" }]);
+        const desk = yield* frontDesk([{ ...apify("eu-key"), name: "eu" }]);
 
         const failure = yield* Effect.flip(
           proxyFetch(desk.env, identity, "default", outgoing(), {})
         );
 
-        expect(failure.message).toMatch(/^No apify-proxy connection named/u);
+        expect(failure.message).toBe(missing("apify-proxy", "default"));
         expect(desk.relayed).toEqual([]);
       })
   );
@@ -345,11 +299,10 @@ const browserUseApi = () => {
   return { calls, client };
 };
 
-const browserUse = (key: string, shared = false): Stored => ({
-  owner: shared ? "jakob" : "anna",
+const browserUse = (key: string): Stored => ({
+  owner: "anna",
   provider: "browser-use",
   secret: { key },
-  shared,
 });
 
 describe("front desk browser capability", () => {
@@ -359,10 +312,7 @@ describe("front desk browser capability", () => {
       Effect.gen(function* opened() {
         const api = browserUseApi();
 
-        const desk = yield* frontDesk([
-          browserUse("own-key"),
-          browserUse("shared-key", true),
-        ]);
+        const desk = yield* frontDesk([browserUse("own-key")]);
 
         const recorded: unknown[] = [];
 
@@ -378,17 +328,13 @@ describe("front desk browser capability", () => {
             Effect.sync(() => recorded.push(opening)).pipe(Effect.as(true))
         ).pipe(Effect.provideService(HttpClient.HttpClient, api.client));
 
-        const binding = yield* connectionBinding(
-          "browser-use",
-          "anna",
-          "default"
-        );
+        const binding = yield* connectionBinding("browser-use", "default");
 
         expect(session).toEqual({
           cdpUrl: "wss://browser.test/cdp",
           connection: binding,
           id: sessionId,
-          label: "browser-use/anna/default",
+          label: "browser-use/default",
         });
         expect(recorded).toEqual([
           { connection: binding, expiresAt: 1000 + 4 * 60_000, id: sessionId },
@@ -422,7 +368,7 @@ describe("front desk browser capability", () => {
 
         const desk = yield* frontDesk([
           { owner: "anna", provider: "browser-run" },
-          { ...browserUse("bob-key"), owner: "bob" },
+          { ...browserUse("eu-key"), name: "eu" },
         ]);
 
         const failure = yield* Effect.flip(
@@ -431,7 +377,7 @@ describe("front desk browser capability", () => {
           ).pipe(Effect.provideService(HttpClient.HttpClient, api.client))
         );
 
-        expect(failure.message).toMatch(/^No browser-use connection named/u);
+        expect(failure.message).toBe(missing("browser-use", "default"));
         expect(api.calls).toEqual([]);
       })
   );
@@ -445,7 +391,7 @@ describe("front desk browser capability", () => {
           () => Effect.fail(new Cause.UnknownError("Run owner returned 500")),
         ]) {
           const api = browserUseApi();
-          const desk = yield* frontDesk([browserUse("shared-key", true)]);
+          const desk = yield* frontDesk([browserUse("shared-key")]);
 
           const failure = yield* Effect.flip(
             browserOpen(
@@ -478,7 +424,6 @@ const workersAiConnection: Stored = {
   owner: "jakob",
   provider: "workers-ai",
   secret: { account: "acct-1", key: "ai-token" },
-  shared: true,
 };
 
 const aiRequest = (url: string) =>
@@ -550,7 +495,7 @@ describe("front desk AI capability", () => {
           )
         );
 
-        expect(unconnected.message).toMatch(/^No workers-ai connection named/u);
+        expect(unconnected.message).toBe(missing("workers-ai", "default"));
 
         const desk = yield* frontDesk([workersAiConnection]);
 
@@ -579,7 +524,6 @@ const firecrawlConnections: readonly Stored[] = [
     owner: "jakob",
     provider: "firecrawl",
     secret: { key: "fc-cloud-key" },
-    shared: true,
   },
   {
     name: "self",
@@ -696,7 +640,7 @@ describe("front desk Firecrawl capability", () => {
           "firecrawl reaches only POST /v2/scrape and POST /v2/map, not GET /v2/scrape",
           "firecrawl reaches only POST /v2/scrape and POST /v2/map, not POST /v1/scrape",
           "The firecrawl connection's url is not an HTTP URL",
-          `No firecrawl connection named "eu" reaches Scraper cbf-bid-publications: neither anna's own nor a shared one. scwrap connect firecrawl adds one.`,
+          missing("firecrawl", "eu"),
         ]);
         expect(sent).toEqual([]);
       })
@@ -860,7 +804,7 @@ describe("front desk usage in spans", () => {
           apify("p@ss"),
           workersAiConnection,
           ...firecrawlConnections,
-          browserUse("shared-key", true),
+          browserUse("shared-key"),
         ]);
 
         const closing = { identity, openedAt: 0 };
@@ -914,11 +858,11 @@ describe("front desk usage in spans", () => {
             yield* TestClock.adjust("150 seconds");
             yield* browserClose(desk.env, null, undefined, {
               ...closing,
-              label: "browser-run/*/default",
+              label: "browser-run/default",
             });
             yield* browserClose(desk.env, sessionId, undefined, {
               ...closing,
-              label: "browser-use/*/default",
+              label: "browser-use/default",
             });
           }).pipe(Effect.provideService(HttpClient.HttpClient, api.client))
         );
@@ -926,7 +870,7 @@ describe("front desk usage in spans", () => {
         expect(spans).toEqual([
           {
             attributes: {
-              ...who("apify-proxy", "apify-proxy/anna/default"),
+              ...who("apify-proxy", "apify-proxy/default"),
               "scwrap.usage.bytes": "page=2".length + "relayed body".length,
               "scwrap.usage.requests": 1,
             },
@@ -934,7 +878,7 @@ describe("front desk usage in spans", () => {
           },
           {
             attributes: {
-              ...who("workers-ai", "workers-ai/*/default"),
+              ...who("workers-ai", "workers-ai/default"),
               "scwrap.usage.calls": 1,
               "scwrap.usage.input_tokens": 120,
               "scwrap.usage.output_tokens": 7,
@@ -943,7 +887,7 @@ describe("front desk usage in spans", () => {
           },
           {
             attributes: {
-              ...who("firecrawl", "firecrawl/*/default"),
+              ...who("firecrawl", "firecrawl/default"),
               "scwrap.usage.calls": 1,
               "scwrap.usage.credits": 5,
               "scwrap.usage.credits_estimated": false,
@@ -952,7 +896,7 @@ describe("front desk usage in spans", () => {
           },
           {
             attributes: {
-              ...who("firecrawl", "firecrawl/*/default"),
+              ...who("firecrawl", "firecrawl/default"),
               "scwrap.usage.calls": 1,
               "scwrap.usage.credits": 1,
               "scwrap.usage.credits_estimated": true,
@@ -961,7 +905,7 @@ describe("front desk usage in spans", () => {
           },
           {
             attributes: {
-              ...who("firecrawl", "firecrawl/*/default"),
+              ...who("firecrawl", "firecrawl/default"),
               "scwrap.usage.calls": 1,
               "scwrap.usage.credits": 0,
               "scwrap.usage.credits_estimated": true,
@@ -970,21 +914,21 @@ describe("front desk usage in spans", () => {
           },
           {
             attributes: {
-              ...who("firecrawl", "firecrawl/anna/self"),
+              ...who("firecrawl", "firecrawl/self"),
               "scwrap.usage.calls": 1,
             },
             name: "Credentials.firecrawlFetch",
           },
           {
             attributes: {
-              ...who("browser-run", "browser-run/*/default"),
+              ...who("browser-run", "browser-run/default"),
               "scwrap.usage.minutes": 2.5,
             },
             name: "Credentials.browserClose",
           },
           {
             attributes: {
-              ...who("browser-use", "browser-use/*/default"),
+              ...who("browser-use", "browser-use/default"),
               "scwrap.usage.bytes": 1_500_000,
               "scwrap.usage.minutes": 4.5,
             },
@@ -1003,11 +947,15 @@ describe("Scraper settings", () => {
         const table = JSON.stringify({
           catalog: { SITE_KEY: "catalog-key" },
           other: { SITE_KEY: "other-key" },
+          "scwrap/renamed": { SITE_KEY: "renamed-key" },
         });
 
         expect(
           yield* scraperSettings({ SCRAPER_SETTINGS: table }, "catalog")
         ).toEqual({ SITE_KEY: "catalog-key" });
+        expect(
+          yield* scraperSettings({ SCRAPER_SETTINGS: table }, "renamed")
+        ).toEqual({ SITE_KEY: "renamed-key" });
         expect(
           yield* scraperSettings({ SCRAPER_SETTINGS: table }, "unlisted")
         ).toEqual({});

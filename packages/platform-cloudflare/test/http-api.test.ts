@@ -154,7 +154,7 @@ describe("HttpApi definitions against today's handlers", () => {
       });
 
       expect(listed.releases).toMatchObject([
-        { digest: release.digest, id: "jakob/numbers", revision: "v1" },
+        { digest: release.digest, id: "numbers", revision: "v1" },
       ]);
 
       const replaced = yield* api.deployments.deploy({
@@ -165,9 +165,9 @@ describe("HttpApi definitions against today's handlers", () => {
         },
       });
 
-      expect(
-        (yield* api.deployments.history()).releases["jakob/numbers"]
-      ).toMatchObject([{ deploymentId: "numbers-1", revision: "v1" }]);
+      expect((yield* api.deployments.history()).releases.numbers).toMatchObject(
+        [{ deploymentId: "numbers-1", revision: "v1" }]
+      );
 
       expect(
         yield* api.deployments.deployPlatform({
@@ -244,7 +244,6 @@ describe("HttpApi definitions against today's handlers", () => {
       expect(
         yield* api.connections.disconnect({
           params: { name: "default", provider: "browser-run" },
-          query: { owner: connected.owner },
         })
       ).toMatchObject({ name: "default", provider: "browser-run" });
 
@@ -257,12 +256,11 @@ describe("HttpApi definitions against today's handlers", () => {
         yield* Effect.flip(
           api.connections.disconnect({
             params: { name: "gone", provider: "firecrawl" },
-            query: {},
           })
         )
       ).toStrictEqual({
         code: "not_found",
-        error: "jakob has no firecrawl connection named gone",
+        error: "The instance has no firecrawl connection named gone",
         status: 404,
       });
       expect(
@@ -392,7 +390,6 @@ describe("HttpApi definitions against today's handlers", () => {
           Promise.resolve({
             id: code === other.code ? other.id : release.id,
             maxRunDuration: null,
-            requirements: [],
             revision: code === other.code ? other.revision : release.revision,
           }),
         sources: {
@@ -428,7 +425,7 @@ describe("HttpApi definitions against today's handlers", () => {
       ).toStrictEqual({
         buildId: "b1",
         diagnostics: "",
-        scraper: { id: "jakob/numbers", revision: "v1" },
+        scraper: { id: "numbers", revision: "v1" },
         status: "passed",
       });
       expect((yield* api.builds.log({ params: { buildId: "b1" } })).log).toBe(
@@ -437,11 +434,11 @@ describe("HttpApi definitions against today's handlers", () => {
       expect(
         yield* api.builds.deploy({
           params: { buildId: "b1" },
-          payload: { owner: "scwrap" },
+          payload: {},
         })
       ).toMatchObject({
-        deployment: { deploymentId: "build-b1_scwrap", status: "active" },
-        scraper: { id: "scwrap/numbers", revision: "v1" },
+        deployment: { deploymentId: "build-b1", status: "active" },
+        scraper: { id: "numbers", revision: "v1" },
         status: "passed",
       });
       expect(
@@ -468,7 +465,7 @@ describe("HttpApi definitions against today's handlers", () => {
       expect(active.status).toBe("active");
       expect(h.remote.uploads).toBe(before + 2);
       expect((yield* h.service.catalog()).releases.map(({ id }) => id)).toEqual(
-        ["jakob/letters", "jakob/numbers", "scwrap/numbers", "scwrap/unrelated"]
+        ["letters", "numbers", "unrelated"]
       );
       expect(yield* batch("first", "b3")).toEqual(active);
       h.remote.loseUpload = true;
@@ -493,23 +490,12 @@ describe("HttpApi definitions against today's handlers", () => {
       );
       expect(h.remote.uploads).toBe(before + 3);
 
-      const mixed = yield* api.builds.batch({
-        payload: { batchId: "mixed", buildIds: ["b1", "b3"], owner: "scwrap" },
-      });
-
-      expect(mixed.status).toBe("active");
-      expect(h.remote.uploads).toBe(before + 4);
-
       const installed = yield* h.service.catalog({ deployed: true });
 
-      expect(installed.pendingDeploymentId).toBeNull();
       expect(installed.releases).toMatchObject([
-        { deploymentId: active.deploymentId, id: "jakob/letters" },
-        { deploymentId: active.deploymentId, id: "jakob/numbers" },
-        { deploymentId: mixed.deploymentId, id: "scwrap/letters" },
-        { deploymentId: "interrupted", id: "scwrap/next" },
-        { deploymentId: "build-b1_scwrap", id: "scwrap/numbers" },
-        { deploymentId: "concurrent", id: "scwrap/unrelated" },
+        { deploymentId: active.deploymentId, id: "letters" },
+        { deploymentId: "build-b1", id: "numbers" },
+        { deploymentId: "concurrent", id: "unrelated" },
       ]);
 
       expect(
@@ -563,17 +549,16 @@ describe("HttpApi definitions against today's handlers", () => {
       });
 
       const installed = {
-        "christof/numbers": {
+        numbers: {
           identity: {
             digest: "worker-v1",
-            id: "christof/numbers",
+            id: "numbers",
             revision: "v1",
           },
           release: {
             definition,
             stream: () => Stream.make({ price: 1 }, { price: 2 }),
           },
-          sharing: "run" as const,
         },
       };
 
@@ -582,7 +567,7 @@ describe("HttpApi definitions against today's handlers", () => {
 
       const env: RuntimeEnvironment = {
         RESULTS: results,
-        aliases: { numbers: "christof/numbers" },
+        aliases: { "christof/numbers": "numbers" },
         owners: owned.owners,
         runTokens: yield* admin(),
         sandbox: owned.sandbox,
@@ -599,7 +584,7 @@ describe("HttpApi definitions against today's handlers", () => {
         });
 
       const api = yield* client("anna-secret");
-      const scraper = { name: "numbers", owner: "christof" };
+      const scraper = { id: "numbers" };
 
       expect(yield* api.runs.catalog()).toStrictEqual({
         generation: "generation-v1",
@@ -607,16 +592,13 @@ describe("HttpApi definitions against today's handlers", () => {
           {
             deployedAt: null,
             digest: "worker-v1",
-            id: "christof/numbers",
-            owner: "christof",
+            id: "numbers",
             revision: "v1",
-            sharing: "run",
           },
         ],
       });
       expect(yield* api.runs.describe({ params: scraper })).toMatchObject({
-        id: "christof/numbers",
-        sharing: "run",
+        id: "numbers",
       });
 
       const started = yield* api.runs.run({
@@ -625,7 +607,7 @@ describe("HttpApi definitions against today's handlers", () => {
         payload: { limit: 2 },
       });
 
-      expect(started.scraper).toBe("christof/numbers");
+      expect(started.scraper).toBe("numbers");
       expect(
         (yield* api.runs.run({
           headers: { "idempotency-key": "nightly-1" },
@@ -651,24 +633,32 @@ describe("HttpApi definitions against today's handlers", () => {
       expect(
         yield* Effect.flip(api.runs.items({ params: { resultId: "missing" } }))
       ).toStrictEqual({ code: "not_found", error: "Not found", status: 404 });
+
+      const listed = yield* api.runs.list({
+        params: scraper,
+        query: { limit: 10 },
+      });
+
+      expect(listed.runs).toStrictEqual([result]);
       expect(
-        yield* api.runs.list({ params: scraper, query: { limit: 10 } })
-      ).toStrictEqual({ nextCursor: null, runs: [result] });
+        yield* api.runs.list({
+          params: scraper,
+          query: { cursor: listed.nextCursor ?? "", limit: 10 },
+        })
+      ).toStrictEqual({ nextCursor: null, runs: [] });
 
       expect(
         yield* Effect.flip(api.runs.source({ params: scraper, query: {} }))
       ).toStrictEqual({
         code: "source_not_found",
-        error: noSourceKept("christof/numbers"),
+        error: noSourceKept("numbers"),
         status: 404,
       });
       expect(
-        yield* Effect.flip(
-          api.runs.describe({ params: { name: "missing", owner: "christof" } })
-        )
+        yield* Effect.flip(api.runs.describe({ params: { id: "missing" } }))
       ).toStrictEqual({
         code: "unknown_scraper",
-        error: "Unknown scraper",
+        error: "Unknown scraper missing",
         status: 404,
       });
       expect(
@@ -719,8 +709,8 @@ describe("HttpApi definitions against today's handlers", () => {
           )
         );
 
-      expect(yield* short("/scrapers/numbers")).toMatchObject({
-        body: { id: "christof/numbers" },
+      expect(yield* short("/scrapers/christof/numbers")).toMatchObject({
+        body: { id: "numbers" },
         status: 200,
       });
       expect(yield* short("/scrapers/christof%2Fnumbers/runs")).toMatchObject({
@@ -728,26 +718,25 @@ describe("HttpApi definitions against today's handlers", () => {
         status: 200,
       });
       expect(
-        yield* short("/scrapers/numbers/run", {
+        yield* short("/scrapers/christof/numbers/run", {
           body: JSON.stringify({ limit: 1 }),
           method: "POST",
         })
-      ).toMatchObject({ body: { scraper: "christof/numbers" }, status: 202 });
+      ).toMatchObject({ body: { scraper: "numbers" }, status: 202 });
       expect(yield* short("/scrapers/missing")).toStrictEqual({
         body: {
           code: "unknown_scraper",
-          error:
-            "Unknown scraper missing: Scraper IDs are <owner>/<name>, such as scwrap/earthquakes",
+          error: "Unknown scraper missing",
         },
         status: 404,
       });
       expect(
-        yield* short("/scrapers/numbers", {}, { ...env, aliases: {} })
+        yield* short("/scrapers/christof/numbers", {}, { ...env, aliases: {} })
       ).toStrictEqual({
         body: {
           code: "unknown_scraper",
           error:
-            "Unknown scraper numbers: Scraper IDs are <owner>/<name>; did you mean christof/numbers?",
+            "Unknown scraper christof/numbers: Scraper IDs are plain names now; did you mean numbers?",
         },
         status: 404,
       });
