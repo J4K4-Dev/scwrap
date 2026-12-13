@@ -11,7 +11,7 @@ import { ConfigProvider, Effect, Layer } from "effect";
 import { browserRun } from "../src/browser-run.js";
 import { browserUse } from "../src/browser-use.js";
 
-const frontDesk = () => {
+const frontDesk = (refused?: FrontDeskBrowserProvider) => {
   const events: string[] = [];
 
   const opened: {
@@ -24,6 +24,10 @@ const frontDesk = () => {
     aiFetch: async () => await Promise.reject(new Error("Unexpected AI call")),
     browserOpen: async (provider, connection, options) => {
       opened.push({ connection, options, provider });
+
+      if (provider === refused) {
+        return await Promise.reject(new Error(`${provider} quota exhausted`));
+      }
 
       return await Promise.resolve({
         session: {
@@ -122,6 +126,39 @@ describe("Browser providers through a connection", () => {
 
         expect(failure.reason).toContain(
           "reads BROWSER_USE_API_KEY from the environment"
+        );
+      })
+  );
+
+  it.effect(
+    "fall back from Browser Use to Browser Run only for a page without a location",
+    () =>
+      Effect.gen(function* fallsBack() {
+        const desk = frontDesk("browser-use");
+
+        const providers = Browser.firstAvailable(
+          browserUse(),
+          browserRun()
+        ).pipe(Layer.provide(desk.layer));
+
+        yield* Effect.flip(
+          Browser.open().pipe(Effect.scoped, Effect.provide(providers))
+        );
+
+        const located = yield* Effect.flip(
+          Browser.openIn({ location: "DE" }).pipe(
+            Effect.scoped,
+            Effect.provide(providers)
+          )
+        );
+
+        expect(desk.opened.map(({ provider }) => provider)).toEqual([
+          "browser-use",
+          "browser-run",
+          "browser-use",
+        ]);
+        expect(located.reason).toBe(
+          "browser-use/default: browser-use quota exhausted"
         );
       })
   );

@@ -7,7 +7,9 @@
 | `browserRun({ connection? })` | `@scwrap/browser/browser-run` | `Browser`: Cloudflare Browser Run through the instance's front desk, with `@cloudflare/playwright`. Needs a `browser-run` connection. Covers no location. | [browser-run.ts](src/browser-run.ts) |
 | `browserUse({ connection?, timeoutMinutes? })` | `@scwrap/browser/browser-use` | `Browser` for every country: a Browser Use cloud session over CDP whose `proxyCountryCode` is the page's location. Gets the session through a `browser-use` connection: the instance's front desk, or `Connection.local` with `BROWSER_USE_API_KEY`; stops the session and verifies it stopped when the scope closes. | [browser-use.ts](src/browser-use.ts) |
 | `nodeBrowser({ prepare? })` | `@scwrap/browser/node` | `Browser` over a local Playwright Chromium, for acceptance tests and scripts. `prepare` receives each context, for example to `route` fixture pages. Needs the optional peer `playwright`. | [node.ts](src/node.ts) |
-| `playwrightBrowser({ connect, prepare? })` | `@scwrap/browser` | A provider over any Playwright connection, covering the countries it is typed with. | [playwright.ts](src/playwright.ts) |
+| `playwrightBrowser({ connect, prepare?, countries?, provider? })` | `@scwrap/browser` | A provider over any Playwright connection, covering the countries it is typed with and lists in `countries`. | [playwright.ts](src/playwright.ts) |
+
+`Browser.firstAvailable(browserUse(), browserRun())` from `@scwrap/domain` opens each page with the first provider that covers its location and opens it ([Falling back to another provider](https://scwrap.dev/browser/providing-a-browser#falling-back-to-another-provider)).
 
 `browserRun` and `browserUse` load `@cloudflare/playwright` only when a page opens, so Node, such as the `scwrap` CLI, can import them.
 

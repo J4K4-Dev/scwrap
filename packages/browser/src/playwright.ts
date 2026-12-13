@@ -1,5 +1,10 @@
 import { Browser, BrowserError } from "@scwrap/domain";
-import type { BrowserOptions, CountryCode, Page } from "@scwrap/domain";
+import type {
+  BrowserOptions,
+  CountryCode,
+  Page,
+  ProviderOptions,
+} from "@scwrap/domain";
 import { Duration, Effect } from "effect";
 import type { Scope } from "effect";
 // @effect-diagnostics asyncFunction:off -- This module is the boundary that wraps Playwright's Promise API in Effect.
@@ -101,18 +106,24 @@ export const openPlaywrightPage = Effect.fnUntraced(function* openPage(
   return pageOf(raw);
 });
 
-export const playwrightBrowser = <Country extends Code = never>(options: {
-  readonly connect: (
-    location: Country | undefined
-  ) => Promise<Playwright.Browser>;
-  readonly prepare?: (
-    context: Playwright.BrowserContext
-  ) => Effect.Effect<void, BrowserError, Scope.Scope>;
-}) =>
-  Browser.layer<Country>((location, browserOptions) =>
-    openPlaywrightPage(
-      options.connect.bind(undefined, location),
-      browserOptions,
-      options.prepare ?? (() => Effect.void)
-    )
+export const playwrightBrowser = <Country extends Code = never>(
+  options: {
+    readonly connect: (
+      location: Country | undefined
+    ) => Promise<Playwright.Browser>;
+    readonly prepare?: (
+      context: Playwright.BrowserContext
+    ) => Effect.Effect<void, BrowserError, Scope.Scope>;
+  } & ProviderOptions<Country, readonly []>
+) =>
+  Browser.layer<Country>(
+    (location, browserOptions) =>
+      openPlaywrightPage(
+        options.connect.bind(undefined, location),
+        browserOptions,
+        options.prepare ?? (() => Effect.void)
+      ),
+    // SAFETY: options is ProviderOptions<Country>, which is what Browser.layer takes for Country; TypeScript cannot resolve the condition for a generic Country.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the same conditional type on both sides.
+    ...([options] as never)
   );

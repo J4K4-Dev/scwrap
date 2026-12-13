@@ -1,6 +1,6 @@
 # Scwrap
 
-Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scraper is a typed contract plus Implementations, deployed as a Release into a private Cloudflare Instance and called over HTTPS or MCP. Scrapers are the whole model: there is no selling, pricing or fallback layer on top.
+Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scraper is a typed contract plus Implementations, deployed as a Release into a private Cloudflare Instance and called over HTTPS or MCP. Scrapers are the whole model: there is no selling, pricing or fallback between sources on top. Only a Capability may fall back from one provider to the next.
 
 ## Scrapers
 
@@ -10,7 +10,7 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 **Implementation**: An Effect Layer that fulfils a Definition and declares the Capabilities it requires in its type. One Definition can have several Implementations; a Release uses one of them. _Avoid_: Handler, backend
 
-**Capability**: A service an Implementation requires and its Release provides, such as an HTTP client, a Proxied HTTP client, a Browser or a Captcha solver. _Avoid_: Dependency, plugin, driver
+**Capability**: A service an Implementation requires and its Release provides, such as an HTTP client, a Proxied HTTP client, a Browser or a Captcha solver. A Release may list providers of one Capability in order with `firstAvailable`, so the next one takes over when one cannot open a browser or carry a request. _Avoid_: Dependency, plugin, driver
 
 **Proxied HTTP client**: A Capability that hands out an HTTP client for a Proxy route, so the Scraper decides where its requests must leave from and whoever provides the Capability decides how: `ProxiedHttpClient`. Releases provide it with `apifyProxy` from `@scwrap/platform-apify`. _Avoid_: Egress client, proxy client, country client
 

@@ -93,10 +93,12 @@ it.effect("sends every request through the United States route", () =>
   Effect.gen(function* routed() {
     const routes = yield* Ref.make<readonly ProxyRoute[]>([]);
 
-    const proxy = ProxiedHttpClient.layer<"US">((route) =>
-      Ref.update(routes, (asked) => [...asked, route]).pipe(
-        Effect.as(upstream)
-      )
+    const proxy = ProxiedHttpClient.layer<"US">(
+      (route) =>
+        Ref.update(routes, (asked) => [...asked, route]).pipe(
+          Effect.as(upstream)
+        ),
+      { countries: ["US"] }
     );
 
     const quotes = yield* Scraper.run(Quotes, { maxPages: 1 }).pipe(

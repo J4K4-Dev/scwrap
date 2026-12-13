@@ -15,28 +15,33 @@ export const browserUse = <const Name extends string = "default">(
   } = {}
 ) =>
   Connection.layer("browser-use", options.connection, (connection) =>
-    Browser.layer<Code>((location, browserOptions) =>
-      connectionSession(
-        "browser-use",
-        // oxlint-disable-next-line typescript/promise-function-async -- opening through a connection is a Promise boundary.
-        () =>
-          connection.open({
-            country: location,
-            timeoutMinutes: options.timeoutMinutes ?? 10,
-          })
-      ).pipe(
-        Effect.flatMap(({ endpoint, id }) =>
-          openPlaywrightPage(
-            // @effect-diagnostics-next-line asyncFunction:off -- connect is the Promise boundary; @cloudflare/playwright loads only when a Run opens a browser, so Node can import this provider.
-            async () => {
-              const { connect } = await cloudflarePlaywright();
+    Browser.layer<Code>(
+      (location, browserOptions) =>
+        connectionSession(
+          "browser-use",
+          // oxlint-disable-next-line typescript/promise-function-async -- opening through a connection is a Promise boundary.
+          () =>
+            connection.open({
+              country: location,
+              timeoutMinutes: options.timeoutMinutes ?? 10,
+            })
+        ).pipe(
+          Effect.flatMap(({ endpoint, id }) =>
+            openPlaywrightPage(
+              // @effect-diagnostics-next-line asyncFunction:off -- connect is the Promise boundary; @cloudflare/playwright loads only when a Run opens a browser, so Node can import this provider.
+              async () => {
+                const { connect } = await cloudflarePlaywright();
 
-              return await connect(endpoint, id);
-            },
-            browserOptions,
-            () => Effect.void
+                return await connect(endpoint, id);
+              },
+              browserOptions,
+              () => Effect.void
+            )
           )
-        )
-      )
+        ),
+      {
+        countries: "all",
+        provider: `browser-use/${options.connection ?? "default"}`,
+      }
     )
   );

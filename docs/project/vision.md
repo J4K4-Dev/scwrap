@@ -36,7 +36,7 @@ These are decisions, not gaps. Scwrap will not grow them.
 - **No scheduling.** Scwrap never starts a Run by itself: it has no cron, timetables or triggers, and never will. A Run starts only when a caller starts it. To run a Scraper on a timetable, start its Runs from a scheduler outside Scwrap, such as a GitHub Actions cron or a Cloudflare Cron Trigger; [Scheduling Runs](../instance/scheduling.md) shows both.
 - **No completion webhooks.** An instance never calls back when a Run ends. Starting a Run answers with its `resultId` at once; the caller reads the record until it is no longer `running` with [`GET /results/<resultId>`](../instance/http-api.md#get-results-lt-resultid-gt), or lists a Scraper's Runs with [`GET /scrapers/<id>/runs`](../instance/http-api.md#get-scrapers-lt-id-gt-runs). The scheduler that starts your Runs can check them ([Scheduling Runs](../instance/scheduling.md)).
 - **Not hosted.** Scwrap is software you deploy, not a service: every instance runs in its owner's Cloudflare account, and the owner decides which repositories deploy to it.
-- **No pricing and no fallback.** Scrapers are the whole model. Nothing sells, meters or silently swaps one source for another.
+- **No pricing and no fallback between sources.** Scrapers are the whole model. Nothing sells, meters or swaps one source or Implementation for another. A Release may list fallback providers for one Capability, such as a second Browser provider, because the Scraper still reads the same site the same way; every fallback shows in the Run's trace.
 
 ## Next
 

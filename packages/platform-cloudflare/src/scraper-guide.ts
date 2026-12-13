@@ -64,7 +64,7 @@ const capabilities = {
   "browser-run":
     "A browser in Cloudflare's network that cannot choose a country: the Implementation calls Browser.open({ timeout: \"15 seconds\" }) and navigate(page, url, source) from @scwrap/domain inside the Run's scope, and services gets browserRun() from @scwrap/browser/browser-run.",
   "browser-use":
-    'A Browser Use cloud browser in any country: Browser.openIn({ location: "FR", timeout: "15 seconds" }) or Browser.open, and services gets browserUse() from @scwrap/browser/browser-use.',
+    'A Browser Use cloud browser in any country: Browser.openIn({ location: "FR", timeout: "15 seconds" }) or Browser.open, and services gets browserUse() from @scwrap/browser/browser-use. To fall back to Browser Run when Browser Use cannot open a browser, services gets Browser.firstAvailable(browserUse(), browserRun()) from @scwrap/domain; a page with a location never falls back to Browser Run.',
   firecrawl:
     "Firecrawl, Cloud or self-hosted, which renders a page and returns it as Markdown, HTML or links, or lists a site's URLs: the Implementation calls Firecrawl.scrape(url) or Firecrawl.map(url), and services gets firecrawl(); both come from @scwrap/firecrawl, and its errors include QuotaExhausted from @scwrap/domain, which the union must declare. Its location option is a best-effort hint, not a guaranteed country.",
   "workers-ai":

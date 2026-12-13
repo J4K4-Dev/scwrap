@@ -62,6 +62,7 @@ export const apifyProxyVia = (
   }) => Effect.Effect<HttpClient.HttpClient, never, Scope.Scope>
 ) =>
   Layer.succeed(ProxiedHttpClient, {
+    provider: "apify-proxy",
     route: Effect.fn("ApifyProxy.route")(function* route(
       proxyRoute: ProxyRoute
     ) {

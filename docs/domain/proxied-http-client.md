@@ -37,7 +37,7 @@ The returned client needs a `Scope`. Whatever the provider holds for it is relea
 `CountryCode` is a Schema of the ISO 3166-1 alpha-2 codes, so `{ country: "XX" }` does not compile. `ProxiedHttpClient<Covered>` names the countries a requirement needs or a provider covers:
 
 - `ProxiedHttpClient.route({ country: "BR" })` requires `ProxiedHttpClient<"BR">`. An Implementation that routes to Brazil and the United States requires `ProxiedHttpClient<"BR"> | ProxiedHttpClient<"US">`.
-- `ProxiedHttpClient.layer<"BR" | "US">(route)` provides `ProxiedHttpClient<"BR" | "US">`, and its `route` function receives only those countries.
+- `ProxiedHttpClient.layer<"BR" | "US">(route, { countries: ["BR", "US"] })` provides `ProxiedHttpClient<"BR" | "US">`, and its `route` function receives only those countries. The list repeats the type because types vanish at run time and [a fallback](#falling-back-to-another-provider) reads it; a provider for every country leaves it out.
 - A plain `ProxiedHttpClient` covers every country. `apifyProxy` is one.
 
 A provider satisfies a requirement only when it covers the country:
@@ -50,7 +50,9 @@ const brazilAndUs = Effect.scoped(
   })
 );
 
-const onlyUs = ProxiedHttpClient.layer<"US">(() => Effect.succeed(upstream));
+const onlyUs = ProxiedHttpClient.layer<"US">(() => Effect.succeed(upstream), {
+  countries: ["US"],
+});
 
 const uncovered = brazilAndUs.pipe(Effect.provide(onlyUs));
 // Effect<void, never, ProxiedHttpClient<"BR">>
@@ -97,12 +99,29 @@ The Implementation then requires `ProxiedHttpClient<"BR">`, and the client and i
 A provider is a Layer with one function. A test's provider names the countries it covers, records the routes it was asked for and returns a client that answers from memory.
 
 ```ts
-const proxy = ProxiedHttpClient.layer<"BR">((route) =>
-  Ref.update(routes, (asked) => [...asked, route]).pipe(Effect.as(upstream))
+const proxy = ProxiedHttpClient.layer<"BR">(
+  (route) =>
+    Ref.update(routes, (asked) => [...asked, route]).pipe(Effect.as(upstream)),
+  { countries: ["BR"] }
 );
 ```
 
 Assert on the recorded routes. A test that only checks the items passes even if the Scraper bypasses the proxy.
+
+## Falling back to another provider
+
+`ProxiedHttpClient.firstAvailable(first, second, ...)` lists providers in order. Each route goes through the first provider that covers its country. When that provider cannot carry a request at all, a transport failure such as a missing connection or a refused proxy, the request goes to the next one, and the route stays there for its later requests.
+
+```ts
+services: ProxiedHttpClient.firstAvailable(
+  apifyProxy(),
+  apifyProxy({ connection: "backup" })
+),
+```
+
+An answer from the site never falls back, not even a 403 or a 429: the site's answer is what the Scraper reports. A request whose body is a stream does not fall back either, because the first provider may have read it. The next provider uses its own exit address, so a [Proxy session](../providers/apify-proxy.md#how-a-route-becomes-a-proxy) does not carry over. Every fallback logs a warning in the Run's trace naming the provider that failed and why, and the request's span carries `provider.fallback`.
+
+The list covers every country one of its providers covers. Apify Proxy is the only proxy vendor so far, so a list today falls back between two of its [connections](../instance/credentials.md#connections).
 
 ## Browsers use the same countries
 

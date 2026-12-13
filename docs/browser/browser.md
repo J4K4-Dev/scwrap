@@ -190,7 +190,7 @@ That is why the same Implementation runs in a test against a local Chromium and 
 
 ## Testing with a fake
 
-`Browser.layer<Country>(open)` builds a provider from one function, which receives the location (`undefined` for `Browser.open`) and the options. A unit test can hand back a fake `Page`:
+`Browser.layer<Country>(open, options)` builds a provider from one function, which receives the location (`undefined` for `Browser.open`) and the options. A provider for some countries lists them again in `countries`, because types vanish at run time and [a fallback](providing-a-browser.md#falling-back-to-another-provider) reads the list; one for no location needs no options, and one for every country passes `countries: "all"`. A unit test can hand back a fake `Page`:
 
 ```ts
 const page: Page = {
@@ -200,11 +200,14 @@ const page: Page = {
   waitFor: () => Effect.void,
 };
 
-const inFrance = Browser.layer<"FR">((location) => {
-  locations.push(location);
+const inFrance = Browser.layer<"FR">(
+  (location) => {
+    locations.push(location);
 
-  return Effect.succeed(page);
-});
+    return Effect.succeed(page);
+  },
+  { countries: ["FR"] }
+);
 ```
 
 Behaviour that depends on rendering, such as late content, stalls and the step limit, needs a real browser: [`nodeBrowser`](providing-a-browser.md#nodebrowser).

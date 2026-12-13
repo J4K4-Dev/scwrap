@@ -130,7 +130,7 @@ Three rules follow from the types.
 
 **Undeclared errors do not compile.** The handler may fail only with errors in the Definition's `error` schema. Map every other failure to a declared one, or add it to the Definition.
 
-**One Definition, several Implementations.** An API reader and a browser reader can fulfil the same Definition. A Release uses exactly one. There is no fallback between them: a consumer that wants a second source when the first fails composes two Scrapers itself.
+**One Definition, several Implementations.** An API reader and a browser reader can fulfil the same Definition. A Release uses exactly one. There is no fallback between them: a consumer that wants a second source when the first fails composes two Scrapers itself. A Release may still fall back between providers of one Capability, such as two Browser providers, because the Implementation and the site stay the same.
 
 A Definition is an `RpcGroup`, so `Definition.toLayer({ [id]: handler })` builds the same Layer from a Stream handler keyed by the Scraper's ID.
 

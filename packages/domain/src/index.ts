@@ -50,6 +50,8 @@ export { BrowserError } from "./browser-error.js";
 
 export type { BrowserOptions, NavigationOptions, Page } from "./browser.js";
 
+export type { Coverage, ProviderOptions } from "./fallback.js";
+
 export { CountryCode } from "./proxied-http-client.js";
 
 export { Connection, ConnectionUnavailable } from "./connection.js";

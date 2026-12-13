@@ -7,6 +7,7 @@ export const apifyProxy = <const Name extends string = "default">(
 ) =>
   Connection.layer("apify-proxy", options.connection, (connection) =>
     Layer.succeed(ProxiedHttpClient, {
+      provider: `apify-proxy/${options.connection ?? "default"}`,
       route: (proxyRoute: ProxyRoute) =>
         Effect.succeed(
           Connection.httpClient(

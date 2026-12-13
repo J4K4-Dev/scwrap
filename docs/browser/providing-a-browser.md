@@ -14,7 +14,7 @@ A browser Implementation requires `Browser`, or `Browser<Country>` when it opens
 
 Every provider opens a new browser connection and context for each `Browser.open` or `Browser.openIn` call, and closes both when the caller's `Scope` closes.
 
-A browser Scraper on an instance is a [Worker release](../deploy/releases.md#deployment-worker) with `services: browserRun()` or `services: browserUse()`. The Scraper's code runs in the release Worker; only Chromium runs elsewhere.
+A browser Scraper on an instance is a [Worker release](../deploy/releases.md#deployment-worker) with `services: browserRun()`, `services: browserUse()` or [a list of both](#falling-back-to-another-provider). The Scraper's code runs in the release Worker; only Chromium runs elsewhere.
 
 ## browserRun
 
@@ -121,6 +121,8 @@ playwrightBrowser<Country>({ connect, prepare? })
 | `connect(location)` | Returns a Promise of a connected Playwright `Browser`. It receives the location of `openIn`, or `undefined` for `open`. |
 | `prepare(context)` | Optional. An Effect run on each new `BrowserContext` before the page opens. |
 | `Country` | The countries the provider covers. It defaults to `never`, no location. |
+| `countries` | The same countries at run time, for [a fallback](#falling-back-to-another-provider): a list, or `"all"`. Required unless `Country` is `never`. |
+| `provider` | Optional. The name a fallback reports in the trace. |
 
 For each open it connects, creates a context with the `timezoneId` and `userAgent` options, runs `prepare`, opens a page and sets the page's default timeout to the `timeout` option, 10 seconds when unset. Every Playwright failure becomes a `BrowserError` with the step's `operation`.
 
@@ -135,10 +137,37 @@ export const vendorBrowser = playwrightBrowser<"DE" | "FR">({
     chromium.connectOverCDP(
       `wss://browsers.example/session?country=${location ?? "any"}`
     ),
+  countries: ["DE", "FR"],
+  provider: "vendor",
 });
 ```
 
 Name only the countries the connection really serves. A provider that covers a country it ignores makes a Scraper appear to work from an address the site will later refuse.
+
+## Falling back to another provider
+
+`Browser.firstAvailable(first, second, ...)` lists providers in order. Each `Browser.open` or `Browser.openIn` goes to the first provider that covers its location; when that provider cannot open a browser, the next one tries.
+
+```ts
+import { browserRun } from "@scwrap/browser/browser-run";
+import { browserUse } from "@scwrap/browser/browser-use";
+import { Deployment } from "@scwrap/deploy";
+import { Browser } from "@scwrap/domain";
+import { Quotes, QuotesBrowserLive } from "@scwrap/quotes";
+
+export default Deployment.worker({
+  implementation: QuotesBrowserLive,
+  module: import.meta.url,
+  scraper: Quotes,
+  services: Browser.firstAvailable(browserUse(), browserRun()),
+});
+```
+
+Only opening falls back: a missing [connection](../instance/credentials.md#connections), an exhausted quota or a session that would not start. Once a page is open it stays with its provider, and what the site answers, such as a block or a 429, is the Scraper's to report. Each fallback logs a warning in the Run's trace naming the provider that failed and why, and the span `Browser.firstAvailable` records the provider that opened the page in `browser.provider` and the failures before it in `provider.fallback`.
+
+The list covers every country one of its providers covers, and it never opens a located page with a provider that does not cover the location. In the example, `Browser.openIn({ location: "FR" })` tries only Browser Use, while `Browser.open` falls back to Browser Run. A Scraper that opens pages in France therefore compiles with this list, and fails with `BrowserError` when Browser Use is down instead of opening the page in Browser Run from the wrong country.
+
+This is fallback between providers of one Capability: the Scraper runs the same Implementation against the same site. Falling back to another source or Implementation stays out of Scwrap ([One Definition, several Implementations](../domain/scraper.md#scraperlayer)).
 
 ## Source
 

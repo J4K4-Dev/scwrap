@@ -1,7 +1,14 @@
 import { Context, Effect, Layer } from "effect";
 import type { Duration, Scope } from "effect";
 
-import type { BrowserError } from "./browser-error.js";
+import { BrowserError } from "./browser-error.js";
+import {
+  builtProviders,
+  candidatesFor,
+  fallbackAnnotation,
+  warnFallback,
+} from "./fallback.js";
+import type { ProviderInfo, ProviderOptionsArgument } from "./fallback.js";
 import { httpStatusFailure } from "./http-failure.js";
 import type { CountryCode } from "./proxied-http-client.js";
 
@@ -38,15 +45,72 @@ type OpenIn<Country extends Code> = (
   options: BrowserOptions
 ) => Effect.Effect<Page, BrowserError, Scope.Scope>;
 
+interface Opening<Country extends Code> extends ProviderInfo {
+  readonly open: OpenIn<Country>;
+}
+
 const key = "@scwrap/domain/Browser";
 
 const opening = <Country extends Code>() =>
-  Context.Service<Browser<Country>, { readonly open: OpenIn<Country> }>(key);
+  Context.Service<Browser<Country>, Opening<Country>>(key);
+
+// oxlint-disable-next-line typescript/no-explicit-any -- a constraint only: Browser<never> accepts a provider of any countries, and Layer.Error and Layer.Services read each provider's own types.
+type AnyBrowserLayer = Layer.Layer<Browser<never>, any, any>;
+
+type CoveredBy<L> =
+  L extends Layer.Layer<Browser<infer Country>, infer _E, infer _R>
+    ? Country
+    : never;
+
+const openFirst = (
+  providers: readonly Opening<Code>[],
+  location: Code | undefined,
+  options: BrowserOptions
+) => {
+  const candidates = candidatesFor(providers, location);
+
+  const attempt = (
+    index: number,
+    failures: readonly string[]
+  ): Effect.Effect<Page, BrowserError, Scope.Scope> => {
+    const candidate = candidates[index];
+
+    if (candidate === undefined) {
+      return Effect.fail(
+        new BrowserError({
+          operation: "open",
+          reason:
+            failures.length === 0
+              ? `no Browser provider covers ${location ?? "any location"}`
+              : failures.join("; "),
+        })
+      );
+    }
+
+    return candidate.provider.open(location, options).pipe(
+      Effect.tap(() =>
+        Effect.annotateCurrentSpan({
+          "browser.provider": candidate.name,
+          ...fallbackAnnotation(failures),
+        })
+      ),
+      Effect.catchTag("BrowserError", ({ reason }) =>
+        warnFallback(candidates, index, "open a browser", reason).pipe(
+          Effect.andThen(
+            attempt(index + 1, [...failures, `${candidate.name}: ${reason}`])
+          )
+        )
+      )
+    );
+  };
+
+  return attempt(0, []).pipe(Effect.withSpan("Browser.firstAvailable"));
+};
 
 export class Browser<
   // oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- Covered is a phantom: it names the countries a requirement needs or a provider opens browsers in.
   out Covered extends Code = Code,
-> extends Context.Service<Browser, { readonly open: OpenIn<Code> }>()(key) {
+> extends Context.Service<Browser, Opening<Code>>()(key) {
   declare readonly countries: Covered;
 
   static readonly open = (options: BrowserOptions = {}) =>
@@ -60,8 +124,42 @@ export class Browser<
     );
 
   static readonly layer = <Country extends Code = never>(
-    open: OpenIn<Country>
-  ) => Layer.succeed(opening<Country>(), { open });
+    open: OpenIn<Country>,
+    ...[options]: ProviderOptionsArgument<Country, readonly []>
+  ) =>
+    Layer.succeed(opening<Country>(), {
+      countries: options?.countries ?? [],
+      open,
+      provider: options?.provider,
+    });
+
+  static readonly firstAvailable = <
+    const Providers extends readonly [
+      AnyBrowserLayer,
+      AnyBrowserLayer,
+      ...AnyBrowserLayer[],
+    ],
+  >(
+    ...providers: Providers
+  ): Layer.Layer<
+    Browser<CoveredBy<Providers[number]>>,
+    Layer.Error<Providers[number]>,
+    Layer.Services<Providers[number]>
+  > =>
+    Layer.effect(
+      opening<Code>(),
+      Effect.map(
+        builtProviders<
+          Layer.Error<Providers[number]>,
+          Layer.Services<Providers[number]>,
+          Opening<Code>
+        >(providers, opening<Code>()),
+        (opened) => ({
+          open: (location: Code | undefined, options: BrowserOptions) =>
+            openFirst(opened, location, options),
+        })
+      )
+    );
 }
 
 export const navigate = Effect.fn("Browser.navigate")(function* navigate(
