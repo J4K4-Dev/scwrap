@@ -11,6 +11,19 @@ import type {
   DeploymentStateStore,
 } from "../src/deployment-service.js";
 
+const unexpected = () => Effect.die("Unexpected GitHub operation");
+
+export const unusedSources = {
+  add: unexpected,
+  authorize: unexpected,
+  check: unexpected,
+  connect: unexpected,
+  pendingRepository: unexpected,
+  release: unexpected,
+  repository: unexpected,
+  setUpdateToken: unexpected,
+};
+
 export const platform = {
   metadata: { compatibility_date: "2026-11-12" },
   modules: [

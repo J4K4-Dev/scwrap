@@ -68,7 +68,7 @@ const sandboxOf = (env, exports, spec) => () => {
 const resultsOf = env => ({
   get:key=>Effect.tryPromise({try:async()=>{const object=await env.RESULTS.get(key);return object===null?null:object.text()},catch:()=>new ResultStorageFailure({operation:'get'})}),
   put:(key,value)=>Effect.tryPromise({try:()=>env.RESULTS.put(key,value),catch:()=>new ResultStorageFailure({operation:'put'})}).pipe(Effect.asVoid),
-  list:(prefix,{cursor,limit})=>Effect.tryPromise({try:async()=>{const page=await env.RESULTS.list({prefix,limit,...(cursor?{cursor}:{})});return {keys:page.objects.map(object=>object.key),cursor:page.truncated?page.cursor:null}},catch:()=>new ResultStorageFailure({operation:'list'})}),
+  list:(prefix,{cursor,limit})=>Effect.tryPromise({try:async()=>{const page=await env.RESULTS.list({prefix,delimiter:'/',limit,...(cursor?{cursor}:{})});return {keys:page.objects.map(object=>object.key),cursor:page.truncated?page.cursor:null}},catch:()=>new ResultStorageFailure({operation:'list'})}),
 });
 const sourcesOf = env => ({
   get:key=>Effect.tryPromise({try:async()=>{const object=await env.ARTIFACTS.get(key);return object===null?null:object.text()},catch:()=>new ResultStorageFailure({operation:'get'})}),

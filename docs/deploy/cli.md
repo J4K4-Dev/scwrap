@@ -6,6 +6,13 @@ description: scwrap deployments shows what an instance runs, one deployment and 
 `scwrap` is the command-line tool for an instance's Releases. It is the bin of `@scwrap/deploy`. A Scraper repository and the Scwrap repository both run it as `pnpm scwrap`, whose script sets the default catalog ([Installation](../getting-started/installation.md#the-root-package-json)).
 
 ```text
+scwrap build --out <file.scwrap>
+scwrap install <file.scwrap> [--name <installation>]
+scwrap sources add <name> github:<owner>/<repo> [--connection github:<name>]
+scwrap sources update-token [--clear]
+scwrap install <name>@<full-commit-sha>
+scwrap update <name> --check
+scwrap install --rollback <installation>
 scwrap deployments [history | get <deploymentId>]
 scwrap check <file.ts>
 scwrap builds [--limit <n>] [log <buildId>]
@@ -28,11 +35,11 @@ scwrap secrets set <name>
 ```
 
 > [!WARNING]
-> `deploy`, `builds deploy`, `retry`, `remove`, `rollback`, `platform rollback`, `users`, `tokens`, `connect`, `disconnect` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
+> `install`, `sources add`, `deploy`, `builds deploy`, `retry`, `remove`, `rollback`, `platform rollback`, `users`, `tokens`, `connect`, `disconnect` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
 
 ## Connecting to an instance
 
-Every command needs the instance's URL and a token: one of your [user's](../instance/infrastructure.md#users) tokens, or the admin token.
+`scwrap build` runs locally without credentials. Other commands need the instance's URL and a token: one of your [user's](../instance/infrastructure.md#users) tokens, or the admin token. Use an admin token for `sources add`, `install` and `update --check`.
 
 | Flag | Environment variable | Meaning |
 | --- | --- | --- |
@@ -55,7 +62,7 @@ The CLI is strict about where it sends the token:
 pnpm --filter '{./releases}^...' build
 ```
 
-In the Scwrap repository, the catalog's package is `@scwrap/infra`: `pnpm turbo run build --filter='@scwrap/infra^...'`. The CLI needs no TypeScript, esbuild toolchain or matching `effect` for the build itself: the instance builds every Release from its source against its own SDKs ([Builds](../instance/deployment-service.md#builds)).
+In the Scwrap repository, the catalog's package is `@scwrap/infra`: `pnpm turbo run build --filter='@scwrap/infra^...'`. Only the deprecated [Cloud Build](../instance/deployment-service.md#builds) path builds on the instance against its own SDKs.
 
 ## What the CLI sends
 
@@ -66,6 +73,31 @@ In the Scwrap repository, the catalog's package is `@scwrap/infra`: `pnpm turbo 
 - A local import that resolves to anything but a `.ts` file stops the CLI before it sends anything. Any other package is left as it is and fails the build on the instance with the [allowed imports](../instance/deployment-service.md#builds).
 
 The files are sent by their paths relative to the directory that holds all of them, with the Release's module as `entry`. A build takes at most 100 files and 1 MiB.
+
+## Collections and bundles
+
+Export only Collections from `index.ts`. Each Scraper module must default-export a `Deployment.worker` with `module: import.meta.url`. A Folder can contain Workers and other Folders. Reuse leaf names in different folders, but keep sibling names unique.
+
+```ts
+// index.ts
+import { Collection, Folder } from "@scwrap/deploy";
+import club from "./club.ts";
+
+const plan = Folder.make("plan", [club]);
+export const football = Collection.make("football", [plan]);
+```
+
+Run `scwrap build --out sport.scwrap` in the project root. This imports your local code, so build only trusted projects. Run your project's typecheck separately. The package carries the paths and a SHA-256 digest for each bundled module. The instance loads the modules in its sandbox without a checkout or build.
+
+With an instance admin token, `scwrap install ./sport.scwrap` replaces the entire `sport` installation. Use `--name sport` to keep that identity when the filename changes. A removed export removes its paths. Another installation cannot take an active Collection. A stale generation or failed check leaves the active version alone. `scwrap install --rollback sport` restores the previous package. Runs already started keep their version and results.
+
+For a public GitHub repository, run `scwrap sources add sport github:team/sport`. For a private one, add `--connection github:sport` and open the returned link within 30 minutes. Enter a fine-grained GitHub token with read-only Contents access to this repository. Only the source manager can use it. Keep the command output private: it also includes the deploy token for the [GitHub Action](https://github.com/J4K4-Dev/scwrap/tree/main/actions/deploy). Repeating the command rotates the deploy token.
+
+`scwrap install sport@<full-commit-sha>` downloads `bundle.scwrap` from the release tagged `scwrap-<full-commit-sha>`. `scwrap update sport --check` compares the latest published successor on `main` without installing it. The Action can publish, deploy directly, or do both with the same bytes. The source name never enters the Scraper path: the example runs as `football/plan/club`.
+
+Public update checks share GitHub's anonymous API quota with other callers on the same IP. As an instance admin, run `scwrap sources update-token` and enter a fine-grained GitHub token with **Public repositories (read-only)** at the hidden prompt or via stdin. Never use an admin token for this. Repeat to replace it or run `scwrap sources update-token --clear` to return to anonymous checks. Only the controller uses this token, only for public update checks. Public installs still download directly without a token. Private sources always use their own credentials.
+
+Cloud Build (`check`, `builds`, `deploy`) is deprecated. The commands below remain available in this version.
 
 ## scwrap deployments
 

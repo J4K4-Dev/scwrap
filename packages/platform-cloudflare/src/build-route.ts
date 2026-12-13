@@ -82,7 +82,7 @@ const Built = Schema.Struct({
   force: Schema.optionalKey(Schema.Boolean),
 });
 
-interface SandboxIdentity {
+export interface SandboxIdentity {
   readonly id: string | null;
   readonly maxRunDuration: number | null;
   readonly revision: string | null;

@@ -1,9 +1,11 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
-import { Scraper } from "@scwrap/domain";
-import { Effect, Redacted, Ref, Schema, Stream } from "effect";
+import { Connection, Scraper } from "@scwrap/domain";
+import { Effect, Layer, Redacted, Ref, Schema, Stream } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import { Collection, Deployment, Folder } from "../../deploy/src/index.js";
 import { ClientFailure, createClient } from "../src/index.js";
+import type { Requirements } from "../src/index.js";
 
 const definition = Scraper.make("numbers", {
   error: Schema.Never,
@@ -31,6 +33,140 @@ const record = {
 };
 
 describe("typed client", () => {
+  const worker = Deployment.worker({
+    implementation: Scraper.layer(definition, ({ limit }) =>
+      Stream.succeed({ price: limit })
+    ),
+    module: import.meta.url,
+    scraper: definition,
+    services: Layer.empty,
+  });
+
+  const prices = Deployment.worker({
+    implementation: Scraper.layer(definition, ({ limit }) =>
+      Effect.as(Connection.of("firecrawl"), [{ price: limit }])
+    ),
+    module: import.meta.url,
+    scraper: definition,
+    services: Layer.empty,
+  });
+
+  const other = Scraper.make("numbers", {
+    error: Schema.Never,
+    input: Schema.Boolean,
+    output: Schema.String,
+  });
+
+  const names = Deployment.worker({
+    implementation: Scraper.layer(other, () => Stream.succeed("one")),
+    module: import.meta.url,
+    scraper: other,
+    services: Connection.layer("browser-run", "default", () => Layer.empty),
+  });
+
+  const archive = Folder.make("archive", [worker]);
+  const entries = [prices, archive] as const;
+  const current = Folder.make("current", entries);
+  const history = Folder.make("history", [names]);
+  const folders = [current, history] as const;
+  const shop = Collection.make("shop", folders);
+
+  it.effect(
+    "selects imported subtrees without changing their paths or schemas",
+    () =>
+      Effect.gen(function* selections() {
+        const client = yield* createClient(connection, {
+          all: [shop],
+          now: [shop, current],
+          previous: [shop, current, archive],
+        });
+
+        expectTypeOf<keyof typeof client.now>().toEqualTypeOf<
+          "numbers" | "archive"
+        >();
+        expectTypeOf(client.now.numbers.stream)
+          .parameter(0)
+          .toEqualTypeOf<{ readonly limit: string }>();
+        expectTypeOf<
+          Stream.Success<ReturnType<typeof client.now.numbers.stream>>
+        >().toEqualTypeOf<{ readonly price: number }>();
+        expectTypeOf(client.all.history.numbers.stream)
+          .parameter(0)
+          .toEqualTypeOf<boolean>();
+        expectTypeOf<
+          Requirements<typeof client.all.history.numbers>
+        >().toEqualTypeOf<Connection<"browser-run">>();
+        expectTypeOf<Requirements<typeof client.now>>().toEqualTypeOf<
+          Connection<"firecrawl">
+        >();
+        expectTypeOf<Requirements<typeof client.previous>>().toBeNever();
+        expectTypeOf<Requirements<typeof client>>().toEqualTypeOf<
+          Connection<"browser-run"> | Connection<"firecrawl">
+        >();
+
+        const scraper = "shop/current/archive/numbers";
+
+        const http = HttpClient.make((request, url) => {
+          const list = request.method === "GET";
+          expect(url.pathname).toBe(
+            `/scrapers/shop%2Fcurrent%2Farchive%2Fnumbers/${list ? "runs" : "run"}`
+          );
+          const result = { ...record, scraper };
+
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json(
+                list ? { nextCursor: null, runs: [result] } : result
+              )
+            )
+          );
+        });
+
+        yield* client.previous.numbers
+          .start(record.input)
+          .pipe(Effect.provideService(HttpClient.HttpClient, http));
+        yield* client.all.current.archive.numbers
+          .runs()
+          .pipe(Effect.provideService(HttpClient.HttpClient, http));
+
+        const failure = yield* client.now.numbers.result(record.resultId).pipe(
+          Effect.flip,
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({ ...record, scraper })
+                )
+              )
+            )
+          )
+        );
+
+        expect(failure.reason).toBe("Result identity mismatch");
+      })
+  );
+
+  it.effect("rejects skipped and unrelated folders", () =>
+    Effect.gen(function* invalidPaths() {
+      const skipped = yield* createClient(connection, {
+        // @ts-expect-error -- archive is not directly under shop
+        bad: [shop, archive],
+      }).pipe(Effect.flip);
+
+      expect(skipped.reason).toContain("shop/archive");
+
+      const unrelated = yield* createClient(connection, {
+        // @ts-expect-error -- history is not under current
+        bad: [shop, current, history],
+      }).pipe(Effect.flip);
+
+      expect(unrelated.reason).toContain("shop/current/history");
+    })
+  );
+
   it.effect(
     "decodes streamed rows and rejects invalid or truncated stored output",
     () =>

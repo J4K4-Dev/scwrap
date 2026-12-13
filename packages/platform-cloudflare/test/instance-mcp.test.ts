@@ -232,6 +232,56 @@ it.effect(
     }).pipe(Effect.provide(NodeCrypto.layer))
 );
 
+it.effect(
+  "uses the full Collection path even when a legacy Scraper has the same name",
+  () =>
+    Effect.gen(function* collectionPath() {
+      const { installed, withRelease } = yield* harness;
+      const scraperId = "sport/winter/league/shop";
+
+      const catalog = {
+        ...installed,
+        [scraperId]: {
+          ...installed.shop,
+          identity: { ...installed.shop.identity, id: scraperId },
+        },
+      };
+
+      const { env } = yield* withRelease(catalog, true);
+
+      const call = (
+        name: string,
+        args: Schema.Json,
+        releases: typeof installed
+      ) =>
+        serveInstanceMcp(
+          releases,
+          "generation",
+          message("tools/call", { arguments: args, name }, name),
+          env
+        ).pipe(Effect.flatMap(reply));
+
+      const args = { input: { multiplier: 2 }, scraperId };
+      expect(
+        (yield* call("get_scraper", { scraperId }, catalog)).structuredContent
+      ).toMatchObject({ id: scraperId });
+      expect(
+        (yield* call("run_scraper", args, catalog)).structuredContent
+      ).toMatchObject({ result: { scraper: scraperId, status: "completed" } });
+      expect((yield* call("run_scraper", args, installed)).isError).toBe(true);
+      expect(
+        (yield* call("get_scraper", { scraperId }, installed)).isError
+      ).toBe(true);
+      expect(
+        (yield* call("list_runs", { scraperId }, installed)).structuredContent
+      ).toMatchObject({ runs: [{ scraper: scraperId }] });
+      expect(
+        (yield* call("list_runs", { scraperId: "shop" }, installed))
+          .structuredContent
+      ).toMatchObject({ runs: [] });
+    }).pipe(Effect.provide(NodeCrypto.layer))
+);
+
 it.effect("discovers dynamic schemas and reads a connected run by ID", () =>
   Effect.gen(function* connectedRun() {
     const { call, fetch } = yield* harness;

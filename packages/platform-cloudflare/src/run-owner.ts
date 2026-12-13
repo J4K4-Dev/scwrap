@@ -51,9 +51,11 @@ export class RunOwnerFailure extends Schema.TaggedError<RunOwnerFailure>()(
 ) {}
 
 export const RunStart = Schema.Struct({
+  deployedBy: Schema.optionalKey(Schema.NullOr(Schema.String)),
   digest: Schema.String,
   input: Schema.Json,
   resultId: Schema.String,
+  revision: Schema.optionalKey(Schema.String),
   scraper: Schema.String,
   startedAt: Schema.Finite,
   tokenName: Schema.String.pipe(
@@ -843,9 +845,21 @@ export const runOwner = (
       return;
     }
 
-    const spec = Object.hasOwn(installed, run.scraper)
+    const current = Object.hasOwn(installed, run.scraper)
       ? installed[run.scraper]
       : undefined;
+
+    const spec =
+      run.revision === undefined
+        ? current
+        : {
+            deployedBy: run.deployedBy,
+            identity: {
+              digest: run.digest,
+              id: run.scraper,
+              revision: run.revision,
+            },
+          };
 
     if (spec?.identity.digest !== run.digest && checked < releaseChecks) {
       yield* storage.write({

@@ -1,6 +1,8 @@
 # Deployment SDK
 
-`@scwrap/deploy` is a private workspace package. Nothing is published and no registry is needed. The root entry contains runtime descriptors and catalog generation; `/client` alone contains the Node bundler and authenticated upload client. The SDK has no source-specific scraper imports.
+`@scwrap/deploy` exports `Collection`, `Folder` and `Deployment`. The Node bundler and authenticated upload client live in `/client`. The SDK has no source-specific scraper imports.
+
+Export Collections from `index.ts` and run `scwrap build --out sport.scwrap`, then `scwrap install ./sport.scwrap`. Each leaf is a `Deployment.worker` default export. Installation replaces all paths in `sport` together. Restore its previous package with `scwrap install --rollback sport`. See [Collections and bundles](https://scwrap.dev/deploy/cli#collections-and-bundles) for GitHub sources and private repositories. Cloud Build (`check`, `deploy` and `builds`) is deprecated but still available.
 
 ## Compose and build
 

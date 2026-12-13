@@ -87,7 +87,12 @@ export const resultsIn = (
     Ref.get(objects).pipe(
       Effect.map((stored) => {
         const matching = [...stored.keys()]
-          .filter((key) => key.startsWith(prefix) && key > (cursor ?? ""))
+          .filter(
+            (key) =>
+              key.startsWith(prefix) &&
+              !key.includes("/", prefix.length) &&
+              key > (cursor ?? "")
+          )
           .toSorted();
 
         const keys = matching.slice(0, limit);

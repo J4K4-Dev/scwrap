@@ -46,14 +46,9 @@ const make = <
     })
   );
 
-const scraperRpc = <
-  Tag extends string,
-  Input extends Schema.Top,
-  Output extends Schema.Top,
-  Error extends Schema.Top,
->(
-  definition: ScraperDefinition<Tag, Input, Output, Error>
-) =>
+const scraperRpc = <R>(definition: {
+  readonly requests: ReadonlyMap<string, R>;
+}) =>
   Effect.fromNullishOr(definition.requests.values().next().value).pipe(
     Effect.orDie
   );

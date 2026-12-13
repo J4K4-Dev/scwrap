@@ -119,7 +119,9 @@ export default Deployment.worker({
 
 A file may import effect and its subpaths, ${buildSdks.map((sdk) => `@scwrap/${sdk}`).join(", ")} and their subpaths, the curated packages (${curated}), and its own .ts files by relative path. Any other import fails the build.
 
-A Scraper's ID on the instance is its plain name: Scraper.make("hn-top", …) becomes hn-top. All Scrapers share one list per instance, and every token can run and update every one, so name a Scraper for what it scrapes and check list_scrapers before picking a new name: deploying a name that is installed replaces that Scraper. To change an existing Scraper, start from get_scraper_source, edit the files and deploy them with deploy_scraper under the same name.
+Use the exact ID from list_scrapers. A Collection Scraper's ID includes the full path, such as sport/league/table. If that path disappears, check list_scrapers again. The plain name table can refer to a different Scraper. Update Collection Scrapers through their bundle.
+
+The source build tools below deploy legacy Scrapers by plain name: Scraper.make("hn-top", …) becomes hn-top. Check list_scrapers before choosing a name because deploying an installed name replaces that Scraper.
 
 To fix or change a Scraper that is already deployed, start from its deployed source: get_scraper_source returns the files and entry its Release was built from, and with a digest an earlier Release's, such as the one a failed run's result record names. Edit those files and check them; do not rewrite the Scraper from its schemas. It needs read access to the Scraper. A Release deployed before the instance kept sources has none; redeploying it keeps it from then on.
 

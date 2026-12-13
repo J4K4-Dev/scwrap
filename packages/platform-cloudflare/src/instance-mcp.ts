@@ -4,7 +4,7 @@ import {
   ScraperCatalog,
   ScraperDetails,
 } from "@scwrap/client/protocol";
-import { ScraperSource } from "@scwrap/deploy/protocol";
+import { ScraperId, ScraperSource } from "@scwrap/deploy/protocol";
 import {
   Deferred,
   Effect,
@@ -53,12 +53,9 @@ export class McpFailure extends Schema.TaggedError<McpFailure>()("McpFailure", {
 
 const resultId = Schema.String.check(Schema.isPattern(/^[\w-]+$/u));
 
-const scraperId = Schema.String.check(
-  Schema.isPattern(
-    /^(?:[a-z0-9][a-z0-9-]{0,38}\/)?[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u
-  )
-).annotate({
-  description: "The Scraper's ID, its plain name, such as earthquakes.",
+const scraperId = ScraperId.annotate({
+  description:
+    "The full Scraper path from list_scrapers, such as sport/league/table, or a legacy name such as earthquakes.",
 });
 
 const pageItems = 100;
@@ -475,7 +472,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
           if (spec === undefined) {
             return yield* new McpFailure({
               code: "unknown_scraper",
-              reason: unknownScraperMessage(installed, id),
+              reason: unknownScraperMessage(id),
               status: 404,
             });
           }
@@ -510,7 +507,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
           if (spec === undefined) {
             return yield* new McpFailure({
               code: "unknown_scraper",
-              reason: unknownScraperMessage(installed, id),
+              reason: unknownScraperMessage(id),
               status: 404,
             });
           }

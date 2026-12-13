@@ -18,9 +18,11 @@ import { Argument, Command, Flag, Prompt } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
+import { buildBundle } from "./bundle.js";
 import { collectSource, createDeployer, Instance } from "./client.js";
 import {
   BuildRequest,
+  BundlePackage,
   ConnectionName,
   ConnectionProvider,
   connectionKey,
@@ -459,7 +461,7 @@ const deploy = Command.make(
   }, Effect.scoped)
 ).pipe(
   Command.withDescription(
-    "Build selected releases or .ts files on the instance and deploy all changes together through a journal"
+    "Deprecated Cloud Build: build selected releases or .ts files on the instance and deploy through a journal. Use build and install instead."
   )
 );
 
@@ -478,7 +480,7 @@ const check = Command.make(
   })
 ).pipe(
   Command.withDescription(
-    "Typecheck and build a Release file and the local files it imports on the instance, without deploying it"
+    "Deprecated Cloud Build: typecheck and build a Release file on the instance without deploying it"
   )
 );
 
@@ -1026,10 +1028,8 @@ const providerArgument = Argument.Literals(
 );
 
 const readKey = Effect.fn("DeploymentCli.readKey")(function* readKey(
-  provider: typeof ConnectionProvider.Type
+  asked: string | null
 ) {
-  const asked = connectionKey[provider];
-
   if (asked === null) {
     return "";
   }
@@ -1107,7 +1107,7 @@ const connect = Command.make(
   },
   Effect.fn(function* connect({ name, provider, settings }) {
     const { client } = yield* deployer();
-    const key = yield* readKey(provider);
+    const key = yield* readKey(connectionKey[provider]);
 
     const secret = {
       ...settings,
@@ -1223,8 +1223,165 @@ const secrets = Command.make("secrets").pipe(
   Command.withSubcommands([setSecret])
 );
 
+const build = Command.make(
+  "build",
+  { out: Flag.String("out") },
+  Effect.fn(function* build({ out }) {
+    const fs = yield* FileSystem.FileSystem;
+    const bundle = yield* buildBundle("index.ts");
+    yield* fs.writeFileString(out, JSON.stringify(bundle));
+    yield* Console.log(`${out}: ${bundle.bundles.length} bundles`);
+  })
+).pipe(
+  Command.withDescription("Bundle the Collections exported by index.ts locally")
+);
+
+const sources = Command.make("sources").pipe(
+  Command.withSubcommands([
+    Command.make(
+      "update-token",
+      { clear: Flag.Boolean("clear").pipe(Flag.withDefault(false)) },
+      Effect.fn(function* updateToken({ clear }) {
+        const { client } = yield* deployer();
+
+        const token = clear
+          ? null
+          : Redacted.make(
+              yield* readKey("GitHub token for public repositories (read-only)")
+            );
+
+        yield* Console.log(JSON.stringify(yield* client.setUpdateToken(token)));
+      })
+    ).pipe(
+      Command.withDescription(
+        "Set the instance's GitHub read token for public update checks from a hidden prompt or stdin, or remove it with --clear"
+      )
+    ),
+    Command.make(
+      "add",
+      {
+        connection: Flag.optional(Flag.String("connection")),
+        name: Argument.String("name").pipe(Argument.withSchema(ConnectionName)),
+        repository: Argument.String("github:owner/repo"),
+      },
+      Effect.fn(function* addSource({ name, repository, connection: github }) {
+        if (!repository.startsWith("github:")) {
+          return yield* new DeploymentFailure({
+            reason: "Expected github:owner/repo",
+          });
+        }
+
+        const { client } = yield* deployer();
+
+        const added = yield* client.addSource({
+          name,
+          repository: repository.slice("github:".length),
+          ...(Option.isSome(github) ? { connection: github.value } : undefined),
+        });
+
+        return yield* Console.log(JSON.stringify(added));
+      })
+    ).pipe(
+      Command.withDescription(
+        "Register a GitHub repository and issue or rotate its deploy token. Keep the output private."
+      )
+    ),
+  ])
+);
+
+const install = Command.make(
+  "install",
+  {
+    name: Flag.optional(
+      Flag.String("name").pipe(Flag.withSchema(ConnectionName))
+    ),
+    rollback: Flag.Boolean("rollback").pipe(Flag.withDefault(false)),
+    target: Argument.String("file-or-source@commit"),
+  },
+  Effect.fn(function* install({ target, name, rollback: restore }) {
+    const { client } = yield* deployer();
+    const path = yield* Path.Path;
+    const random = yield* SecureRandom.SecureRandom;
+    const local = !restore && target.endsWith(".scwrap");
+    const at = target.lastIndexOf("@");
+
+    if (
+      !local &&
+      (Option.isSome(name) ||
+        (!restore && (at < 1 || !/^[a-f0-9]{40}$/u.test(target.slice(at + 1)))))
+    ) {
+      return yield* new DeploymentFailure({
+        reason:
+          "Use a .scwrap file, source@<full commit SHA>, or --rollback <installation>. --name applies only to files.",
+      });
+    }
+
+    const sourceName = restore ? target : target.slice(0, at);
+
+    const installation = yield* Schema.decodeEffect(ConnectionName)(
+      local
+        ? Option.getOrElse(name, () => path.basename(target, ".scwrap"))
+        : sourceName
+    );
+
+    const { generation } = yield* client.readDeployments();
+
+    const command = {
+      deploymentId: yield* random.uuidV4(),
+      expectedGeneration: generation,
+      installation,
+    };
+
+    const remote = restore
+      ? { rollbackInstallation: true as const }
+      : { commit: target.slice(at + 1) };
+
+    const fields = local
+      ? { package: yield* readJson(target, BundlePackage) }
+      : remote;
+
+    const status = yield* client.install({ ...command, ...fields });
+    yield* Console.log(JSON.stringify({ installation, ...status }));
+
+    if (status.status === "pending") {
+      return yield* new DeploymentFailure({
+        reason: `Pending; check scwrap deployments get ${status.deploymentId}`,
+      });
+    }
+
+    return yield* Effect.void;
+  })
+).pipe(
+  Command.withDescription(
+    "Replace an entire installation from a package or GitHub Release, or restore its previous version"
+  )
+);
+
+const update = Command.make(
+  "update",
+  {
+    check: Flag.Boolean("check"),
+    name: Argument.String("source").pipe(Argument.withSchema(ConnectionName)),
+  },
+  Effect.fn(function* update({ name, check: checkOnly }) {
+    if (!checkOnly) {
+      return yield* new DeploymentFailure({
+        reason: "Use --check to compare published commits without installing",
+      });
+    }
+
+    const { client } = yield* deployer();
+
+    return yield* Console.log(JSON.stringify(yield* client.checkUpdate(name)));
+  })
+);
+
 export const command = root.pipe(
   Command.withSubcommands([
+    build,
+    install,
+    sources,
+    update,
     list,
     check,
     builds,

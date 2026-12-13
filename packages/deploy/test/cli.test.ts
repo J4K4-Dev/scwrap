@@ -23,7 +23,12 @@ import { build } from "esbuild";
 
 import { command } from "../src/cli.js";
 import { buildSharedModule, createDeployer } from "../src/client.js";
-import { BuildBatch, BuildRequest, sharedImportsOf } from "../src/protocol.js";
+import {
+  BuildBatch,
+  BuildRequest,
+  InstallationRequest,
+  sharedImportsOf,
+} from "../src/protocol.js";
 
 const run = Command.runWith(command, { renderErrors: false, version: "0.1.0" });
 
@@ -1091,6 +1096,76 @@ it.effect(
       );
 
       expect(again.message).toContain("already exists");
+    }).pipe(
+      Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+      Effect.provideService(ConfigProvider.ConfigProvider, environment)
+    )
+);
+
+it.effect(
+  "installs files and commits without requiring the rollback flag",
+  () =>
+    Effect.gen(function* installationCommands() {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const file = `${directory}/sport.scwrap`;
+      const pkg = { bundles: [], collections: ["football"], version: 1 };
+      yield* fs.writeFileString(file, JSON.stringify(pkg));
+      const posted: (typeof InstallationRequest.Type)[] = [];
+
+      const http = HttpClient.make((request) =>
+        Effect.gen(function* respond() {
+          if (request.method === "GET") {
+            return yield* answer(request, {
+              generation: initialGeneration,
+              releases: [],
+            });
+          }
+
+          expect(request.url).toBe(
+            "https://instance.example/base/installations"
+          );
+
+          if (!Predicate.isTagged(request.body, "Uint8Array")) {
+            return yield* Effect.die("Missing installation body");
+          }
+
+          const installation = yield* Schema.decodeEffect(
+            Schema.fromJsonString(InstallationRequest)
+          )(new TextDecoder().decode(request.body.body)).pipe(Effect.orDie);
+
+          posted.push(installation);
+
+          return yield* answer(request, {
+            deploymentId: installation.deploymentId,
+            generation: alphaGeneration,
+            status: "active",
+          });
+        })
+      );
+
+      const commit = "c".repeat(40);
+
+      for (const args of [
+        [file],
+        [`sport@${commit}`],
+        ["--rollback", "sport"],
+      ]) {
+        yield* run(["install", ...args]).pipe(
+          Effect.provideService(HttpClient.HttpClient, http)
+        );
+      }
+
+      const target = {
+        expectedGeneration: initialGeneration,
+        installation: "sport",
+      };
+
+      expect(posted).toMatchObject([
+        { ...target, package: pkg },
+        { ...target, commit },
+        { ...target, rollbackInstallation: true },
+      ]);
     }).pipe(
       Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
       Effect.provideService(ConfigProvider.ConfigProvider, environment)

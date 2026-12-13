@@ -9,6 +9,8 @@ import {
   ConnectionSecret,
   connectionKey,
   DeploymentCommand as ScraperDeploymentCommand,
+  InstallCommand,
+  InstallationRollbackCommand,
   PlatformCommand,
   PlatformRelease,
   PlatformRollbackCommand,
@@ -22,6 +24,7 @@ import {
   TokenName,
   UserName,
   UsersCommand,
+  validateBundle,
 } from "@scwrap/deploy/protocol";
 import {
   Clock,
@@ -37,9 +40,12 @@ import { Base64Url } from "effect/encoding";
 
 import { bootstrapAdmin, usersOf } from "./bearer.js";
 import { connectionBinding } from "./connection-binding.js";
+import { DeploymentError } from "./deployment-error.js";
+import { githubSources } from "./github-sources.js";
 
 export interface Caller {
   readonly admin: boolean;
+  readonly githubSource?: string;
   readonly name: string;
   readonly user: string;
 }
@@ -63,10 +69,7 @@ const Migration = Schema.Struct({
 
 const bootstrapMigrationTag = "v1";
 
-export class DeploymentError extends Schema.TaggedError<DeploymentError>()(
-  "DeploymentError",
-  { message: Schema.String, status: Schema.Int }
-) {}
+export { DeploymentError } from "./deployment-error.js";
 
 export interface DeploymentStore<R = never> {
   readonly get: (
@@ -200,6 +203,8 @@ const connectBody = (link: typeof StoredLink.Type, key?: string) =>
 
 const DeploymentCommand = Schema.Union([
   BatchCommand,
+  InstallCommand,
+  InstallationRollbackCommand,
   ScraperDeploymentCommand,
   PlatformCommand,
   RemovalCommand,
@@ -215,6 +220,7 @@ const InstalledIdentity = Schema.Struct({
   deploymentId: Schema.optionalKey(Schema.String),
   forkedFrom: Schema.optionalKey(Schema.Json),
   id: Schema.String,
+  installation: Schema.optionalKey(Schema.String),
   sharing: Schema.optionalKey(Schema.String),
 });
 
@@ -238,9 +244,23 @@ const deployedFields = (release: typeof InstalledIdentity.Type) => ({
   deploymentId: release.deploymentId ?? null,
 });
 
+const Snapshot = Schema.Struct({
+  package: InstallCommand.fields.package,
+  source: InstallCommand.fields.source,
+});
+
+const Installation = Schema.Struct({
+  collections: Schema.Array(Schema.String),
+  digest: Schema.String,
+  name: Schema.String,
+  previous: Schema.optionalKey(Schema.String),
+  source: InstallCommand.fields.source,
+});
+
 const Manifest = Schema.Struct({
   access: Schema.optionalKey(Schema.String),
   generation: Schema.NullOr(Schema.String),
+  installations: Schema.optionalKey(Schema.Array(Installation)),
   migrationTag: Schema.optionalKey(Schema.NonEmptyString),
   platformKey: Schema.String,
   releases: Schema.Array(InstalledIdentity),
@@ -643,17 +663,23 @@ const plannedAccess = (
 
 const bareId = (id: string) => id.slice(id.lastIndexOf("/") + 1);
 
+const rootOf = (id: string) => id.split("/", 1)[0] ?? id;
+
 const flattened = (active: typeof Manifest.Type | undefined) => {
   const releases = active?.releases ?? [];
 
+  const legacy = releases.filter(
+    (release) => release.installation === undefined
+  );
+
   const taken = (name: string) =>
-    releases.filter((release) => bareId(release.id) === name).length > 1;
+    legacy.filter((release) => bareId(release.id) === name).length > 1;
 
   const idOf = (id: string) => (taken(bareId(id)) ? id : bareId(id));
 
   return releases.map((release) => ({
     ...Struct.omit(release, ["forkedFrom", "sharing"]),
-    id: idOf(release.id),
+    id: release.installation === undefined ? idOf(release.id) : release.id,
   }));
 };
 
@@ -665,7 +691,10 @@ const adminOnlyAllowed = (
 ) =>
   caller === null ||
   caller.admin ||
-  !["users", "platform", "rollbackPlatform"].some((field) =>
+  ("package" in command &&
+    command.source !== undefined &&
+    caller.githubSource === command.installation) ||
+  !["users", "platform", "rollbackPlatform", "installation"].some((field) =>
     Object.hasOwn(command, field)
   );
 
@@ -687,7 +716,8 @@ const plannedManifest = Effect.fnUntraced(function* plannedManifest(
   platformKey: string,
   releases: typeof Manifest.Type.releases,
   text: string | undefined,
-  migrationTag: string
+  migrationTag: string,
+  installations: readonly (typeof Installation.Type)[]
 ) {
   let manifest: typeof Manifest.Type = {
     generation: yield* deploymentDigest(
@@ -695,12 +725,17 @@ const plannedManifest = Effect.fnUntraced(function* plannedManifest(
         platformKey,
         releases,
         ...(text === undefined ? [] : [text]),
+        ...(installations.length === 0 ? [] : [installations]),
       ])
     ),
     platformKey,
     releases,
     versionId: null,
   };
+
+  if (installations.length > 0) {
+    manifest = { ...manifest, installations };
+  }
 
   if (text !== undefined) {
     manifest = { ...manifest, access: text };
@@ -760,7 +795,10 @@ export const deploymentService = Effect.fn("deploymentService")(
         }
 
         for (const release of flattened(previous)) {
-          if (next.releases.some((kept) => sameIdentity(kept, release))) {
+          if (
+            release.installation !== undefined ||
+            next.releases.some((kept) => sameIdentity(kept, release))
+          ) {
             continue;
           }
 
@@ -927,12 +965,140 @@ export const deploymentService = Effect.fn("deploymentService")(
       Effect.map((entries) => entries ?? [])
     );
 
+    const snapshot = Effect.fn("Deployment.snapshot")(function* snapshot(
+      hash: string
+    ) {
+      return yield* decode(
+        Snapshot,
+        yield* verifiedArtifact(
+          artifacts,
+          `installations/${hash}.json`,
+          hash,
+          "Installation package missing"
+        )
+      );
+    });
+
+    const planInstallation = Effect.fn("Deployment.planInstallation")(
+      function* planInstallation(
+        command:
+          | typeof InstallCommand.Type
+          | typeof InstallationRollbackCommand.Type,
+        installed: readonly (typeof InstalledIdentity.Type)[],
+        installations: readonly (typeof Installation.Type)[],
+        stamp: DeploymentStamp
+      ) {
+        const name = command.installation;
+        const current = installations.find((entry) => entry.name === name);
+        const others = installations.filter((entry) => entry.name !== name);
+
+        const releases = installed.filter(
+          (entry) => entry.installation !== name
+        );
+
+        let next: typeof Snapshot.Type;
+
+        if ("package" in command) {
+          next = Struct.pick(command, ["package", "source"]);
+        } else {
+          if (current?.previous === undefined) {
+            return yield* invalid(
+              `No earlier installation ${name} is recorded`,
+              404
+            );
+          }
+
+          next = yield* snapshot(current.previous);
+        }
+
+        if (
+          current !== undefined &&
+          current.source?.repository !== next.source?.repository
+        ) {
+          return yield* invalid(
+            `Installation ${name} belongs to a different source`,
+            409
+          );
+        }
+
+        yield* validateBundle(next.package).pipe(
+          Effect.mapError((error) => invalid(error.reason))
+        );
+        const { bundles, collections } = next.package;
+
+        const occupied = new Set([
+          ...others.flatMap((entry) => entry.collections),
+          ...releases.map(({ id }) => rootOf(id)),
+        ]);
+
+        for (const collection of collections) {
+          if (occupied.has(collection)) {
+            return yield* invalid(
+              `Collection ${collection} is already in use`,
+              409
+            );
+          }
+        }
+
+        for (const { artifact, path } of bundles) {
+          releases.push({
+            ...stamped(yield* retainRelease(artifact, path, artifacts), stamp),
+            installation: name,
+          });
+        }
+
+        const text = JSON.stringify(next);
+        const hash = yield* deploymentDigest(text);
+        yield* artifacts.put(`installations/${hash}.json`, text);
+
+        const previous =
+          current?.digest === hash ? current.previous : current?.digest;
+
+        const entry = {
+          ...Struct.pick(next, ["source"]),
+          collections,
+          digest: hash,
+          name,
+        };
+
+        others.push(previous === undefined ? entry : { ...entry, previous });
+
+        return {
+          installations: others.toSorted((a, b) =>
+            a.name.localeCompare(b.name)
+          ),
+          releases: releases.toSorted((a, b) => a.id.localeCompare(b.id)),
+        };
+      }
+    );
+
     const plannedReleases = Effect.fn("Deployment.plannedReleases")(
       function* plannedReleases(
         command: typeof DeploymentCommand.Type,
-        installed: readonly (typeof InstalledIdentity.Type)[],
+        active: typeof Manifest.Type | undefined,
         stamp: DeploymentStamp
       ) {
+        const installed = flattened(active);
+        const installations = active?.installations ?? [];
+
+        if ("installation" in command) {
+          return yield* planInstallation(
+            command,
+            installed,
+            installations,
+            stamp
+          );
+        }
+
+        const reserved = new Set(
+          installations.flatMap((entry) => entry.collections)
+        );
+
+        const checkLegacy = (id: string) =>
+          reserved.has(rootOf(id))
+            ? invalid(`Update the complete installation for ${id}`, 409)
+            : Effect.void;
+
         const current = (id: string) =>
           installed.find((release) => release.id === id);
 
@@ -951,6 +1117,7 @@ export const deploymentService = Effect.fn("deploymentService")(
 
           for (const entry of entries) {
             const { id } = entry.artifact;
+            yield* checkLegacy(id);
 
             if (seen.has(id)) {
               return yield* invalid(`Duplicate Release ${id}`);
@@ -967,21 +1134,26 @@ export const deploymentService = Effect.fn("deploymentService")(
             );
           }
 
-          return sorted();
+          return { installations, releases: sorted() };
         }
 
         if ("remove" in command) {
           const { remove } = command;
+          yield* checkLegacy(remove);
 
           if (current(remove) === undefined) {
             return yield* invalid(`${remove} is not installed`, 404);
           }
 
-          return installed.filter((release) => release.id !== remove);
+          return {
+            installations,
+            releases: installed.filter((release) => release.id !== remove),
+          };
         }
 
         if ("rollback" in command) {
           const { rollback } = command;
+          yield* checkLegacy(rollback);
 
           const restored = yield* rolledBackRelease(
             rollback,
@@ -991,10 +1163,10 @@ export const deploymentService = Effect.fn("deploymentService")(
 
           updated.set(restored.id, stamped(restored, stamp));
 
-          return sorted();
+          return { installations, releases: sorted() };
         }
 
-        return [...installed];
+        return { installations, releases: installed };
       }
     );
 
@@ -1246,6 +1418,12 @@ export const deploymentService = Effect.fn("deploymentService")(
     ) {
       const command = yield* decode(DeploymentCommand, body);
 
+      if (!adminOnlyAllowed(command, caller)) {
+        return yield* refused(
+          "Only an admin changes the platform, users or installations"
+        );
+      }
+
       if (!/^[a-zA-Z0-9_-]{1,100}$/u.test(command.deploymentId)) {
         return yield* invalid("Invalid deploymentId");
       }
@@ -1294,17 +1472,15 @@ export const deploymentService = Effect.fn("deploymentService")(
         );
       }
 
-      if (!adminOnlyAllowed(command, caller)) {
-        return yield* refused(
-          "Only an admin changes the platform or the users"
-        );
-      }
-
-      const releases = yield* plannedReleases(command, flattened(active), {
-        deployedAt: yield* Clock.currentTimeMillis,
-        deployedBy: caller?.name ?? null,
-        deploymentId: command.deploymentId,
-      });
+      const { releases, installations } = yield* plannedReleases(
+        command,
+        active,
+        {
+          deployedAt: yield* Clock.currentTimeMillis,
+          deployedBy: caller?.name ?? null,
+          deploymentId: command.deploymentId,
+        }
+      );
 
       const target = yield* platformOf(artifacts, platformKey);
 
@@ -1335,7 +1511,8 @@ export const deploymentService = Effect.fn("deploymentService")(
         platformKey,
         releases,
         plannedAccess(command, active),
-        migrationTag
+        migrationTag,
+        installations
       );
 
       const prepared: typeof Intent.Type = {
@@ -1977,6 +2154,18 @@ export const deploymentService = Effect.fn("deploymentService")(
           };
         })
       ),
+      installation: (name: string) =>
+        lock.withPermit(
+          Effect.gen(function* installation() {
+            const active = yield* read("active", Manifest);
+
+            const found = active?.installations?.find(
+              (entry) => entry.name === name
+            );
+
+            return found === undefined ? null : yield* snapshot(found.digest);
+          })
+        ),
       issueToken: (
         caller: Caller,
         user: string,
@@ -1993,6 +2182,7 @@ export const deploymentService = Effect.fn("deploymentService")(
         lock.withPermit(revokeToken(caller, user, label)),
       rotate: (name: string, value: string | null) =>
         lock.withPermit(rotate(name, value)),
+      sources: githubSources(state),
       status: (id: string) =>
         lock.withPermit(
           Effect.gen(function* status() {
