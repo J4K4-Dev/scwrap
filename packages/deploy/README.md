@@ -37,7 +37,6 @@ pnpm scwrap rollback <scraper-id> [revision]
 pnpm scwrap platform rollback [platform-digest]
 pnpm scwrap users list | add <name> [--admin] | apply <file>
 pnpm scwrap tokens create | revoke <name>
-pnpm scwrap aliases clear
 ```
 
 `check` and `deploy` build on the instance. The CLI sends each Release's source and local TypeScript imports to `POST /builds` and polls `GET /builds/<buildId>` until the build ends. The CLI installs no toolchain. `check <file.ts>` and `deploy <file.ts>` take a Release file directly. A Release is installed under its plain name, one list per instance that every token may update ([One-file Scrapers](https://scwrap.dev/deploy/one-file), [What the CLI sends](https://scwrap.dev/deploy/cli#what-the-cli-sends)).

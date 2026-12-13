@@ -157,7 +157,7 @@ describe("HttpApi definitions against today's handlers", () => {
         { digest: release.digest, id: "numbers", revision: "v1" },
       ]);
 
-      const replaced = yield* api.deployments.deploy({
+      yield* api.deployments.deploy({
         payload: {
           artifact: yield* artifact("numbers", "v2"),
           deploymentId: "numbers-2",
@@ -169,15 +169,6 @@ describe("HttpApi definitions against today's handlers", () => {
         [{ deploymentId: "numbers-1", revision: "v1" }]
       );
 
-      expect(
-        yield* api.deployments.deployPlatform({
-          payload: {
-            clearAliases: true,
-            deploymentId: "clear-1",
-            expectedGeneration: replaced.generation,
-          },
-        })
-      ).toMatchObject({ deploymentId: "clear-1", status: "active" });
       expect(
         yield* api.deployments.checkPlatform({
           payload: "export const sdk=1",
@@ -567,7 +558,6 @@ describe("HttpApi definitions against today's handlers", () => {
 
       const env: RuntimeEnvironment = {
         RESULTS: results,
-        aliases: { "christof/numbers": "numbers" },
         owners: owned.owners,
         runTokens: yield* admin(),
         sandbox: owned.sandbox,
@@ -639,13 +629,7 @@ describe("HttpApi definitions against today's handlers", () => {
         query: { limit: 10 },
       });
 
-      expect(listed.runs).toStrictEqual([result]);
-      expect(
-        yield* api.runs.list({
-          params: scraper,
-          query: { cursor: listed.nextCursor ?? "", limit: 10 },
-        })
-      ).toStrictEqual({ nextCursor: null, runs: [] });
+      expect(listed).toStrictEqual({ nextCursor: null, runs: [result] });
 
       expect(
         yield* Effect.flip(api.runs.source({ params: scraper, query: {} }))
@@ -691,15 +675,14 @@ describe("HttpApi definitions against today's handlers", () => {
         status: 401,
       });
 
-      const short = (path: string, init: RequestInit = {}, against = env) =>
+      const short = (path: string) =>
         serveRuntimeRequest(
           installed,
           "generation-v1",
           new Request(`${baseUrl}${path}`, {
-            ...init,
             headers: { authorization: "Bearer anna-secret" },
           }),
-          against
+          env
         ).pipe(
           Effect.provide(NodeCrypto.layer),
           Effect.flatMap((response) =>
@@ -709,20 +692,6 @@ describe("HttpApi definitions against today's handlers", () => {
           )
         );
 
-      expect(yield* short("/scrapers/christof/numbers")).toMatchObject({
-        body: { id: "numbers" },
-        status: 200,
-      });
-      expect(yield* short("/scrapers/christof%2Fnumbers/runs")).toMatchObject({
-        body: { runs: [{ resultId: started.resultId }] },
-        status: 200,
-      });
-      expect(
-        yield* short("/scrapers/christof/numbers/run", {
-          body: JSON.stringify({ limit: 1 }),
-          method: "POST",
-        })
-      ).toMatchObject({ body: { scraper: "numbers" }, status: 202 });
       expect(yield* short("/scrapers/missing")).toStrictEqual({
         body: {
           code: "unknown_scraper",
@@ -730,9 +699,7 @@ describe("HttpApi definitions against today's handlers", () => {
         },
         status: 404,
       });
-      expect(
-        yield* short("/scrapers/christof/numbers", {}, { ...env, aliases: {} })
-      ).toStrictEqual({
+      expect(yield* short("/scrapers/christof%2Fnumbers")).toStrictEqual({
         body: {
           code: "unknown_scraper",
           error:

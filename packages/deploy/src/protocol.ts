@@ -84,11 +84,6 @@ export const RollbackCommand = Schema.Struct({
   rollback: ScraperId,
 });
 
-export const ClearAliasesCommand = Schema.Struct({
-  ...commandFields,
-  clearAliases: Schema.Literal(true),
-});
-
 export const PlatformRollbackCommand = Schema.Struct({
   ...commandFields,
   rollbackPlatform: Schema.NullOr(Digest),
@@ -516,7 +511,6 @@ const ActiveRuns = Schema.Array(
 
 export const DeploymentState = Schema.Struct({
   activeRuns: Schema.optionalKey(Schema.NullOr(ActiveRuns)),
-  aliases: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   generation: Schema.NullOr(Digest),
   pendingDeploymentId: Schema.optionalKey(Schema.NullOr(Id)),
   platformDigest: Schema.optionalKey(Schema.NullOr(Digest)),
@@ -619,7 +613,6 @@ export const ControllerApi = HttpApi.make("controller")
             PlatformCommand,
             PlatformRollbackCommand,
             UsersCommand,
-            ClearAliasesCommand,
           ]),
           success: DeploymentStatus,
         }),

@@ -90,7 +90,7 @@ The person who holds the key opens the link and enters it there. The form checks
 
 ## Settings
 
-A setting the front desk does not cover, such as the site's own API key or an AI Gateway name, goes in the instance's `SCRAPER_SETTINGS` secret: a JSON object from Scraper IDs to objects of strings. An entry under an old `<owner>/<name>` ID still applies to the Scraper of that name until it is renamed in the secret.
+A setting the front desk does not cover, such as the site's own API key or an AI Gateway name, goes in the instance's `SCRAPER_SETTINGS` secret: a JSON object from Scraper IDs to objects of strings. Use the Scraper's plain name for each entry.
 
 ```json
 {

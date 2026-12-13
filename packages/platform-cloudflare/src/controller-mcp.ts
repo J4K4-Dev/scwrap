@@ -67,7 +67,7 @@ const scraperId = Schema.String.check(
   )
 ).annotate({
   description:
-    "The Scraper's ID, its plain name such as earthquakes or fff-schedule. An old <owner>/<name> ID still resolves until an admin clears the aliases.",
+    "The Scraper's ID, its plain name such as earthquakes or fff-schedule.",
 });
 
 const buildTimes =

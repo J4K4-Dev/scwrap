@@ -108,7 +108,7 @@ The CLI's journal exists to keep these two promises across process restarts. If 
 | `DeploymentCommand` | `artifact`, `deploymentId`, `expectedGeneration`, and an optional `force`. The Release is installed under its `artifact.id`. |
 | `RemovalCommand` | `remove`, the Scraper ID, plus `deploymentId`, `expectedGeneration` and an optional `force`. |
 | `RollbackCommand` | `rollback`, the Scraper ID, an optional `revision`, plus `deploymentId`, `expectedGeneration` and an optional `force` ([scwrap rollback](cli.md#scwrap-rollback)). |
-| `UsersCommand`, `ClearAliasesCommand` | `users`, a whole `Users` table, or `clearAliases: true`, plus `deploymentId` and `expectedGeneration`. Sent to `/platform-deployments` ([scwrap users](cli.md#scwrap-users)). |
+| `UsersCommand` | `users`, a whole `Users` table, plus `deploymentId` and `expectedGeneration`. Sent to `/platform-deployments` ([scwrap users](cli.md#scwrap-users)). |
 | `Users`, `UserList`, `TokenLink` | The users table, what `GET /users` answers, and the one-time link `POST /users` and `POST /tokens` answer. |
 | `PlatformRollbackCommand` | `rollbackPlatform`, a platform digest or `null` for the previous platform, plus `deploymentId`, `expectedGeneration` and an optional `force`. Sent to `/platform-deployments`. |
 | `Incompatibility` | A Release a platform would break: `id`, `revision`, `digest` and the `missing` names. |

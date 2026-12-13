@@ -40,7 +40,7 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 **Token**: A bearer named `<user>/<label>`, such as `christof/hermes`, that acts as its User. A User makes and revokes their own with `create_token` and `revoke_token`; the Instance keeps only its digest. Traces name the Token, so each agent's usage stays visible. _Avoid_: API key, access entry
 
-**Scraper ID**: A Scraper's plain name, such as `sa-transfers`, the tag of its Definition. One list per Instance, shared by every Token: deploying a Release with a name that is installed replaces it. The old `<owner>/<name>` IDs resolve to the plain name until an Admin runs `scwrap aliases clear`. _Avoid_: Slug, handle
+**Scraper ID**: A Scraper's plain name, such as `sa-transfers`, the tag of its Definition. One list per Instance, shared by every Token: deploying a Release with a name that is installed replaces it. _Avoid_: Slug, handle
 
 **Release**: One immutable build of one Scraper installed on an Instance, identified by scraper ID, a chosen revision label and the digest of its Worker module. Declared with `Deployment.worker`. _Avoid_: Scraper deployment, version, artifact
 

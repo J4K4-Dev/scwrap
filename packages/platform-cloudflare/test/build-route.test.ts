@@ -63,7 +63,6 @@ const instance = Effect.fn("instance")(function* instance(options: {
     activeRuns: Effect.succeed(null),
     catalog: () =>
       Effect.succeed({
-        aliases: {},
         generation,
         pendingDeploymentId: null,
         platformDigest: null,

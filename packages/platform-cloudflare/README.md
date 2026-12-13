@@ -14,7 +14,7 @@ The `/deployments` export manages immutable releases in the release Worker. The 
 | --- | --- |
 | `GET /deployments` | Current `generation`, saved `releases`, `platformDigest`, and `pendingDeploymentId`; null fields identify an uninitialized instance. `?include=runs` adds `activeRuns`. |
 | `POST /deployments` | The SDK's `DeploymentCommand`: `deploymentId`, `expectedGeneration`, and an SDK/Effect-compatible digest-checked `artifact`, accepted only from the build route's handoff; a request marked `scwrap-caller: external` with an `artifact` answers 400. Removal and rollback commands. |
-| `POST /platform-deployments` | `deploymentId`, `expectedGeneration`, and a `platform` release, a `users` table or `clearAliases: true`; preserves every saved scraper entry. Admins only. |
+| `POST /platform-deployments` | `deploymentId`, `expectedGeneration`, and a `platform` release or a `users` table; preserves every saved scraper entry. Admins only. |
 | `GET /deployments/<deploymentId>` | Reconciles an interrupted operation with Cloudflare and returns the SDK deployment status. Unknown IDs return 404. |
 
 Every assembled platform and Release artifact is checked against its digest, because the release Worker can write the same bucket. One semaphore covers all deployment/status operations within an instance. Durable intent precedes upload; a pending intent prevents other commands from overtaking it after a restart. The generation includes both the platform and installed release identities. A stale generation or reused ID with different command data returns 409. Repeating the same command returns its saved outcome without redeploying. Confirmed rejected uploads retain the previous active manifest and permit a corrected command under a new ID.

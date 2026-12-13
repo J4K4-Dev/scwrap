@@ -64,13 +64,7 @@ export const scraperSettings = Effect.fn("Credentials.settings")(
       env.SCRAPER_SETTINGS
     );
 
-    const key = Object.hasOwn(table, scraperId)
-      ? scraperId
-      : Object.keys(table).find(
-          (former) => former.slice(former.lastIndexOf("/") + 1) === scraperId
-        );
-
-    return key === undefined ? {} : (table[key] ?? {});
+    return Object.hasOwn(table, scraperId) ? (table[scraperId] ?? {}) : {};
   }
 );
 

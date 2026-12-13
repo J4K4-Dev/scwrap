@@ -31,7 +31,6 @@ import type { BuildOptions, Plugin, PluginBuild } from "esbuild";
 import type { ReleaseSource } from "./index.js";
 import type { BuildBatch, BuildStatus, ConnectionEntry } from "./protocol.js";
 import {
-  ClearAliasesCommand,
   UsersCommand,
   allowedBuildImport,
   Artifact,
@@ -645,7 +644,6 @@ export const createDeployer = (options: {
       | typeof RollbackCommand.Type
       | typeof PlatformRollbackCommand.Type
       | typeof UsersCommand.Type
-      | typeof ClearAliasesCommand.Type
   ) {
     const checked = yield* Schema.decodeEffect(
       Schema.Union([
@@ -653,7 +651,6 @@ export const createDeployer = (options: {
         RollbackCommand,
         PlatformRollbackCommand,
         UsersCommand,
-        ClearAliasesCommand,
       ]),
       { onExcessProperty: "error" }
     )(command);
@@ -661,9 +658,7 @@ export const createDeployer = (options: {
     const api = yield* controller;
 
     return yield* (
-      "rollbackPlatform" in checked ||
-      "users" in checked ||
-      "clearAliases" in checked
+      "rollbackPlatform" in checked || "users" in checked
         ? api.deployments.deployPlatform({ payload: checked })
         : api.deployments.deploy({ payload: checked })
     ).pipe(Effect.catch(refused("Deployment")));

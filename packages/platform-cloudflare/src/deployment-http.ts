@@ -213,7 +213,7 @@ const deployCommand = Effect.fn("deployCommand")(function* deployCommand(
 
   const fields =
     path === "/platform-deployments"
-      ? ["users", "platform", "rollbackPlatform", "clearAliases"]
+      ? ["users", "platform", "rollbackPlatform"]
       : ["artifact", "artifacts", "remove", "rollback"];
 
   if (!fields.some((field) => Object.hasOwn(command, field))) {

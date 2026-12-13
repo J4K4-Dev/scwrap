@@ -2381,8 +2381,7 @@ describe("users and instance-wide Scrapers", () => {
 
 const legacyManifest = (
   h: Effect.Success<ReturnType<typeof harness>>,
-  ids: Readonly<Record<string, string>>,
-  aliases: Readonly<Record<string, string>> = {}
+  ids: Readonly<Record<string, string>>
 ) => {
   const active = Schema.decodeUnknownSync(
     Schema.fromJsonString(
@@ -2400,7 +2399,6 @@ const legacyManifest = (
     "active",
     JSON.stringify({
       ...JSON.parse(h.records.get("active") ?? "{}"),
-      aliases,
       releases: active.releases.map((release) => ({
         ...release,
         id: ids[release.id] ?? release.id,
@@ -2412,7 +2410,7 @@ const legacyManifest = (
 
 describe("plain Scraper IDs", () => {
   it.effect(
-    "flattens owner-prefixed and bare IDs to plain names, keeps the old IDs as aliases, and deploys, rolls back and removes by an old ID",
+    "flattens owner-prefixed IDs to plain names, keeps their history, and refuses to remove a Release by its old ID",
     () =>
       Effect.gen(function* flattening() {
         const h = yield* harness();
@@ -2437,19 +2435,11 @@ describe("plain Scraper IDs", () => {
           h.records.get("history/releases/a") ?? ""
         );
         h.records.delete("history/releases/a");
-        legacyManifest(
-          h,
-          { a: "christof/a", b: "scwrap/b" },
-          { b: "scwrap/b" }
-        );
+        legacyManifest(h, { a: "christof/a", b: "scwrap/b" });
 
         const migrated = yield* h.service.catalog();
 
         expect(migrated.releases.map(({ id }) => id)).toEqual(["a", "b", "c"]);
-        expect(migrated.aliases).toEqual({
-          "christof/a": "a",
-          "scwrap/b": "b",
-        });
 
         const redeployed = yield* h.service.deploy(
           JSON.stringify({
@@ -2461,9 +2451,9 @@ describe("plain Scraper IDs", () => {
 
         const back = yield* h.service.deploy(
           JSON.stringify({
-            deploymentId: "rollback-old-id",
+            deploymentId: "rollback",
             expectedGeneration: redeployed.manifest.generation,
-            rollback: "christof/a",
+            rollback: "a",
           })
         );
 
@@ -2475,18 +2465,20 @@ describe("plain Scraper IDs", () => {
           ["c", "v1"],
         ]);
 
-        const removed = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "remove-old-id",
-            expectedGeneration: back.manifest.generation,
-            remove: "scwrap/b",
-          })
-        );
+        const refused = yield* h.service
+          .deploy(
+            JSON.stringify({
+              deploymentId: "remove-old-id",
+              expectedGeneration: back.manifest.generation,
+              remove: "scwrap/b",
+            })
+          )
+          .pipe(Effect.flip);
 
-        expect(removed.manifest.releases.map(({ id }) => id)).toEqual([
-          "a",
-          "c",
-        ]);
+        expect(refused).toMatchObject({
+          message: "scwrap/b is not installed",
+          status: 404,
+        });
       })
   );
 
@@ -2514,7 +2506,6 @@ describe("plain Scraper IDs", () => {
           "anna/x",
           "bob/x",
         ]);
-        expect(catalog.aliases).toEqual({});
       })
   );
 });

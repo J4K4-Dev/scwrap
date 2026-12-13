@@ -100,35 +100,3 @@ export const RunsApi = HttpApi.make("runs").add(
     )
     .middleware(RunToken)
 );
-
-const ownerAndName = { name: Schema.String, owner: Schema.String };
-
-export const ServedRunsApi = RunsApi.add(
-  HttpApiGroup.make("ownerAndName")
-    .add(
-      HttpApiEndpoint.get("describe", "/scrapers/:owner/:name", {
-        params: ownerAndName,
-        success: ScraperDetails,
-      }),
-      HttpApiEndpoint.get("source", "/scrapers/:owner/:name/source", {
-        params: ownerAndName,
-        query: { digest: Schema.optionalKey(Schema.String) },
-        success: Schema.Json,
-      }),
-      HttpApiEndpoint.get("list", "/scrapers/:owner/:name/runs", {
-        params: ownerAndName,
-        query: {
-          cursor: Schema.optionalKey(Schema.String),
-          limit: Schema.optionalKey(Schema.Int),
-        },
-        success: RunList,
-      }),
-      HttpApiEndpoint.post("run", "/scrapers/:owner/:name/run", {
-        headers: { "idempotency-key": Schema.optionalKey(Schema.String) },
-        params: ownerAndName,
-        payload: Schema.Json,
-        success: [ResultRecord.pipe(HttpApiSchema.status(202)), ResultRecord],
-      })
-    )
-    .middleware(RunToken)
-);

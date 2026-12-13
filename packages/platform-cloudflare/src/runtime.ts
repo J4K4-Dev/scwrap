@@ -1,4 +1,4 @@
-import { ResultRecord, RunToken, ServedRunsApi } from "@scwrap/client/protocol";
+import { ResultRecord, RunToken, RunsApi } from "@scwrap/client/protocol";
 import { digest, KeptSource } from "@scwrap/deploy/protocol";
 import type { PlatformError } from "effect";
 import {
@@ -49,26 +49,6 @@ export interface InstalledRelease {
   readonly deployedAt?: number | null | undefined;
   readonly deployedBy?: string | null | undefined;
 }
-
-const formerIds = (
-  id: string,
-  aliases: Readonly<Record<string, string>> | undefined
-) => [
-  id,
-  ...Object.entries(aliases ?? {})
-    .filter(([, current]) => current === id)
-    .map(([former]) => former)
-    .toSorted(),
-];
-
-export const resolvedScraper = (
-  id: string,
-  aliases: Readonly<Record<string, string>> | undefined
-) => {
-  const decoded = decodeURIComponent(id);
-
-  return aliases?.[decoded] ?? decoded;
-};
 
 const noSandboxes = new ReleaseUnavailable({
   reason: "This instance runs no sandboxes",
@@ -172,7 +152,6 @@ interface RunOwners {
 export interface RuntimeEnvironment {
   readonly RESULTS: ResultBucket;
   readonly runTokens: readonly AccessToken[];
-  readonly aliases?: Readonly<Record<string, string>> | undefined;
   readonly owners: RunOwners;
   readonly resultRetentionDays?: number | undefined;
   readonly sandbox?: ((spec: InstalledRelease) => ReleaseContract) | undefined;
@@ -622,7 +601,7 @@ export const readScraperSource = Effect.fn("Runtime.source")(
     installed: Readonly<Record<string, InstalledRelease>>,
     id: string,
     chosen: string | undefined,
-    env: Pick<RuntimeEnvironment, "aliases" | "sources">
+    env: Pick<RuntimeEnvironment, "sources">
   ) {
     const { sources } = env;
 
@@ -643,22 +622,15 @@ export const readScraperSource = Effect.fn("Runtime.source")(
       }
     >();
 
-    for (const former of formerIds(id, env.aliases)) {
-      const prefix = `sources/${former}/`;
+    const prefix = `sources/${id}/`;
 
-      for (const { key, metadata } of yield* sources.list(prefix)) {
-        const keptDigest = key.slice(prefix.length, -".json".length);
+    for (const { key, metadata } of yield* sources.list(prefix)) {
+      const keptDigest = key.slice(prefix.length, -".json".length);
 
-        const decoded =
-          Schema.decodeUnknownOption(KeptSourceMetadata)(metadata);
+      const decoded = Schema.decodeUnknownOption(KeptSourceMetadata)(metadata);
 
-        if (
-          Option.isSome(decoded) &&
-          Schema.is(SourceDigest)(keptDigest) &&
-          !kept.has(keptDigest)
-        ) {
-          kept.set(keptDigest, { key, ...decoded.value });
-        }
+      if (Option.isSome(decoded) && Schema.is(SourceDigest)(keptDigest)) {
+        kept.set(keptDigest, { key, ...decoded.value });
       }
     }
 
@@ -785,32 +757,14 @@ const trigger = Effect.fnUntraced(function* trigger(
 });
 
 export const listRunPage = Effect.fn("Runtime.listRuns")(function* listRunPage(
-  env: Pick<RuntimeEnvironment, "RESULTS" | "aliases" | "owners">,
+  env: Pick<RuntimeEnvironment, "RESULTS" | "owners">,
   scraper: string,
   query: { readonly cursor: string | undefined; readonly limit: number }
 ) {
-  const prefixes = formerIds(scraper, env.aliases);
-
-  const parsed = /^p(?<step>\d+):(?<cursor>.*)$/u.exec(
-    query.cursor ?? ""
-  )?.groups;
-
-  const index = Number(parsed?.step ?? 0);
-  const prefix = prefixes[index] ?? scraper;
-  const resumed = parsed === undefined ? query.cursor : parsed.cursor;
-
-  const page = yield* env.RESULTS.list(`index/${prefix}/`, {
-    cursor: resumed === "" ? undefined : resumed,
+  const page = yield* env.RESULTS.list(`index/${scraper}/`, {
+    cursor: query.cursor,
     limit: query.limit,
   });
-
-  let nextCursor: string | null = null;
-
-  if (page.cursor !== null) {
-    nextCursor = `p${index}:${page.cursor}`;
-  } else if (index + 1 < prefixes.length) {
-    nextCursor = `p${index + 1}:`;
-  }
 
   const runs = yield* Effect.forEach(
     page.keys,
@@ -822,7 +776,7 @@ export const listRunPage = Effect.fn("Runtime.listRuns")(function* listRunPage(
   );
 
   return {
-    nextCursor,
+    nextCursor: page.cursor,
     runs: runs.flatMap((record) => Option.toArray(record)),
   };
 });
@@ -940,20 +894,10 @@ const runById = (id: string) =>
     })
   );
 
-const scraperOf = Effect.fnUntraced(function* scraperOf(params: {
-  readonly id?: string;
-  readonly name?: string;
-  readonly owner?: string;
-}) {
-  const { env } = yield* RunsCall;
+const scraperOf = (params: { readonly id: string }) =>
+  decodeURIComponent(params.id);
 
-  return resolvedScraper(
-    params.id ?? `${params.owner ?? ""}/${params.name ?? ""}`,
-    env.aliases
-  );
-});
-
-const RunHandlers = HttpApiBuilder.group(ServedRunsApi, "runs", (handlers) =>
+const RunHandlers = HttpApiBuilder.group(RunsApi, "runs", (handlers) =>
   handlers
     .handle("catalog", () =>
       RunsCall.pipe(
@@ -962,18 +906,12 @@ const RunHandlers = HttpApiBuilder.group(ServedRunsApi, "runs", (handlers) =>
         )
       )
     )
-    .handle("describe", ({ params }) =>
-      Effect.flatMap(scraperOf(params), describeById)
-    )
+    .handle("describe", ({ params }) => describeById(scraperOf(params)))
     .handle("source", ({ params, query }) =>
-      Effect.flatMap(scraperOf(params), (id) => sourceById(id, query.digest))
+      sourceById(scraperOf(params), query.digest)
     )
-    .handle("list", ({ params, query }) =>
-      Effect.flatMap(scraperOf(params), (id) => runsById(id, query))
-    )
-    .handleRaw("run", ({ params }) =>
-      Effect.flatMap(scraperOf(params), runById)
-    )
+    .handle("list", ({ params, query }) => runsById(scraperOf(params), query))
+    .handleRaw("run", ({ params }) => runById(scraperOf(params)))
     .handle("result", ({ params }) =>
       answered(
         Effect.gen(function* result() {
@@ -1000,31 +938,12 @@ const RunHandlers = HttpApiBuilder.group(ServedRunsApi, "runs", (handlers) =>
     )
 );
 
-const OwnerAndNameHandlers = HttpApiBuilder.group(
-  ServedRunsApi,
-  "ownerAndName",
-  (handlers) =>
-    handlers
-      .handle("describe", ({ params }) =>
-        Effect.flatMap(scraperOf(params), describeById)
-      )
-      .handle("source", ({ params, query }) =>
-        Effect.flatMap(scraperOf(params), (id) => sourceById(id, query.digest))
-      )
-      .handle("list", ({ params, query }) =>
-        Effect.flatMap(scraperOf(params), (id) => runsById(id, query))
-      )
-      .handleRaw("run", ({ params }) =>
-        Effect.flatMap(scraperOf(params), runById)
-      )
-);
-
 const runsApp = Effect.runSync(
   Effect.scoped(
     HttpRouter.toHttpEffect(
-      HttpApiBuilder.layer(ServedRunsApi).pipe(
+      HttpApiBuilder.layer(RunsApi).pipe(
         Layer.provide(
-          Layer.mergeAll(RunHandlers, OwnerAndNameHandlers).pipe(
+          RunHandlers.pipe(
             Layer.provide(
               Layer.succeed(RunToken, { bearer: (effect) => effect })
             )

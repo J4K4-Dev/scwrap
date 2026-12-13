@@ -1,8 +1,6 @@
 export const runtimeEntry = `
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
-import * as releases from "installed-releases.mjs";
-const { installed, runtimeGeneration } = releases;
-const aliases = releases.aliases ?? {};
+import { installed, runtimeGeneration } from "installed-releases.mjs";
 import { Effect, Exit, FetchHttpClient, Layer, Redacted, Scope, SecureRandom } from "scwrap-sdk.mjs";
 import { serveReleaseRequest, serveRuntimeRequest, ResultStorageFailure } from "./runtime.js";
 import { activeRuns, runOwner, RunOwnerFailure, serveRunnerRequest } from "./run-owner.js";
@@ -216,7 +214,7 @@ export default class extends WorkerEntrypoint {
     return runtimeGeneration;
   }
   async activeRuns() {
-    return (await run(activeRuns(resultsOf(this.env), [...Object.keys(installed), ...Object.keys(aliases)]))).map(active => ({...active, scraper: aliases[active.scraper] ?? active.scraper}));
+    return run(activeRuns(resultsOf(this.env), Object.keys(installed)));
   }
   heldKeys(bindings) {
     return heldKeys(deskOf(this.env).secret, bindings);
@@ -229,7 +227,7 @@ export default class extends WorkerEntrypoint {
   async fetch(request) {
     const env = this.env;
     const ctx = this.ctx;
-    const runtimeEnv = traces => ({RESULTS:resultsOf(env),resultRetentionDays:Number(env.RESULT_RETENTION_DAYS ?? 30),runTokens:accessTokens(env.ADMIN_TOKEN_SHA256,env.ACCESS),aliases,owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),sources:sourcesOf(env),traces});
+    const runtimeEnv = traces => ({RESULTS:resultsOf(env),resultRetentionDays:Number(env.RESULT_RETENTION_DAYS ?? 30),runTokens:accessTokens(env.ADMIN_TOKEN_SHA256,env.ACCESS),owners:ownersOf(env),sandbox:spec=>sandboxContract(sandboxOf(env,ctx.exports,spec)),sources:sourcesOf(env),traces});
     return run(serveReleaseRequest({
       api: request => traced(env, ctx, traces => serveRuntimeRequest(installed,runtimeGeneration,request,runtimeEnv(traces))),
       mcp: request => traced(env, ctx, traces => serveInstanceMcp(installed,runtimeGeneration,request,runtimeEnv(traces))),

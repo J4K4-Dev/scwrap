@@ -149,7 +149,7 @@ Each tool calls the instance's deployment route in process and answers its body,
 | `files` | The source, by relative `.ts` path: the Release file, whose default export is `Deployment.worker({ ... })`, and every local file it imports by relative path. Up to 100 files and 1 MiB. |
 | `entry` | The Release file. Optional for one file; needed for several. |
 | `force` | `deploy_scraper`, `deploy_build`, `deploy_batch`, `remove_scraper` and `rollback_scraper`. `true` stops the instance's active Runs first ([Forcing a deploy](deployment-service.md#forcing-a-deploy)). |
-| `scraperId` | `remove_scraper` and `rollback_scraper`. The Scraper's plain name, such as `earthquakes`; an old `<owner>/<name>` ID resolves until the aliases are cleared. |
+| `scraperId` | `remove_scraper` and `rollback_scraper`. The Scraper's plain name, such as `earthquakes`. |
 | `name`, `user` | `add_user`, `create_token` and `revoke_token`. The user or token name. `add_user` also takes `admin: true`. `create_token` and `revoke_token` take `user` for an admin acting on someone else. |
 | `revision` | `rollback_scraper` only. Optional. The revision to reinstall. |
 | `provider`, `name` | `create_connection` and `remove_connection`. The connection; `create_connection` takes `default`, then `default-2`, … without a name. |
@@ -170,7 +170,7 @@ A request that never reaches a tool, such as one without a valid token, answers 
 ## What MCP cannot do
 
 - Cancel a Run.
-- Upgrade or roll back the platform, set secrets, replace the users table or clear the old `<owner>/<name>` IDs: use the [`scwrap` CLI](../deploy/cli.md) with an admin's token.
+- Upgrade or roll back the platform, set secrets or replace the users table: use the [`scwrap` CLI](../deploy/cli.md) with an admin's token.
 
 Every user's token sees, runs, deploys, removes and rolls back every Scraper, and reads every result; the records name the token that started each Run and deployed each Release. Only the admin-only tools above, and `force`, answer 403 to a user who is not an admin.
 

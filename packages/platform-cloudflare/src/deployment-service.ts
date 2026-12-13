@@ -1,7 +1,6 @@
 import type { DeploymentHistory, Users } from "@scwrap/deploy/protocol";
 import {
   BatchCommand,
-  ClearAliasesCommand,
   ConnectionEntry,
   ConnectionLinkRequest,
   ConnectionName,
@@ -207,7 +206,6 @@ const DeploymentCommand = Schema.Union([
   RollbackCommand,
   PlatformRollbackCommand,
   UsersCommand,
-  ClearAliasesCommand,
 ]);
 
 const InstalledIdentity = Schema.Struct({
@@ -242,7 +240,6 @@ const deployedFields = (release: typeof InstalledIdentity.Type) => ({
 
 const Manifest = Schema.Struct({
   access: Schema.optionalKey(Schema.String),
-  aliases: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   generation: Schema.NullOr(Schema.String),
   migrationTag: Schema.optionalKey(Schema.NonEmptyString),
   platformKey: Schema.String,
@@ -609,7 +606,7 @@ const assembleDeployment = Effect.fn("assembleDeployment")(
       modules: [
         ...platform.modules,
         {
-          content: `export const installed={${installed.join(",")}};\nexport const aliases=${JSON.stringify(manifest.aliases ?? {})};\nexport const runtimeGeneration=${JSON.stringify(manifest.generation)};`,
+          content: `export const installed={${installed.join(",")}};\nexport const runtimeGeneration=${JSON.stringify(manifest.generation)};`,
           name: "installed-releases.mjs",
         },
       ],
@@ -653,38 +650,14 @@ const flattened = (active: typeof Manifest.Type | undefined) => {
     releases.filter((release) => bareId(release.id) === name).length > 1;
 
   const idOf = (id: string) => (taken(bareId(id)) ? id : bareId(id));
-  const aliases: Record<string, string> = {};
 
-  for (const [old, current] of Object.entries(active?.aliases ?? {})) {
-    if (old !== idOf(current)) {
-      aliases[old] = idOf(current);
-    }
-  }
-
-  for (const release of releases) {
-    if (release.id !== idOf(release.id)) {
-      aliases[release.id] = idOf(release.id);
-    }
-  }
-
-  return {
-    aliases,
-    releases: releases.map((release) => ({
-      ...Struct.omit(release, ["forkedFrom", "sharing"]),
-      id: idOf(release.id),
-    })),
-  };
+  return releases.map((release) => ({
+    ...Struct.omit(release, ["forkedFrom", "sharing"]),
+    id: idOf(release.id),
+  }));
 };
 
-const resolvedId = (id: string, aliases: Readonly<Record<string, string>>) =>
-  aliases[id] ?? id;
-
 const refused = (message: string) => invalid(message, 403);
-
-const keptAliases = (
-  command: typeof DeploymentCommand.Type,
-  aliases: Readonly<Record<string, string>>
-) => ("clearAliases" in command ? {} : aliases);
 
 const adminOnlyAllowed = (
   command: typeof DeploymentCommand.Type,
@@ -692,7 +665,7 @@ const adminOnlyAllowed = (
 ) =>
   caller === null ||
   caller.admin ||
-  !["users", "platform", "rollbackPlatform", "clearAliases"].some((field) =>
+  !["users", "platform", "rollbackPlatform"].some((field) =>
     Object.hasOwn(command, field)
   );
 
@@ -714,18 +687,14 @@ const plannedManifest = Effect.fnUntraced(function* plannedManifest(
   platformKey: string,
   releases: typeof Manifest.Type.releases,
   text: string | undefined,
-  migrationTag: string,
-  aliases: Readonly<Record<string, string>>
+  migrationTag: string
 ) {
-  const aliased = Object.keys(aliases).length > 0;
-
   let manifest: typeof Manifest.Type = {
     generation: yield* deploymentDigest(
       JSON.stringify([
         platformKey,
         releases,
-        ...(text === undefined && !aliased ? [] : [text ?? null]),
-        ...(aliased ? [aliases] : []),
+        ...(text === undefined ? [] : [text]),
       ])
     ),
     platformKey,
@@ -735,10 +704,6 @@ const plannedManifest = Effect.fnUntraced(function* plannedManifest(
 
   if (text !== undefined) {
     manifest = { ...manifest, access: text };
-  }
-
-  if (aliased) {
-    manifest = { ...manifest, aliases: { ...aliases } };
   }
 
   if (migrationTag !== bootstrapMigrationTag) {
@@ -794,7 +759,7 @@ export const deploymentService = Effect.fn("deploymentService")(
           return entries;
         }
 
-        for (const release of flattened(previous).releases) {
+        for (const release of flattened(previous)) {
           if (next.releases.some((kept) => sameIdentity(kept, release))) {
             continue;
           }
@@ -966,7 +931,6 @@ export const deploymentService = Effect.fn("deploymentService")(
       function* plannedReleases(
         command: typeof DeploymentCommand.Type,
         installed: readonly (typeof InstalledIdentity.Type)[],
-        aliases: Readonly<Record<string, string>>,
         stamp: DeploymentStamp
       ) {
         const current = (id: string) =>
@@ -1007,7 +971,7 @@ export const deploymentService = Effect.fn("deploymentService")(
         }
 
         if ("remove" in command) {
-          const remove = resolvedId(command.remove, aliases);
+          const { remove } = command;
 
           if (current(remove) === undefined) {
             return yield* invalid(`${remove} is not installed`, 404);
@@ -1017,7 +981,7 @@ export const deploymentService = Effect.fn("deploymentService")(
         }
 
         if ("rollback" in command) {
-          const rollback = resolvedId(command.rollback, aliases);
+          const { rollback } = command;
 
           const restored = yield* rolledBackRelease(
             rollback,
@@ -1332,24 +1296,15 @@ export const deploymentService = Effect.fn("deploymentService")(
 
       if (!adminOnlyAllowed(command, caller)) {
         return yield* refused(
-          "Only an admin changes the platform, the users or the aliases"
+          "Only an admin changes the platform or the users"
         );
       }
 
-      const current = flattened(active);
-
-      const releases = yield* plannedReleases(
-        command,
-        current.releases,
-        current.aliases,
-        {
-          deployedAt: yield* Clock.currentTimeMillis,
-          deployedBy: caller?.name ?? null,
-          deploymentId: command.deploymentId,
-        }
-      );
-
-      const aliases = keptAliases(command, current.aliases);
+      const releases = yield* plannedReleases(command, flattened(active), {
+        deployedAt: yield* Clock.currentTimeMillis,
+        deployedBy: caller?.name ?? null,
+        deploymentId: command.deploymentId,
+      });
 
       const target = yield* platformOf(artifacts, platformKey);
 
@@ -1380,8 +1335,7 @@ export const deploymentService = Effect.fn("deploymentService")(
         platformKey,
         releases,
         plannedAccess(command, active),
-        migrationTag,
-        aliases
+        migrationTag
       );
 
       const prepared: typeof Intent.Type = {
@@ -1903,11 +1857,10 @@ export const deploymentService = Effect.fn("deploymentService")(
             );
 
             return {
-              aliases: flattened(active).aliases,
               generation: active?.generation ?? null,
               pendingDeploymentId: pending ?? null,
               platformDigest: active?.platformKey.slice(9, -5) ?? null,
-              releases: flattened(active).releases.map((release) => {
+              releases: flattened(active).map((release) => {
                 const identity = {
                   digest: release.digest,
                   id: release.id,

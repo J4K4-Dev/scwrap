@@ -191,9 +191,7 @@ A Scraper ID is the Scraper's plain name, the tag of its Definition, such as `sa
 
 #### Upgrading to plain names
 
-Before `@scwrap/instance` 0.17.0 a Scraper ID was `<owner>/<name>`, such as `christof/fff-schedule` or `scwrap/earthquakes`. The first platform upgrade to 0.17.0 renames every installed Scraper to its name, keeping its Release, history, kept sources and Runs, and drops sharing and forks. When two installed Scrapers have the same name, both keep their old IDs until one of them is removed. The old IDs keep working as aliases: `/scrapers/christof/fff-schedule/run`, MCP `scraperId` `christof/fff-schedule` and `scwrap remove christof/fff-schedule` all reach `fff-schedule`, and answers name the new ID. A [`SCRAPER_SETTINGS`](credentials.md#settings) entry under an old ID still applies to the renamed Scraper. Personal connections are gone: every connection is the instance's, and only the shared ones from before carry over.
-
-Update callers to the plain names, then end the transition with `scwrap aliases clear` (an admin); old IDs then answer 404. The aliases are deprecated in 0.17.0 and removed in 0.18.0.
+Before `@scwrap/instance` 0.17.0 a Scraper ID was `<owner>/<name>`, such as `christof/fff-schedule` or `scwrap/earthquakes`. The first platform upgrade to 0.17.0 renames every installed Scraper to its name, keeping its Release, history, kept sources and Runs, and drops sharing and forks. When two installed Scrapers have the same name, both keep their old IDs until one of them is removed. Since 0.18.0 the old IDs no longer resolve: they answer 404 on HTTP, MCP and the CLI, and a [`SCRAPER_SETTINGS`](credentials.md#settings) entry must use the plain name. Runs recorded under an old ID are listed only once they are moved under the plain name in the results bucket. Personal connections are gone: every connection is the instance's, and only the shared ones from before carry over.
 
 #### Adding someone
 

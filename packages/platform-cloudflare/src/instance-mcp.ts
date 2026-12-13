@@ -38,7 +38,6 @@ import {
   SourceDigest,
   startRun,
   releaseContract,
-  resolvedScraper,
   unknownScraperMessage,
   visibleRelease,
 } from "./runtime.js";
@@ -59,8 +58,7 @@ const scraperId = Schema.String.check(
     /^(?:[a-z0-9][a-z0-9-]{0,38}\/)?[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u
   )
 ).annotate({
-  description:
-    "The Scraper's ID, its plain name, such as earthquakes. An old <owner>/<name> ID still resolves until an admin clears the aliases.",
+  description: "The Scraper's ID, its plain name, such as earthquakes.",
 });
 
 const pageItems = 100;
@@ -470,99 +468,96 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
       get_run: ({ resultId: id }) => record(id),
       get_run_items: ({ cursor, limit: rows, resultId: id }) =>
         page(id, Number(cursor ?? 0), rows).pipe(answer),
-      get_scraper: ({ scraperId: raw }) =>
-        ((id: string) =>
-          Effect.gen(function* scraper() {
-            const spec = visibleRelease(installed, id);
+      get_scraper: ({ scraperId: id }) =>
+        Effect.gen(function* scraper() {
+          const spec = visibleRelease(installed, id);
 
-            if (spec === undefined) {
-              return yield* new McpFailure({
-                code: "unknown_scraper",
-                reason: unknownScraperMessage(installed, id),
-                status: 404,
-              });
-            }
+          if (spec === undefined) {
+            return yield* new McpFailure({
+              code: "unknown_scraper",
+              reason: unknownScraperMessage(installed, id),
+              status: 404,
+            });
+          }
 
-            return yield* scraperDetails(spec, env).pipe(unavailable);
-          }).pipe(answer))(resolvedScraper(raw, env.aliases)),
-      get_scraper_source: ({ digest: chosen, scraperId: raw }) =>
-        ((id: string) =>
-          Effect.gen(function* source() {
-            const kept = yield* readScraperSource(installed, id, chosen, env);
+          return yield* scraperDetails(spec, env).pipe(unavailable);
+        }).pipe(answer),
+      get_scraper_source: ({ digest: chosen, scraperId: id }) =>
+        Effect.gen(function* source() {
+          const kept = yield* readScraperSource(installed, id, chosen, env);
 
-            if (Option.isNone(kept)) {
-              return yield* new McpFailure({
-                code: "source_not_found",
-                reason: noSourceKept(id, chosen),
-                status: 404,
-              });
-            }
+          if (Option.isNone(kept)) {
+            return yield* new McpFailure({
+              code: "source_not_found",
+              reason: noSourceKept(id, chosen),
+              status: 404,
+            });
+          }
 
-            return kept.value;
-          }).pipe(answer))(resolvedScraper(raw, env.aliases)),
-      list_runs: ({ cursor, limit: runs, scraperId: raw }) =>
-        listRunPage(env, resolvedScraper(raw, env.aliases), {
+          return kept.value;
+        }).pipe(answer),
+      list_runs: ({ cursor, limit: runs, scraperId: id }) =>
+        listRunPage(env, id, {
           cursor: cursor ?? undefined,
           limit: runs ?? 50,
         }).pipe(answer),
       list_scrapers: () =>
         Effect.succeed(scraperCatalog(installed, generation)),
-      run_scraper: ({ idempotencyKey, input, limit: rows, scraperId: raw }) =>
-        ((id: string) =>
-          Effect.gen(function* run() {
-            const spec = visibleRelease(installed, id);
+      run_scraper: ({ idempotencyKey, input, limit: rows, scraperId: id }) =>
+        Effect.gen(function* run() {
+          const spec = visibleRelease(installed, id);
 
-            if (spec === undefined) {
-              return yield* new McpFailure({
-                code: "unknown_scraper",
-                reason: unknownScraperMessage(installed, id),
-                status: 404,
-              });
-            }
+          if (spec === undefined) {
+            return yield* new McpFailure({
+              code: "unknown_scraper",
+              reason: unknownScraperMessage(installed, id),
+              status: 404,
+            });
+          }
 
-            yield* checkInput(id, input);
+          yield* checkInput(id, input);
 
-            const { record: result } = yield* startRun(
-              spec,
-              input,
-              token,
-              env,
-              idempotencyKey
-            ).pipe(
-              Effect.provideService(SecureRandom.SecureRandom, secureRandom),
-              Effect.catchTag("IdempotencyConflict", ({ reason }) =>
-                Effect.fail(
-                  reason === "input changed"
-                    ? new McpFailure({
-                        code: "idempotency_key_reused",
-                        reason:
-                          "idempotencyKey was already used with a different input",
-                        status: 422,
-                      })
-                    : new McpFailure({
-                        code: "run_starting",
-                        reason:
-                          "The run for this idempotencyKey is still starting; call run_scraper again with the same key",
-                        status: 409,
-                      })
-                )
+          const { record: result } = yield* startRun(
+            spec,
+            input,
+            token,
+            env,
+            idempotencyKey
+          ).pipe(
+            Effect.provideService(SecureRandom.SecureRandom, secureRandom),
+            Effect.catchTag("IdempotencyConflict", ({ reason }) =>
+              Effect.fail(
+                reason === "input changed"
+                  ? new McpFailure({
+                      code: "idempotency_key_reused",
+                      reason:
+                        "idempotencyKey was already used with a different input",
+                      status: 422,
+                    })
+                  : new McpFailure({
+                      code: "run_starting",
+                      reason:
+                        "The run for this idempotencyKey is still starting; call run_scraper again with the same key",
+                      status: 409,
+                    })
               )
-            );
+            )
+          );
 
-            const settled = yield* record(result.resultId).pipe(
-              Effect.repeat({
-                schedule: Schedule.spaced("1 second"),
-                until: ({ status }) => status !== "running",
-              }),
-              Effect.timeoutOption(runWait)
-            );
+          const settled = yield* record(result.resultId).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("1 second"),
+              until: ({ status }) => status !== "running",
+            }),
+            Effect.timeoutOption(runWait)
+          );
 
-            if (Option.isNone(settled)) {
-              return { items: [], nextCursor: null, result };
-            }
+          if (Option.isNone(settled)) {
+            return { items: [], nextCursor: null, result };
+          }
 
-            return yield* page(result.resultId, 0, rows);
-          }).pipe(answer))(resolvedScraper(raw, env.aliases)),
+          return yield* page(result.resultId, 0, rows);
+        }).pipe(answer),
     });
 
     return yield* serveMcp(

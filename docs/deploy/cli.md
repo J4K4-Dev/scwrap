@@ -21,7 +21,6 @@ scwrap rollback [--force] [--deployment-id <id>] <scraper-id> [revision]
 scwrap platform rollback [--force] [--deployment-id <id>] [platform-digest]
 scwrap users list | add <name> [--admin] | apply <file>
 scwrap tokens create | revoke <name> [--user <user>]
-scwrap aliases clear
 scwrap connect <provider> [--name <name>] [--set name=value…]
 scwrap connections [pull [--out <file>]]
 scwrap disconnect <provider> [--name <name>]
@@ -29,7 +28,7 @@ scwrap secrets set <name>
 ```
 
 > [!WARNING]
-> `deploy`, `builds deploy`, `retry`, `remove`, `rollback`, `platform rollback`, `users`, `tokens`, `aliases clear`, `connect`, `disconnect` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
+> `deploy`, `builds deploy`, `retry`, `remove`, `rollback`, `platform rollback`, `users`, `tokens`, `connect`, `disconnect` and `secrets set` change a live instance. Check which instance `SCWRAP_INSTANCE_URL` names before you run them.
 
 ## Connecting to an instance
 
@@ -313,14 +312,6 @@ pnpm scwrap tokens revoke hermes
 - `tokens revoke <name>` revokes it. It stops working within seconds, and your other tokens keep working.
 
 An admin passes `--user <user>` to make or revoke someone else's token.
-
-## scwrap aliases clear
-
-Ends the transition to plain Scraper names. After the upgrade to 0.17.0, an old `<owner>/<name>` ID such as `scwrap/earthquakes` still resolves to `earthquakes`; once every caller uses the plain names, an admin runs this and old IDs answer 404 ([Upgrading to plain names](../instance/infrastructure.md#upgrading-to-plain-names)). The aliases go away in 0.18.0 anyway.
-
-```sh
-pnpm scwrap aliases clear
-```
 
 ## scwrap connect
 

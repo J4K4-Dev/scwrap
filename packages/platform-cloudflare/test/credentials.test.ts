@@ -955,7 +955,7 @@ describe("Scraper settings", () => {
         ).toEqual({ SITE_KEY: "catalog-key" });
         expect(
           yield* scraperSettings({ SCRAPER_SETTINGS: table }, "renamed")
-        ).toEqual({ SITE_KEY: "renamed-key" });
+        ).toEqual({});
         expect(
           yield* scraperSettings({ SCRAPER_SETTINGS: table }, "unlisted")
         ).toEqual({});

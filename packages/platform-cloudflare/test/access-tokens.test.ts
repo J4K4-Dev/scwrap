@@ -13,7 +13,6 @@ import type { RuntimeEnvironment } from "../src/runtime.js";
 import { ownersIn, resultsIn } from "./results.js";
 
 const catalog = {
-  aliases: {},
   generation: null,
   pendingDeploymentId: null,
   platformDigest: null,
@@ -230,8 +229,7 @@ const Listed = Schema.Struct({
 });
 
 const runRoutes = Effect.fn("runRoutes")(function* runRoutes(
-  users: Parameters<typeof usersTable>[0],
-  aliases?: Readonly<Record<string, string>>
+  users: Parameters<typeof usersTable>[0]
 ) {
   const objects = yield* Ref.make(new Map<string, string>());
   const RESULTS = resultsIn(objects);
@@ -239,7 +237,6 @@ const runRoutes = Effect.fn("runRoutes")(function* runRoutes(
 
   const env: RuntimeEnvironment = {
     RESULTS,
-    aliases,
     owners: owned.owners,
     runTokens: accessTokens(
       yield* digest("admin-secret"),
@@ -339,48 +336,21 @@ it.effect(
     })
 );
 
-it.effect(
-  "resolves an old <owner>/<name> run route through the aliases to its plain name, and answers 404 for one no alias names",
-  () =>
-    Effect.gen(function* ownerAndName() {
-      const route = yield* runRoutes(
-        { bob: { tokens: ["default"] } },
-        { "scwrap/letters": "letters" }
-      );
+it.effect("answers 404 for an old <owner>/<name> run route", () =>
+  Effect.gen(function* ownerAndName() {
+    const route = yield* runRoutes({ bob: { tokens: ["default"] } });
 
+    for (const [path, method] of [
+      ["/scrapers/scwrap/letters/run", "POST"],
+      ["/scrapers/scwrap/letters", "GET"],
+      ["/scrapers/scwrap/letters/runs", "GET"],
+    ] as const) {
       expect(
-        yield* route.json(
-          RunRecord,
-          "bob-default-secret",
-          "/scrapers/scwrap/letters/run",
-          "POST"
-        )
-      ).toMatchObject({ scraper: "letters", tokenName: "bob/default" });
-      expect(
-        yield* route.json(
-          Schema.Struct({ id: Schema.String }),
-          "bob-default-secret",
-          "/scrapers/scwrap/letters"
-        )
-      ).toMatchObject({ id: "letters" });
-      expect(
-        yield* route.status(
-          "bob-default-secret",
-          "/scrapers/scwrap/letters/runs"
-        )
-      ).toBe(200);
-
-      for (const [path, method] of [
-        ["/scrapers/christof/letters/run", "POST"],
-        ["/scrapers/christof/letters", "GET"],
-        ["/scrapers/scwrap/unknown/run", "POST"],
-      ] as const) {
-        expect(
-          yield* route.status("bob-default-secret", path, method),
-          path
-        ).toBe(404);
-      }
-    })
+        yield* route.status("bob-default-secret", path, method),
+        path
+      ).toBe(404);
+    }
+  })
 );
 
 it.effect("revokes one token of a user without affecting their others", () =>

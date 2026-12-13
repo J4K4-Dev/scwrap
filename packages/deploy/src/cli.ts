@@ -1020,35 +1020,6 @@ const tokensCommand = Command.make("tokens").pipe(
   Command.withSubcommands([tokensCreate, tokensRevoke])
 );
 
-const aliasesClear = Command.make(
-  "clear",
-  { deploymentId: resubmission },
-  Effect.fn(function* aliasesClear({ deploymentId }) {
-    return yield* submitOnce(
-      deploymentId,
-      (submitted, expectedGeneration) => ({
-        clearAliases: true as const,
-        deploymentId: submitted,
-        expectedGeneration,
-      }),
-      { aliases: "cleared" },
-      "scwrap aliases clear",
-      false
-    );
-  })
-).pipe(
-  Command.withDescription(
-    "End the transition to plain Scraper names: old <owner>/<name> IDs stop resolving; needs an admin token"
-  )
-);
-
-const aliasesCommand = Command.make("aliases").pipe(
-  Command.withDescription(
-    "Manage the old <owner>/<name> IDs kept during the switch to plain names"
-  ),
-  Command.withSubcommands([aliasesClear])
-);
-
 const providerArgument = Argument.Literals(
   "provider",
   ConnectionProvider.literals
@@ -1267,7 +1238,6 @@ export const command = root.pipe(
     platformCommand,
     usersCommand,
     tokensCommand,
-    aliasesCommand,
     connect,
     connectionsCommand,
     disconnect,
