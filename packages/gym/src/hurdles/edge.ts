@@ -177,7 +177,6 @@ const challenge = (action: keyof typeof challenges) =>
       rule: {
         action,
         phase: "http_request_firewall_custom",
-        when: "true",
       },
       simulate: (request) =>
         request.headers.cookie?.includes("cf_clearance=") === true

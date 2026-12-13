@@ -49,7 +49,7 @@ export type EdgeRule =
   | {
       readonly phase: "http_request_firewall_custom";
       readonly action: "block" | "managed_challenge" | "js_challenge";
-      readonly when: string;
+      readonly when?: string;
     }
   | {
       readonly phase: "http_ratelimit";

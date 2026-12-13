@@ -26,7 +26,11 @@ export const edgeRules = (
               action: rule.action,
               description: `gym ${hurdle.id}`,
               enabled: true,
-              expression: `http.host eq "${options.host}" and ${onPath(hurdle)} and (${rule.when})`,
+              expression: [
+                `http.host eq "${options.host}"`,
+                onPath(hurdle),
+                ...(rule.when === undefined ? [] : [`(${rule.when})`]),
+              ].join(" and "),
             },
           ]
         : []
