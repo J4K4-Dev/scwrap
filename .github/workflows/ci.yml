@@ -268,3 +268,8 @@ jobs:
           jq -r '"\(.status)\t\(.check)\t\(.durationMs) ms\t\(.detail)"' "$RUNNER_TEMP/kitchen-sink.ndjson"
           [ "$(jq -r .status <<<"$record")" = completed ] || exit 1
           ! jq -e 'select(.status == "failed")' "$RUNNER_TEMP/kitchen-sink.ndjson" > /dev/null
+
+      - name: Deploy the gym
+        env:
+          CI: "1"
+        run: pnpm --filter @scwrap/infra exec alchemy deploy --config alchemy.gym.ts --stage production --no-input --yes < /dev/null

@@ -307,6 +307,9 @@ importers:
       '@scwrap/firecrawl':
         specifier: workspace:*
         version: link:../../packages/firecrawl
+      '@scwrap/gym':
+        specifier: workspace:*
+        version: link:../../packages/gym
       '@scwrap/instance':
         specifier: workspace:*
         version: link:../../packages/instance
@@ -521,6 +524,28 @@ importers:
       '@scwrap/domain':
         specifier: workspace:^
         version: link:../domain
+    devDependencies:
+      '@effect/vitest':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1)))
+      '@types/node':
+        specifier: 24.13.6
+        version: 24.13.6
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@24.13.6)(vite@8.3.2(@types/node@24.13.6)(esbuild@0.21.5)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/gym:
+    dependencies:
+      '@effect/platform-node':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)(redis@6.3.0)
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.0

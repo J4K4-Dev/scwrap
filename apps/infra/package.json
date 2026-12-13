@@ -19,7 +19,10 @@
     "docs:plan": "pnpm --filter @scwrap/docs build && pnpm run alchemy:docs plan",
     "docs:deploy": "pnpm --filter @scwrap/docs build && pnpm run alchemy:docs deploy",
     "instance:setup": "node src/instance-setup.ts",
-    "instance:destroy": "node src/with-credentials.ts --instance src/instance-destroy.sh"
+    "instance:destroy": "node src/with-credentials.ts --instance src/instance-destroy.sh",
+    "alchemy:gym": "node src/with-credentials.ts --instance sh -c 'CLOUDFLARE_ACCOUNT_ID=\"${CLOUDFLARE_ACCOUNT_ID:?CLOUDFLARE_ACCOUNT_ID is required}\" CLOUDFLARE_API_TOKEN=\"${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN is required}\" exec alchemy \"$@\" --config alchemy.gym.ts' alchemy",
+    "gym:plan": "pnpm --filter @scwrap/gym build && pnpm run alchemy:gym plan",
+    "gym:deploy": "pnpm --filter @scwrap/gym build && pnpm run alchemy:gym deploy"
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.88",
@@ -32,6 +35,7 @@
     "@scwrap/domain": "workspace:*",
     "@scwrap/earthquakes": "workspace:*",
     "@scwrap/firecrawl": "workspace:*",
+    "@scwrap/gym": "workspace:*",
     "@scwrap/instance": "workspace:*",
     "@scwrap/kitchen-sink": "workspace:*",
     "@scwrap/platform-apify": "workspace:*",

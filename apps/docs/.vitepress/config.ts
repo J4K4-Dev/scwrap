@@ -151,6 +151,11 @@ export default defineConfig({
       },
       {
         collapsed: false,
+        items: section("gym", ["overview", "hurdles"]),
+        text: "Gym",
+      },
+      {
+        collapsed: false,
         items: section("catalog", ["scrapers"]),
         text: "Example Scrapers",
       },

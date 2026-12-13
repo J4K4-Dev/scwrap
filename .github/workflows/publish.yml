@@ -37,7 +37,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$TAG is not on main"; exit 1; }
-          for package in domain browser deploy client platform-apify captcha-templates ai-cloudflare firecrawl instance; do
+          for package in domain browser deploy client platform-apify captcha-templates ai-cloudflare firecrawl instance gym; do
             version=$(jq -r .version "packages/$package/package.json")
             [ "v$version" = "$TAG" ] || { echo "@scwrap/$package is $version, not $TAG"; exit 1; }
           done
@@ -65,7 +65,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build and test the SDK packages
-        run: pnpm turbo run build test --concurrency=1 --filter="./packages/{domain,browser,deploy,client,platform-apify,captcha-templates,ai-cloudflare,firecrawl,instance}"
+        run: pnpm turbo run build test --concurrency=1 --filter="./packages/{domain,browser,deploy,client,platform-apify,captcha-templates,ai-cloudflare,firecrawl,instance,gym}"
 
       # @scwrap/instance names the toolchain its instances build with in
       # dist/toolchain.json; the archive goes to this tag's GitHub Release.

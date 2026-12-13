@@ -13,7 +13,8 @@
       "@scwrap/captcha-templates",
       "@scwrap/ai-cloudflare",
       "@scwrap/firecrawl",
-      "@scwrap/instance"
+      "@scwrap/instance",
+      "@scwrap/gym"
     ]
   ],
   "changedFilePatterns": ["src/**", "bin/**", "README.md"],
