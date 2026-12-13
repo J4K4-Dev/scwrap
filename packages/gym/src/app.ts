@@ -111,6 +111,25 @@ export const gymHandler = (options: GymOptions = {}) => {
     .map((hurdle) => `Disallow: /${hurdle.id}/*/private`)
     .join("\n")}\n`;
 
+  const createRun = Effect.fnUntraced(function* createRun(
+    chosen: readonly Hurdle[]
+  ) {
+    const id = yield* runId;
+    const startedAt = yield* Clock.currentTimeMillis;
+
+    yield* GymStore.use((store) =>
+      store.create({
+        hurdles: chosen.map(({ id: hurdle }) => hurdle),
+        id,
+        scores: [],
+        startedAt,
+        visits: [],
+      })
+    );
+
+    return id;
+  });
+
   const start = Effect.gen(function* start() {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const origin = yield* originOf(request);
@@ -130,18 +149,7 @@ export const gymHandler = (options: GymOptions = {}) => {
       );
     }
 
-    const id = yield* runId;
-    const startedAt = yield* Clock.currentTimeMillis;
-
-    yield* GymStore.use((store) =>
-      store.create({
-        hurdles: chosen.value.map(({ id: hurdle }) => hurdle),
-        id,
-        scores: [],
-        startedAt,
-        visits: [],
-      })
-    );
+    const id = yield* createRun(chosen.value);
 
     return yield* json(StartedRun, {
       id,
@@ -244,56 +252,57 @@ export const gymHandler = (options: GymOptions = {}) => {
       return response;
     });
 
+  const hurdleList = json(
+    Schema.Array(HurdleInfo),
+    hurdles.map(
+      ({ budget, family, id, layer, passes, requires, technique, title }) => ({
+        budget,
+        family,
+        id,
+        layer,
+        passes,
+        requires: requires ?? null,
+        technique,
+        title,
+      })
+    )
+  );
+
+  const dashboardPage = GymStore.use((store) => store.recent).pipe(
+    Effect.map((runs) =>
+      HttpServerResponse.text(dashboard(hurdles, runs, scoring), {
+        contentType: "text/html; charset=utf-8",
+      })
+    )
+  );
+
+  const fixedRoutes = new Map([
+    ["GET /", dashboardPage],
+    ["GET /hurdles", hurdleList],
+    ["GET /robots.txt", Effect.succeed(HttpServerResponse.text(robots))],
+    ["POST /runs", start],
+  ]);
+
   return Effect.gen(function* gym() {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const path = new URL(request.url, "http://gym").pathname;
     const segments = path.split("/").slice(1);
     const [first = "", second = ""] = segments;
 
-    if (path === "/" && request.method === "GET") {
-      return HttpServerResponse.text(
-        dashboard(
-          hurdles,
-          yield* GymStore.use((store) => store.recent),
-          scoring
-        ),
-        { contentType: "text/html; charset=utf-8" }
-      );
+    const fixed = fixedRoutes.get(`${request.method} ${path}`);
+
+    if (fixed !== undefined) {
+      return yield* fixed;
     }
 
-    if (path === "/robots.txt") {
-      return HttpServerResponse.text(robots);
-    }
+    const tried = hurdles.find(({ id }) => id === second);
 
-    if (path === "/hurdles" && request.method === "GET") {
-      return yield* json(
-        Schema.Array(HurdleInfo),
-        hurdles.map(
-          ({
-            budget,
-            family,
-            id,
-            layer,
-            passes,
-            requires,
-            technique,
-            title,
-          }) => ({
-            budget,
-            family,
-            id,
-            layer,
-            passes,
-            requires: requires ?? null,
-            technique,
-            title,
-          })
-        )
-      );
-    }
+    if (first === "try" && tried !== undefined && request.method === "GET") {
+      const id = yield* createRun([tried]);
 
-    if (path === "/runs" && request.method === "POST") {
-      return yield* start;
+      return HttpServerResponse.redirect(`/${tried.id}/${id}/`, {
+        status: 303,
+      });
     }
 
     if (first === "runs" && segments.length === 2 && request.method === "GET") {

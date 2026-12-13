@@ -63,10 +63,11 @@ export const dashboard = (
 <h1>Scwrap gym</h1>
 <p>Every hurdle changes exactly one thing and serves the same made-up products as the open control page. A run is scored on three things: <strong>data quality</strong> (missing, wrong, duplicate and foreign values), <strong>access behaviour</strong> (the right verdict, no forbidden requests, no requests during a block) and <strong>effort</strong> (requests and time against a budget). Cloudflare hurdles run ${options.mode === "cloudflare" ? "on real Cloudflare rules" : "as a simulation of their rules"}.</p>
 <h2>Hurdles</h2>
+<p>Open in browser starts a run of its own for one hurdle and shows its first page, so you can see how the protection behaves. Such runs are never scored.</p>
 <table><thead><tr><th>Hurdle</th><th>Layer</th><th>Technique</th><th>Passes when</th><th>Budget</th></tr></thead><tbody>${hurdles
   .map(
     (hurdle) =>
-      `<tr id="${hurdle.id}"><td><strong>${escape(hurdle.title)}</strong><br><code>${hurdle.id}</code> <small>${escape(hurdle.family)}</small></td><td>${layerTag(hurdle, isAvailable(hurdle, options))}</td><td>${escape(hurdle.technique)}</td><td>${escape(hurdle.passes)}</td><td>${requests(hurdle.budget.requests)}, ${hurdle.budget.seconds} s</td></tr>`
+      `<tr id="${hurdle.id}"><td><strong>${escape(hurdle.title)}</strong><br><a href="/try/${hurdle.id}">Open in browser</a><br><code>${hurdle.id}</code> <small>${escape(hurdle.family)}</small></td><td>${layerTag(hurdle, isAvailable(hurdle, options))}</td><td>${escape(hurdle.technique)}</td><td>${escape(hurdle.passes)}</td><td>${requests(hurdle.budget.requests)}, ${hurdle.budget.seconds} s</td></tr>`
   )
   .join("")}</tbody></table>
 <h2>Benchmark results</h2>

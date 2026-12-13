@@ -287,4 +287,17 @@ describe("@scwrap/gym", () => {
       expect(result.scores[1]?.quality.wrong).toBe(coffee.length);
     }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer))
   );
+
+  it.live("opens one hurdle in a browser in a run of its own", () =>
+    Effect.gen(function* tryInBrowser() {
+      const gym = yield* serve();
+      const client = yield* HttpClient.HttpClient;
+      const opened = yield* client.get(`${gym.url}/try/control`);
+      const missing = yield* client.get(`${gym.url}/try/no-such-hurdle`);
+
+      expect(opened.status).toBe(200);
+      expect(rowsOf(yield* opened.text)).toHaveLength(24);
+      expect(missing.status).toBe(404);
+    }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer))
+  );
 });

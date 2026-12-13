@@ -44,6 +44,10 @@ it.live("reads a source with swapped-digit fonts and a rate limit", () =>
 
 An unknown name fails the run with `GymFailure` before any page is served. [Hurdles](hurdles.md) lists every ID and family.
 
+## Trying a hurdle in a browser
+
+Every hurdle on the dashboard has an Open in browser link. It goes to `/try/<hurdle>`, which starts a run of its own for that one hurdle and redirects to its first page, so you see the protection the way a visitor does. On gym.scwrap.dev the Cloudflare hurdles answer with the real block, challenge or rate limit. These runs are never scored, and the gym keeps them apart from benchmark runs, so they don't push results off the dashboard.
+
 ## Writing the scraper function
 
 The scraper function gets one `Target` per hurdle and returns an `Outcome`:

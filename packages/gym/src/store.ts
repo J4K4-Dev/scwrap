@@ -65,9 +65,23 @@ export class GymStore extends Context.Service<
         return GymStore.of({
           create: (run) =>
             Ref.modify(runs, (all) => {
-              const kept = [run, ...all];
+              const scored = [run, ...all].filter(
+                ({ scores }) => scores.length > 0
+              );
 
-              return [kept.slice(keep), kept.slice(0, keep)] as const;
+              const unscored = [run, ...all].filter(
+                ({ scores }) => scores.length === 0
+              );
+
+              const dropped = new Set([
+                ...scored.slice(keep),
+                ...unscored.slice(keep),
+              ]);
+
+              return [
+                [...dropped],
+                [run, ...all].filter((kept) => !dropped.has(kept)),
+              ] as const;
             }).pipe(
               Effect.flatMap((dropped) =>
                 Effect.forEach(
