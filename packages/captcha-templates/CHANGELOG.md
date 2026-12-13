@@ -1,5 +1,12 @@
 # @scwrap/captcha-templates
 
+## 0.18.0
+
+### Patch Changes
+
+- Updated dependencies [953094a]
+  - @scwrap/domain@0.18.0
+
 ## 0.17.0
 
 ### Patch Changes

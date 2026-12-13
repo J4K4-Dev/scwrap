@@ -1,5 +1,18 @@
 # @scwrap/deploy
 
+## 0.18.0
+
+### Minor Changes
+
+- a37209e: Use plain Scraper names everywhere. The instance no longer resolves `owner/name` aliases or serves their HTTP routes, and the CLI no longer has `aliases clear`. Move any run history indexed under the old names before upgrading.
+
+### Patch Changes
+
+- Updated dependencies [953094a]
+- Updated dependencies [a37209e]
+  - @scwrap/domain@0.18.0
+  - @scwrap/client@0.18.0
+
 ## 0.17.0
 
 ### Minor Changes

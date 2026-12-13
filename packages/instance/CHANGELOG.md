@@ -1,5 +1,12 @@
 # @scwrap/instance
 
+## 0.18.0
+
+### Patch Changes
+
+- Updated dependencies [a37209e]
+  - @scwrap/deploy@0.18.0
+
 ## 0.17.0
 
 ### Minor Changes
