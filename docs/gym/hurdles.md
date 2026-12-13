@@ -110,6 +110,6 @@ yield* Cloudflare.Ruleset.Ruleset("RateLimit", {
 });
 ```
 
-`Cloudflare.Ruleset.Ruleset` owns the whole ruleset of its phase and replaces rules made elsewhere in that phase. So the rules go only on a **zone that serves nothing but the gym**. The stack adds them when `SCWRAP_GYM_ZONE` names such a zone and serves the gym at `gym.<zone>`; without it the gym runs at gym.scwrap.dev with simulated rules.
+`Cloudflare.Ruleset.Ruleset` owns the whole ruleset of its phase and replaces rules made elsewhere in that phase. So the rules go only on a **zone with no other custom WAF or rate limiting rules**. The stack adds them when `SCWRAP_GYM_ZONE` names such a zone and serves the gym at `gym.<zone>`; without it the gym runs at gym.scwrap.dev with simulated rules. Production sets `SCWRAP_GYM_ZONE=scwrap.dev`, so every custom rule on scwrap.dev belongs in this stack.
 
 The rules fit Cloudflare's Free plan: five custom rules and one rate limiting rule that counts by address over 10 seconds. The bot score rule needs Enterprise with Bot Management; set `SCWRAP_GYM_BOT_MANAGEMENT=true` only on such a zone.

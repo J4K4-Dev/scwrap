@@ -10,7 +10,7 @@ The gym runs in two places:
 | Where | Use it for |
 | --- | --- |
 | `serve()` from `@scwrap/gym/server` | Tests. It starts the gym on a free local port and stops it with the test's Scope. Cloudflare hurdles are simulated. |
-| [gym.scwrap.dev](https://gym.scwrap.dev) | The deployed gym and its dashboard: every hurdle and the latest benchmark results. `connect("https://gym.scwrap.dev")` runs against it. |
+| [gym.scwrap.dev](https://gym.scwrap.dev) | The deployed gym and its dashboard: every hurdle and the latest benchmark results. Its Cloudflare hurdles run on real rules. `connect("https://gym.scwrap.dev")` runs against it. |
 
 **Example** (A scraper against the hurdles its source uses)
 
@@ -72,6 +72,6 @@ A Cloudflare hurdle accepts two verdicts: its expected one and the one its rule 
 
 ## Simulated and real Cloudflare
 
-Locally and on gym.scwrap.dev, the six Cloudflare hurdles are simulated in the gym itself. Simulated rules read test headers instead of the real request: `x-gym-country` and `x-gym-region` for the geo blocks, `x-gym-network: residential` for the network block and a `cf_clearance` cookie for the challenges. The bot score hurdle can't be simulated and reports "not available".
+Locally, the Cloudflare hurdles are simulated in the gym itself. Simulated rules read test headers instead of the real request: `x-gym-country` and `x-gym-region` for the geo blocks, `x-gym-network: residential` for the network block and a `cf_clearance` cookie for the challenges. The bot score hurdle can't be simulated and reports "not available".
 
-On a gym deployed to a dedicated Cloudflare zone, the same hurdles run on real WAF and rate limiting rules, and each score says `cloudflare` instead of `simulated`. [Hurdles](hurdles.md#cloudflare-rules) shows how those rules are deployed. Compare real and simulated runs separately: a real rule decides on the real address, network and browser, which a simulation can't reproduce.
+On gym.scwrap.dev, the same hurdles run on real WAF and rate limiting rules, and each score says `cloudflare` instead of `simulated`. [Hurdles](hurdles.md#cloudflare-rules) shows how those rules are deployed. Compare real and simulated runs separately: a real rule decides on the real address, network and browser, which a simulation can't reproduce.

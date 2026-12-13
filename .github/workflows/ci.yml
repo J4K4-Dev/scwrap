@@ -269,7 +269,8 @@ jobs:
           [ "$(jq -r .status <<<"$record")" = completed ] || exit 1
           ! jq -e 'select(.status == "failed")' "$RUNNER_TEMP/kitchen-sink.ndjson" > /dev/null
 
-      - name: Deploy the gym
+      - name: Deploy the gym with real Cloudflare rules on scwrap.dev
         env:
           CI: "1"
+          SCWRAP_GYM_ZONE: scwrap.dev
         run: pnpm --filter @scwrap/infra exec alchemy deploy --config alchemy.gym.ts --stage production --no-input --yes < /dev/null
