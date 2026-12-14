@@ -3,7 +3,7 @@ title: Port an existing scraper
 description: Keep your parser and replace the code around it one step at a time. Compare both versions before switching callers.
 ---
 
-Save a successful response, a last page and a failure from your current scraper. Start with a copy of [the local example](your-first-scraper.md) in `scrapers/`. Give it a new ID: deploying an existing name replaces that scraper for everyone on the instance.
+Save a successful response, a last page and a failure from your current scraper. Copy [the local example](your-first-scraper.md) in `scrapers/`, give it a new ID and add the Worker to the Collection in `index.ts`. Keep the old path available until callers switch.
 
 ## Match the old output
 

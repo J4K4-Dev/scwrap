@@ -183,11 +183,11 @@ To rotate the admin token, store a new random value under `SCWRAP_INSTANCE_TOKEN
 
 Everyone, such as a colleague, a scheduler or another repository's CI, acts as a user. A user name is lowercase letters, digits and hyphens. `scwrap` and `admin` are reserved. A user has one or more tokens, named `<user>/<label>`, such as `christof/default`, `christof/hermes` and `christof/ci`. Every token acts as its user.
 
-Every user sees, runs and updates every Scraper on the instance: there are no owners, no private Scrapers and no sharing. Separate tokens keep usage traceable instead. Each result record carries the name of the token that started it as `tokenName`, each installed Release the token that deployed it as `deployedBy`, each kept source the same, and every request's span carries `scwrap.token.name` and `scwrap.user` ([Tracing](tracing.md)), so the cost of paid Capabilities can be split by token.
+Every user sees and runs every Scraper. Admins install [Collections](../deploy/cli.md#collections-and-bundles) or issue a repository deploy token for CI. Separate user tokens keep usage traceable: `tokenName` identifies who started a Run, `deployedBy` who deployed a Release, and [traces](tracing.md) carry `scwrap.token.name` and `scwrap.user`.
 
 #### Scraper IDs
 
-A Scraper ID is the Scraper's plain name, the tag of its Definition, such as `sa-transfers`. All Scrapers share one list per instance. Deploying a Release whose name is installed replaces it, whoever deployed it before, so pick a name for what the Scraper scrapes and check `GET /scrapers` before using a new one.
+A Collection path includes its name, any Folders and the Definition's tag, such as `examples/news/hn-top`. Standalone Releases use just the tag. Check `GET /scrapers` for installed IDs.
 
 #### Upgrading to plain names
 

@@ -1,9 +1,12 @@
 ---
 title: Use an existing instance
-description: Deploy one file to a team instance with its URL and a user token. You need no Cloudflare credentials.
+description: Deploy a Collection without Cloudflare credentials or maintain an older one-file Cloud Build.
 ---
 
-Use this path instead of creating your own instance. In the [local example](../getting-started/your-first-scraper.md), `scrapers/quotes.ts` already exports a [Release](releases.md). For a shared repository with CI, see [scwrap-scrapers-template](https://github.com/J4K4-Dev/scwrap-scrapers-template).
+Use [scwrap-template](https://github.com/J4K4-Dev/scwrap-template) even for one scraper. [Build the Collection](../getting-started/your-first-scraper.md#build-the-collection), then [register the repository and deploy](../getting-started/installation.md#deploy) with your instance admin. You need no Cloudflare credentials or Alchemy stage.
+
+> [!IMPORTANT]
+> The rest of this page covers **deprecated Cloud Build**, still available in 0.19.0. It deploys `quotes` as a standalone Release, separate from `examples/quotes`. Its import restrictions apply to instance builds.
 
 ## Check it
 
@@ -24,7 +27,7 @@ Every user can update every scraper. If `quotes` already exists, choose a differ
 pnpm exec scwrap builds deploy "$BUILD_ID"
 ```
 
-Wait for `active`, then [call the scraper](../getting-started/installation.md#call-the-scraper) with your existing token. For a direct build and deploy, see [scwrap deploy](cli.md#scwrap-deploy).
+Wait for `active`, then run `pnpm exec scwrap run --input '{"maxPages":2}' quotes`. For a direct build and deploy, see [scwrap deploy](cli.md#scwrap-deploy).
 
 ## What the file may import
 

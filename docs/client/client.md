@@ -5,7 +5,14 @@ description: "@scwrap/client runs a Scraper on an instance and reads its items, 
 
 `@scwrap/client` is an Effect client for a Scwrap instance. You give it a Definition, and it gives you a typed stream of items that fails with the Scraper's own errors. There is no generated code and no second registry: the types come from the Definition.
 
-**Example** (Running a Scraper and collecting its items)
+For the [template](../getting-started/installation.md), import `examples` from `./index.ts` and select it inside `Effect.gen`:
+
+```ts
+const client = yield* createClient({ instance, token }, { examples: [examples] });
+return yield* Stream.runCollect(client.examples.quotes.stream({ maxPages: 2 }));
+```
+
+This calls `examples/quotes`. The selection also exposes `client.examples.news["hn-top"]`. For a standalone Release, omit the selection and pass the Definition to `client.scraper`:
 
 ```ts
 import { createClient } from "@scwrap/client";

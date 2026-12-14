@@ -3,13 +3,13 @@ title: Deploying from code
 description: createDeployer builds and deploys Releases on the instance from your own program, and @scwrap/deploy/protocol holds the schemas of the deployment API.
 ---
 
-The [`scwrap` CLI](cli.md) is the usual way to deploy. It is a thin layer over `createDeployer`, which you can call yourself when a deploy is part of a larger program.
+Use the [CLI](cli.md#collections-and-bundles) to build and install Collections. This page covers `createDeployer`, including its deprecated Cloud Build workflow.
 
-`@scwrap/deploy` has three entry points:
+Relevant entry points:
 
 | Import | Contains |
 | --- | --- |
-| `@scwrap/deploy` | `Deployment.worker`. Safe to import anywhere. |
+| `@scwrap/deploy` | `Collection`, `Folder` and `Deployment.worker`. |
 | `@scwrap/deploy/client` | `createDeployer` and the bundler. Node only. |
 | `@scwrap/deploy/protocol` | The schemas of the deployment API. Depends only on `effect`. |
 
@@ -69,7 +69,7 @@ const program = Effect.gen(function* inspect() {
 
 ## Deploying from source
 
-The instance installs only what it built and typechecked itself; it refuses an artifact your machine built ([Builds](../instance/deployment-service.md#builds)). Deploy the source with `build`. `collectSource` reads a Release module and the local files it imports:
+Direct uploads of individual artifacts to `POST /deployments` were removed. For [Cloud Build](../instance/deployment-service.md#builds), send the source with `build`. `collectSource` reads a Release module and the local files it imports:
 
 ```ts
 const source = yield* collectSource("./quotes.ts");
@@ -118,7 +118,7 @@ The CLI's journal exists to keep these two promises across process restarts. If 
 | `BuildLog` | What `GET /builds/<buildId>/log` answers: `buildId`, `status`, `log` and `diagnostics`. |
 | `DeploymentStatus` | `deploymentId`, `status` (`pending` or `active`), `generation`, optional `versionId`. |
 | `DeploymentState` | What `GET /deployments?include=isolation,runs` answers: `activeRuns`, one `{ scraper, count }` per Scraper with running Runs, `generation`, `releases` with each one's `isolation`, `platformDigest`, `pendingDeploymentId`. |
-| `ReleaseIdentity` | `id`, the Scraper's plain name, `revision`, `digest`, and an optional `isolation`. |
+| `ReleaseIdentity` | `id` (installed path or standalone name), `revision`, `digest`, and an optional `isolation`. |
 | `DeploymentFailure` | The error every deployer method fails with. |
 
 It also exports `digest`, the SHA-256 function used for artifacts; `sharedImportsOf`, `sharedExportsOf` and `missingSharedImports`, which read the names a built module imports from and exports to `scwrap-sdk.mjs`; and the constants `sdkVersion`, `effectVersion` and `sharedModule`.

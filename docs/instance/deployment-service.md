@@ -7,16 +7,16 @@ An instance updates itself. When you deploy a Release, the instance's **deployme
 
 The controller runs in its own Worker, `scwrap-instance-<stage>-controller`, which owns the instance hostname. It answers the routes below itself, hands [builds](#builds) to the build Worker and forwards every other request to the release Worker. Release code shares no isolate with it and has no binding to it, so it cannot reach the controller's Cloudflare token.
 
-This page describes that service: its routes, its guarantees and how it recovers. To deploy, you only need the [`scwrap` CLI](../deploy/cli.md) or the [MCP server's deploy tools](mcp.md#deploy-tools).
+For [Collections](../deploy/cli.md#collections-and-bundles), admins register repositories through `POST /sources` and install complete packages through `POST /installations`. The [template workflow](../getting-started/installation.md#deploy) uses its repository deploy token at `/installations/deploy`. The individual Release and Cloud Build routes below are separate.
 
 ## Routes
 
-Every route needs a user's token or the admin token ([Users](infrastructure.md#users)), except `GET /connect/<requestId>` and `GET /t/<requestId>`, where the link is the credential. Every token sees every Scraper in `GET /deployments` and its history, and may deploy, remove and roll back every Scraper ([Users](infrastructure.md#users)). A user who is not an admin gets 403 on every `/platform-deployments` route, `PUT /secrets` and `force`.
+The routes below need a [user's token](infrastructure.md#users) or the admin token, except `GET /connect/<requestId>` and `GET /t/<requestId>`, where the link is the credential. Every user sees every Scraper in `GET /deployments` and its history. A user who is not an admin gets 403 on every `/platform-deployments` route, `PUT /secrets` and `force`.
 
 | Request | Does |
 | --- | --- |
 | `GET /deployments` | Returns the `generation`, the installed `releases`, the `platformDigest` and a `pendingDeploymentId`. Null fields mean the instance is not initialized. With `?include=isolation`, each Release also names its `isolation`, always `"dynamic-worker"`: every Release runs in its [own sandbox](credentials.md#each-release-in-its-own-sandbox). With `?include=runs`, `activeRuns` counts the [active Runs](#runs-during-a-deploy) per Scraper, or is `null` when the release Worker does not answer. With `?include=deployed`, each Release also has `deployedAt`, when it was installed, `deploymentId`, the command that installed it, and `deployedBy`, the name of the token that sent it, such as `christof/ci`; each is `null` when the instance did not record it. They can be combined, `?include=deployed,isolation,runs`. |
-| `POST /deployments` | Accepts a deployment command for one Release: `deploymentId`, `expectedGeneration`, an optional `force: true` that [stops active Runs](#forcing-a-deploy) first, and either the `artifact` to install, the scraper ID to `remove`, the scraper ID to `rollback` with an optional `revision` ([Rolling back](#rolling-back)),. An artifact with fields the protocol does not list, such as the `nodeCode` of a Node release, answers 400. Removing a Release the instance does not run answers 404. An `artifact` sent from outside the instance answers 400 `invalid_request` ([Only instance builds deploy](#only-instance-builds-deploy)); deploy with `POST /builds` instead. |
+| `POST /deployments` | Send `deploymentId`, `expectedGeneration` and a standalone Scraper ID to `remove` or [roll back](#rolling-back) with `rollback` and an optional `revision`. `force: true` [stops active Runs](#forcing-a-deploy) first. Removing an unknown Release answers 404. External `artifact` uploads answer 400 `invalid_request` ([Cloud Build accepts source only](#cloud-build-accepts-source-only)). |
 | `GET /deployments/history` | Returns the retained `platforms` as digests, newest first, and `releases`, from each Scraper ID to the Releases a later deploy replaced, newest first (the installed Release is not among them), with the same `deployedAt`, `deploymentId` and `deployedBy`. These are the targets [rolling back](#rolling-back) chooses from. |
 | `GET /deployments/<deploymentId>` | Reconciles that deployment with Cloudflare and returns its status. Unknown IDs answer 404. |
 | `POST /platform-deployments` | Accepts a new version of the instance's own platform code, `platform`, or `rollbackPlatform`, a retained platform's digest or `null` for the one the last upgrade replaced, or `users`, a new [users table](infrastructure.md#users). Keeps every installed Release. Admins only. |
@@ -115,7 +115,9 @@ For both single builds and batches, a stale generation triggers up to three serv
 
 `GET /builds` answers `{ "builds" }`, newest first, each with `buildId`, `status` (as above), `deploy`, `entry`, `files`, `scraper` once a read of the build named it, `token`, and `submittedAt` and `updatedAt` in epoch milliseconds. The controller records a build when it is submitted and updates it on every read; listing reads every build still `running` once more. A token of a user who is not an admin sees only the builds it sent. The instance keeps the 200 newest builds.
 
-### Only instance builds deploy
+<span id="only-instance-builds-deploy"></span>
+
+### Cloud Build accepts source only
 
 The controller Worker marks every request it forwards from outside the instance, and the controller refuses a `POST /deployments` with an `artifact` that carries that mark with 400 `invalid_request`: an artifact a client built was not typechecked on the instance. The handoff of a [deploying build](#builds) reaches the controller from inside the instance and installs. Removals and rollbacks from outside are accepted. Send the source to `POST /builds` with `deploy: true`, as `scwrap deploy`, the [MCP server's deploy tools](mcp.md#deploy-tools) and [`createDeployer().build`](../deploy/deploying-from-code.md#deploying-from-source) do.
 

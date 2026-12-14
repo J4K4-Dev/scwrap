@@ -13,7 +13,7 @@ Suppose a site stops serving its quotes as JSON. Your scraper can read the rende
 
 ## What do I need to run?
 
-Local runs need no account. To share a scraper, you host [an instance](instance/overview.md) in your own Cloudflare account. Budget for Workers Paid ($5/month), R2 and any [extra usage](instance/infrastructure.md#monthly-cost). You choose sources you have permission to scrape and [schedule runs externally](instance/scheduling.md).
+Local runs and builds need no account. To share a scraper, [use an existing instance](getting-started/installation.md#deploy) or host [your own](getting-started/installation.md#requirements) on Cloudflare. Hosting requires Workers Paid ($5/month), R2 and a budget for [extra usage](instance/infrastructure.md#monthly-cost). Choose sources you have permission to scrape and [schedule runs externally](instance/scheduling.md).
 
 Already have a scraper? [Port it](getting-started/porting-a-scraper.md) or browse the [examples](catalog/scrapers.md).
 

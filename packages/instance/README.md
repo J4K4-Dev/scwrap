@@ -1,6 +1,6 @@
 # @scwrap/instance
 
-A [Scwrap](https://scwrap.dev) instance as [Alchemy](https://alchemy.run) resources. Declare it next to your Scrapers and deploy both with `alchemy deploy`:
+Provision a [Scwrap](https://scwrap.dev) instance with [Alchemy](https://alchemy.run). Skip this step if you already have an instance. The [template](https://github.com/J4K4-Dev/scwrap-template) keeps infrastructure in `alchemy.run.ts` and Collections in `index.ts`:
 
 ```ts
 import * as Cloudflare from "@alchemy.run/cloudflare";
@@ -17,20 +17,15 @@ export default Alchemy.Stack(
   Effect.gen(function* scrapers() {
     const scwrap = yield* Scwrap.Instance("Scwrap");
 
-    yield* Scwrap.Releases("Scrapers", {
-      from: new URL("./scrapers/", import.meta.url),
-      instance: scwrap,
-    });
-
     return { url: scwrap.url };
   })
 );
 ```
 
 ```sh
-CLOUDFLARE_ACCOUNT_ID=… CLOUDFLARE_API_TOKEN=… alchemy deploy --stage acme
+pnpm run provision --stage acme
 ```
 
-Start from [scwrap-template](https://github.com/J4K4-Dev/scwrap-template) and read [Installation](https://scwrap.dev/getting-started/installation) for the token, the options and upgrades.
+Follow [Installation](https://scwrap.dev/getting-started/installation#requirements) for Cloudflare credentials and upgrades. [Deploy the Collection](https://scwrap.dev/getting-started/installation#deploy) separately through the template workflow.
 
 The package ships the instance's platform prebuilt and names the build toolchain its instances download from the Scwrap repository's GitHub Release of the same version. Upgrade it together with the other `@scwrap/*` packages.

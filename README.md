@@ -10,7 +10,7 @@ This repository is what you deploy. It holds:
 - **The SDKs**: `@scwrap/domain` to write a Scraper, `@scwrap/browser` to give it a browser, `@scwrap/deploy` and its `scwrap` CLI to deploy Releases, and `@scwrap/client` to call them. Capability providers add proxies (Apify Proxy), captcha solving and Workers AI.
 - **Two example Scrapers**: a USGS earthquake feed and `kitchen-sink`, which checks every Capability on an instance in one Run.
 
-With the published SDKs, [run quotes locally](docs/getting-started/your-first-scraper.md) and [deploy from the same template](docs/getting-started/installation.md). [Collections and local bundles](docs/deploy/cli.md#collections-and-bundles) are unreleased on `main`, where Cloud Build is deprecated.
+With Scwrap 0.19.0, [run quotes locally](docs/getting-started/your-first-scraper.md) and [deploy a Collection](docs/getting-started/installation.md) to an existing instance or your own. The [template](https://github.com/J4K4-Dev/scwrap-template) builds locally. Cloud Build remains available but is deprecated.
 
 ## What it is not
 

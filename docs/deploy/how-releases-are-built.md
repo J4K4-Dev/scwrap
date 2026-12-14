@@ -3,7 +3,7 @@ title: How Releases are built
 description: A Release is bundled into one small module that shares a single copy of Effect with the instance, and is identified by the digest of its bytes.
 ---
 
-The published CLI sends source to the [instance](../instance/deployment-service.md#builds) with `scwrap deploy`. The builder bundles a Release into an **artifact**: the code the instance installs, plus its digest. On `main` only, the unreleased [scwrap build](./cli.md#collections-and-bundles) creates a package locally instead.
+[scwrap build](./cli.md#collections-and-bundles) bundles each Release into an **artifact** (code and digest) and packages the Collection paths and artifacts locally. The deprecated `scwrap deploy` still sends source to the [instance](../instance/deployment-service.md#builds) for Cloud Build.
 
 You rarely need this to write a Scraper. You need it when a build fails with a message about Effect, or when you wonder why a Release is only a few kilobytes.
 

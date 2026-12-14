@@ -5,15 +5,13 @@ description: Read two pages from Quotes to Scrape and print 20 quotes. No accoun
 
 <span id="run-it"></span>
 
-Use Node.js 24.18+, pnpm 11.3.0, Git and curl. This guide uses the [template](https://github.com/J4K4-Dev/scwrap-template) with **Scwrap 0.18.0** and Effect 4.2.0.
+Use Node.js 24.18+, pnpm 11.3.0, Git and curl. The [template](https://github.com/J4K4-Dev/scwrap-template) includes both scrapers, **Scwrap 0.19.0** and Effect 4.2.0. If you plan to deploy, create a repository from the template and clone your copy instead.
 
 ```sh
 git clone https://github.com/J4K4-Dev/scwrap-template.git my-scrapers
 cd my-scrapers
-pnpm install
-base=https://scwrap.dev/quickstart
-curl -fsS "$base/quotes.ts.txt" -o scrapers/quotes.ts
-curl -fsS "$base/run.ts.txt" -o run.ts
+pnpm install --frozen-lockfile
+curl -fsS https://scwrap.dev/quickstart/run.ts.txt -o run.ts
 node run.ts
 ```
 
@@ -42,4 +40,13 @@ In `scrapers/quotes.ts`, `Scraper.make` defines what callers can send and receiv
 
 The local runner supplies Node's `fetch`. [Test the same scraper offline](../domain/testing.md) to see how it keeps the first page when the second returns 403.
 
-Ready to share it? [Deploy and call quotes](installation.md) from this directory.
+## Build the Collection
+
+```sh
+pnpm typecheck
+pnpm build
+```
+
+`pnpm build` writes `bundle.scwrap` without credentials. Only Workers in the Collections exported by `index.ts` ship. The template builds `examples/quotes` and `examples/news/hn-top`. To ship only quotes, remove the `hnTop` import and `news` folder and use `Collection.make("examples", [quotes])`. You can leave both files in `scrapers/`.
+
+[Deploy and call quotes](installation.md) on an existing instance or your own.

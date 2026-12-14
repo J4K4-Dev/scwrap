@@ -15,7 +15,9 @@ Authorization: Bearer <token>
 
 A missing or wrong token answers 401 with the [error body](#errors). An admin's token can also change the instance, so give each caller its own user's token, such as `christof/reporting`, instead. Keep a token on servers or in your own browser tab, as the [dashboard](dashboard.md) does. [Tokens](infrastructure.md#tokens) lists which token each route takes.
 
-A Scraper ID is the Scraper's plain name, such as `earthquakes`, and appears in paths as is: `/scrapers/earthquakes/run`. Every token sees, runs and reads every Scraper and every result; the record's `tokenName` says which token started a Run. An old `<owner>/<name>` ID such as `scwrap/earthquakes` answers 404 ([Upgrading to plain names](infrastructure.md#upgrading-to-plain-names)).
+Use the ID from `GET /scrapers` as one URL segment. Encode each slash in a Collection path as `%2F`: `examples/quotes` runs at `/scrapers/examples%2Fquotes/run`. Standalone names still work at paths like `/scrapers/earthquakes/run`. The old [owner aliases](infrastructure.md#upgrading-to-plain-names) were removed.
+
+Every user sees, runs and reads every Scraper and every result. The record's `tokenName` says which token started a Run.
 
 ## Routes
 

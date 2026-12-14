@@ -1,11 +1,11 @@
 ---
 title: Releases
-description: A Release is one deployable build of one Scraper. Deployment.worker declares it, and a catalog array lists what an instance gets.
+description: Deployment.worker declares one Release. A Collection gives it a path on the instance.
 ---
 
 `@scwrap/deploy` is the deployment SDK. It turns a Scraper into something an instance can install: a **Release**.
 
-A Release is immutable. It is identified by its Scraper ID, a revision label and the SHA-256 digest of its built code. Deploying a Release with an ID that is already installed replaces the installed one.
+A Release is immutable. Its identity includes the Scraper ID, a revision label and the SHA-256 digest of its built code. In a [Collection](cli.md#collections-and-bundles), the Definition's ID is the leaf name. Callers use the full installed path, such as `examples/news/hn-top`.
 
 | Function | Declares |
 | --- | --- |
@@ -77,7 +77,7 @@ A provider that does not cover a country the Implementation opens its page in, o
 
 ## The catalog
 
-A repository deploys the Releases listed in one array, the default export of its catalog module. A [one-file Scraper](one-file.md) needs no catalog: `scwrap deploy <file.ts>` deploys the one Release the file exports.
+Only deprecated Cloud Build uses a catalog array. A [one-file Scraper](one-file.md) needs no catalog: `scwrap deploy <file.ts>` deploys the one Release the file exports.
 
 **Example** (`apps/infra/src/instance-scrapers.ts`, the Scwrap repository's catalog)
 

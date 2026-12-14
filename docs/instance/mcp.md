@@ -34,7 +34,7 @@ Give each agent its own token with `create_token`, such as `christof/hermes`, so
 | `get_run` | Returns a result record by `resultId`. | Yes | Run |
 | `list_runs` | Lists one Scraper's result records, newest first, up to 50 per page. | Yes | Run |
 | `get_run_items` | Returns one page of a finished result's items. | Yes | Run |
-| `get_authoring_guide` | Returns how to write a Scraper this instance builds: `Scraper.make`, `Scraper.layer`, `Download`, `Deployment.worker` with its `revision` and `maxRunDuration`, the Capabilities with the [connection](credentials.md#connections) each needs, the imports a file may use, that a fix starts from the deployed source `get_scraper_source` returns, how long builds take, and the [`hn-top.ts`](../deploy/one-file.md) example. | Yes | Deploy |
+| `get_authoring_guide` | Explains [Cloud Build imports](../deploy/one-file.md#what-the-file-may-import), Capabilities, [connections](credentials.md#connections) and how to write a Worker like [`hn-top.ts`](https://github.com/J4K4-Dev/scwrap-template/blob/main/scrapers/hn-top.ts). | Yes | Deploy |
 | `check_scraper` | Typechecks and bundles a Scraper on the instance, without deploying it. | Yes | Deploy |
 | `deploy_build` | Deploys a passed build by its `buildId`, through [`POST /builds/<buildId>/deploy`](deployment-service.md#routes), without building it again, as `scwrap builds deploy` does. | No, idempotent | Deploy |
 | `deploy_batch` | Deploys passed `check_scraper` builds together through [`POST /builds/batch`](deployment-service.md#batch-activation). Pass their `buildIds` and a new `batchId`. Reuse the same arguments on retry. Poll `get_deployment` if pending. | No, idempotent | Deploy |
@@ -142,6 +142,8 @@ A cursor is the number of items before the page, as a string. A stored result ne
 
 ### Deploy tools
 
+The build tools use deprecated Cloud Build for standalone Releases. Deploy [Collections](../getting-started/installation.md#deploy) from the repository instead.
+
 Each tool calls the instance's deployment route in process and answers its body, so the answers, the checks and the guarantees are the same as for the CLI. `remove_scraper` and `rollback_scraper` read the generation and send the command to `POST /deployments`. The build tools call [`/builds`](deployment-service.md#builds) and answer its build status:
 
 | Parameter | Meaning |
@@ -172,7 +174,7 @@ A request that never reaches a tool, such as one without a valid token, answers 
 - Cancel a Run.
 - Upgrade or roll back the platform, set secrets or replace the users table: use the [`scwrap` CLI](../deploy/cli.md) with an admin's token.
 
-Every user's token sees, runs, deploys, removes and rolls back every Scraper, and reads every result; the records name the token that started each Run and deployed each Release. Only the admin-only tools above, and `force`, answer 403 to a user who is not an admin.
+Every user sees and runs every Scraper and reads every result. The records name the token that started each Run and deployed each Release. Only the admin-only tools above and `force` answer 403 to a user who is not an admin.
 
 ## Keeping MCP in step with the HTTP API
 
