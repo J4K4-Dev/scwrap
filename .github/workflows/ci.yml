@@ -238,7 +238,7 @@ jobs:
           instance() { curl -fsS -K <(printf 'header = "Authorization: Bearer %s"\n' "$SCWRAP_INSTANCE_TOKEN") "$@"; }
           record=
           for attempt in $(seq 1 12); do
-            record=$(instance -X POST -H 'content-type: application/json' -d '{}' "$url/scrapers/scwrap/kitchen-sink/run") && break
+            record=$(instance -X POST -H 'content-type: application/json' -d '{}' "$url/scrapers/scwrap%2Fkitchen-sink/run") && break
             sleep 5
           done
           [ -n "$record" ] || { echo "The instance did not accept a kitchen-sink Run"; exit 1; }

@@ -89,12 +89,13 @@ fi
 trap teardown EXIT
 
 earthquakes=fresh/earthquakes
+earthquakes_url="$url/scrapers/${earthquakes//\//%2F}"
 
 start_run() {
   local attempt
   for attempt in $(seq 1 30); do
     if instance -X POST -H 'content-type: application/json' \
-      -d '{"minMagnitude":"2.5","period":"day"}' "$url/scrapers/$earthquakes/run" 2>/dev/null; then
+      -d '{"minMagnitude":"2.5","period":"day"}' "$earthquakes_url/run" 2>/dev/null; then
       return 0
     fi
     sleep 2
@@ -187,11 +188,11 @@ expect_status 403 "anna rotating a secret" "$anna_token" -X PUT --data-binary '{
 expect_status 403 "anna installing a Collection" "$anna_token" -X POST -H 'content-type: application/json' -d '{}' "$url/installations"
 
 step "Checking that users can run and read Scrapers and Runs name the token"
-scoped=$(curl -fsS -K <(bearer "$bob_token") -X POST -H 'content-type: application/json' -d "$quake" "$url/scrapers/$earthquakes/run")
+scoped=$(curl -fsS -K <(bearer "$bob_token") -X POST -H 'content-type: application/json' -d "$quake" "$earthquakes_url/run")
 scoped_id=$(jq -r .resultId <<<"$scoped")
 [ "$(jq -r .tokenName <<<"$scoped")" = bob/default ] || { echo "The Run record does not name bob/default" >&2; exit 1; }
 expect_status 200 "anna reading bob's result" "$anna_token" "$url/results/$scoped_id"
-expect_status 200 "anna reading earthquakes" "$anna_token" "$url/scrapers/$earthquakes"
+expect_status 200 "anna reading earthquakes" "$anna_token" "$earthquakes_url"
 [ "$(curl -fsS -K <(bearer "$bob_token") "$url/scrapers" | jq --arg id "$earthquakes" '[.scrapers[].id | select(. == $id)] | length')" = 1 ] ||
   { echo "bob does not see earthquakes" >&2; exit 1; }
 
@@ -199,7 +200,7 @@ step "Revoking bob at runtime"
 apply_users without-bob
 settle 45 401 as_token "$bob_token" "$url/scrapers" || true
 expect_status 401 "bob's revoked token" "$bob_token" "$url/scrapers"
-expect_status 200 "anna after revoking bob" "$anna_token" "$url/scrapers/$earthquakes"
+expect_status 200 "anna after revoking bob" "$anna_token" "$earthquakes_url"
 expect_status 200 "The admin token after revoking bob" "$SCWRAP_INSTANCE_TOKEN" "$url/results/$scoped_id"
 echo "Users can run and read Scrapers; only admins install Collections; revoking one token left the others working" >&2
 
@@ -220,7 +221,7 @@ probe() {
   local id=fresh/$1 input=$2 polls=${3:-120} record result status
   record=
   for _ in $(seq 1 30); do
-    record=$(instance -X POST -H 'content-type: application/json' -d "$input" "$url/scrapers/$id/run" 2>/dev/null) && break
+    record=$(instance -X POST -H 'content-type: application/json' -d "$input" "$url/scrapers/${id//\//%2F}/run" 2>/dev/null) && break
     sleep 2
   done
   [ -n "$record" ] || { echo "The instance did not accept a $id Run" >&2; return 1; }
