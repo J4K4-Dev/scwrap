@@ -3,7 +3,7 @@ title: How Releases are built
 description: A Release is bundled into one small module that shares a single copy of Effect with the instance, and is identified by the digest of its bytes.
 ---
 
-`scwrap build` bundles each Release locally with esbuild into an **artifact**: the code the instance installs, plus its digest. The [package](./cli.md#collections-and-bundles) contains the artifacts and their paths. The deprecated [Cloud Build](../instance/deployment-service.md#builds) command `scwrap deploy` still builds on the instance in this version.
+The published CLI sends source to the [instance](../instance/deployment-service.md#builds) with `scwrap deploy`. The builder bundles a Release into an **artifact**: the code the instance installs, plus its digest. On `main` only, the unreleased [scwrap build](./cli.md#collections-and-bundles) creates a package locally instead.
 
 You rarely need this to write a Scraper. You need it when a build fails with a message about Effect, or when you wonder why a Release is only a few kilobytes.
 
@@ -94,7 +94,7 @@ The digest is the Release's real identity:
 
 Every artifact records the SDK version and the Effect version it was built with. The instance accepts an artifact only when its Effect version matches its own, so a Release built against another Effect version is refused instead of failing at run time.
 
-The SDK version is the deploy protocol. The instance accepts `0.5.0` and `0.4.0`, the current version and the one before it, so a repository that has not upgraded its SDKs yet keeps deploying Worker releases. It refuses an artifact a `scwrap` CLI before 0.4.0 built. Every Worker release it accepts runs in its [own sandbox](../instance/credentials.md#each-release-in-its-own-sandbox).
+The artifact's `sdkVersion` is a **protocol version**, separate from the npm package version. The [tutorial](../getting-started/your-first-scraper.md) packages use protocol `0.5.0`. The instance also accepts `0.4.0`. Each installed Release runs in its [own sandbox](../instance/credentials.md#each-release-in-its-own-sandbox).
 
 Both are constants in [`@scwrap/deploy/protocol`](../../packages/deploy/src/protocol.ts): `sdkVersion` and `effectVersion`.
 

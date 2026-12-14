@@ -34,7 +34,7 @@ const items = await Effect.runPromise(
 
 ## Run it on an instance
 
-`apps/infra/src/instance-earthquakes.ts` declares the Worker release that the production instance runs as `earthquakes`; call it with `@scwrap/client`, HTTPS or the instance MCP ([Calling your Scraper](../../docs/getting-started/calling-your-scraper.md)).
+`apps/infra/src/instance-earthquakes.ts` declares the Worker release that the production instance runs as `earthquakes`; call it with `@scwrap/client`, HTTPS or the instance MCP ([Calling your Scraper](../../docs/getting-started/installation.md#call-the-scraper)).
 
 Each item looks like this:
 

@@ -72,7 +72,7 @@ export const QuotesProxiedLive = QuotesApiLive.pipe(
 );
 ```
 
-[Adding a proxy](../getting-started/adding-a-proxy.md) walks through this.
+In the [quotes example](../getting-started/your-first-scraper.md), import `Layer` from `effect` and `ProxiedHttpClient` from `@scwrap/domain`. Select `QuotesProxiedLive` in the Release and replace `FetchHttpClient.layer` with a provider such as [Apify Proxy](../providers/apify-proxy.md).
 
 ### Ask for a route inside the Implementation
 

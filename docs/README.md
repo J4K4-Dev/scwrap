@@ -1,68 +1,22 @@
 ---
-title: Introduction
-description: Scwrap is one way to write scrapers with Effect, deploy them into your own Cloudflare account and call them over HTTPS or MCP.
+title: Scwrap
+description: Write a scraper in TypeScript. Call it from code, over HTTP or from an AI agent. Switch from a JSON API to a browser without breaking your callers.
 ---
 
-Welcome to the Scwrap documentation.
+**[Run your first scraper locally →](getting-started/your-first-scraper.md)**
 
-Scwrap ("scraper wrapper") gives every scraper the same shape. You describe what a Scraper takes, returns and how it can fail. You write the scraping code as an Effect Layer, usually with an AI agent. You deploy it as a Release into your own Scwrap instance in your Cloudflare account, and any program or agent with a token of the instance can run it.
+[See how deployment works](getting-started/installation.md)
 
-One repository of your own holds your Scrapers and declares the instance with the `@scwrap/instance` package; `alchemy deploy` brings up both ([Installation](getting-started/installation.md)). Several repositories can deploy to one instance, and upgrading the instance keeps every installed Release. Scwrap is not hosted and has no scheduling: a scheduler outside Scwrap starts Runs on a timetable ([Non-goals](project/vision.md#non-goals)), and choosing sources you are allowed to scrape is up to you. [Known gaps](instance/known-gaps.md) lists what an instance does not do yet.
+## What stays the same?
 
-| Feature | Description |
-| --- | --- |
-| **Typed contracts** | A Definition holds the input, output and error schemas. Client types, JSON Schemas and MCP tool schemas are derived from it. |
-| **Checked output** | Every item a caller sees has passed the Definition's output schema. An item that does not match fails the Run instead of reaching the caller. |
-| **Declared errors** | Each Scraper lists the failures it can end with, such as `Blocked` or `RateLimited`. Code that can fail with anything else does not compile. |
-| **Capabilities** | A Scraper asks for what it needs, such as an HTTP client, a proxy route or a browser, in its type. Tests pass a fake, a Release passes the real one. |
-| **One way to deploy** | A Release is a few lines. A Worker release runs in the instance's Worker, with a proxy route or a browser when it needs one. |
-| **Callable from anywhere** | Run a Scraper with the typed client, plain HTTPS or the instance's MCP server. |
+Suppose a site stops serving its quotes as JSON. Your scraper can read the rendered page instead. Callers still ask for two pages and get the same fields: author, text and tags. Scwrap checks each quote before passing it on. If an author goes missing, callers get a [schema error](domain/errors.md) instead of a silently broken record.
 
-## How to use these docs
+## What do I need to run?
 
-Start with Getting Started. It builds one Scraper from nothing and grows it step by step:
+Local runs need no account. To share a scraper, you host [an instance](instance/overview.md) in your own Cloudflare account. Budget for Workers Paid ($5/month), R2 and any [extra usage](instance/infrastructure.md#monthly-cost). You choose sources you have permission to scrape and [schedule runs externally](instance/scheduling.md).
 
-1. [How Scwrap works](getting-started/how-scwrap-works.md) names the parts.
-2. [Installation](getting-started/installation.md) sets up your repository and its instance.
-3. [Your first Scraper](getting-started/your-first-scraper.md) reads a JSON API with a plain HTTP client.
-4. [Testing your Scraper](getting-started/testing-your-scraper.md) proves it without the network.
-5. [Deploying to a Worker](getting-started/deploying-to-a-worker.md) releases it into an instance.
-6. [Calling your Scraper](getting-started/calling-your-scraper.md) runs it from code, HTTPS and MCP.
-7. [Adding a proxy](getting-started/adding-a-proxy.md) sends its requests through a proxy route.
-8. [Adding a browser](getting-started/adding-a-browser.md) reads pages that only render with JavaScript.
-
-The steps use the same Definition from start to finish. Only the Implementation and its Release change, which is the point: a Scraper that starts as one HTTP request can grow to proxies, browsers and captchas without changing what its callers see.
-
-After that, each package has its own section in the sidebar:
-
-| Section | Package | Read it for |
-| --- | --- | --- |
-| [Domain](domain/overview.md) | `@scwrap/domain` | Definitions, `Scraper.run`, Shared errors, HTTP helpers and the Capability ports. |
-| [Browser](browser/browser.md) | `@scwrap/domain`, `@scwrap/browser` | The `Browser` Capability, how to write browser Implementations, and its providers. |
-| [Deploy](deploy/releases.md) | `@scwrap/deploy` | Releases, the `scwrap` CLI and how releases are built. |
-| [Client](client/client.md) | `@scwrap/client` | The typed client for an instance. |
-| [Instance](instance/overview.md) | `@scwrap/platform-cloudflare` | The instance's HTTP API, MCP server, tracing, deployment service, credentials, infrastructure and known gaps. |
-| [Capability providers](providers/apify-proxy.md) | `@scwrap/platform-apify`, `@scwrap/captcha-templates`, `@scwrap/ai-cloudflare`, `@scwrap/firecrawl` | Proxies, captcha solving, Workers AI and Firecrawl. |
-| [Gym](gym/overview.md) | `@scwrap/gym` | A test site with selectable anti-scraping hurdles that scores a scraper on data quality, access behaviour and effort. |
-| [Example Scraper](catalog/scrapers.md) | `@scwrap/earthquakes` | The example Scraper in the Scwrap repository and what it returns. |
-
-New to Effect? Read [Effect essentials](getting-started/effect-essentials.md) first. It covers the few ideas these docs rely on.
-
-Already running scrapers in TypeScript or Python? [Porting an existing scraper](getting-started/porting-a-scraper.md) moves one onto Scwrap.
+Already have a scraper? [Port it](getting-started/porting-a-scraper.md) or browse the [examples](catalog/scrapers.md).
 
 ## Project
 
-| | |
-| --- | --- |
-| Status | In active development, before 1.0. The SDKs are at 0.4 on npm, and a minor version such as 0.5 may break them ([Compatibility](project/shipping-safely.md#compatibility)). The maintainer's production instance runs at `https://scwrap.j4k4.dev` and these docs at `https://scwrap.dev`; both are deployed from `main` on every push. |
-| Licence | MIT ([LICENSE](../LICENSE)). Borrowed code keeps its own notice ([PROVENANCE.md](../PROVENANCE.md)). |
-| Maintainer | Jakob Kruse. Report problems and ask questions in [J4K4-Dev/scwrap](https://github.com/J4K4-Dev/scwrap/issues). |
-
-## Coding with agents
-
-People and AI agents write Scrapers the same way.
-
-- [AGENTS.md](../AGENTS.md) holds the rules the checks enforce in the Scwrap repository. An agent reads it before changing anything there, and your Scraper repository can keep its own.
-- `pnpm vendor:agent-sources` in the Scwrap repository fetches the pinned Effect and Alchemy sources into `.agent_sources/`, so an agent reads the real API instead of guessing.
-- The instance's [MCP server](instance/mcp.md) lets an agent list Scrapers, read their schemas, run them and read the items.
-- The [glossary](../GLOSSARY.md) defines every term these docs use.
+Scwrap is [MIT licensed](../LICENSE) and pre-1.0. Check [compatibility](project/shipping-safely.md#compatibility) and [known gaps](instance/known-gaps.md) before upgrading. See the [glossary](../GLOSSARY.md) or [ask on GitHub](https://github.com/J4K4-Dev/scwrap/issues).

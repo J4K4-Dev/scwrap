@@ -5,7 +5,7 @@ description: The two example Scrapers in the Scwrap repository, earthquakes and 
 
 The Scwrap repository keeps two Scrapers. `earthquakes` is the template for your own: it reads the public USGS earthquake feed with one HTTP request and shows the whole shape: a package that owns its Definition, schemas, Implementation and tests, and a Worker release declared apart from it. `kitchen-sink` uses every Capability the SDKs offer, so one Run on an instance shows which of them work there.
 
-Your own Scrapers live in your Scraper repository, one package each, with their Releases in its `releases` package ([Installation](../getting-started/installation.md)). Each Scraper defines its own input, output and error schemas, even where fields agree with another Scraper's.
+Start with [one file](../getting-started/your-first-scraper.md). Use the package layout below when callers need to import your schemas separately from the scraping code.
 
 ## earthquakes
 
@@ -61,7 +61,7 @@ const items = await Effect.runPromise(
 );
 ```
 
-To run it on an instance, call the `earthquakes` Release with the client, HTTPS or MCP ([Calling your Scraper](../getting-started/calling-your-scraper.md)).
+To run it on an instance, call the `earthquakes` Release with the client, HTTPS or MCP ([Calling your Scraper](../getting-started/installation.md#call-the-scraper)).
 
 ## Tests
 

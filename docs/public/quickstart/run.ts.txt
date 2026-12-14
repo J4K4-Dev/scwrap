@@ -1,0 +1,18 @@
+import { Scraper } from "@scwrap/domain";
+import { Effect, Layer, Stream } from "effect";
+import { FetchHttpClient } from "effect/http";
+
+import { Quotes, QuotesApiLive } from "./scrapers/quotes.ts";
+
+const quotes = await Effect.runPromise(
+  Scraper.run(Quotes, { maxPages: 2 }).pipe(
+    Stream.runCollect,
+    Effect.provide(QuotesApiLive.pipe(Layer.provide(FetchHttpClient.layer)))
+  )
+);
+
+for (const { author, text } of quotes) {
+  console.log(`${author}: ${text}`);
+}
+
+console.log(`${quotes.length} quotes`);

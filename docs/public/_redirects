@@ -1,0 +1,6 @@
+/getting-started/how-scwrap-works /getting-started/your-first-scraper#how-it-works 301
+/getting-started/testing-your-scraper /domain/testing 301
+/getting-started/deploying-to-a-worker /getting-started/installation 301
+/getting-started/calling-your-scraper /getting-started/installation#call-the-scraper 301
+/getting-started/adding-a-proxy /domain/proxied-http-client#route-the-whole-implementation 301
+/getting-started/adding-a-browser /browser/browser-implementations 301

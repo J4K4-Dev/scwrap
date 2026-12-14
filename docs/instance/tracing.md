@@ -42,7 +42,7 @@ SCWRAP_INSTANCE_TRACES_TOKEN=<the receiver's bearer token>
 SCWRAP_INSTANCE_TRACES_LINK=https://grafana.example.com/explore?schemaVersion=1&panes=<URL-encoded pane whose Tempo query is {traceId}>
 ```
 
-The collector takes OTLP JSON and protobuf alike. [Where production's spans go](#where-productions-spans-go) shows such a setup, with counters for Runs and usage.
+The collector takes OTLP JSON and protobuf alike. [Where production's spans go](#where-production-s-spans-go) shows such a setup, with counters for Runs and usage.
 
 ### Axiom
 
@@ -98,7 +98,7 @@ The instance's values live in its OpenBao document; the receiver's token, the co
 | `Runtime.storeItems` | `scwrap-instance` | Storing a Run's items, from the first item to the end of the stream, a child of `Runtime.run`. Carries `scwrap.store.items`, `scwrap.store.chunks`, and `scwrap.store.item_write_ms` and `scwrap.store.metadata_write_ms`, the totals over every chunk. |
 | `Runtime.writeChunk`, `Runtime.writeMetadata` | `scwrap-instance` | The two R2 writes of one chunk of up to 100 items, children of `Runtime.storeItems` with `scwrap.chunk.index`. The last chunk has no `Runtime.writeMetadata`: `Runtime.storeResult` records it. Only the first 10 chunks get them; the totals cover the rest. |
 | `Runtime.storeResult` | `scwrap-instance` | The final write of the result record. |
-| `Sandbox.run` | `scwrap-instance` | A Release in its own sandbox running one Run, a child of `Runtime.run`, with `scwrap.result.id` ([Spans from a Release's sandbox](#spans-from-a-releases-sandbox)). |
+| `Sandbox.run` | `scwrap-instance` | A Release in its own sandbox running one Run, a child of `Runtime.run`, with `scwrap.result.id` ([Spans from a Release's sandbox](#spans-from-a-release-s-sandbox)). |
 | `Scraper.run` and below | `scwrap-instance` | The Release's own spans below `Sandbox.run`: every `Effect.fn` step, `Download.*`, `Browser`, proxy and captcha spans, with their annotations. |
 | `Credentials.proxyFetch`, `Credentials.aiFetch`, `Credentials.firecrawlFetch`, `Credentials.browserOpen`, `Credentials.browserClose` | `scwrap-instance` | The front desk answering one Capability call from a Release's sandbox, children of `Runtime.run`, with who made the call and the provider's usage ([Capability usage](#capability-usage)). |
 

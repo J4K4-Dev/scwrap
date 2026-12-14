@@ -1,19 +1,11 @@
 ---
 title: The scwrap CLI
-description: scwrap deployments shows what an instance runs, one deployment and the rollback history, scwrap check builds a Release on the instance without deploying it, scwrap builds lists recent builds, shows a build's log and deploys a passed build, scwrap deploy has the instance build and deploy Releases through a journal, scwrap source reads the source a Release was built from, scwrap run runs a Scraper and prints its items, scwrap results reads a Run's result, scwrap retry finishes a pending deploy, scwrap remove uninstalls a Release, scwrap rollback and scwrap platform rollback reinstall what a deploy replaced, scwrap users and scwrap tokens manage people and their tokens, scwrap connect stores a provider's key, and scwrap secrets set rotates a secret.
+description: Check, deploy and run scrapers on an existing instance. Inspect results, roll back releases and manage access.
 ---
 
-`scwrap` is the command-line tool for an instance's Releases. It is the bin of `@scwrap/deploy`. A Scraper repository and the Scwrap repository both run it as `pnpm scwrap`, whose script sets the default catalog ([Installation](../getting-started/installation.md#the-root-package-json)).
+Run `pnpm exec scwrap --help` in the [tutorial template](../getting-started/your-first-scraper.md) to see the commands installed with `@scwrap/deploy`. The list below targets that published version. [Collections and bundles](#collections-and-bundles) require unreleased code on `main`.
 
 ```text
-scwrap build --out <file.scwrap>
-scwrap install <file.scwrap> [--name <installation>]
-scwrap sources add <name> github:<owner>/<repo> [--connection github:<name>]
-scwrap sources reconnect <name>
-scwrap sources update-token [--clear]
-scwrap install <name>@<full-commit-sha>
-scwrap update <name> --check
-scwrap install --rollback <installation>
 scwrap deployments [history | get <deploymentId>]
 scwrap check <file.ts>
 scwrap builds [--limit <n>] [log <buildId>]
@@ -40,7 +32,7 @@ scwrap secrets set <name>
 
 ## Connecting to an instance
 
-`scwrap build` runs locally without credentials. Other commands need the instance's URL and a token: one of your [user's](../instance/infrastructure.md#users) tokens, or the admin token. Use an admin token for `sources`, `install` and `update --check`.
+The published commands need the instance's URL and a token from one of its [users](../instance/infrastructure.md#users).
 
 | Flag | Environment variable | Meaning |
 | --- | --- | --- |
@@ -57,13 +49,13 @@ The CLI is strict about where it sends the token:
 
 ## Before you deploy
 
-`deploy` imports the catalog to learn each Release's `module`, so build the packages the catalog imports first:
+Skip this step for [one-file scrapers](one-file.md). For a workspace with a [catalog](releases.md#the-catalog), set `SCWRAP_CATALOG` to its path or pass `--catalog`. Build the packages it imports first. For example, if the catalog lives in `releases/`:
 
 ```sh
 pnpm --filter '{./releases}^...' build
 ```
 
-In the Scwrap repository, the catalog's package is `@scwrap/infra`: `pnpm turbo run build --filter='@scwrap/infra^...'`. Only the deprecated [Cloud Build](../instance/deployment-service.md#builds) path builds on the instance against its own SDKs.
+In the Scwrap repository, the catalog's package is `@scwrap/infra`: `pnpm turbo run build --filter='@scwrap/infra^...'`.
 
 ## What the CLI sends
 
@@ -76,6 +68,20 @@ In the Scwrap repository, the catalog's package is `@scwrap/infra`: `pnpm turbo 
 The files are sent by their paths relative to the directory that holds all of them, with the Release's module as `entry`. A build takes at most 100 files and 1 MiB.
 
 ## Collections and bundles
+
+> [!IMPORTANT]
+> **Unreleased on `main`.** These commands need a matching CLI and instance from source. `build` runs locally without credentials. Use an admin token for `sources`, `install` and `update`. On `main`, Cloud Build is deprecated.
+
+```text
+scwrap build --out <file.scwrap>
+scwrap install <file.scwrap> [--name <installation>]
+scwrap sources add <name> github:<owner>/<repo> [--connection github:<name>]
+scwrap sources reconnect <name>
+scwrap sources update-token [--clear]
+scwrap install <name>@<full-commit-sha>
+scwrap update <name> --check
+scwrap install --rollback <installation>
+```
 
 Export only Collections from `index.ts`. Each Scraper module must default-export a `Deployment.worker` with `module: import.meta.url`. A Folder can contain Workers and other Folders. Reuse leaf names in different folders, but keep sibling names unique.
 
@@ -99,8 +105,6 @@ To replace a private repository's read token, run `scwrap sources reconnect spor
 `scwrap install sport@<full-commit-sha>` downloads `bundle.scwrap` from the release tagged `scwrap-<full-commit-sha>`. `scwrap update sport --check` compares the latest published successor on `main` without installing it. The Action can publish, deploy directly, or do both with the same bytes. The source name never enters the Scraper path: the example runs as `football/plan/club`.
 
 Public update checks share GitHub's anonymous API quota with other callers on the same IP. As an instance admin, run `scwrap sources update-token` and enter a fine-grained GitHub token with **Public repositories (read-only)** at the hidden prompt or via stdin. Never use an admin token for this. Repeat to replace it or run `scwrap sources update-token --clear` to return to anonymous checks. Only the controller uses this token, only for public update checks. Public installs still download directly without a token. Private sources always use their own credentials.
-
-Cloud Build (`check`, `builds`, `deploy`) is deprecated. The commands below remain available in this version.
 
 ## scwrap deployments
 
@@ -139,10 +143,10 @@ pnpm scwrap deployments
 Builds a Release file on the instance without deploying it: the instance checks its imports, typechecks it with the Effect diagnostics, bundles it and reads its `id` and `revision`.
 
 ```sh
-pnpm scwrap check releases/src/quotes.ts
+pnpm exec scwrap check scrapers/quotes.ts
 ```
 
-It prints `releases/src/quotes.ts typechecks and builds as quotes v1 in build <buildId>`, or fails with `… failed to build:` and the diagnostics. A [one-file Scraper](one-file.md) is checked the same way. [`scwrap builds deploy <buildId>`](#scwrap-builds) deploys exactly what was checked.
+It prints `scrapers/quotes.ts typechecks and builds as quotes v1 in build <buildId>`, or fails with `… failed to build:` and the diagnostics. [`scwrap builds deploy <buildId>`](#scwrap-builds) deploys exactly what was checked.
 
 ## scwrap builds
 
@@ -164,14 +168,14 @@ pnpm scwrap builds log <buildId>
 Pass multiple files together, such as `scwrap deploy scrapers/*.ts`, or select Releases by catalog ID. The CLI saves their source in one journal and deploys the changes together. Upgrade the instance before using the new CLI for batches.
 
 ```sh
-pnpm scwrap deploy quotes
+pnpm exec scwrap deploy scrapers/quotes.ts
 ```
 
 | Argument | Meaning |
 | --- | --- |
 | `scraper-id…` | The Releases to deploy, by their name in the catalog. Each is installed under its name, replacing a Release of that name whoever deployed it. |
 | `--changed` | Without Scraper IDs, select the whole catalog. The instance builds each and skips every Release it already runs with the same `id` and `digest`, with or without the flag. It never removes an installed Release, so Releases from other catalogs stay. |
-| `--catalog` | A module that exports an array of Releases. It is imported and executed, so use only modules you trust. Defaults to the `SCWRAP_CATALOG` environment variable, which `pnpm scwrap` sets unless it is already set: to `releases/src/catalog.ts` in a Scraper repository, to `apps/infra/src/instance-scrapers.ts` in the Scwrap repository. |
+| `--catalog` | A trusted module exporting an array of Releases. Defaults to `SCWRAP_CATALOG`. The Scwrap repository's `pnpm scwrap` script sets it to `apps/infra/src/instance-scrapers.ts` unless already set. The tutorial template needs no catalog. |
 | `--export` | The name of the exported array. Defaults to the module's default export. |
 | `--journal` | A new directory for this deploy's [journal](#the-journal). It must not exist yet, and its parent must. Without the flag the CLI creates one. |
 | `--force` | Stop the instance's active Runs before each deploy instead of letting them finish ([Active Runs](#active-runs)). The journal keeps it, so `retry` forces too. |

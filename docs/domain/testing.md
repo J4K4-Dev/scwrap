@@ -3,7 +3,7 @@ title: Test kit
 description: "@scwrap/domain/testing runs a Scraper once with typed items and a typed failure, and fakes the site behind an HttpClient."
 ---
 
-`@scwrap/domain/testing` is the test kit of the domain SDK. A test imports it next to `@effect/vitest`. It never enters a Release.
+Save this as `quotes.test.ts` beside `run.ts` in the [local example](../getting-started/your-first-scraper.md). Run `node --test quotes.test.ts`. The fake site serves one quote, then refuses page two. The test passes only if you get both the quote and the failure, without contacting the site.
 
 | Export | Job |
 | --- | --- |
@@ -11,31 +11,31 @@ description: "@scwrap/domain/testing runs a Scraper once with typed items and a 
 | [`FakeSite.make`](#fakesite) | An `HttpClient` Layer that answers from memory and records what was requested. |
 | [`FakeSite.layer`](#fakesite) | The same Layer without the record. |
 
-**Example** (A Partial Run against a fake site)
-
 ```ts
-import { expect, it } from "@effect/vitest";
+import assert from "node:assert/strict";
+import { test } from "node:test";
 import { FakeSite, ScraperTest } from "@scwrap/domain/testing";
 import { Effect, Layer } from "effect";
+import { Quotes, QuotesApiLive } from "./scrapers/quotes.ts";
 
-import { Quotes, QuotesApiLive, quotesOrigin } from "../src/index.js";
-
-it.effect("keeps delivered quotes when a later page is refused", () =>
-  Effect.gen(function* partialRun() {
-    const site = yield* FakeSite.make({
-      [url(1)]: page(1, true),
-      [url(2)]: 403,
-    });
-
-    const run = yield* ScraperTest.run(Quotes, { maxPages: 3 }).pipe(
+test("keeps quotes when page two is refused", async () => {
+  const url = "https://quotes.toscrape.com/api/quotes?page=";
+  const site = await Effect.runPromise(FakeSite.make({
+    [url + 1]: JSON.stringify({
+      has_next: true,
+      quotes: [{ author: { name: "Jane" }, tags: [], text: "Hello" }],
+    }),
+    [url + 2]: 403,
+  }));
+  const run = await Effect.runPromise(
+    ScraperTest.run(Quotes, { maxPages: 2 }).pipe(
       Effect.provide(QuotesApiLive.pipe(Layer.provide(site.layer)))
-    );
-
-    expect(run.failure?._tag).toBe("Blocked");
-    expect(run.items).toHaveLength(1);
-    expect(yield* site.requests).toStrictEqual([url(1), url(2)]);
-  })
-);
+    )
+  );
+  assert.equal(run.failure?._tag, "Blocked");
+  assert.deepEqual(run.items, [{ author: "Jane", tags: [], text: "Hello" }]);
+  assert.deepEqual(await Effect.runPromise(site.requests), [url + 1, url + 2]);
+});
 ```
 
 ## ScraperTest.run

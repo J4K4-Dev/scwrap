@@ -57,7 +57,7 @@ export default defineConfig({
   themeConfig: {
     nav: [
       {
-        link: "/getting-started/how-scwrap-works",
+        link: "/getting-started/your-first-scraper",
         text: "Getting Started",
       },
       { link: "/domain/overview", text: "Packages" },
@@ -70,23 +70,20 @@ export default defineConfig({
       {
         items: [
           { link: "/", text: "Introduction" },
-          ...section("getting-started", [
-            "how-scwrap-works",
-            "installation",
-            "your-first-scraper",
-            "testing-your-scraper",
-            "deploying-to-a-worker",
-            "calling-your-scraper",
-            "adding-a-proxy",
-            "adding-a-browser",
-            "porting-a-scraper",
-            "effect-essentials",
-          ]),
+          ...section("getting-started", ["your-first-scraper", "installation"]),
         ],
         text: "Getting Started",
       },
       {
-        collapsed: false,
+        collapsed: true,
+        items: section("getting-started", [
+          "porting-a-scraper",
+          "effect-essentials",
+        ]),
+        text: "Guides",
+      },
+      {
+        collapsed: true,
         items: section("domain", [
           "overview",
           "scraper",
@@ -99,7 +96,7 @@ export default defineConfig({
         text: "Domain",
       },
       {
-        collapsed: false,
+        collapsed: true,
         items: section("browser", [
           "browser",
           "browser-implementations",
@@ -108,7 +105,7 @@ export default defineConfig({
         text: "Browser",
       },
       {
-        collapsed: false,
+        collapsed: true,
         items: section("deploy", [
           "releases",
           "one-file",
@@ -119,12 +116,12 @@ export default defineConfig({
         text: "Deploy",
       },
       {
-        collapsed: false,
+        collapsed: true,
         items: section("client", ["client"]),
         text: "Client",
       },
       {
-        collapsed: false,
+        collapsed: true,
         items: section("instance", [
           "overview",
           "http-api",
@@ -140,7 +137,7 @@ export default defineConfig({
         text: "Instance",
       },
       {
-        collapsed: false,
+        collapsed: true,
         items: section("providers", [
           "apify-proxy",
           "captcha-templates",
@@ -150,17 +147,17 @@ export default defineConfig({
         text: "Capability providers",
       },
       {
-        collapsed: false,
+        collapsed: true,
         items: section("gym", ["overview", "hurdles"]),
         text: "Gym",
       },
       {
-        collapsed: false,
+        collapsed: true,
         items: section("catalog", ["scrapers"]),
         text: "Example Scrapers",
       },
       {
-        collapsed: false,
+        collapsed: true,
         items: section("project", [
           "vision",
           "shipping-safely",
@@ -169,6 +166,7 @@ export default defineConfig({
         text: "Project",
       },
     ],
+    sidebarMenuLabel: "Chapters",
     socialLinks: [
       { icon: "github", link: "https://github.com/J4K4-Dev/scwrap" },
     ],

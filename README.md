@@ -8,9 +8,9 @@ This repository is what you deploy. It holds:
 
 - **The instance**: the `ScwrapInstance` Alchemy Stack, which installs a release Worker, a controller Worker that deploys Releases into it, a sandbox per Release, and R2 buckets, all in one Cloudflare account you own.
 - **The SDKs**: `@scwrap/domain` to write a Scraper, `@scwrap/browser` to give it a browser, `@scwrap/deploy` and its `scwrap` CLI to deploy Releases, and `@scwrap/client` to call them. Capability providers add proxies (Apify Proxy), captcha solving and Workers AI.
-- **Two example Scrapers**: a USGS earthquake feed, the template for your own, and `kitchen-sink`, which checks every Capability on an instance in one Run. The Getting Started guide grows another one from a JSON API to a proxy route and a browser.
+- **Two example Scrapers**: a USGS earthquake feed and `kitchen-sink`, which checks every Capability on an instance in one Run.
 
-You deploy an instance once from this repository. In your own repository, group Scrapers into Collections, [build and install a complete package](docs/deploy/cli.md#collections-and-bundles), and call them with `@scwrap/client`, plain HTTPS or the instance's MCP server. Cloud Build (`scwrap deploy`) remains available but is deprecated. The SDKs are on npm as `@scwrap/*` ([Installation](docs/getting-started/installation.md)).
+With the published SDKs, [run quotes locally](docs/getting-started/your-first-scraper.md) and [deploy from the same template](docs/getting-started/installation.md). [Collections and local bundles](docs/deploy/cli.md#collections-and-bundles) are unreleased on `main`, where Cloud Build is deprecated.
 
 ## What it is not
 
@@ -20,7 +20,7 @@ You deploy an instance once from this repository. In your own repository, group 
 
 [Known gaps](docs/instance/known-gaps.md) lists what an instance does not do yet, including what still ties a new instance to the maintainer's setup.
 
-## Quick start
+## Contributor setup
 
 Node `>=24.18.0` and pnpm `11.3.0`, from the repository root:
 
@@ -37,7 +37,7 @@ The tests need no cloud credentials.
 | Need | Read |
 | --- | --- |
 | What Scwrap is and how to read the docs | [Introduction](docs/README.md), [glossary](GLOSSARY.md) |
-| Write, test, deploy and call a Scraper, step by step | [Getting Started](docs/getting-started/how-scwrap-works.md) |
+| Write, test, deploy and call a Scraper, step by step | [Getting Started](docs/getting-started/your-first-scraper.md) |
 | Set up your own instance | [Infrastructure](docs/instance/infrastructure.md#setting-up-a-new-instance) |
 | The SDKs | [Domain](docs/domain/overview.md), [Browser](docs/browser/browser.md), [Deploy](docs/deploy/releases.md), [Client](docs/client/client.md) |
 | The instance, its API, MCP server and infrastructure | [Instance](docs/instance/overview.md) |

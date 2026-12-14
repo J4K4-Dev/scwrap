@@ -20,12 +20,12 @@ A browser Scraper on an instance is a [Worker release](../deploy/releases.md#dep
 
 `browserRun` opens pages in [Cloudflare Browser Run](https://developers.cloudflare.com/browser-run/). Each call asks the instance's [front desk](../instance/credentials.md) for a Browser Run session, which goes to the release Worker's `BROWSER` binding ([Bindings](../instance/infrastructure.md#bindings)), and launches a fresh Chromium through it with `@cloudflare/playwright`. It needs a `browser-run` [connection](../instance/credentials.md#connections), which holds no key; without one, opening fails with `BrowserError`. Outside an instance, opening always fails.
 
-**Example** (A Worker release for `QuotesBrowserLive` from [Adding a browser](../getting-started/adding-a-browser.md))
+**Example** (A Worker release for `QuotesBrowserLive` from [Adding a browser](../browser/browser-implementations.md))
 
 ```ts
 import { browserRun } from "@scwrap/browser/browser-run";
 import { Deployment } from "@scwrap/deploy";
-import { Quotes, QuotesBrowserLive } from "@scwrap/quotes";
+import { Quotes, QuotesBrowserLive } from "./quotes.ts";
 
 export default Deployment.worker({
   implementation: QuotesBrowserLive,
@@ -48,7 +48,7 @@ Browser Run needs no key of its own: the binding belongs to the instance's accou
 ```ts
 import { browserUse } from "@scwrap/browser/browser-use";
 import { Deployment } from "@scwrap/deploy";
-import { Quotes, QuotesFranceLive } from "@scwrap/quotes";
+import { Quotes, QuotesFranceLive } from "./quotes.ts";
 
 export default Deployment.worker({
   implementation: QuotesFranceLive,
@@ -153,7 +153,7 @@ import { browserRun } from "@scwrap/browser/browser-run";
 import { browserUse } from "@scwrap/browser/browser-use";
 import { Deployment } from "@scwrap/deploy";
 import { Browser } from "@scwrap/domain";
-import { Quotes, QuotesBrowserLive } from "@scwrap/quotes";
+import { Quotes, QuotesBrowserLive } from "./quotes.ts";
 
 export default Deployment.worker({
   implementation: QuotesBrowserLive,
@@ -167,7 +167,7 @@ Only opening falls back: a missing [connection](../instance/credentials.md#conne
 
 The list covers every country one of its providers covers, and it never opens a located page with a provider that does not cover the location. In the example, `Browser.openIn({ location: "FR" })` tries only Browser Use, while `Browser.open` falls back to Browser Run. A Scraper that opens pages in France therefore compiles with this list, and fails with `BrowserError` when Browser Use is down instead of opening the page in Browser Run from the wrong country.
 
-This is fallback between providers of one Capability: the Scraper runs the same Implementation against the same site. Falling back to another source or Implementation stays out of Scwrap ([One Definition, several Implementations](../domain/scraper.md#scraperlayer)).
+This is fallback between providers of one Capability: the Scraper runs the same Implementation against the same site. Falling back to another source or Implementation stays out of Scwrap ([One Definition, several Implementations](../domain/scraper.md#scraper-layer)).
 
 ## Source
 

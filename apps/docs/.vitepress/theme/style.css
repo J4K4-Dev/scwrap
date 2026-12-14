@@ -14,3 +14,10 @@
   line-height: inherit;
   margin: 0;
 }
+
+.VPDocOutlineItem .outline-link {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 22px;
+  padding-block: 5px;
+}

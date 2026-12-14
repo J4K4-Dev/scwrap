@@ -9,7 +9,7 @@ A browser Implementation has the same shape as an HTTP one: take the input, read
 
 Open the page inside the handler, never while the Layer is built.
 
-**Example** (`QuotesBrowserLive` from [Adding a browser](../getting-started/adding-a-browser.md) opens a page per Run, shortened)
+Keep the [quotes definition](../getting-started/your-first-scraper.md) and replace the JSON reader with a page per run:
 
 ```ts
 export const QuotesBrowserLive = Scraper.layer(Quotes, ({ maxPages }) =>
@@ -150,7 +150,7 @@ Choose deliberately: emit early when rows are final, emit at the end when later 
 
 ## Test in a real browser
 
-Browser tests run a real Chromium, [`nodeBrowser`](providing-a-browser.md#nodebrowser), against HTML the test serves through Playwright's `route`. They cover what a unit test cannot: late rendering, stalls, cycles and the step limit. Keep the pages a test serves in `test/fixtures/`, apart from the test code. See [Adding a browser](../getting-started/adding-a-browser.md#test-it-in-a-real-browser) for a small harness and [Testing a browser scraper](../getting-started/testing-your-scraper.md#testing-a-browser-scraper) for recorded pages, countries and keeping paid sessions out of tests.
+Use [`nodeBrowser`](providing-a-browser.md#nodebrowser) with local Chromium. In `prepare`, intercept every request with Playwright's `context.route("**/*", handler)`. Serve saved HTML for known URLs and return 404 for anything else. Simulate late rendering, a stalled page and a repeated next link. For a country-specific test, use [`playwrightBrowser`](providing-a-browser.md#playwrightbrowser) with the required country and the same fixtures. Keep paid browser providers and their keys out of tests.
 
 ## Source
 

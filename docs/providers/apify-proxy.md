@@ -66,12 +66,12 @@ It also annotates the current span, so a trace shows where a request went out:
 
 `apifyProxy` is a Layer for `ProxiedHttpClient`, covering every country. Each `route` call returns an `HttpClient` whose requests go through the proxy.
 
-**Example** (A Worker release for `QuotesProxiedLive` from [Adding a proxy](../getting-started/adding-a-proxy.md))
+**Example** (A Worker release for `QuotesProxiedLive` from [Adding a proxy](../domain/proxied-http-client.md#route-the-whole-implementation))
 
 ```ts
 import { Deployment } from "@scwrap/deploy";
 import { apifyProxy } from "@scwrap/platform-apify";
-import { Quotes, QuotesProxiedLive } from "@scwrap/quotes";
+import { Quotes, QuotesProxiedLive } from "./quotes.ts";
 
 export default Deployment.worker({
   implementation: QuotesProxiedLive,

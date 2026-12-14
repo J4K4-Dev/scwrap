@@ -11,7 +11,7 @@ A Release is immutable. It is identified by its Scraper ID, a revision label and
 | --- | --- |
 | [`Deployment.worker`](#deployment-worker) | A Release that runs on the instance, in its own Dynamic Worker sandbox. |
 
-A Scraper package never imports this SDK. Releases are declared by the repository that deploys them: in a Scraper repository in its `releases` package ([Installation](../getting-started/installation.md#the-layout)), in the Scwrap repository under `apps/infra/src/`.
+The [tutorial](../getting-started/installation.md) declares a Release in `scrapers/quotes.ts`. For a larger workspace, keep the reusable scraper in a package without `@scwrap/deploy` and import it from a separate Release module, as below.
 
 ## Deployment.worker
 
@@ -58,12 +58,12 @@ Missing 'HttpClient' in the expected Layer context. effect(missingLayerContext)
 
 To provide more than one Capability, merge Layers with `Layer.mergeAll` and pass the result.
 
-**Example** (A browser Scraper on Cloudflare Browser Run, from [Adding a browser](../getting-started/adding-a-browser.md))
+**Example** (A browser Scraper on Cloudflare Browser Run, from [Adding a browser](../browser/browser-implementations.md))
 
 ```ts
 import { browserRun } from "@scwrap/browser/browser-run";
 import { Deployment } from "@scwrap/deploy";
-import { Quotes, QuotesBrowserLive } from "@scwrap/quotes";
+import { Quotes, QuotesBrowserLive } from "./quotes.ts";
 
 export default Deployment.worker({
   implementation: QuotesBrowserLive,

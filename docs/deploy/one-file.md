@@ -1,99 +1,37 @@
 ---
-title: One-file Scrapers
-description: A Scraper whose Definition, Implementation and Release fit in one TypeScript file needs no project. scwrap check typechecks it on the instance and scwrap deploy builds and deploys it there.
+title: Use an existing instance
+description: Deploy one file to a team instance with its URL and a user token. You need no Cloudflare credentials.
 ---
 
-A Scraper that only needs `effect` and the `@scwrap` SDKs can live in one `.ts` file: its Definition, its Implementation and its Release as the default export. The instance typechecks and builds that file itself ([Builds](../instance/deployment-service.md#builds)), so the file and a token are all you need. No `package.json`, workspace, `tsconfig.json` or local toolchain.
-
-**Example** (`hn-top.ts`, from [`hn-top.ts`](../../packages/deploy/test/fixtures/hn-top.ts))
-
-```ts
-import { Deployment } from "@scwrap/deploy";
-import {
-  Blocked,
-  Download,
-  RateLimited,
-  Scraper,
-  SchemaDrift,
-  UpstreamDown,
-} from "@scwrap/domain";
-import { Effect, Schema } from "effect";
-import { FetchHttpClient } from "effect/http";
-
-const Story = Schema.Struct({
-  id: Schema.Int,
-  title: Schema.NonEmptyString,
-  url: Schema.optionalKey(Schema.String),
-});
-
-const HnTop = Scraper.make("hn-top", {
-  error: Schema.Union([Blocked, RateLimited, SchemaDrift, UpstreamDown]),
-  input: Schema.Struct({
-    limit: Schema.Int.check(Schema.isBetween({ maximum: 30, minimum: 1 })),
-  }),
-  output: Story,
-});
-
-const api = "https://hacker-news.firebaseio.com/v0";
-
-const HnTopLive = Scraper.layer(HnTop, ({ limit }) =>
-  Download.json(`${api}/topstories.json`, Schema.Array(Schema.Int)).pipe(
-    Effect.flatMap((ids) =>
-      Effect.forEach(
-        ids.slice(0, limit),
-        (id) => Download.json(`${api}/item/${id}.json`, Story),
-        { concurrency: 5 }
-      )
-    )
-  )
-);
-
-export default Deployment.worker({
-  implementation: HnTopLive,
-  module: import.meta.url,
-  scraper: HnTop,
-  services: FetchHttpClient.layer,
-});
-```
+Use this path instead of creating your own instance. In the [local example](../getting-started/your-first-scraper.md), `scrapers/quotes.ts` already exports a [Release](releases.md). For a shared repository with CI, see [scwrap-scrapers-template](https://github.com/J4K4-Dev/scwrap-scrapers-template).
 
 ## Check it
 
+Set `SCWRAP_INSTANCE_URL` and `SCWRAP_INSTANCE_TOKEN` [in your environment](cli.md#connecting-to-an-instance). Check the installed names and send the source for a build without deploying it:
+
 ```sh
-export SCWRAP_INSTANCE_URL=https://scwrap.example.com
-export SCWRAP_INSTANCE_TOKEN=…
-pnpm dlx @scwrap/deploy@<version> check hn-top.ts
+pnpm exec scwrap deployments
+pnpm exec scwrap check scrapers/quotes.ts
 ```
 
-`<version>` is the SDK version your instance runs ([Versions an instance accepts](how-releases-are-built.md#versions-an-instance-accepts)). `check` sends the file to the instance's `POST /builds` and waits for the build. The instance typechecks it against its own SDKs with the same Effect diagnostics a project gets from [`tsconfig.base.json`](../../tsconfig.base.json), so the compile-time checks still hold:
-
-- An Implementation that can fail with an error its Definition does not declare does not compile.
-- A Release whose `services` miss a Capability, or whose provider does not cover a location, does not compile ([The instance supplies nothing](releases.md#the-instance-supplies-nothing)).
-
-It prints `hn-top.ts typechecks and builds as hn-top <revision> in build <buildId>`, which `scwrap builds deploy <buildId>` deploys without building again, or fails with each diagnostic on the file's own lines:
-
-```text
-hn-top.ts failed to build:
-hn-top.ts(42,3): error TS377034: Missing 'HttpClient' in the expected Layer context. effect(missingLayerContext)
-```
-
-A cold build takes up to a minute, a warm one about 10 seconds. `check` deploys nothing.
+The instance reports type errors against its own SDKs, including missing services. A successful check prints a build ID.
 
 ## Deploy it
 
+Every user can update every scraper. If `quotes` already exists, choose a different ID in `Scraper.make` and check again before deploying. To install the exact build you checked, substitute its ID:
+
 ```sh
-pnpm dlx @scwrap/deploy@<version> deploy hn-top.ts
+pnpm exec scwrap builds deploy "$BUILD_ID"
 ```
 
-`deploy <file>` sends the same build with `deploy: true`: the instance deploys the Release it built, and the CLI keeps the request in a [journal](cli.md#the-journal) for `retry`. Any [user's](../instance/infrastructure.md#users) token is enough: the Release goes under that user's prefix, such as `hn-top`, and stays private until they share it. Settings are keyed by Scraper ID on the instance, and a private Release uses its owner's [connections](../instance/credentials.md#connections), as for any other Release.
-
-`npx @scwrap/deploy@<version>` works the same way as `pnpm dlx`.
+Wait for `active`, then [call the scraper](../getting-started/installation.md#call-the-scraper) with your existing token. For a direct build and deploy, see [scwrap deploy](cli.md#scwrap-deploy).
 
 ## What the file may import
 
 `effect`, its subpaths, and the eight SDKs: `@scwrap/domain`, `@scwrap/deploy`, `@scwrap/browser`, `@scwrap/platform-apify`, `@scwrap/captcha-templates`, `@scwrap/ai-cloudflare`, `@scwrap/firecrawl` and `@scwrap/client`, with their subpaths. Beyond those, the instance installs a curated list of npm packages at one pinned version each, today `cheerio` 1.2.0 for parsing HTML ([What a build checks](../instance/deployment-service.md#builds)); pin the same version in your own `package.json` so your tests run against it. The file may also import other `.ts` files of your own by relative path, and packages of your workspace whose `types` point at `.ts` source: the CLI sends those files along and rewrites a workspace package import to a relative one ([What the CLI sends](cli.md#what-the-cli-sends)). Any other package fails the build:
 
 ```text
-hn-top.ts failed to build:
+quotes.ts failed to build:
 Imports jpeg-js. A Scraper built on the instance imports only effect, the @scwrap SDKs (…), the curated packages (cheerio 1.2.0) and its own files.
 ```
 
@@ -101,7 +39,7 @@ The Worker release rules apply as well: an Effect subpath that `scwrap-sdk.mjs` 
 
 ## Testing it
 
-Tests need Vitest, so they live in a project. To test a one-file Scraper with [`FakeSite`](../domain/testing.md), export its Definition and Implementation from the file and import them from a test file next to it.
+Export the Definition and Implementation and import them from a [test with FakeSite](../domain/testing.md).
 
 ## Source
 

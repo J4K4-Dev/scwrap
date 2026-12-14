@@ -214,13 +214,12 @@ Behaviour that depends on rendering, such as late content, stalls and the step l
 
 ## Dependencies
 
-A browser Scraper needs only `@scwrap/domain` and `effect` at run time. The Release that provides the browser depends on [`@scwrap/browser`](providing-a-browser.md). The Scraper's own tests use `nodeBrowser` from `@scwrap/browser/node`, so its package adds `@scwrap/browser` `0.1.0` and `playwright` `1.65.2` as dev dependencies, and `"lib": ["ES2023", "DOM"]` in its `tsconfig.json` for the code it runs in the page.
+The Release depends on [`@scwrap/browser`](providing-a-browser.md) at the same version as `@scwrap/domain`. For local `nodeBrowser` tests, install `playwright` and include `DOM` in the TypeScript `lib` setting for code that runs in the page.
 
 ## Next
 
 - [Writing browser Implementations](browser-implementations.md): the patterns that keep them reliable.
 - [Providing a Browser](providing-a-browser.md): Browser Run, Browser Use and a local Chromium.
-- [Adding a browser](../getting-started/adding-a-browser.md): the step-by-step guide.
 
 ## Source
 

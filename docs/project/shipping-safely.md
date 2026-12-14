@@ -117,7 +117,7 @@ CI deploys production. Deploy by hand only for another instance, or when the own
 
 - **Releases:** build, run `pnpm scwrap deploy <scraper-id>`, then `pnpm scwrap retry` with the journal it printed until every Release is `active` ([The scwrap CLI](../deploy/cli.md)).
 - **Infrastructure:** `CI=1 pnpm infra:instance:plan --stage <stage> --no-input` shows the diff and changes nothing. `infra:instance:deploy` applies it ([Infrastructure](../instance/infrastructure.md)).
-- **Afterwards:** check the catalog, start one Run and read its items ([Calling your Scraper](../getting-started/calling-your-scraper.md)).
+- **Afterwards:** check the catalog, start one Run and read its items ([Calling your Scraper](../getting-started/installation.md#call-the-scraper)).
 
 ## Credentials
 
