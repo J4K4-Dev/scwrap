@@ -1,5 +1,12 @@
 # @scwrap/ai-cloudflare
 
+## 0.20.0
+
+### Patch Changes
+
+- Updated dependencies [d47d752]
+  - @scwrap/domain@0.20.0
+
 ## 0.19.0
 
 ### Patch Changes

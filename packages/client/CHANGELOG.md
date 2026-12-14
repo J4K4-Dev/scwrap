@@ -1,5 +1,16 @@
 # @scwrap/client
 
+## 0.20.0
+
+### Minor Changes
+
+- d47d752: Remove Cloud Build, build history, source downloads and `Scwrap.Releases`. Save any source you need before upgrading. Remove `Scwrap.Releases` and `instance.toolchain` references in the same upgrade, keeping `Scwrap.providers()` to preserve installed Releases. Build Collections with `scwrap build --out bundle.scwrap` and install the package with `scwrap install bundle.scwrap --name <installation>`, or use the GitHub Action. Collection paths coexist with original standalone IDs.
+
+### Patch Changes
+
+- Updated dependencies [d47d752]
+  - @scwrap/domain@0.20.0
+
 ## 0.19.0
 
 ### Minor Changes

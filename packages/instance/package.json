@@ -1,6 +1,6 @@
 {
   "name": "@scwrap/instance",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "Provision a Scwrap instance with Alchemy and install prebuilt Collections separately.",
   "homepage": "https://scwrap.dev",
   "license": "MIT",
