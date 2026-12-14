@@ -38,6 +38,7 @@ import {
   sandboxItems,
 } from "./release-contract.js";
 import type { ReleaseSandbox } from "./release-contract.js";
+import type { TraceMetadata } from "./run-trace.js";
 import { describeFailure, encodedFailure } from "./runner-protocol.js";
 import type {
   InstalledRelease,
@@ -372,6 +373,8 @@ const execute = Effect.fn("Runtime.run")(function* execute(
     Schema.Json,
   ]);
 
+  const summary = yield* Ref.make<typeof TraceMetadata.Type>({});
+
   const stream =
     sandbox === undefined
       ? Stream.die("This instance runs no sandboxes")
@@ -387,15 +390,20 @@ const execute = Effect.fn("Runtime.run")(function* execute(
                 })
             ),
             Effect.map((settings) =>
-              sandboxItems(sandbox, run.input, {
-                deployedBy: spec.deployedBy ?? null,
-                runId: resultId,
-                settings,
-                // oxlint-disable-next-line typescript/promise-function-async -- The sandbox awaits this over RPC; it settles when a deploy asks the Run to stop.
-                stopRequested: () =>
-                  Effect.runPromiseWith(services)(Effect.asVoid(stopRequest)),
-                tokenName: run.tokenName,
-              })
+              sandboxItems(
+                sandbox,
+                run.input,
+                {
+                  deployedBy: spec.deployedBy ?? null,
+                  runId: resultId,
+                  settings,
+                  // oxlint-disable-next-line typescript/promise-function-async -- The sandbox awaits this over RPC; it settles when a deploy asks the Run to stop.
+                  stopRequested: () =>
+                    Effect.runPromiseWith(services)(Effect.asVoid(stopRequest)),
+                  tokenName: run.tokenName,
+                },
+                summary
+              )
             )
           )
         );
@@ -607,6 +615,7 @@ const execute = Effect.fn("Runtime.run")(function* execute(
 
   const ended = {
     ...initial,
+    ...(yield* Ref.get(summary)),
     chunkEnds: storedEnds,
     count: storedCount,
     endedAt: yield* Clock.currentTimeMillis,

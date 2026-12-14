@@ -27,12 +27,13 @@ import {
 import { authorizedToken } from "./bearer.js";
 import { errorResponse, notInitialized, unauthorized } from "./error-body.js";
 import { IdempotencyKey } from "./idempotency.js";
+import { TraceMetadata } from "./run-trace.js";
 import {
   listRunPage,
   noSourceKept,
   readResultItems,
+  readResultMetadata,
   readScraperSource,
-  readResultRecord,
   scraperCatalog,
   scraperDetails,
   SourceDigest,
@@ -67,6 +68,11 @@ const runWait = "20 seconds";
 const limit = Schema.optionalKey(
   Schema.Int.check(Schema.isBetween({ maximum: pageItems, minimum: 1 }))
 );
+
+const RunDetail = Schema.Struct({
+  ...ResultRecord.fields,
+  ...TraceMetadata.fields,
+});
 
 const ItemsPage = Schema.Struct({
   items: Schema.Array(Schema.Json),
@@ -131,9 +137,9 @@ const toolsFor = (retentionDays: number) =>
     Tool.make("get_run", {
       ...answers,
       description:
-        "Read stored metadata by resultId, including the original release, status and valid row count. A running record belongs to a run that is still executing; a run whose owner stopped is reported as failed. Failed output is partial.",
+        "Read stored metadata by resultId, including the original release, status and valid row count. A running record belongs to a run that is still executing; a run whose owner stopped is reported as failed. Failed output is partial. When available, traceSummary shows up to 10 sandbox steps, failures first, then the slowest. Call once per resultId to compare two runs.",
       parameters: Schema.Struct({ resultId }),
-      success: ResultRecord,
+      success: RunDetail,
     }).annotate(Tool.Readonly, true),
     Tool.make("list_runs", {
       ...answers,
@@ -359,23 +365,24 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
     const { origin } = new URL(request.url);
     const secureRandom = yield* SecureRandom.SecureRandom;
 
-    const record = (id: string) =>
-      readResultRecord(env, id).pipe(
-        Effect.flatMap(
-          Option.match({
-            onNone: () =>
-              Effect.fail(
-                new McpFailure({
-                  code: "not_found",
-                  reason: "Unknown result",
-                  status: 404,
-                })
-              ),
-            onSome: Effect.succeed,
-          })
-        ),
-        answer
+    const record = Effect.fnUntraced(function* record(
+      id: string,
+      schema: typeof ResultRecord | typeof RunDetail
+    ) {
+      const metadata = yield* readResultMetadata(env, id);
+
+      if (metadata === null) {
+        return yield* new McpFailure({
+          code: "not_found",
+          reason: "Unknown result",
+          status: 404,
+        });
+      }
+
+      return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(
+        metadata
       );
+    }, answer);
 
     const page = Effect.fnUntraced(function* page(
       id: string,
@@ -462,7 +469,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
     const tools = toolsFor(env.resultRetentionDays ?? 30);
 
     const handlers = tools.toLayer({
-      get_run: ({ resultId: id }) => record(id),
+      get_run: ({ resultId: id }) => record(id, RunDetail),
       get_run_items: ({ cursor, limit: rows, resultId: id }) =>
         page(id, Number(cursor ?? 0), rows).pipe(answer),
       get_scraper: ({ scraperId: id }) =>
@@ -541,7 +548,7 @@ export const serveInstanceMcp = Effect.fn("Instance.mcp")(
             )
           );
 
-          const settled = yield* record(result.resultId).pipe(
+          const settled = yield* record(result.resultId, ResultRecord).pipe(
             Effect.repeat({
               schedule: Schedule.spaced("1 second"),
               until: ({ status }) => status !== "running",

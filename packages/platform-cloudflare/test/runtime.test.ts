@@ -14,9 +14,11 @@ import type { AnyConnection } from "@scwrap/domain";
 import { apifyProxy } from "@scwrap/platform-apify";
 import {
   Arbitrary,
+  Clock,
   Config,
   Deferred,
   Effect,
+  Exit,
   Fiber,
   Latch,
   Layer,
@@ -275,6 +277,54 @@ describe("runtime", () => {
             .map((item) => JSON.stringify(item))
             .join("\n")}\n`
         );
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
+    "keeps a short failure ahead of the nine slowest steps without exporting or storing private span data",
+    () =>
+      Effect.gen(function* failedTrace() {
+        const steps = Effect.gen(function* steps() {
+          for (let i = 1; i <= 12; i += 1) {
+            const span = yield* Effect.makeSpan("Download.text");
+            span.attribute("url.full", "https://private.test");
+            span.end(
+              (yield* Clock.currentTimeNanos) + BigInt(i) * 1_000_000n,
+              Exit.void
+            );
+          }
+
+          return yield* Effect.die("failed").pipe(
+            Effect.withSpan("secret-value")
+          );
+        });
+
+        const { env, record } = yield* runToEnd(
+          installed(Stream.fromEffect(steps)),
+          request("/scrapers/catalog/run", '{"date":"2026-11-12"}')
+        );
+
+        expect(record.status).toBe("failed");
+
+        const metadata = yield* env.RESULTS.get(
+          `runs/${record.resultId}/metadata`
+        );
+
+        expect(metadata).not.toContain("secret-value");
+        expect(metadata).not.toContain("private.test");
+        expect(JSON.parse(metadata ?? "{}")).toMatchObject({
+          traceSummary: {
+            steps: [
+              { durationMs: 0, failed: true, name: "custom" },
+              ...[12, 11, 10, 9, 8, 7, 6, 5, 4].map((durationMs) => ({
+                durationMs,
+                failed: false,
+                name: "Download.text",
+              })),
+            ],
+            total: 13,
+          },
+        });
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
@@ -2593,7 +2643,15 @@ describe("isolated Releases", () => {
           }
         );
 
-        yield* Stream.runDrain(frames);
+        const lines = yield* Stream.runCollect(frames);
+
+        expect(JSON.parse(lines.at(-1) ?? "{}")).toEqual({
+          done: true,
+          traceSummary: {
+            steps: [{ durationMs: 0, failed: false, name: "custom" }],
+            total: 1,
+          },
+        });
 
         const bodies = yield* Effect.promise(
           async () =>

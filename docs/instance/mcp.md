@@ -95,6 +95,28 @@ A failed Run answers the same way, with `status: "failed"` in the record and the
 > [!WARNING]
 > There are no automatic retries. If the answer to a call without an `idempotencyKey` is lost, the Scraper may already have run. Do not call `run_scraper` again for the same purpose without checking.
 
+### get_run
+
+Pass a `resultId` to read the result record. When the Run stored a `traceSummary`, only `get_run` includes it. The same Run access applies. For example:
+
+```json
+{
+  "traceSummary": {
+    "total": 2,
+    "steps": [
+      { "name": "custom", "durationMs": 7, "failed": true },
+      { "name": "Download.text", "durationMs": 41, "failed": false }
+    ]
+  }
+}
+```
+
+Scwrap collects these timings automatically from the steps the SDK traces inside the sandbox, even without an OpenTelemetry exporter. A total of zero means no traced step finished. Older Runs, Runs still in progress and Runs that lost contact with the sandbox may have no summary.
+
+`total` counts finished steps. `steps` shows up to 10, failures first, then the slowest. Steps can overlap, so don't add their durations. The summary omits attributes and replaces unknown names with `custom`.
+
+To compare two Runs, call `get_run` once for each `resultId` and compare failures and durations. The tool reads stored metadata without querying trace history. Use Executor for advanced tracing.
+
 ### list_runs
 
 | Parameter | Meaning |

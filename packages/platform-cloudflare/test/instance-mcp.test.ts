@@ -2,7 +2,8 @@ import { NodeCrypto } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import { ResultRecord, RunList } from "@scwrap/client/protocol";
 import { digest } from "@scwrap/deploy/protocol";
-import { Scraper } from "@scwrap/domain";
+import { Download, Scraper } from "@scwrap/domain";
+import { FakeSite } from "@scwrap/domain/testing";
 import { Effect, Fiber, Ref, Schema, Stream } from "effect";
 import type { SecureRandom } from "effect/crypto";
 import { TestClock } from "effect/testing";
@@ -339,12 +340,114 @@ it.effect("discovers dynamic schemas and reads a connected run by ID", () =>
     expect(result.count).toBe(1);
     expect(
       (yield* call("get_run", { resultId: result.resultId })).structuredContent
-    ).toEqual(result);
+    ).toEqual({ ...result, traceSummary: { steps: [], total: 0 } });
     expect(
       (yield* call("get_run_items", { resultId: result.resultId }))
         .structuredContent
     ).toEqual(ran);
   }).pipe(Effect.provide(NodeCrypto.layer))
+);
+
+it.effect(
+  "compares a failed SDK download and a corrected release only through get_run",
+  () =>
+    Effect.gen(function* traceDetail() {
+      const { call, callAs, installed, withRelease } = yield* harness;
+      const url = "https://private.test/feed";
+
+      const run = Effect.fnUntraced(function* run(
+        revision: string,
+        schema: Schema.Codec<unknown, unknown>
+      ) {
+        const shop = {
+          identity: {
+            ...installed.shop.identity,
+            digest: `release-${revision}`,
+            revision,
+          },
+          release: {
+            definition,
+            stream: () =>
+              Stream.fromEffect(
+                Download.json(url, schema).pipe(
+                  Effect.provide(
+                    FakeSite.layer({ [url]: '{"price":"17","sku":"a"}' })
+                  )
+                )
+              ),
+          },
+        };
+
+        const { env } = yield* withRelease({ shop }, true);
+        const args = { input: { multiplier: 1 }, scraperId: "shop" };
+
+        const response = yield* serveInstanceMcp(
+          { shop },
+          revision,
+          message(
+            "tools/call",
+            { arguments: args, name: "run_scraper" },
+            "run_scraper"
+          ),
+          env
+        ).pipe(Effect.flatMap(reply));
+
+        const page = yield* Schema.decodeUnknownEffect(Page)(
+          response.structuredContent
+        );
+
+        expect(response.structuredContent).toEqual(page);
+
+        return page;
+      });
+
+      const before = yield* run(
+        "v1",
+        Schema.Struct({ price: Schema.Finite, sku: Schema.String })
+      );
+
+      const after = yield* run(
+        "v2",
+        Schema.Struct({ price: Schema.String, sku: Schema.String })
+      );
+
+      expect(before.result.status).toBe("failed");
+      expect(after.result.status).toBe("completed");
+      expect(after.items).toEqual([{ price: "17", sku: "a" }]);
+
+      const get = { durationMs: 0, failed: false, name: "GET" };
+
+      for (const page of [before, after]) {
+        const { resultId } = page.result;
+
+        const download = {
+          durationMs: 0,
+          failed: page === before,
+          name: "Download.json",
+        };
+
+        const detail = yield* callAs("elsewhere-token", "get_run", {
+          resultId,
+        });
+
+        expect(detail.structuredContent).toEqual({
+          ...page.result,
+          traceSummary: {
+            steps: page === before ? [download, get] : [get, download],
+            total: 2,
+          },
+        });
+        expect(
+          (yield* call("get_run_items", { resultId })).structuredContent
+        ).toEqual(page);
+      }
+
+      const list = yield* call("list_runs", { scraperId: "shop" });
+      expect(list.structuredContent).toHaveProperty(
+        "runs",
+        expect.arrayContaining([before.result, after.result])
+      );
+    }).pipe(Effect.provide(NodeCrypto.layer))
 );
 
 it.effect(

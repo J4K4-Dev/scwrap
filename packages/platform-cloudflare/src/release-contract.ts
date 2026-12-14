@@ -13,8 +13,10 @@ import {
   Schema,
   Stream,
 } from "effect";
+import type { Ref } from "effect";
 import { HttpTraceContext } from "effect/http";
 
+import type { TraceMetadata } from "./run-trace.js";
 import { readRunnerItems, RunnerFailure } from "./runner-protocol.js";
 
 type RuntimeSchema = Schema.Codec<unknown, unknown>;
@@ -243,7 +245,8 @@ export const sandboxContract = (
 export const sandboxItems = (
   sandbox: () => ReleaseSandbox,
   input: Schema.Json,
-  options: SandboxRunArguments
+  options: SandboxRunArguments,
+  summary: Ref.Ref<typeof TraceMetadata.Type>
 ) =>
   Stream.unwrap(
     Effect.currentSpan.pipe(
@@ -257,6 +260,6 @@ export const sandboxItems = (
           try: () => sandbox().run(input, { ...options, trace }),
         })
       ),
-      Effect.map((body) => readRunnerItems(new Response(body)))
+      Effect.map((body) => readRunnerItems(new Response(body), summary))
     )
   );

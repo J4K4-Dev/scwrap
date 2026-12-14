@@ -182,29 +182,31 @@ const StoredLayout = Schema.Struct({
   chunkEnds: Schema.optionalKey(Schema.Array(Schema.Int)),
 });
 
-const readMetadata = Effect.fnUntraced(function* readMetadata(
-  env: Pick<RuntimeEnvironment, "RESULTS" | "owners">,
-  key: string,
-  id: string
-) {
-  const metadata = yield* env.RESULTS.get(key);
+export const readResultMetadata = Effect.fnUntraced(
+  function* readResultMetadata(
+    env: Pick<RuntimeEnvironment, "RESULTS" | "owners">,
+    id: string
+  ) {
+    const key = `runs/${id}/metadata`;
+    const metadata = yield* env.RESULTS.get(key);
 
-  if (metadata === null) {
-    return metadata;
+    if (metadata === null) {
+      return metadata;
+    }
+
+    const { status } = yield* Schema.decodeUnknownEffect(
+      Schema.fromJsonString(Schema.Struct({ status: Schema.String }))
+    )(metadata);
+
+    if (status !== "running") {
+      return metadata;
+    }
+
+    yield* env.owners.settle(id);
+
+    return yield* env.RESULTS.get(key);
   }
-
-  const { status } = yield* Schema.decodeUnknownEffect(
-    Schema.fromJsonString(Schema.Struct({ status: Schema.String }))
-  )(metadata);
-
-  if (status !== "running") {
-    return metadata;
-  }
-
-  yield* env.owners.settle(id);
-
-  return yield* env.RESULTS.get(key);
-});
+);
 
 const openResult = Effect.fnUntraced(function* openResult(
   env: Pick<RuntimeEnvironment, "RESULTS" | "owners">,
@@ -212,7 +214,7 @@ const openResult = Effect.fnUntraced(function* openResult(
 ) {
   const results = env.RESULTS;
   const prefix = `runs/${id}`;
-  const metadata = yield* readMetadata(env, `${prefix}/metadata`, id);
+  const metadata = yield* readResultMetadata(env, id);
 
   if (metadata === null) {
     return Option.none();
@@ -248,7 +250,7 @@ const openResult = Effect.fnUntraced(function* openResult(
 
 const chunkReadConcurrency = 4;
 
-export const readResultRecord = (
+const readResultRecord = (
   env: Pick<RuntimeEnvironment, "RESULTS" | "owners">,
   id: string
 ) => openResult(env, id).pipe(Effect.map(Option.map(({ record }) => record)));

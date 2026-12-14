@@ -1,5 +1,16 @@
-import { Cause, Effect, Option, Ref, Schema, Stream } from "effect";
+import {
+  Cause,
+  Effect,
+  Option,
+  Ref,
+  Schema,
+  Stream,
+  Struct,
+  Tracer,
+} from "effect";
 import { Ndjson } from "effect/encoding";
+
+import { runTrace, TraceMetadata } from "./run-trace.js";
 
 const frameBytes = 1024 * 1024;
 
@@ -70,14 +81,21 @@ export const cancelBody = (body: ReadableStream | null) =>
 
 const Frame = Schema.Union([
   Schema.Struct({ item: Schema.Json }),
-  Schema.Struct({ done: Schema.Literal(true) }),
+  Schema.Struct({
+    done: Schema.Literal(true),
+    ...TraceMetadata.fields,
+  }),
   Schema.Struct({
     error: Schema.String,
     failure: Schema.optionalKey(Schema.Json),
+    ...TraceMetadata.fields,
   }),
 ]);
 
-export const readRunnerItems = (response: Response) =>
+export const readRunnerItems = (
+  response: Response,
+  summary?: Ref.Ref<typeof TraceMetadata.Type>
+) =>
   Stream.unwrap(
     Effect.gen(function* readResponse() {
       const { body } = response;
@@ -123,10 +141,15 @@ export const readRunnerItems = (response: Response) =>
               return [frame.item];
             }
 
-            if ("error" in frame) {
-              const { error, ...failure } = frame;
+            if (summary !== undefined) {
+              yield* Ref.set(summary, Struct.pick(frame, ["traceSummary"]));
+            }
 
-              return yield* new RunnerFailure({ ...failure, reason: error });
+            if ("error" in frame) {
+              return yield* new RunnerFailure({
+                ...Struct.pick(frame, ["failure"]),
+                reason: frame.error,
+              });
             }
 
             yield* Ref.set(done, true);
@@ -156,28 +179,45 @@ export const encodeFrames = <E, R>(
   items: Stream.Stream<unknown, E, R>,
   errorSchema: Schema.Codec<unknown, unknown>
 ) =>
-  items.pipe(
-    Stream.mapEffect((item) =>
-      Effect.gen(function* encodeItem() {
-        const json = yield* Schema.decodeUnknownEffect(Schema.Json)(item);
-        const line = `${JSON.stringify({ item: json })}\n`;
+  Stream.unwrap(
+    Effect.gen(function* traceFrames() {
+      const { tracer, summary } = runTrace(yield* Effect.tracer);
 
-        if (new TextEncoder().encode(line).byteLength > frameBytes) {
-          return yield* new RunnerFailure({
-            reason: "Output item exceeds 1 MiB",
-          });
-        }
+      return items.pipe(
+        Stream.provideService(Tracer.Tracer, tracer),
+        Stream.mapEffect((item) =>
+          Effect.gen(function* encodeItem() {
+            const json = yield* Schema.decodeUnknownEffect(Schema.Json)(item);
+            const line = `${JSON.stringify({ item: json })}\n`;
 
-        return line;
-      })
-    ),
-    Stream.concat(Stream.succeed('{"done":true}\n')),
-    Stream.catchCause((cause) =>
-      Stream.succeed(
-        `${JSON.stringify({
-          error: describeFailure(cause),
-          failure: encodedFailure(errorSchema, cause),
-        })}\n`
-      )
-    )
+            if (new TextEncoder().encode(line).byteLength > frameBytes) {
+              return yield* new RunnerFailure({
+                reason: "Output item exceeds 1 MiB",
+              });
+            }
+
+            return line;
+          })
+        ),
+        Stream.concat(
+          Stream.sync(
+            () => `${JSON.stringify({ done: true, traceSummary: summary() })}\n`
+          )
+        ),
+        Stream.catchCause((cause) => {
+          const failure = {
+            error: describeFailure(cause),
+            failure: encodedFailure(errorSchema, cause),
+          };
+
+          const line = `${JSON.stringify({ ...failure, traceSummary: summary() })}\n`;
+
+          return Stream.succeed(
+            new TextEncoder().encode(line).byteLength > frameBytes
+              ? `${JSON.stringify(failure)}\n`
+              : line
+          );
+        })
+      );
+    })
   );
