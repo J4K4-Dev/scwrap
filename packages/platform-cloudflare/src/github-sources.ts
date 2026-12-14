@@ -59,6 +59,19 @@ const validCommit = (commit: string) =>
 export const githubSources = <R>(store: DeploymentStateStore<R>) => {
   const lock = Semaphore.makeUnsafe(1);
 
+  const invite = Effect.fnUntraced(function* invite(entry: typeof Source.Type) {
+    const link = yield* secret;
+    const expiresAt = (yield* Clock.currentTimeMillis) + 30 * 60_000;
+    const invitation = { expiresAt, hash: yield* hash(link) };
+
+    yield* store.put(
+      prefix + entry.name,
+      JSON.stringify({ ...entry, pending: invitation })
+    );
+
+    return { expiresAt, link };
+  });
+
   const all = store
     .list(prefix)
     .pipe(
@@ -151,7 +164,7 @@ export const githubSources = <R>(store: DeploymentStateStore<R>) => {
 
       const deployToken = yield* secret;
 
-      let entry: typeof Source.Type = {
+      const entry: typeof Source.Type = {
         deployHash: yield* hash(deployToken),
         name,
         private: isPrivate,
@@ -164,14 +177,10 @@ export const githubSources = <R>(store: DeploymentStateStore<R>) => {
         isPrivate &&
         (previous === undefined || previous.pending !== undefined)
       ) {
-        const link = yield* secret;
-        const expiresAt = (yield* Clock.currentTimeMillis) + 30 * 60_000;
-
-        entry = { ...entry, pending: { expiresAt, hash: yield* hash(link) } };
-        invitation = { expiresAt, link };
+        invitation = yield* invite(entry);
+      } else {
+        yield* store.put(prefix + name, JSON.stringify(entry));
       }
-
-      yield* store.put(prefix + name, JSON.stringify(entry));
 
       return { deployToken, name, repository, ...invitation };
     }, lock.withPermits(1)),
@@ -211,6 +220,15 @@ export const githubSources = <R>(store: DeploymentStateStore<R>) => {
     }, lock.withPermits(1)),
     pendingRepository: (link: string) =>
       pending(link).pipe(Effect.map((entry) => entry.repository)),
+    reconnect: Effect.fnUntraced(function* reconnect(name: string) {
+      const entry = yield* source(name);
+
+      if (!entry.private) {
+        return yield* error(409, "Only private GitHub sources can reconnect");
+      }
+
+      return yield* invite(entry);
+    }, lock.withPermits(1)),
     release: Effect.fnUntraced(function* release(name: string, commit: string) {
       return yield* (yield* releases(name, commit, "release")).release(commit);
     }),

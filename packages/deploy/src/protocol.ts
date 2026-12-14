@@ -708,6 +708,13 @@ export const ControllerApi = HttpApi.make("controller")
             repository: Schema.String,
           }),
         }),
+        HttpApiEndpoint.post("reconnectSource", "/sources/:name/reconnect", {
+          params: { name: ConnectionName },
+          success: Schema.Struct({
+            expiresAt: Schema.Number,
+            link: Schema.String,
+          }),
+        }),
         HttpApiEndpoint.post("setUpdateToken", "/sources/update-token", {
           payload: Schema.Struct({ token: Schema.NullOr(Schema.String) }),
           success: Schema.Struct({ configured: Schema.Boolean }),

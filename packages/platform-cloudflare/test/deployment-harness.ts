@@ -19,6 +19,7 @@ export const unusedSources = {
   check: unexpected,
   connect: unexpected,
   pendingRepository: unexpected,
+  reconnect: unexpected,
   release: unexpected,
   repository: unexpected,
   setUpdateToken: unexpected,

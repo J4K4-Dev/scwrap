@@ -1239,6 +1239,21 @@ const build = Command.make(
 const sources = Command.make("sources").pipe(
   Command.withSubcommands([
     Command.make(
+      "reconnect",
+      {
+        name: Argument.String("name").pipe(Argument.withSchema(ConnectionName)),
+      },
+      Effect.fn(function* reconnect({ name }) {
+        const { client } = yield* deployer();
+
+        yield* Console.log(JSON.stringify(yield* client.reconnectSource(name)));
+      })
+    ).pipe(
+      Command.withDescription(
+        "Issue a private link to replace a GitHub source's read token without rotating its deploy token"
+      )
+    ),
+    Command.make(
       "update-token",
       { clear: Flag.Boolean("clear").pipe(Flag.withDefault(false)) },
       Effect.fn(function* updateToken({ clear }) {

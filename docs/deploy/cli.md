@@ -9,6 +9,7 @@ description: scwrap deployments shows what an instance runs, one deployment and 
 scwrap build --out <file.scwrap>
 scwrap install <file.scwrap> [--name <installation>]
 scwrap sources add <name> github:<owner>/<repo> [--connection github:<name>]
+scwrap sources reconnect <name>
 scwrap sources update-token [--clear]
 scwrap install <name>@<full-commit-sha>
 scwrap update <name> --check
@@ -39,7 +40,7 @@ scwrap secrets set <name>
 
 ## Connecting to an instance
 
-`scwrap build` runs locally without credentials. Other commands need the instance's URL and a token: one of your [user's](../instance/infrastructure.md#users) tokens, or the admin token. Use an admin token for `sources add`, `install` and `update --check`.
+`scwrap build` runs locally without credentials. Other commands need the instance's URL and a token: one of your [user's](../instance/infrastructure.md#users) tokens, or the admin token. Use an admin token for `sources`, `install` and `update --check`.
 
 | Flag | Environment variable | Meaning |
 | --- | --- | --- |
@@ -92,6 +93,8 @@ Run `scwrap build --out sport.scwrap` in the project root. This imports your loc
 With an instance admin token, `scwrap install ./sport.scwrap` replaces the entire `sport` installation. Use `--name sport` to keep that identity when the filename changes. A removed export removes its paths. Another installation cannot take an active Collection. A stale generation or failed check leaves the active version alone. `scwrap install --rollback sport` restores the previous package. Runs already started keep their version and results.
 
 For a public GitHub repository, run `scwrap sources add sport github:team/sport`. For a private one, add `--connection github:sport` and open the returned link within 30 minutes. Enter a fine-grained GitHub token with read-only Contents access to this repository. Only the source manager can use it. Keep the command output private: it also includes the deploy token for the [GitHub Action](https://github.com/J4K4-Dev/scwrap/tree/main/actions/deploy). Repeating the command rotates the deploy token.
+
+To replace a private repository's read token, run `scwrap sources reconnect sport`. Open the new single-use link within 30 minutes. It supersedes earlier links. The controller keeps using the existing read token until you submit the replacement. The repository, installation and Action deploy token stay unchanged.
 
 `scwrap install sport@<full-commit-sha>` downloads `bundle.scwrap` from the release tagged `scwrap-<full-commit-sha>`. `scwrap update sport --check` compares the latest published successor on `main` without installing it. The Action can publish, deploy directly, or do both with the same bytes. The source name never enters the Scraper path: the example runs as `football/plan/club`.
 

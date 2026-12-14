@@ -1047,6 +1047,15 @@ export const createDeployer = (options: {
     readResult,
     readSource,
     readUsers,
+    reconnectSource: Effect.fn("Deployment.reconnectSource")(
+      function* reconnectSource(name: string) {
+        const api = yield* controller;
+
+        return yield* api.deployments
+          .reconnectSource({ params: { name } })
+          .pipe(Effect.catch(refused("Reconnecting GitHub source")));
+      }
+    ),
     revokeToken,
     rotateSecret,
     setUpdateToken: Effect.fn("Deployment.setUpdateToken")(

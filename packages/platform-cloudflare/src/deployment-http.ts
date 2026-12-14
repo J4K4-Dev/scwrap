@@ -454,6 +454,23 @@ const DeploymentHandlers = HttpApiBuilder.group(
           })
         )
       )
+      .handle("reconnectSource", ({ params }) =>
+        answered(
+          Effect.gen(function* reconnectSource() {
+            yield* adminOnly;
+            const { service, request } = yield* ControllerCall;
+
+            const { expiresAt, link } = yield* service.sources.reconnect(
+              params.name
+            );
+
+            return {
+              expiresAt,
+              link: new URL(`/sources/connect/${link}`, request.url).href,
+            };
+          })
+        )
+      )
       .handle("setUpdateToken", ({ payload }) =>
         answered(
           Effect.gen(function* setUpdateToken() {

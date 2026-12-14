@@ -317,6 +317,12 @@ it.effect(
           sha256: yield* digest("admin"),
           user: "admin",
         },
+        {
+          admin: false,
+          name: "reader/default",
+          sha256: yield* digest("reader"),
+          user: "reader",
+        },
       ];
 
       for (const input of [source, privateSource]) {
@@ -388,6 +394,11 @@ it.effect(
           expect((yield* send(link)).status).toBe(410);
         }
 
+        const reconnect = "/sources/sport/reconnect";
+        expect((yield* send(reconnect, "{}", "reader")).status).toBe(403);
+        const invitation = yield* send(reconnect, "{}");
+        expect(invitation.status).toBe(input === source ? 409 : 200);
+
         const endpointToken = "/sources/update-token";
 
         const configured = yield* send(
@@ -421,6 +432,25 @@ it.effect(
 
         expect(install.status).toBe(200);
         const before = yield* service.catalog();
+
+        if (input === privateSource) {
+          expect(
+            calls.map((call) => call.headers.get("authorization"))
+          ).toEqual(["Bearer read-only", "Bearer read-only"]);
+
+          const { link: replacement } = yield* Schema.decodeUnknownEffect(
+            Schema.Struct({ link: Schema.String })
+          )(yield* Effect.promise(invitation.json.bind(invitation)));
+
+          expect((yield* send(replacement, "key=replaced")).status).toBe(200);
+          expect((yield* send(replacement, "key=replay")).status).toBe(410);
+        } else {
+          expect(
+            calls.map((call) => call.headers.get("authorization"))
+          ).toEqual([null]);
+        }
+
+        calls.length = 0;
         const check = yield* send("/sources/sport/update");
         expect(yield* Effect.promise(check.json.bind(check))).toEqual({
           changed: ["football/league/club", "football/plan/club"],
@@ -430,12 +460,10 @@ it.effect(
         expect(yield* service.catalog()).toEqual(before);
 
         const expectedToken =
-          input === source ? "Bearer public-read" : "Bearer read-only";
+          input === source ? "Bearer public-read" : "Bearer replaced";
 
         for (const call of calls) {
-          expect(call.headers.get("authorization")).toBe(
-            call.url === publicAsset ? null : expectedToken
-          );
+          expect(call.headers.get("authorization")).toBe(expectedToken);
         }
 
         const endpoint = "/installations/deploy";
