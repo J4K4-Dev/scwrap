@@ -1,12 +1,19 @@
 import {
   Connection,
   httpStatusFailure,
+  InvalidInput,
   isTransientHttpFailure,
   QuotaExhausted,
   SchemaDrift,
+  Scrape,
   UpstreamDown,
 } from "@scwrap/domain";
-import type { Blocked, CountryCode, RateLimited } from "@scwrap/domain";
+import type {
+  Blocked,
+  ConnectionCalls,
+  CountryCode,
+  RateLimited,
+} from "@scwrap/domain";
 import {
   Context,
   Duration,
@@ -217,6 +224,22 @@ const post = Effect.fnUntraced(function* post<S extends Schema.Top>(
 const millis = (input: Duration.Input | undefined) =>
   input === undefined ? undefined : Duration.toMillis(input);
 
+const checkTarget = Effect.fnUntraced(function* checkTarget(
+  url: string,
+  status: number
+) {
+  yield* Effect.annotateCurrentSpan({ "http.status": status });
+
+  if (status < 200 || status > 299) {
+    return yield* httpStatusFailure(
+      status,
+      `${url} answered ${status} through Firecrawl`
+    );
+  }
+
+  return status;
+});
+
 const scrape = Effect.fn("Firecrawl.scrape")(function* scrape(
   client: Client,
   url: string,
@@ -245,16 +268,7 @@ const scrape = Effect.fn("Firecrawl.scrape")(function* scrape(
   );
 
   const { metadata } = data;
-  const status = metadata.statusCode;
-
-  yield* Effect.annotateCurrentSpan({ "http.status": status });
-
-  if (status < 200 || status > 299) {
-    return yield* httpStatusFailure(
-      status,
-      `${url} answered ${status} through Firecrawl`
-    );
-  }
+  const status = yield* checkTarget(url, metadata.statusCode);
 
   return {
     html: data.html ?? undefined,
@@ -300,27 +314,85 @@ const map = Effect.fn("Firecrawl.map")(function* map(
   }));
 });
 
-const resilient = (client: HttpClient.HttpClient): Client =>
-  client.pipe(
+const firecrawlClient = (
+  connection: ConnectionCalls["firecrawl"],
+  name = "default"
+): Client =>
+  Connection.httpClient(
+    // oxlint-disable-next-line typescript/promise-function-async -- a connection's fetch is a Promise boundary.
+    (request) => connection.fetch(request),
+    { "scwrap.firecrawl.connection": name }
+  ).pipe(
+    HttpClient.mapRequest(HttpClientRequest.prependUrl(origin)),
     HttpClient.filterStatusOk,
-    HttpClient.transformResponse(Effect.timeout("2 minutes")),
-    HttpClient.retry({
-      schedule: Schedule.exponential("1 second"),
-      times: 2,
-      while: isTransientHttpFailure,
-    })
+    HttpClient.transformResponse(Effect.timeout("2 minutes"))
   );
+
+const ExtractionResponse = Schema.Struct({
+  data: Schema.Struct({
+    json: Schema.optional(Schema.Unknown),
+    metadata: Schema.Struct({ statusCode: Schema.Int }),
+  }),
+});
+
+type ExtractionOptions =
+  | { readonly prompt: string; readonly jsonSchema?: never }
+  | { readonly jsonSchema: Schema.JsonObject; readonly prompt?: string };
+
+export const firecrawlExtraction = <const Name extends string = "default">(
+  options: ExtractionOptions & { readonly connection?: Name }
+) =>
+  Connection.layer("firecrawl", options.connection, (connection) => {
+    const client = firecrawlClient(connection, options.connection);
+    const { prompt, jsonSchema } = options;
+
+    return Layer.succeed(
+      Scrape.Extract,
+      Scrape.Extract.of({
+        extract: Effect.fnUntraced(function* extract(url) {
+          if (prompt !== undefined && !prompt.trim()) {
+            return yield* new InvalidInput({
+              reason: "Extraction prompt must not be blank",
+            });
+          }
+
+          const { data } = yield* post(
+            client,
+            HttpClientRequest.post("/v2/scrape").pipe(
+              HttpClientRequest.bodyJsonUnsafe({
+                formats: [{ prompt, schema: jsonSchema, type: "json" }],
+                maxAge: 0,
+                url,
+              })
+            ),
+            ExtractionResponse
+          );
+
+          yield* checkTarget(url, data.metadata.statusCode);
+
+          if (!Schema.is(Schema.JsonObject)(data.json)) {
+            return yield* new SchemaDrift({
+              reason: "Firecrawl did not return a JSON object in data.json",
+              sample: "[response omitted]",
+            });
+          }
+
+          return data.json;
+        }),
+      })
+    );
+  });
 
 export const firecrawl = <const Name extends string = "default">(
   options: { readonly connection?: Name } = {}
 ) =>
   Connection.layer("firecrawl", options.connection, (connection) => {
-    const client = resilient(
-      Connection.httpClient(
-        // oxlint-disable-next-line typescript/promise-function-async -- a connection's fetch is a Promise boundary.
-        (request) => connection.fetch(request),
-        { "scwrap.firecrawl.connection": options.connection ?? "default" }
-      ).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl(origin)))
+    const client = firecrawlClient(connection, options.connection).pipe(
+      HttpClient.retry({
+        schedule: Schedule.exponential("1 second"),
+        times: 2,
+        while: isTransientHttpFailure,
+      })
     );
 
     return Layer.succeed(

@@ -10,11 +10,6 @@
       "import": "./dist/platform-build.js",
       "default": "./dist/platform-build.js"
     },
-    "./build-check": {
-      "types": "./src/build-check.ts",
-      "import": "./dist/build-check.js",
-      "default": "./dist/build-check.js"
-    },
     "./deployments": {
       "types": "./src/deployments.ts",
       "import": "./dist/deployments.js",
@@ -38,7 +33,6 @@
   "devDependencies": {
     "@effect/vitest": "4.2.0",
     "@types/node": "24.13.6",
-    "cheerio": "1.2.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }

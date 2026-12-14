@@ -40,14 +40,9 @@ const call = Effect.fnUntraced(function* call(answer: Response) {
 
   const response = yield* serveControllerMcp(
     {
-      builder: vi.fn(),
-      builds: { list: vi.fn(), record: vi.fn() },
       controller: vi.fn(),
       deployers: accessTokens(yield* digest("test")),
-      identify: vi.fn(),
       release,
-      sources: { get: vi.fn(), put: vi.fn() },
-      toolchain: "test",
     },
     request
   );

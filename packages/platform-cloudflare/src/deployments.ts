@@ -14,7 +14,6 @@ export { PlatformRelease } from "@scwrap/deploy/protocol";
 export { DeploymentError, deploymentService } from "./deployment-service.js";
 
 export type {
-  DeploymentArtifacts,
   DeploymentCloud,
   DeploymentService,
   DeploymentStateStore,

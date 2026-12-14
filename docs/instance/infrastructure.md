@@ -3,11 +3,11 @@ title: Infrastructure
 description: Set up a Scwrap instance with @scwrap/instance, and the reference for what the Scwrap repository's ScwrapInstance Stack creates and how it is configured.
 ---
 
-An instance is one stage of an Alchemy Stack: three Workers, a proxy relay Container and R2 buckets in your Cloudflare account. Each stage has its own state, resources and credentials.
+An instance is one stage of an Alchemy Stack: a controller Worker, a release Worker, an optional dashboard Worker, a proxy relay Container and R2 buckets in your Cloudflare account. Each stage has its own state, resources and credentials.
 
 ## Setting up a new instance
 
-Declare it in your own repository with [`@scwrap/instance`](../../packages/instance/src/instance.ts), next to your Scrapers, and deploy both with `alchemy deploy` ([Installation](../getting-started/installation.md)). That needs one Cloudflare token; everything else is generated or defaulted.
+Declare the infrastructure with [`@scwrap/instance`](../../packages/instance/src/instance.ts). [Provision the instance](../getting-started/installation.md#provision-your-own-instance) with Alchemy, then [install your Collections](../deploy/cli.md#collections-and-bundles) separately. Before upgrading an older Stack, [save missing source and check the retirement steps](../getting-started/installation.md#upgrading-and-removing).
 
 The rest of this page describes the Scwrap repository's own Stack, `ScwrapInstance` in [`apps/infra/alchemy.instance.ts`](../../apps/infra/alchemy.instance.ts). It composes the same resources from the variables below, with the platform built from the repository's sources instead of the package's prebuilt bundles. It deploys `scwrap.j4k4.dev` and the [fresh-instance test](#testing-a-fresh-install):
 
@@ -99,12 +99,11 @@ The Stack creates resources in this order.
 
 1. **The R2 buckets.** Both private, with no public domain, and retained when the Stack is destroyed. `Results` holds Release artifacts and platform manifests, with no lifecycle rule; its name predates the split. `RunResults` holds Run records and items, with one lifecycle rule, `delete-expired-results`, that deletes every object `SCWRAP_INSTANCE_RESULT_RETENTION_DAYS` days after it was written (30 by default).
 2. **The release Worker's bootstrap.** The `ReleaseBootstrap` resource calls `bootstrapInstance`, which uploads the release Worker only when it does not exist yet: the platform with no Releases, the initial migration for the `Runner` class and the bootstrap secrets. On an installed instance it changes nothing. The controller binds the release Worker, and Cloudflare refuses a service binding to a Worker that does not exist (error 10143), so this comes first.
-3. **The build Worker and its toolchain.** `Toolchains`, a private R2 bucket. `Toolchain` packs the seven SDKs from the repository and installs them with effect, TypeScript, `@effect/tsgo`, `@effect/platform-node`, esbuild and the curated packages Scrapers may import (`cheerio`) at their pinned versions into one archive, `toolchains/<digest>.tgz` ([Builds](deployment-service.md#builds)). It builds and uploads only when no archive with that digest exists, and deletes the previous one after an upgrade; building needs Linux x64, as CI has, because the Effect patch rewrites the native TypeScript binary. `Builder` is `scwrap-instance-<stage>-builder`, an Alchemy Worker with no secrets, no route and no workers.dev URL, its `BuildChecker` Durable Object class and their `BuildBox` Container application, four Containers that each run one build at a time. It takes its name from `ALCHEMY_STAGE`, which `pnpm infra:instance:*` and CI set to the stage; the Stack stops when the two differ. The controller binds it, so it comes before the controller.
-4. **The dashboard Worker.** Only while `SCWRAP_INSTANCE_DASHBOARD` is `on`: `scwrap-instance-<stage>-dashboard`, an Alchemy Worker with no bindings, no route and no workers.dev URL that serves the [dashboard](dashboard.md). It comes before the controller, which binds it.
-5. **The controller Worker.** The `Controller` resource uploads `scwrap-instance-<stage>-controller` with the Cloudflare API, `DEPLOY_API_TOKEN` included, and attaches the instance hostname to it as its Custom Domain. It refuses a hostname that another Worker serves, then waits for the controller to answer `GET /deployments`. workers.dev and preview routes are disabled. Both are retained on teardown.
-6. **The release Worker's platform.** The `SharedWorker` resource builds the platform and calls [`installInstance`](deployment-service.md#installing-and-upgrading-the-platform), which uploads it through the controller. It has no route of its own: the controller forwards every request that is not a deployment request to it through a service binding. `installInstance` turns off its workers.dev and preview URLs on every apply.
-7. **The AI Gateway.** `scwrap-captcha-<stage>`, authenticated, with logs and no cache, which Clef captcha calls from Worker releases with a `workers-ai` connection go through with the AI token ([Workers AI](../providers/workers-ai.md)).
-8. **The Container application.** `ProxyRelay`, created with `scheduling_policy: "durable_object"` and attached to the Worker's `ProxyRelay` class, the [proxy relay](credentials.md#the-proxy-relay).
+3. **The dashboard Worker.** Only while `SCWRAP_INSTANCE_DASHBOARD` is `on`: `scwrap-instance-<stage>-dashboard`, an Alchemy Worker with no bindings, no route and no workers.dev URL that serves the [dashboard](dashboard.md). It comes before the controller, which binds it.
+4. **The controller Worker.** The `Controller` resource uploads `scwrap-instance-<stage>-controller` with the Cloudflare API, `DEPLOY_API_TOKEN` included, and attaches the instance hostname to it as its Custom Domain. It refuses a hostname that another Worker serves, then waits for the controller to answer `GET /deployments`. workers.dev and preview routes are disabled. Both are retained on teardown.
+5. **The release Worker's platform.** The `SharedWorker` resource builds the platform and calls [`installInstance`](deployment-service.md#installing-and-upgrading-the-platform), which uploads it through the controller. It has no route of its own: the controller forwards every request that is not a deployment request to it through a service binding. `installInstance` turns off its workers.dev and preview URLs on every apply.
+6. **The AI Gateway.** `scwrap-captcha-<stage>`, authenticated, with logs and no cache, which Clef captcha calls from Worker releases with a `workers-ai` connection go through with the AI token ([Workers AI](../providers/workers-ai.md)).
+7. **The Container application.** `ProxyRelay`, created with `scheduling_policy: "durable_object"` and attached to the Worker's `ProxyRelay` class, the [proxy relay](credentials.md#the-proxy-relay).
 
 `Runner`, the class of Run owners and idempotency keepers, and `ProxyRelay` are Durable Object classes of the release Worker. The deployment controller is a Durable Object class of the controller Worker, which release code cannot reach: it shares no isolate with the release Worker, and the release Worker has no binding to it.
 
@@ -165,8 +164,9 @@ Each person who uses an instance is a [user](#users) with tokens of their own. T
 
 | Token | Variable | Accepted on | Held by |
 | --- | --- | --- | --- |
-| Admin token | `SCWRAP_INSTANCE_TOKEN` | Every route: `/scrapers`, `/results`, `/deployments`, `/platform-deployments`, `/builds`, `/secrets`, `/users`, `/tokens` and every tool of `/mcp` | The instance's owner, CI, the `scwrap` CLI and the Stack's installer |
+| Admin token | `SCWRAP_INSTANCE_TOKEN` | Every route: `/scrapers`, `/results`, `/deployments`, `/platform-deployments`, `/sources`, `/installations`, `/secrets`, `/users`, `/tokens` and every tool of `/mcp` | The instance's owner, CI, the `scwrap` CLI and the Stack's installer |
 | A user's token | none, it lives only with its holder | Every route and `/mcp` tool except the admin-only ones below | People and their callers: `@scwrap/client`, MCP clients, raw HTTP, the [dashboard](dashboard.md), schedulers, CI |
+| Repository deploy token | `SCWRAP_DEPLOY_TOKEN` in the template workflow | `GET` and `POST /installations/deploy` for the registered repository | The [GitHub Action](../deploy/cli.md#in-ci) |
 
 The admin token is an admin. When no user holds it, it appears as `admin/default`. Only admins add users, upgrade or roll back the platform, set secrets and force a deploy. Whoever gets an admin's token is an admin of the instance, so give people and programs their own user's token instead. A bearer the instance does not know answers 401. The dashboard page at `/dashboard/` takes no token: it is static and holds no data. The release Worker checks the run routes and the controller Worker the deployment routes; each compares the SHA-256 digest of the bearer with the digests it holds, so a leaked digest does not authenticate.
 
@@ -191,7 +191,7 @@ A Collection path includes its name, any Folders and the Definition's tag, such 
 
 #### Upgrading to plain names
 
-Before `@scwrap/instance` 0.17.0 a Scraper ID was `<owner>/<name>`, such as `christof/fff-schedule` or `scwrap/earthquakes`. The first platform upgrade to 0.17.0 renames every installed Scraper to its name, keeping its Release, history, kept sources and Runs, and drops sharing and forks. When two installed Scrapers have the same name, both keep their old IDs until one of them is removed. Since 0.18.0 the old IDs no longer resolve: they answer 404 on HTTP, MCP and the CLI, and a [`SCRAPER_SETTINGS`](credentials.md#settings) entry must use the plain name. Runs recorded under an old ID are listed only once they are moved under the plain name in the results bucket. Personal connections are gone: every connection is the instance's, and only the shared ones from before carry over.
+The owner aliases from before `@scwrap/instance` 0.17.0 no longer resolve. Collection paths can look like those old aliases, but they identify separate installed Workers. Installing `scwrap/earthquakes` does not rename `earthquakes`, move its Runs or copy its [settings](credentials.md#settings). [Update callers explicitly](../deploy/one-file.md#move-callers-explicitly).
 
 #### Adding someone
 
@@ -249,8 +249,8 @@ An instance runs on the account's Workers Paid plan, $5 a month, and most of a s
 | [Workers](https://developers.cloudflare.com/workers/platform/pricing/#workers) | 10 million requests, 30 million CPU ms | $0.30 per million requests, $0.02 per million CPU ms | Every API request, including each read while a caller polls a Run. |
 | [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) | 1 million requests, 400,000 GB-s | $0.15 per million requests, $12.50 per million GB-s | Each Run owner is billed at 128 MB for as long as its Run runs: 15 GB-s for a 2-minute Run, 75 GB-s for 10 minutes. The included duration covers about 890 hours of Runs. |
 | [Dynamic Workers](https://developers.cloudflare.com/dynamic-workers/pricing/) (`LOADER`) | 1,000 unique Dynamic Workers | $0.002 per Dynamic Worker per day | Cloudflare counts each unique Worker ID and code once per day. The instance loads each Release under a stable ID, its Scraper ID with the digests of its code, the sandbox and the shared SDK, so a Release counts once on each day it runs, however many Runs it has: 20 Releases that run daily are about 600 a month. A deploy that changes a Release's code, or every Release's after an instance update, counts it again that day. Their requests and CPU time count as Workers usage. |
-| [R2](https://developers.cloudflare.com/r2/pricing/) | 10 GB-month, 1 million Class A and 10 million Class B operations | $0.015 per GB-month, $4.50 per million Class A, $0.36 per million Class B | Run records and items, kept for the result retention (30 days by default), plus Release artifacts and the build toolchain, about 85 MB. Each stored chunk of items is two Class A writes. |
-| [Containers](https://developers.cloudflare.com/containers/pricing/) (`ProxyRelay` and `BuildBox`, both `basic`) | 25 GiB-hours memory, 375 vCPU-minutes, 200 GB-hours disk | $0.009 per GiB-hour, $0.072 per vCPU-hour, $0.000252 per GB-hour | Each only while it is awake: the relay from a proxied request, the build Container from a build, each until 10 minutes after its last one. Awake, a `basic` instance bills 1 GiB of memory and 4 GB of disk per hour, and CPU only while it works. |
+| [R2](https://developers.cloudflare.com/r2/pricing/) | 10 GB-month, 1 million Class A and 10 million Class B operations | $0.015 per GB-month, $4.50 per million Class A, $0.36 per million Class B | Run records and items, kept for the result retention (30 days by default), plus Release artifacts. Each stored chunk of items is two Class A writes. |
+| [Containers](https://developers.cloudflare.com/containers/pricing/) (`ProxyRelay`, `basic`) | 25 GiB-hours memory, 375 vCPU-minutes, 200 GB-hours disk | $0.009 per GiB-hour, $0.072 per vCPU-hour, $0.000252 per GB-hour | The relay stays awake until 10 minutes after its last proxied request. Awake, a `basic` instance bills 1 GiB of memory and 4 GB of disk per hour, and CPU only while it works. |
 
 For example, 20 Releases that run every day, 3,000 Runs a month of 2 minutes each, with the relay awake 60 hours:
 
@@ -269,19 +269,19 @@ A relay kept awake all month by steady proxied traffic adds about $7 for memory 
 `pnpm infra:instance:fresh --stage fresh-<name>` runs the whole setup against a stage that must not exist yet, then removes it:
 
 1. It runs `infra:instance:setup` without prompts, which generates the admin token and applies the Stack.
-2. It deploys the earthquakes example as a Worker release, runs it once and reads back its stored items.
-3. It applies [users](#users) with `scwrap users apply` and checks them: a user who is not an admin may not add a user or rotate a secret, another user runs `earthquakes`, reads its source and that user's result and deploys it again, the Run record names the token, and revoking one user at runtime leaves the others working.
-4. It deploys the Capability probes from [`fresh-instance/catalog.ts`](../../apps/infra/fresh-instance/catalog.ts), one Worker release per documented Capability, and runs each whose credential it has:
+2. It builds the `fresh` Collection locally from [`fresh-instance/index.ts`](../../apps/infra/fresh-instance/index.ts), installs the package, runs `fresh/earthquakes` and reads back its stored items.
+3. It applies [users](#users) with `scwrap users apply` and checks access to admin operations, Runs and results, token attribution and revocation.
+4. It runs each Capability probe in the Collection whose credential it has:
 
    | Probe | Checks | Runs when set |
    | --- | --- | --- |
-   | `fresh-egress` | One Run fetches an IP echo directly and through `apifyProxy`; the two addresses must differ. | `APIFY_PROXY_PASSWORD` |
-   | `fresh-browser-run` | `browserRun` opens `https://scwrap.dev/` and reads the title. | Always |
-   | `fresh-browser-use` | `browserUse` does the same, in one Browser Use session with a 2-minute timeout. | `BROWSER_USE_API_KEY` |
-   | `fresh-captcha` | captcha-templates, `firstConfident` and Clef through `AiGateway` read a [fixture captcha](../../apps/infra/fresh-instance/fixtures/captcha.jpg). | `CLOUDFLARE_AI_TOKEN` |
-   | `fresh-throughput` | Three Runs: `SCWRAP_FRESH_ITEMS` items without requests (20,000), `SCWRAP_FRESH_FETCHES` items with one direct request each (2,000), and `SCWRAP_FRESH_PROXIED` items with one Apify Proxy request each (50, when `APIFY_PROXY_PASSWORD` is set). Each must store every item. | Always |
+   | `fresh/fresh-egress` | One Run fetches an IP echo directly and through `apifyProxy`; the two addresses must differ. | `APIFY_PROXY_PASSWORD` |
+   | `fresh/fresh-browser-run` | `browserRun` opens `https://scwrap.dev/` and reads the title. | Always |
+   | `fresh/fresh-browser-use` | `browserUse` does the same, in one Browser Use session with a 2-minute timeout. | `BROWSER_USE_API_KEY` |
+   | `fresh/fresh-captcha` | captcha-templates, `firstConfident` and Clef through `AiGateway` read a [fixture captcha](../../apps/infra/fresh-instance/fixtures/captcha.jpg). | `CLOUDFLARE_AI_TOKEN` |
+   | `fresh/fresh-throughput` | Three Runs: `SCWRAP_FRESH_ITEMS` items without requests (20,000), `SCWRAP_FRESH_FETCHES` items with one direct request each (2,000), and `SCWRAP_FRESH_PROXIED` items with one Apify Proxy request each (50, when `APIFY_PROXY_PASSWORD` is set). Each must store every item. | Always |
 
-   `SCWRAP_PROXY_GROUPS` chooses the Apify Proxy group, as on any instance. The three credentials become `default` [connections](credentials.md#connections) with `scwrap connect`, and `fresh-captcha`'s gateway goes into its entry of `SCRAPER_SETTINGS`; none is required.
+   `SCWRAP_PROXY_GROUPS` chooses the Apify Proxy group, as on any instance. The three credentials become `default` [connections](credentials.md#connections) with `scwrap connect`, and `fresh/fresh-captcha`'s gateway goes into its entry of `SCRAPER_SETTINGS`; none is required.
 5. It removes the stage with `infra:instance:destroy`, which fails if anything of the stage is left.
 
 It takes the three required [variables](#variables) from the environment, and it refuses a stage name that does not start with `fresh-`. One run takes 8 to 13 minutes. The [Fresh instance](../../.github/workflows/fresh-instance.yml) workflow runs it on demand and for every `v*` tag, with the variables as secrets of the GitHub environment `fresh-instance`. Set `SCWRAP_FRESH_KEEP=1` to keep the stage for inspection; remove it with `infra:instance:destroy` afterwards. Each run creates the instance's hostname anew; running stages back to back on one hostname can meet resolvers that still cache it as missing, for up to the zone's 30-minute negative TTL. The workflow therefore resolves through Cloudflare's 1.1.1.1, which answered for a recreated hostname within seconds where other resolvers still cached it as missing; elsewhere, point the machine at it too or wait out the TTL.

@@ -5,7 +5,7 @@ description: Deploy a Collection to an existing Scwrap instance or provision you
 
 Use your own GitHub repository created from [scwrap-template](https://github.com/J4K4-Dev/scwrap-template). Run the [local checks](your-first-scraper.md#build-the-collection) in its root. Choose a free Collection name on the instance. If you rename `examples` in `index.ts`, use that name in every call below.
 
-**Already have a 0.19.0 instance?** Ask the admin for its HTTPS URL and [register your repository](#deploy) with them. Skip Cloudflare and Alchemy.
+**Already have an instance that supports Collections?** Ask the admin for its HTTPS URL and [register your repository](#deploy) with them. Skip Cloudflare and Alchemy. An admin can also [install a local bundle](../deploy/cli.md#collections-and-bundles) without registering a repository.
 
 ## Requirements
 
@@ -80,6 +80,13 @@ Use the same idempotency key on the first request and any retry to avoid startin
 A stage holds one instance: its Workers are named `scwrap-instance-<stage>`.
 
 ## Upgrading and removing
+
+Before upgrading the CLI or instance, [retrieve any source missing from your repository](../deploy/one-file.md). Source downloads are no longer available after the upgrade.
+
+> [!WARNING]
+> **Never apply the removal of `Scwrap.Releases` with the old SDK.** Its delete handler removes installed Releases. Upgrade the SDK and remove the declarations in the same change. Keep `Scwrap.providers()` in the Stack so the new provider retires only the Alchemy state. Remove `Instance.toolchain` configuration too. Check the plan for each stage before applying it.
+
+Provisioning no longer deploys Scrapers. [Migrate standalone Releases](../deploy/one-file.md) separately: installing a Collection does not rename existing IDs or redirect callers.
 
 For a self-hosted instance, upgrade the `@scwrap/*` packages together and rerun `pnpm run provision --stage acme` with the same stage. Deploy the Collection separately through the workflow.
 

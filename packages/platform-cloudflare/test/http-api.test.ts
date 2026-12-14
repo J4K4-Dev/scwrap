@@ -1,23 +1,17 @@
 import { NodeCrypto } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { RunsApi } from "@scwrap/client/protocol";
-import {
-  BuildsApi,
-  BuildSummary,
-  ControllerApi,
-  digest,
-} from "@scwrap/deploy/protocol";
+import { ControllerApi, digest } from "@scwrap/deploy/protocol";
 import { Scraper } from "@scwrap/domain";
 import { Effect, Ref, Schema, Stream } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 
-import { serveBuildRequest } from "../src/build-route.js";
 import { serveDeploymentRequest } from "../src/deployment-http.js";
-import { noSourceKept, serveRuntimeRequest } from "../src/runtime.js";
+import { serveRuntimeRequest } from "../src/runtime.js";
 import type { RuntimeEnvironment } from "../src/runtime.js";
 import { artifact, harness } from "./deployment-harness.js";
-import { ownersIn, promising, resultsIn } from "./results.js";
+import { ownersIn, resultsIn } from "./results.js";
 
 class SoldOut extends Schema.TaggedError<SoldOut>()("SoldOut", {}) {}
 
@@ -133,21 +127,17 @@ describe("HttpApi definitions against today's handlers", () => {
 
       const release = yield* artifact("numbers", "v1");
 
-      const deployed = yield* api.deployments.deploy({
-        payload: {
+      yield* h.service.deploy(
+        JSON.stringify({
           artifact: release,
-          deploymentId: "numbers-1",
+          deploymentId: "build-numbers-1",
           expectedGeneration: state.generation,
-        },
-      });
-
-      expect(deployed).toMatchObject({
-        deploymentId: "numbers-1",
-        status: "active",
-      });
-      expect(
-        yield* api.deployments.get({ params: { deploymentId: "numbers-1" } })
-      ).toStrictEqual(deployed);
+        })
+      );
+      h.records.set(
+        "builds/numbers-1",
+        JSON.stringify({ buildId: "numbers-1", status: "passed" })
+      );
 
       const listed = yield* api.deployments.list({
         query: { include: "deployed,isolation,runs" },
@@ -157,17 +147,36 @@ describe("HttpApi definitions against today's handlers", () => {
         { digest: release.digest, id: "numbers", revision: "v1" },
       ]);
 
-      yield* api.deployments.deploy({
+      const removed = yield* api.deployments.deploy({
         payload: {
-          artifact: yield* artifact("numbers", "v2"),
           deploymentId: "numbers-2",
           expectedGeneration: listed.generation,
+          remove: "numbers",
         },
       });
 
+      expect(removed).toMatchObject({
+        deploymentId: "numbers-2",
+        status: "active",
+      });
+      expect(
+        yield* api.deployments.get({ params: { deploymentId: "numbers-2" } })
+      ).toStrictEqual(removed);
       expect((yield* api.deployments.history()).releases.numbers).toMatchObject(
-        [{ deploymentId: "numbers-1", revision: "v1" }]
+        [{ deploymentId: "build-numbers-1", revision: "v1" }]
       );
+      yield* api.deployments.deploy({
+        payload: {
+          deploymentId: "restore",
+          expectedGeneration: removed.generation,
+          rollback: "numbers",
+        },
+      });
+      expect(
+        (yield* api.deployments.list({ query: {} })).releases
+      ).toMatchObject([
+        { digest: release.digest, id: "numbers", revision: "v1" },
+      ]);
 
       expect(
         yield* api.deployments.checkPlatform({
@@ -285,252 +294,6 @@ describe("HttpApi definitions against today's handlers", () => {
     })
   );
 
-  it.effect("BuildsApi submits, polls, reads and deploys builds", () =>
-    Effect.gen(function* builds() {
-      const h = yield* harness();
-      const tokens = yield* admin();
-      const release = yield* artifact("numbers", "v1");
-      const other = yield* artifact("letters", "v2");
-      const concurrent = yield* artifact("unrelated", "v3");
-      let race = false;
-      const index = new Map<string, typeof BuildSummary.Type>();
-      const sources = new Map<string, string>();
-
-      const run = yield* promising();
-
-      const answer = (request: Request) => {
-        const { pathname } = new URL(request.url);
-
-        if (request.method === "POST") {
-          return Response.json(
-            { buildId: "b1", diagnostics: "", status: "running" },
-            { status: 202 }
-          );
-        }
-
-        if (pathname === "/builds/b1/log") {
-          return Response.json({
-            buildId: "b1",
-            diagnostics: "",
-            log: "0.0s checked",
-            status: "passed",
-          });
-        }
-
-        if (pathname === "/builds/b3") {
-          return Response.json({
-            buildId: "b3",
-            code: other.code,
-            diagnostics: "",
-            status: "passed",
-          });
-        }
-
-        return pathname === "/builds/b1"
-          ? Response.json({
-              buildId: "b1",
-              code: release.code,
-              diagnostics: "",
-              status: "passed",
-            })
-          : Response.json(
-              { code: "not_found", error: "Unknown build b2" },
-              { status: 404 }
-            );
-      };
-
-      const route = {
-        // oxlint-disable-next-line typescript/promise-function-async -- the fake builder answers like a service binding.
-        builder: (request: Request) => Promise.resolve(answer(request)),
-        builds: {
-          // oxlint-disable-next-line typescript/promise-function-async -- the build index lives in a Durable Object, a Promise boundary.
-          list: () => Promise.resolve([...index.values()]),
-          // oxlint-disable-next-line typescript/promise-function-async -- the build index lives in a Durable Object, a Promise boundary.
-          record: (build: Partial<typeof BuildSummary.Type>) => {
-            const kept = index.get(build.buildId ?? "");
-
-            index.set(
-              build.buildId ?? "",
-              Schema.decodeUnknownSync(BuildSummary)({ ...kept, ...build })
-            );
-
-            return Promise.resolve();
-          },
-        },
-        // oxlint-disable-next-line typescript/promise-function-async -- the controller is a Durable Object stub, a Promise boundary.
-        controller: (request: Request) =>
-          run(
-            Effect.gen(function* compete() {
-              if (race && request.method === "POST") {
-                race = false;
-                yield* h.service.deploy(
-                  JSON.stringify({
-                    artifact: concurrent,
-                    deploymentId: "concurrent",
-                    expectedGeneration: (yield* h.service.catalog()).generation,
-                  })
-                );
-              }
-
-              return yield* serveDeploymentRequest(h.service, request, tokens);
-            }).pipe(Effect.orDie)
-          ),
-        deployers: tokens,
-        // oxlint-disable-next-line typescript/promise-function-async -- identify is a sandbox RPC, a Promise boundary.
-        identify: (code: string) =>
-          Promise.resolve({
-            id: code === other.code ? other.id : release.id,
-            maxRunDuration: null,
-            revision: code === other.code ? other.revision : release.revision,
-          }),
-        sources: {
-          // oxlint-disable-next-line typescript/promise-function-async -- the artifact bucket is a Promise boundary.
-          get: (key: string) => Promise.resolve(sources.get(key) ?? null),
-          // oxlint-disable-next-line typescript/promise-function-async -- the artifact bucket is a Promise boundary.
-          put: (key: string, value: string) => {
-            sources.set(key, value);
-
-            return Promise.resolve();
-          },
-        },
-        toolchain: "toolchain",
-      };
-
-      const client = (bearer: string) =>
-        HttpApiClient.makeWith(BuildsApi, {
-          baseUrl,
-          httpClient: over(bearer, (request) =>
-            serveBuildRequest(route, request).pipe(Effect.orDie)
-          ),
-        });
-
-      const api = yield* client("admin-secret");
-
-      expect(
-        yield* api.builds.submit({
-          payload: { files: { "numbers.ts": "export default {}" } },
-        })
-      ).toStrictEqual({ buildId: "b1", diagnostics: "", status: "running" });
-      expect(
-        yield* api.builds.get({ params: { buildId: "b1" } })
-      ).toStrictEqual({
-        buildId: "b1",
-        diagnostics: "",
-        scraper: { id: "numbers", revision: "v1" },
-        status: "passed",
-      });
-      expect((yield* api.builds.log({ params: { buildId: "b1" } })).log).toBe(
-        "0.0s checked"
-      );
-      expect(
-        yield* api.builds.deploy({
-          params: { buildId: "b1" },
-          payload: {},
-        })
-      ).toMatchObject({
-        deployment: { deploymentId: "build-b1", status: "active" },
-        scraper: { id: "numbers", revision: "v1" },
-        status: "passed",
-      });
-      expect(
-        (yield* api.builds.list({ query: { limit: 5 } })).builds.map(
-          ({ buildId }) => buildId
-        )
-      ).toStrictEqual(["b1"]);
-
-      const before = h.remote.uploads;
-
-      const batch = (batchId: string, ...rest: string[]) =>
-        api.builds.batch({ payload: { batchId, buildIds: ["b1", ...rest] } });
-
-      expect(yield* Effect.flip(batch("missing", "b2"))).toMatchObject({
-        status: 404,
-      });
-      expect(yield* Effect.flip(batch("duplicate", "b1"))).toMatchObject({
-        status: 400,
-      });
-      expect(h.remote.uploads).toBe(before);
-
-      race = true;
-      const active = yield* batch("first", "b3");
-      expect(active.status).toBe("active");
-      expect(h.remote.uploads).toBe(before + 2);
-      expect((yield* h.service.catalog()).releases.map(({ id }) => id)).toEqual(
-        ["letters", "numbers", "unrelated"]
-      );
-      expect(yield* batch("first", "b3")).toEqual(active);
-      h.remote.loseUpload = true;
-
-      expect(
-        yield* Effect.flip(
-          h.service.deploy(
-            JSON.stringify({
-              artifact: yield* artifact("next", "v4"),
-              deploymentId: "interrupted",
-              expectedGeneration: active.generation,
-            })
-          )
-        )
-      ).toMatchObject({ status: 503 });
-      expect(yield* batch("unchanged", "b3")).toEqual({
-        generation: active.generation,
-        status: "active",
-      });
-      expect((yield* h.service.catalog()).pendingDeploymentId).toBe(
-        "interrupted"
-      );
-      expect(h.remote.uploads).toBe(before + 3);
-
-      const installed = yield* h.service.catalog({ deployed: true });
-
-      expect(installed.releases).toMatchObject([
-        { deploymentId: active.deploymentId, id: "letters" },
-        { deploymentId: "build-b1", id: "numbers" },
-        { deploymentId: "concurrent", id: "unrelated" },
-      ]);
-
-      expect(
-        yield* Effect.flip(api.builds.get({ params: { buildId: "b2" } }))
-      ).toStrictEqual({
-        code: "not_found",
-        error: "Unknown build b2",
-        status: 404,
-      });
-      expect(
-        yield* Effect.flip(api.builds.list({ query: { limit: 500 } }))
-      ).toStrictEqual({
-        code: "invalid_request",
-        error: "limit is a whole number from 1 to 100",
-        status: 400,
-      });
-      expect(
-        yield* Effect.flip((yield* client("wrong")).builds.list({ query: {} }))
-      ).toStrictEqual({
-        code: "unauthorized",
-        error: "Unauthorized",
-        status: 401,
-      });
-
-      const unparsed = yield* serveBuildRequest(
-        route,
-        new Request(`${baseUrl}/builds?limit=many`, {
-          headers: { authorization: "Bearer admin-secret" },
-        })
-      );
-
-      expect({
-        body: yield* Effect.promise(unparsed.json.bind(unparsed)),
-        status: unparsed.status,
-      }).toStrictEqual({
-        body: {
-          code: "invalid_request",
-          error: "limit is a whole number from 1 to 100",
-        },
-        status: 400,
-      });
-    })
-  );
-
   it.effect("RunsApi lists, describes, runs and reads Scrapers", () =>
     Effect.gen(function* runs() {
       const definition = Scraper.make("numbers", {
@@ -631,13 +394,6 @@ describe("HttpApi definitions against today's handlers", () => {
 
       expect(listed).toStrictEqual({ nextCursor: null, runs: [result] });
 
-      expect(
-        yield* Effect.flip(api.runs.source({ params: scraper, query: {} }))
-      ).toStrictEqual({
-        code: "source_not_found",
-        error: noSourceKept("numbers"),
-        status: 404,
-      });
       expect(
         yield* Effect.flip(api.runs.describe({ params: { id: "missing" } }))
       ).toStrictEqual({

@@ -165,6 +165,7 @@
     "OtlpResource",
     "OtlpSerialization",
     "OtlpTracer",
+    "OxylabsResidentialCountry",
     "PartitionedSemaphore",
     "Path",
     "PathFilter",
@@ -233,6 +234,7 @@
     "Scope",
     "ScopedCache",
     "ScopedRef",
+    "Scrape",
     "Scraper",
     "SecureRandom",
     "SemVer",
@@ -287,6 +289,7 @@
     "UserDirectories",
     "Utils",
     "Version",
+    "WebSearch",
     "WorkloadIdentity",
     "Xml",
     "Yaml",
@@ -308,8 +311,15 @@
     "localTimeToUtc",
     "navigate",
     "numericDate",
+    "oxylabsExtraction",
+    "oxylabsResidential",
+    "oxylabsWebSearch",
     "pipe",
-    "retryHttpClient"
+    "retryHttpClient",
+    "scrapeFetch",
+    "scrapeRender",
+    "scraperApiExtraction",
+    "scraperApiWebSearch"
   ],
   "removed": {
     "Crypto": {

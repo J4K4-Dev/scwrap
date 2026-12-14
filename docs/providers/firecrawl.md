@@ -7,6 +7,7 @@ description: "@scwrap/firecrawl reads pages through Firecrawl Cloud or your own 
 
 | Export | Provides |
 | --- | --- |
+| `firecrawlExtraction({ prompt, connection? })` | Supplies `Scrape.Extract` from `@scwrap/domain` through the same connection. Supply a `prompt`, a `jsonSchema` or both. |
 | `Firecrawl` | The service: `Firecrawl.scrape(url, options?)` and `Firecrawl.map(url, options?)` |
 | `firecrawl({ connection? })` | `Firecrawl` through a `firecrawl` [connection](../instance/credentials.md#connections), `"default"` unless named: Firecrawl Cloud, or your own server when the connection has a `url` |
 
@@ -39,6 +40,12 @@ export default Deployment.worker({
   services: firecrawl(),
 });
 ```
+
+## Extract a record
+
+Call `Scrape.extract(url, schema)` with `services: firecrawlExtraction({ prompt: "Return the product name as name" })`. The prompt or JSON schema tells Firecrawl what to return through the [JSON format](https://docs.firecrawl.dev/features/scrape#extract-structured-data) of `POST /v2/scrape`. Your Effect schema checks the returned object locally, just as it does with [the other extraction providers](../domain/http.md#managed-requests). Missing, malformed or mismatched records fail with `SchemaDrift`.
+
+Extraction makes one attempt. Keep `firecrawl()` for page formats, cache controls and site mapping.
 
 ## Operations
 
@@ -76,7 +83,7 @@ Every call fails with one of the Shared errors ([Errors](../domain/errors.md)):
 | The page answered another status outside 2xx | `UpstreamDown` |
 | Firecrawl answered a body the package does not recognise | `SchemaDrift` |
 
-Firecrawl's own 401 is `UpstreamDown`, not `Blocked`: a rejected key is a fault of the configuration, not of the site. Timeouts, transport failures, 408 and 5xx are tried twice more, one and then two seconds later. A front-desk refusal, such as a missing connection, is a transport failure too, so it ends as `UpstreamDown` after the same retries.
+Firecrawl's own 401 is `UpstreamDown`, not `Blocked`: a rejected key is a fault of the configuration, not of the site. `Firecrawl.scrape` and `Firecrawl.map` retry timeouts, transport failures, 408 and 5xx twice, one and then two seconds later. A front-desk refusal, such as a missing connection, is a transport failure too, so it ends as `UpstreamDown` after the same retries.
 
 ## On an instance
 

@@ -4,17 +4,13 @@ import { Effect, Redacted } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { deploymentService, DeploymentError } from "./deployment-service.js";
 import { deploymentCloud } from "./deployment-cloud.js";
-import { callerHeader, serveControllerObject, serveControllerWorker, serveDeploymentRequest } from "./deployment-http.js";
+import { serveControllerObject, serveControllerWorker, serveDeploymentRequest } from "./deployment-http.js";
 import { accessTokens } from "./bearer.js";
-import { serveBuildRequest } from "./build-route.js";
 import { serveControllerMcp } from "./controller-mcp.js";
 import { answerWhenServed } from "./release-served.js";
 
 const run = effect => Effect.runPromise(effect);
 const io = operation => Effect.tryPromise({try: operation, catch: () => new DeploymentError({message:"Deployment storage unavailable",status:503})});
-
-const buildKey = 'builds/';
-const keptBuilds = 200;
 
 export class DeploymentController extends DurableObject {
   constructor(ctx, env) {
@@ -28,7 +24,7 @@ export class DeploymentController extends DurableObject {
         list: prefix => io(async () => Object.fromEntries(await ctx.storage.list({prefix}))),
       }, {
         get: key => io(async () => {const object=await env.DeploymentArtifacts.get(key);return object===null?undefined:object.text()}),
-        put: (key,value,customMetadata) => io(() => env.DeploymentArtifacts.put(key,value,customMetadata===undefined?undefined:{customMetadata})).pipe(Effect.asVoid),
+        put: (key,value) => io(() => env.DeploymentArtifacts.put(key,value)).pipe(Effect.asVoid),
       }, cloud, {
         active: Effect.tryPromise({try: () => env.RELEASE.activeRuns(), catch: () => new DeploymentError({message:"Active Runs unknown",status:503})}),
         stop: reason => Effect.tryPromise({try: () => env.RELEASE.stopRuns(reason), catch: () => new DeploymentError({message:"Active Runs could not be stopped",status:503})}).pipe(Effect.asVoid),
@@ -42,18 +38,6 @@ export class DeploymentController extends DurableObject {
   async access() {
     return run((await this.service).access);
   }
-  async recordBuild(build) {
-    const key = buildKey + build.buildId;
-    const kept = await this.ctx.storage.get(key);
-    if (kept === undefined && build.submittedAt === undefined) return;
-    await this.ctx.storage.put(key, {...kept, ...build});
-    if (kept !== undefined) return;
-    const builds = [...(await this.ctx.storage.list({prefix: buildKey})).values()].sort((left, right) => right.submittedAt - left.submittedAt);
-    if (builds.length > keptBuilds) await this.ctx.storage.delete(builds.slice(keptBuilds).map(old => buildKey + old.buildId));
-  }
-  async builds() {
-    return [...(await this.ctx.storage.list({prefix: buildKey})).values()];
-  }
   async fetch(request) {
     const service = await this.service;
     return run(serveControllerObject(service, request, Effect.promise(async () => {
@@ -64,7 +48,6 @@ export class DeploymentController extends DurableObject {
   }
 }
 
-
 const deploymentsOf = env => env.DEPLOYMENTS.get(env.DEPLOYMENTS.idFromName('instance'));
 // A release Worker from before 0.14 has no generation method and cannot tell.
 const serving = env => Effect.tryPromise(() => env.RELEASE.generation().catch(error => {
@@ -72,51 +55,20 @@ const serving = env => Effect.tryPromise(() => env.RELEASE.generation().catch(er
   throw error;
 }));
 const controllerOf = env => async request => run(answerWhenServed(await deploymentsOf(env).fetch(request), serving(env), Effect.tryPromise(() => deploymentsOf(env).generation())));
-const buildsOf = env => ({list: () => deploymentsOf(env).builds(), record: build => deploymentsOf(env).recordBuild(build)});
-
-const sourcesOf = env => ({
-  get: async key => {const object=await env.DeploymentArtifacts.get(key);return object===null?null:object.text()},
-  put: async (key,value,customMetadata) => {await env.DeploymentArtifacts.put(key,value,{customMetadata})},
-});
-
-const build = async (request, env, serve) => {
-  if (!env.BUILDER || !env.TOOLCHAIN) return Response.json({code:'unavailable',error:'The instance has no builder'},{status:503});
-  const deployers = accessTokens(env.ADMIN_TOKEN_SHA256, await deploymentsOf(env).access());
-  return run(serve({
-    builder: forwarded => env.BUILDER.fetch(forwarded),
-    builds: buildsOf(env),
-    controller: controllerOf(env),
-    identify: code => env.RELEASE.identify(code),
-    toolchain: env.TOOLCHAIN,
-    deployers,
-    sources: sourcesOf(env),
-  }, request));
-};
 
 const mcp = async (request, env) => {
   const deployers = accessTokens(env.ADMIN_TOKEN_SHA256, await deploymentsOf(env).access());
-  const noBuilder = async () => Response.json({code:'unavailable',error:'The instance has no builder'},{status:503});
   return run(serveControllerMcp({
-    builder: env.BUILDER && env.TOOLCHAIN ? forwarded => env.BUILDER.fetch(forwarded) : noBuilder,
-    builds: buildsOf(env),
     controller: controllerOf(env),
-    identify: code => env.RELEASE.identify(code),
     release: forwarded => env.RELEASE.fetch(forwarded),
-    toolchain: env.TOOLCHAIN ?? '',
     deployers,
-    sources: sourcesOf(env),
   }, request));
 };
 
 export default {
   async fetch(request, env) {
     return run(serveControllerWorker({
-      builds: forwarded => build(forwarded, env, serveBuildRequest),
-      controller: forwarded => {
-        const external = new Request(forwarded);
-        external.headers.set(callerHeader, 'external');
-        return controllerOf(env)(external);
-      },
+      controller: controllerOf(env),
       dashboard: env.DASHBOARD ? forwarded => env.DASHBOARD.fetch(forwarded) : undefined,
       mcp: forwarded => mcp(forwarded, env),
       release: forwarded => env.RELEASE.fetch(forwarded),

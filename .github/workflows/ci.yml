@@ -63,6 +63,7 @@ jobs:
         run: |
           pnpm scwrap --help > /dev/null
           pnpm turbo run test --only --filter=@scwrap/deploy --filter=@scwrap/infra --concurrency=1
+          pnpm --filter @scwrap/infra exec scwrap build --out ../../scwrap.scwrap
 
       - name: Save credential-free build and typecheck results
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -71,7 +72,7 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}-${{ github.sha }}
 
       - name: Archive checked build outputs
-        run: tar -czf checked-builds.tar.gz packages/*/dist apps/docs/.vitepress/dist
+        run: tar -czf checked-builds.tar.gz packages/*/dist apps/docs/.vitepress/dist scwrap.scwrap
 
       - name: Upload checked build outputs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -219,33 +220,17 @@ jobs:
           done
           exit 1
 
-      - name: Deploy changed releases
+      - name: Install the checked Scwrap Collection if it changed
         run: |
-          journal="$RUNNER_TEMP/scwrap-journal"
-          pnpm scwrap deploy --changed --journal "$journal" && exit 0
-          [ -d "$journal" ] || exit 1
-          for attempt in 1 2 3 4 5; do
-            echo "Retrying the release journal in $((attempt * 15)) s"
-            sleep $((attempt * 15))
-            pnpm scwrap retry --journal "$journal" && exit 0
-            echo "Release retry $attempt did not finish"
-          done
-          exit 1
-
-      - name: Keep the release journal
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: scwrap-journal-${{ github.sha }}
-          path: ${{ runner.temp }}/scwrap-journal
-          if-no-files-found: ignore
-          retention-days: 30
-
-      - name: Check the deployed catalog
-        run: |
-          pnpm -s scwrap deployments > "$RUNNER_TEMP/deployments.json"
-          jq -e '.pendingDeploymentId == null and (.releases | length) > 0' "$RUNNER_TEMP/deployments.json" > /dev/null
-          jq -r '.releases[] | "\(.id) \(.revision) \(.digest[:12])"' "$RUNNER_TEMP/deployments.json"
+          expected=$(jq -ce '[.bundles[] | [.path, .artifact.revision, .artifact.digest]] | sort' scwrap.scwrap)
+          installed() {
+            pnpm -s scwrap deployments | jq -ce 'select(.pendingDeploymentId == null) | [.releases[] | select(.id | startswith("scwrap/")) | [.id, .revision, .digest]] | sort'
+          }
+          current=$(installed)
+          if [ "$current" != "$expected" ]; then
+            pnpm scwrap install scwrap.scwrap --name scwrap
+            test "$(installed)" = "$expected"
+          fi
 
       - name: Check every Capability with the kitchen-sink Scraper
         run: |
@@ -253,7 +238,7 @@ jobs:
           instance() { curl -fsS -K <(printf 'header = "Authorization: Bearer %s"\n' "$SCWRAP_INSTANCE_TOKEN") "$@"; }
           record=
           for attempt in $(seq 1 12); do
-            record=$(instance -X POST -H 'content-type: application/json' -d '{}' "$url/scrapers/kitchen-sink/run") && break
+            record=$(instance -X POST -H 'content-type: application/json' -d '{}' "$url/scrapers/scwrap/kitchen-sink/run") && break
             sleep 5
           done
           [ -n "$record" ] || { echo "The instance did not accept a kitchen-sink Run"; exit 1; }

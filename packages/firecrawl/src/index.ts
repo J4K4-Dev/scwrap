@@ -1,4 +1,4 @@
-export { Firecrawl, firecrawl } from "./firecrawl.js";
+export { Firecrawl, firecrawl, firecrawlExtraction } from "./firecrawl.js";
 
 export type {
   FirecrawlError,

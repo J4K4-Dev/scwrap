@@ -1,13 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Build entrypoints are local file URLs; this client never enters execution bundles.
-import { readFile } from "node:fs/promises";
-import nodePath from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { RunsApi } from "@scwrap/client/protocol";
 import {
   Duration,
   Effect,
-  Option,
   Predicate,
   Redacted,
   Result,
@@ -26,29 +23,23 @@ import type { HttpClientResponse } from "effect/http";
 import { HttpApi, HttpApiClient } from "effect/http-api";
 import effectPackage from "effect/package.json" with { type: "json" };
 import { build } from "esbuild";
-import type { BuildOptions, Plugin, PluginBuild } from "esbuild";
+import type { BuildOptions, Plugin } from "esbuild";
 
 import type { ReleaseSource } from "./index.js";
 import type {
-  BuildBatch,
-  BuildStatus,
   ConnectionEntry,
   GitHubSource,
   InstallationRequest,
 } from "./protocol.js";
 import {
   UsersCommand,
-  allowedBuildImport,
   Artifact,
-  BuildsApi,
-  BuildRequest,
   ConnectionRequest,
   ControllerApi,
   DeploymentFailure,
   PlatformRollbackCommand,
   RemovalCommand,
   RollbackCommand,
-  ScraperSource,
   digest,
   effectVersion,
   maxRunDurationMillis,
@@ -241,173 +232,6 @@ export const bundleRelease = Effect.fn("Deployment.bundleRelease")(
   }
 );
 
-const importSpecifier =
-  /(?<prefix>\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(?<quote>["'])(?<specifier>[^"'\n]+)\k<quote>/gu;
-
-const relativeImport = (importer: string, target: string) => {
-  const path = nodePath.relative(nodePath.dirname(importer), target);
-
-  return path.startsWith(".") ? path : `./${path}`;
-};
-
-const localSource = Effect.fnUntraced(function* localSource(
-  builder: PluginBuild,
-  file: string
-) {
-  const text = yield* Effect.promise(
-    // oxlint-disable-next-line typescript/promise-function-async -- reading a source file is a Promise I/O boundary.
-    () => readFile(file, "utf-8")
-  );
-
-  const imports: string[] = [];
-  let rewritten = "";
-  let copied = 0;
-
-  for (const match of text.matchAll(importSpecifier)) {
-    const specifier = match.groups?.specifier ?? "";
-
-    const resolved = allowedBuildImport.test(specifier)
-      ? undefined
-      : yield* Effect.promise(
-          builder.resolve.bind(builder, specifier, {
-            kind: "import-statement",
-            resolveDir: nodePath.dirname(file),
-          })
-        );
-
-    if (
-      resolved !== undefined &&
-      resolved.errors.length === 0 &&
-      !resolved.external &&
-      !resolved.path.includes("/node_modules/")
-    ) {
-      if (!resolved.path.endsWith(".ts")) {
-        return yield* new DeploymentFailure({
-          reason: `${file} imports ${specifier}, which is ${resolved.path}. A build on the instance takes only .ts files.`,
-        });
-      }
-
-      imports.push(resolved.path);
-
-      if (!specifier.startsWith(".")) {
-        const start = match.index + match[0].lastIndexOf(specifier);
-
-        rewritten += `${text.slice(copied, start)}${relativeImport(file, resolved.path)}`;
-        copied = start + specifier.length;
-      }
-    }
-  }
-
-  return { imports, text: `${rewritten}${text.slice(copied)}` };
-});
-
-const commonDirectory = (files: readonly string[]) => {
-  const [first = [], ...rest] = files.map((file) =>
-    nodePath.dirname(file).split("/")
-  );
-
-  let common = first;
-
-  for (const parts of rest) {
-    const differs = common.findIndex((part, index) => parts[index] !== part);
-
-    if (differs !== -1) {
-      common = common.slice(0, differs);
-    }
-  }
-
-  return common.join("/");
-};
-
-export const collectSource = Effect.fn("Deployment.collectSource")(
-  function* collectSource(module: string) {
-    const entry = module.startsWith("file:")
-      ? fileURLToPath(module)
-      : nodePath.resolve(module);
-
-    if (!entry.endsWith(".ts")) {
-      return yield* new DeploymentFailure({
-        reason: `${module} is not a .ts file. The instance builds a Release from its TypeScript source.`,
-      });
-    }
-
-    const services = yield* Effect.context();
-    const sources = new Map<string, string>();
-    const refused: DeploymentFailure[] = [];
-
-    yield* Effect.tryPromise({
-      catch: (cause) =>
-        new DeploymentFailure({
-          reason: `Cannot collect the source of ${module}: ${String(cause)}`,
-        }),
-      try: build.bind(undefined, {
-        conditions: ["types", "import"],
-        logLevel: "silent",
-        mainFields: ["types", "module", "main"],
-        platform: "neutral",
-        plugins: [
-          {
-            name: "scwrap-source",
-            setup: (builder) => {
-              builder.onStart(
-                // oxlint-disable-next-line typescript/promise-function-async -- esbuild's onStart is Promise-based; resolving needs its build.
-                () =>
-                  Effect.runPromiseWith(services)(
-                    Effect.gen(function* walk() {
-                      const queue = [entry];
-
-                      for (const file of queue) {
-                        if (!sources.has(file)) {
-                          const { imports, text } = yield* localSource(
-                            builder,
-                            file
-                          );
-
-                          sources.set(file, text);
-                          queue.push(...imports);
-                        }
-                      }
-
-                      return {};
-                    }).pipe(
-                      Effect.catchTag("DeploymentFailure", (failure) =>
-                        Effect.sync(() => {
-                          refused.push(failure);
-
-                          return {};
-                        })
-                      )
-                    )
-                  )
-              );
-            },
-          },
-        ],
-        stdin: { contents: "", loader: "js" },
-        write: false,
-      }),
-    });
-
-    const [failure] = refused;
-
-    if (failure !== undefined) {
-      return yield* failure;
-    }
-
-    const root = commonDirectory([...sources.keys()]);
-
-    return {
-      entry: nodePath.relative(root, entry),
-      files: Object.fromEntries(
-        [...sources].map(([file, text]) => [
-          nodePath.relative(root, file),
-          text,
-        ])
-      ),
-    };
-  }
-);
-
 export const prepare = Effect.fn("Deployment.prepare")(function* prepare(
   release: ReleaseSource
 ) {
@@ -500,28 +324,6 @@ const refused =
         );
   };
 
-class BuildConflict extends Schema.TaggedError<BuildConflict>()(
-  "BuildConflict",
-  { reason: Schema.String }
-) {}
-
-const buildRefused = (
-  failure: Failed
-): Effect.Effect<
-  never,
-  | BuildConflict
-  | DeploymentFailure
-  | HttpClientError.HttpClientError
-  | Schema.SchemaError
-> =>
-  !("_tag" in failure) && failure.status === 409
-    ? Effect.fail(
-        new BuildConflict({ reason: refusalReason("Build", failure) })
-      )
-    : refused("Build")(failure);
-
-const buildWait = "10 minutes";
-
 const untilServed = Schedule.recurs(24).pipe(
   Schedule.setInputType<HttpClientResponse.HttpClientResponse>(),
   Schedule.modifyDelay(({ input }) => {
@@ -571,18 +373,6 @@ const DeploymentApi = ControllerApi.add(
   )
 );
 
-const untilConflictClears = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(
-    Effect.retry({
-      schedule: Schedule.spaced("5 seconds"),
-      times: 24,
-      while: (failure) => Predicate.isTagged(failure, "BuildConflict"),
-    })
-  );
-
-const settled = (status: typeof BuildStatus.Type) =>
-  status.status !== "running" && status.deployment?.status !== "pending";
-
 const RunState = Schema.Struct({
   resultId: Schema.NonEmptyString,
   status: Schema.Literals(["running", "completed", "failed"]),
@@ -625,12 +415,6 @@ export const createDeployer = (options: {
   const controller = instance.pipe(
     Effect.flatMap((baseUrl) =>
       HttpApiClient.make(DeploymentApi, { baseUrl, transformClient })
-    )
-  );
-
-  const builds = instance.pipe(
-    Effect.flatMap((baseUrl) =>
-      HttpApiClient.make(BuildsApi, { baseUrl, transformClient })
     )
   );
 
@@ -754,98 +538,6 @@ export const createDeployer = (options: {
       .pipe(Effect.catch(refused(`Disconnecting ${connection.provider}`)));
   });
 
-  const readBuild = (buildId: string) =>
-    builds.pipe(
-      Effect.flatMap((api) => api.builds.get({ params: { buildId } })),
-      Effect.matchEffect({
-        onFailure: buildRefused,
-        onSuccess: Effect.succeed,
-      }),
-      untilConflictClears
-    );
-
-  const submitBuild = Effect.fn("Deployment.build")(
-    function* submitBuild(request: typeof BuildRequest.Type) {
-      const payload = yield* Schema.decodeEffect(BuildRequest, {
-        onExcessProperty: "error",
-      })(request);
-
-      const first = yield* builds.pipe(
-        Effect.flatMap((api) => api.builds.submit({ payload })),
-        Effect.matchEffect({
-          onFailure: buildRefused,
-          onSuccess: Effect.succeed,
-        }),
-        untilConflictClears
-      );
-
-      if (settled(first)) {
-        return first;
-      }
-
-      const last = yield* readBuild(first.buildId).pipe(
-        Effect.delay("2 seconds"),
-        Effect.repeat({
-          schedule: Schedule.spaced("2 seconds"),
-          until: settled,
-        }),
-        Effect.timeoutOption(buildWait)
-      );
-
-      if (Option.isNone(last)) {
-        return yield* new DeploymentFailure({
-          reason: `Build ${first.buildId} did not finish within ${buildWait}. Run the same command again: the instance continues the same build.`,
-        });
-      }
-
-      return last.value;
-    },
-    Effect.catchTag("BuildConflict", ({ reason }) =>
-      Effect.fail(new DeploymentFailure({ reason }))
-    )
-  );
-
-  const deployBuild = Effect.fn("Deployment.deployBuild")(
-    function* deployBuild(buildId: string, target: { readonly force?: true }) {
-      const deployOnce = builds.pipe(
-        Effect.flatMap((api) =>
-          api.builds.deploy({ params: { buildId }, payload: target })
-        ),
-        Effect.matchEffect({
-          onFailure: buildRefused,
-          onSuccess: Effect.succeed,
-        }),
-        untilConflictClears
-      );
-
-      const first = yield* deployOnce;
-
-      if (settled(first)) {
-        return first;
-      }
-
-      const last = yield* deployOnce.pipe(
-        Effect.delay("2 seconds"),
-        Effect.repeat({
-          schedule: Schedule.spaced("2 seconds"),
-          until: settled,
-        }),
-        Effect.timeoutOption(buildWait)
-      );
-
-      if (Option.isNone(last)) {
-        return yield* new DeploymentFailure({
-          reason: `Build ${buildId} did not finish deploying within ${buildWait}. Run the same command again: it never deploys the build twice.`,
-        });
-      }
-
-      return last.value;
-    },
-    Effect.catchTag("BuildConflict", ({ reason }) =>
-      Effect.fail(new DeploymentFailure({ reason }))
-    )
-  );
-
   const readDeployment = Effect.fn("Deployment.readDeployment")(
     function* readDeployment(deploymentId: string) {
       const api = yield* controller;
@@ -856,36 +548,6 @@ export const createDeployer = (options: {
     }
   );
 
-  const deployBatch = Effect.fn("Deployment.deployBatch")(function* deployBatch(
-    payload: typeof BuildBatch.Type
-  ) {
-    const first = yield* builds.pipe(
-      Effect.flatMap((api) => api.builds.batch({ payload })),
-      Effect.matchEffect({
-        onFailure: buildRefused,
-        onSuccess: Effect.succeed,
-      }),
-      untilConflictClears,
-      Effect.catchTag("BuildConflict", ({ reason }) =>
-        Effect.fail(new DeploymentFailure({ reason }))
-      )
-    );
-
-    if (first.status === "active" || first.deploymentId === undefined) {
-      return first;
-    }
-
-    return yield* readDeployment(first.deploymentId).pipe(
-      Effect.delay("2 seconds"),
-      Effect.repeat({
-        schedule: Schedule.spaced("2 seconds"),
-        while: (result) => result.status === "pending",
-      }),
-      Effect.timeoutOption(buildWait),
-      Effect.map(Option.getOrElse(() => first))
-    );
-  });
-
   const readHistory = Effect.fn("Deployment.readHistory")(
     function* readHistory() {
       const api = yield* controller;
@@ -893,26 +555,6 @@ export const createDeployer = (options: {
       return yield* api.deployments
         .history()
         .pipe(Effect.catch(refused("Reading the deployment history")));
-    }
-  );
-
-  const listBuilds = Effect.fn("Deployment.listBuilds")(function* listBuilds(
-    limit?: number
-  ) {
-    const api = yield* builds;
-
-    return yield* api.builds
-      .list({ query: { limit: limit ?? 20 } })
-      .pipe(Effect.catch(refused("Listing builds")));
-  });
-
-  const readBuildLog = Effect.fn("Deployment.readBuildLog")(
-    function* readBuildLog(buildId: string) {
-      const api = yield* builds;
-
-      return yield* api.builds
-        .log({ params: { buildId } })
-        .pipe(Effect.catch(refused(`Reading build ${buildId}'s log`)));
     }
   );
 
@@ -933,20 +575,6 @@ export const createDeployer = (options: {
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
       Effect.flatMap(resultOf)
     );
-
-  const readSource = Effect.fn("Deployment.readSource")(function* readSource(
-    id: string,
-    releaseDigest?: string
-  ) {
-    const api = yield* runs;
-    const query = releaseDigest === undefined ? {} : { digest: releaseDigest };
-
-    const source = yield* api.runs
-      .source({ params: { id }, query })
-      .pipe(Effect.catch(refused(`Reading the source of ${id}`)));
-
-    return yield* Schema.decodeUnknownEffect(ScraperSource)(source);
-  });
 
   const startRun = Effect.fn("Deployment.startRun")(function* startRun(
     id: string,
@@ -1012,7 +640,6 @@ export const createDeployer = (options: {
         .pipe(Effect.catch(refused("Adding source")));
     }),
     addUser,
-    build: submitBuild,
     checkUpdate: Effect.fn("Deployment.checkUpdate")(function* checkUpdate(
       name: string
     ) {
@@ -1024,8 +651,6 @@ export const createDeployer = (options: {
     }),
     connect,
     createToken,
-    deployBatch,
-    deployBuild,
     disconnect,
     install: Effect.fn("Deployment.install")(function* install(
       payload: typeof InstallationRequest.Type
@@ -1036,16 +661,13 @@ export const createDeployer = (options: {
         .install({ payload })
         .pipe(Effect.catch(refused("Installing bundle")));
     }),
-    listBuilds,
     prepare,
-    readBuildLog,
     readConnections,
     readDeployment,
     readDeployments,
     readHistory,
     readItems,
     readResult,
-    readSource,
     readUsers,
     reconnectSource: Effect.fn("Deployment.reconnectSource")(
       function* reconnectSource(name: string) {

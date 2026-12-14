@@ -1,9 +1,9 @@
 ---
 title: Deploying from code
-description: createDeployer builds and deploys Releases on the instance from your own program, and @scwrap/deploy/protocol holds the schemas of the deployment API.
+description: Install prebuilt Collections with createDeployer and use the schemas in @scwrap/deploy/protocol.
 ---
 
-Use the [CLI](cli.md#collections-and-bundles) to build and install Collections. This page covers `createDeployer`, including its deprecated Cloud Build workflow.
+Use the [CLI](cli.md#collections-and-bundles) to build Collections locally. Your program can install the resulting package with an admin token. The instance does not compile source or accept individual artifacts at `POST /deployments`.
 
 Relevant entry points:
 
@@ -29,20 +29,15 @@ const deployer = createDeployer({
 | --- | --- | --- |
 | `prepare(release)` | Builds the artifact and returns `{ artifact, inputs, deprecated }`, where `deprecated` lists the [deprecated](how-releases-are-built.md#the-shared-module-is-a-versioned-contract) `scwrap-sdk.mjs` names it imports. Uploads nothing. | Nothing |
 | `readDeployments()` | Reads the instance's generation and installed Releases. | `HttpClient` |
+| `install(request)` | Sends a package, registered source commit or installation rollback to `POST /installations`. | `HttpClient` |
 | `submit(command)` | Sends one removal or rollback command and returns its status. | `HttpClient` |
-| `listBuilds(limit?)` | Reads [`GET /builds`](../instance/deployment-service.md#reading-builds): the token's recent builds as a `BuildList`. What `scwrap builds` uses. | `HttpClient` |
-| `readBuildLog(buildId)` | Reads [`GET /builds/<buildId>/log`](../instance/deployment-service.md#reading-builds) as a `BuildLog`. What `scwrap builds log` uses. | `HttpClient` |
-| `deployBuild(buildId, { force? })` | Sends [`POST /builds/<buildId>/deploy`](../instance/deployment-service.md#routes) every 2 seconds, for up to 10 minutes, until the build ended and any deployment is `active`; returns the last `BuildStatus`. What `scwrap builds deploy` uses. | `HttpClient` |
 | `readDeployment(deploymentId)` | Reads [`GET /deployments/<deploymentId>`](../instance/deployment-service.md#routes) as a `DeploymentStatus`. What `scwrap deployments get` uses. | `HttpClient` |
 | `startRun(id, input)` | Sends [`POST /scrapers/<id>/run`](../instance/http-api.md#post-scrapers-lt-id-gt-run) and returns `{ resultId, status, record }`. What `scwrap run` uses. | `HttpClient` |
 | `readResult(resultId)`, `readItems(resultId)` | Read [`GET /results/<resultId>`](../instance/http-api.md#get-results-lt-resultid-gt) like `startRun`, and its items as NDJSON text. | `HttpClient` |
 | `streamItems(resultId)` | Stream the NDJSON bytes without collecting the entire result in memory. What `scwrap run` and `scwrap results` use. | `HttpClient` |
 | `readHistory()` | Reads [`GET /deployments/history`](../instance/deployment-service.md#routes): the targets of a rollback. What `scwrap deployments history` uses. | `HttpClient` |
-| `build(request)` | Sends a `BuildRequest` to the instance's [`POST /builds`](../instance/deployment-service.md#builds) and reads `GET /builds/<buildId>` every 2 seconds, for up to 10 minutes, until the build ended and any deployment is `active`; returns the last `BuildStatus`. What `scwrap check` and `scwrap deploy` use. | `HttpClient` |
 
-`collectSource(module)`, also from `@scwrap/deploy/client`, reads a Release module and the local `.ts` files it imports into `{ entry, files }` for a `BuildRequest` ([What the CLI sends](cli.md#what-the-cli-sends)).
-
-`bundleRelease(module)`, also exported from `@scwrap/deploy/client`, is the bundling step of `prepare` on its own: it bundles the module whose default export is a Release against `scwrap-sdk.mjs` and returns `{ code, inputs }`. The instance's [builds](../instance/deployment-service.md#builds) bundle with it.
+`bundleRelease(module)`, also exported from `@scwrap/deploy/client`, is the bundling step of `prepare` on its own: it bundles the module whose default export is a Release against `scwrap-sdk.mjs` and returns `{ code, inputs }`.
 
 **Example** (Building a Release without deploying it)
 
@@ -67,16 +62,21 @@ const program = Effect.gen(function* inspect() {
 
 `inputs` lists every file that went into the bundle. It is the quickest way to see why a Release grew, or which dependency pulled in something unexpected.
 
-## Deploying from source
+## Install a package
 
-Direct uploads of individual artifacts to `POST /deployments` were removed. For [Cloud Build](../instance/deployment-service.md#builds), send the source with `build`. `collectSource` reads a Release module and the local files it imports:
+After `scwrap build --out bundle.scwrap`, decode the parsed JSON as `BundlePackage`. Inside an `Effect.gen` program with an `HttpClient`, use a unique `deploymentId` and the intended installation name:
 
 ```ts
-const source = yield* collectSource("./quotes.ts");
-const status = yield* deployer.build({ ...source, deploy: true });
+const { generation } = yield* deployer.readDeployments();
+const status = yield* deployer.install({
+  deploymentId,
+  expectedGeneration: generation,
+  installation: "my-source",
+  package: bundle,
+});
 ```
 
-`build` fails only when the instance cannot be reached or refuses the request; check `status.status`, which is `failed` with the compiler's output in `diagnostics` when the source does not typecheck.
+The package replaces the entire installation. For a [published package](cli.md#in-ci), use `commit` with the full lowercase commit SHA instead of `package` and name the registered source as `installation`. To restore the previous package use `rollbackInstallation: true` instead. If `status.status` is `pending`, follow `readDeployment(status.deploymentId)` until activation.
 
 ## You own the command
 
@@ -96,7 +96,7 @@ Two rules follow:
 - **Repeat the same command when the outcome is unknown.** The instance recognises the ID and answers with the saved result. A new ID would be a second deployment.
 - **`pending` is not `active`.** Send the same command again until the status is `active`.
 
-The CLI's journal exists to keep these two promises across process restarts. If you deploy from code, persist each command before you send it.
+Persist each command before you send it so you can recover after a restart.
 
 ## The protocol
 
@@ -105,17 +105,13 @@ The CLI's journal exists to keep these two promises across process restarts. If 
 | Schema | Describes |
 | --- | --- |
 | `Artifact` | A built Release: `id`, `revision`, `code`, `digest`, the SDK and Effect versions. |
-| `DeploymentCommand` | `artifact`, `deploymentId`, `expectedGeneration`, and an optional `force`. The Release is installed under its `artifact.id`. |
+| `BundlePackage`, `InstallationRequest` | The complete Collection package and the request that installs or rolls it back. |
 | `RemovalCommand` | `remove`, the Scraper ID, plus `deploymentId`, `expectedGeneration` and an optional `force`. |
 | `RollbackCommand` | `rollback`, the Scraper ID, an optional `revision`, plus `deploymentId`, `expectedGeneration` and an optional `force` ([scwrap rollback](cli.md#scwrap-rollback)). |
 | `UsersCommand` | `users`, a whole `Users` table, plus `deploymentId` and `expectedGeneration`. Sent to `/platform-deployments` ([scwrap users](cli.md#scwrap-users)). |
 | `Users`, `UserList`, `TokenLink` | The users table, what `GET /users` answers, and the one-time link `POST /users` and `POST /tokens` answer. |
 | `PlatformRollbackCommand` | `rollbackPlatform`, a platform digest or `null` for the previous platform, plus `deploymentId`, `expectedGeneration` and an optional `force`. Sent to `/platform-deployments`. |
 | `Incompatibility` | A Release a platform would break: `id`, `revision`, `digest` and the `missing` names. |
-| `BuildRequest` | What `POST /builds` takes: `files`, an optional `entry`, `deploy` and `force`. |
-| `BuildStatus` | What a build answers: `buildId`, `status`, `diagnostics`, and optional `scraper` and `deployment`. |
-| `BuildSummary`, `BuildList` | One recent build, and what `GET /builds` answers, `{ builds }`. |
-| `BuildLog` | What `GET /builds/<buildId>/log` answers: `buildId`, `status`, `log` and `diagnostics`. |
 | `DeploymentStatus` | `deploymentId`, `status` (`pending` or `active`), `generation`, optional `versionId`. |
 | `DeploymentState` | What `GET /deployments?include=isolation,runs` answers: `activeRuns`, one `{ scraper, count }` per Scraper with running Runs, `generation`, `releases` with each one's `isolation`, `platformDigest`, `pendingDeploymentId`. |
 | `ReleaseIdentity` | `id` (installed path or standalone name), `revision`, `digest`, and an optional `isolation`. |
@@ -134,7 +130,6 @@ A generation is an opaque 64-character hexadecimal value the instance computes. 
 - The token is a `Redacted` value, so it does not print in logs or errors.
 - The instance must be an HTTPS URL without credentials, query string or fragment.
 - Redirects are errors, not followed.
-- The token is sent only to `<instance>/deployments`, `<instance>/platform-deployments` for a platform rollback, `<instance>/builds` and `<instance>/secrets/<name>`.
 
 ## Source
 

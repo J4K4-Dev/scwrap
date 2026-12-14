@@ -92,6 +92,27 @@ const search = (term: string) =>
 
 Returns the body as a `Uint8Array`, for images and other binary data. It does not look for a challenge page.
 
+## Managed requests
+
+Use a [named instance connection](../instance/credentials.md#connections) when a service should retrieve the page, run a search or extract the records. Import these services and Layers from `@scwrap/domain`, except `firecrawlExtraction` from `@scwrap/firecrawl`. Add the Layer to `services` in the deployment. For tests, supply a fixture Layer instead. Of these providers, only Firecrawl reads credentials through `Connection.local`.
+
+| Implementation | Provider Layer |
+| --- | --- |
+| `Scrape.fetch(url)` | `scrapeFetch("scraperapi")`, `scrapeFetch("oxylabs-web")` or `scrapeFetch("oxylabs-scraper")` |
+| `Scrape.render(url, { format: "markdown", screenshot: true })` | `scrapeRender("scraperapi")`, `scrapeRender("oxylabs-web")` or `scrapeRender("surfsky", { connection: "research" })` |
+| `WebSearch.search({ query, locale: "DE", limit: 5 })` | `oxylabsWebSearch()` or `scraperApiWebSearch()` |
+| `Scrape.extract(url, Schema.Struct({ name: Schema.String }))` | `firecrawlExtraction({ prompt: "Extract the product name" })`, `oxylabsExtraction({ prompt: "Extract the product name" })` or `scraperApiExtraction({ parserId, version: 0 })` |
+
+Each operation needs only its own Layer. If a Scraper both fetches and renders, supply both with `Layer.merge(scrapeFetch("oxylabs-scraper"), scrapeRender("surfsky"))`.
+
+`Scrape.fetch` and `Scrape.render` return `content` as HTML by default. Screenshots are PNG bytes or, with ScraperAPI, a URL. Surfsky starts a fresh browser and returns cleaned HTML. It and ScraperAPI accept CSS actions such as `actions: [{ type: "wait", selector: ".price" }]` on render. For a decision between clicks, use [Browser](../browser/browser.md). A managed document provides neither a live page nor a site map.
+
+For [Oxylabs Web Scraper API (Classic)](https://developers.oxylabs.io/products/web-scraper-api/integration-methods/realtime), use `scrapeFetch("oxylabs-scraper")` with `Scrape.fetch(url)`. This connection requests static HTML only, disables target redirects and uses the API username and password. Oxylabs may retry internally. The separate `oxylabs-web` connection requires a Web API bearer key.
+
+Search returns `position`, `title`, `url` and an optional snippet. It keeps the original ranks. The limit is 1–20, default 10. Locale selects the search market, not the proxy exit. ScraperAPI supports a subset of Google domains. For structured records, omit parser options on supported product URLs to request built-in parsing. Oxylabs also accepts `jsonSchema` instead of a prompt. The supplied Effect schema checks the returned record and reports `SchemaDrift` on mismatches.
+
+The SDK makes one attempt. Page deadlines are 80 seconds for ScraperAPI, 130 for Surfsky and 160 for Oxylabs. Search and extraction allow 90 seconds for ScraperAPI and 150 for Oxylabs. [Firecrawl extraction](../providers/firecrawl.md) allows 120 seconds. A shorter Run deadline still applies. A timeout does not guarantee that the provider stopped billing. See [usage spans](../instance/tracing.md#capability-usage).
+
 ## retryHttpClient
 
 ```ts

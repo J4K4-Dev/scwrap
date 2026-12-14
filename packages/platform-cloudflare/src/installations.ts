@@ -7,7 +7,6 @@ import {
 import type { InstallCommand } from "@scwrap/deploy/protocol";
 import { Effect, Schema } from "effect";
 
-import type { BuildRoute } from "./build-route.js";
 import { DeploymentError, deploymentDigest } from "./deployment-service.js";
 import type { Caller, DeploymentService } from "./deployment-service.js";
 
@@ -59,9 +58,15 @@ export const checkUpdate = Effect.fn("Installation.check")(
   }
 );
 
+export type Identify = (code: string) => Promise<{
+  readonly id: string | null;
+  readonly maxRunDuration: number | null;
+  readonly revision: string | null;
+}>;
+
 interface Target {
   readonly service: DeploymentService;
-  readonly identify: BuildRoute["identify"] | undefined;
+  readonly identify: Identify | undefined;
 }
 
 const activate = Effect.fn("Installation.activate")(function* activate(

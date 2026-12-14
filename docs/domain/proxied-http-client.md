@@ -32,6 +32,10 @@ export class ProxiedHttpClient<out Covered extends Code = Code> extends Context.
 
 The returned client needs a `Scope`. Whatever the provider holds for it is released when that scope closes.
 
+## Oxylabs Residential
+
+Set `services` to `oxylabsResidential()` from `@scwrap/domain` for the default [instance connection](../instance/credentials.md#connections), or pass `{ connection: "research" }`. The same `route` and `layerHttpClient` calls work for the countries listed in `OxylabsResidentialCountry.literals`. The SDK derives a session ID per connection and country. The default includes the Run ID and requests a strict single IP for 15 minutes. A lost binding fails. `session: "shared"` requests up to 24 hours and may rotate earlier. Switching providers loses IP continuity.
+
 ## Countries are part of the type
 
 `CountryCode` is a Schema of the ISO 3166-1 alpha-2 codes, so `{ country: "XX" }` does not compile. `ProxiedHttpClient<Covered>` names the countries a requirement needs or a provider covers:

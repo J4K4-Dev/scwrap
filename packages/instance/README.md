@@ -28,4 +28,4 @@ pnpm run provision --stage acme
 
 Follow [Installation](https://scwrap.dev/getting-started/installation#requirements) for Cloudflare credentials and upgrades. [Deploy the Collection](https://scwrap.dev/getting-started/installation#deploy) separately through the template workflow.
 
-The package ships the instance's platform prebuilt and names the build toolchain its instances download from the Scwrap repository's GitHub Release of the same version. Upgrade it together with the other `@scwrap/*` packages.
+The package ships the platform prebuilt. Upgrade the `@scwrap/*` packages together. If your stack used `Scwrap.Releases`, remove that declaration and any references to `instance.toolchain` **in the same upgrade**. Keep `Scwrap.providers()` so Alchemy can retire the old state without uninstalling Scrapers. Applying the removal with the old package would uninstall them.

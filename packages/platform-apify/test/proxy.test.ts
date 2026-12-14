@@ -191,6 +191,7 @@ const frontDesk = (calls: FrontDeskCall[]): InstanceCredentialsService => ({
   aiFetch: unexpected,
   browserOpen: unexpected,
   firecrawlFetch: unexpected,
+  managedFetch: unexpected,
   proxyFetch: async (connection, request, route) => {
     calls.push({
       body: await request.text(),
@@ -257,6 +258,7 @@ describe("apifyProxy for Workers", () => {
               aiFetch: unexpected,
               browserOpen: unexpected,
               firecrawlFetch: unexpected,
+              managedFetch: unexpected,
               proxyFetch: async (_connection, request) => {
                 Deferred.doneUnsafe(received, Effect.succeed(request));
                 await once(new EventTarget(), "never");

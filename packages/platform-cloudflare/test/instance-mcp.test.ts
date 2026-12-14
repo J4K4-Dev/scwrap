@@ -296,7 +296,6 @@ it.effect("discovers dynamic schemas and reads a connected run by ID", () =>
       "get_run",
       "get_run_items",
       "get_scraper",
-      "get_scraper_source",
       "list_runs",
       "list_scrapers",
       "run_scraper",

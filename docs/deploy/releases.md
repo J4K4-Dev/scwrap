@@ -75,31 +75,6 @@ export default Deployment.worker({
 
 A provider that does not cover a country the Implementation opens its page in, or routes to, fails the same check at the `implementation:` line ([The location is part of the type](../browser/browser.md#the-location-is-part-of-the-type)).
 
-## The catalog
-
-Only deprecated Cloud Build uses a catalog array. A [one-file Scraper](one-file.md) needs no catalog: `scwrap deploy <file.ts>` deploys the one Release the file exports.
-
-**Example** (`apps/infra/src/instance-scrapers.ts`, the Scwrap repository's catalog)
-
-```ts
-import EarthquakesRelease from "./instance-earthquakes.ts";
-
-const instanceScrapers = [EarthquakesRelease];
-
-export default instanceScrapers;
-```
-
-A Scraper repository's catalog, `releases/src/catalog.ts`, has the same shape with its own Releases.
-
-The array is the module's default export, which is what the [`scwrap` CLI](cli.md) reads from a catalog module.
-
-Rules for the array:
-
-- **One Release per Scraper ID.** The CLI refuses a catalog with duplicate IDs.
-- **One module per Release.** Each Release is the default export of its own file, so one Release's bundle never pulls in another's code.
-- **No credentials.** The catalog is code. Secrets reach a Release through the instance, never through the catalog.
-- **One catalog per repository, several per instance.** Several repositories can deploy their catalogs to one instance. A deploy replaces only the Releases it names, so Releases from other catalogs stay installed. All catalogs share one list of plain names, so a Release whose name is installed replaces the installed one, whichever repository deployed it: give each Scraper a name for what it scrapes.
-
 ## Choosing a revision
 
 `revision` is a label for people. It does not have to change when the code changes, because the digest already identifies the bytes. Change it when you want callers to see that a Release is a new edition, for example after changing the output schema.
@@ -109,4 +84,3 @@ Every result record names the Release that produced it by `scraper`, `revision` 
 ## Source
 
 - [index.ts](../../packages/deploy/src/index.ts): `Deployment.worker`
-- [instance-scrapers.ts](../../apps/infra/src/instance-scrapers.ts): the Scwrap repository's catalog

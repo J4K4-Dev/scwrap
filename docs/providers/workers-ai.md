@@ -11,7 +11,7 @@ description: "@scwrap/ai-cloudflare connects AI Capabilities to Cloudflare Worke
 | `AiGateway.layerConfig({ gatewayId, connection? })` | The same, through a `workers-ai` [connection](../instance/credentials.md#connections), `"default"` unless named, which holds the account and token | `Connection<"workers-ai">` |
 | `CloudflareDecisionModel` | `@effect/ai-cloudflare`'s module, re-exported: `CloudflareDecisionModel.layer({ model })` provides `effect/ai`'s `DecisionModel` | `CloudflareClient` |
 
-`CloudflareDecisionModel` is re-exported so a Release can use a Workers AI decision model while importing only `effect` and the Scwrap SDKs, which is all a [one-file Scraper](../deploy/one-file.md#what-the-file-may-import) and an instance build accept.
+`@scwrap/ai-cloudflare` re-exports `CloudflareDecisionModel` so a Release can use a Workers AI decision model while importing only `effect` and the Scwrap SDKs.
 
 ## AiGateway
 

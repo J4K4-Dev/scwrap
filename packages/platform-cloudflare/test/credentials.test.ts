@@ -1,6 +1,7 @@
 // @effect-diagnostics asyncFunction:off -- The fake relay stands in for the proxy Container's Promise-based fetch.
 import { describe, expect, it } from "@effect/vitest";
 import { digest } from "@scwrap/deploy/protocol";
+import type { ConnectionProvider } from "@scwrap/domain";
 import { Cause, Effect, Latch, Predicate, Tracer } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
@@ -16,14 +17,10 @@ import {
   resolveConnection,
   scraperSettings,
 } from "../src/credentials.js";
+import { managedFetch } from "../src/managed-fetch.js";
 import { relayHeader } from "../src/relay-protocol.js";
 
-type Provider =
-  | "apify-proxy"
-  | "browser-run"
-  | "browser-use"
-  | "firecrawl"
-  | "workers-ai";
+type Provider = ConnectionProvider;
 
 interface Stored {
   readonly provider: Provider;
@@ -688,6 +685,359 @@ const who = (provider: Provider, connection: string) => ({
 });
 
 describe("front desk usage in spans", () => {
+  it.effect(
+    "records Surfsky before handing off the browser and stops it on owner refusal or cleanup",
+    () =>
+      Effect.gen(function* ownership() {
+        const desk = yield* frontDesk([
+          {
+            owner: "anna",
+            provider: "surfsky",
+            secret: { key: "token", url: "https://de.surfsky.io/" },
+          },
+        ]);
+
+        const id = "a8fb62f90611456aa75422b01c385a62";
+        const events: string[] = [];
+
+        const client = HttpClient.make((request) =>
+          Effect.sync(() => {
+            events.push(request.url);
+
+            return HttpClientResponse.fromWeb(
+              request,
+              request.url.endsWith("/stop")
+                ? Response.json({
+                    cost: {
+                      billed_seconds: 90,
+                      status: "ended",
+                      total_cost: "0.13",
+                      traffic_bytes: 234,
+                    },
+                    success: true,
+                  })
+                : Response.json({
+                    internal_uuid: id,
+                    ws_url: `wss://de.surfsky.io/proxy/${id}`,
+                  })
+            );
+          })
+        );
+
+        const open = (accept: boolean) =>
+          browserOpen(
+            desk.env,
+            identity,
+            "surfsky",
+            "default",
+            { country: "US" },
+            (record) =>
+              Effect.sync(() => {
+                events.push(record.id);
+
+                return accept;
+              })
+          ).pipe(Effect.provideService(HttpClient.HttpClient, client));
+
+        yield* Effect.flip(open(false));
+        const opened = yield* open(true);
+
+        const spans = yield* spanAttributes(
+          browserClose(desk.env, opened.id, opened.connection, {
+            identity,
+            label: opened.label,
+            openedAt: 0,
+            provider: "surfsky",
+          }).pipe(Effect.provideService(HttpClient.HttpClient, client))
+        );
+
+        const lifecycle = [
+          "https://de.surfsky.io/profiles/one_time",
+          `surfsky:${id}`,
+          `https://de.surfsky.io/profiles/${id}/stop`,
+        ];
+
+        expect(events).toEqual([...lifecycle, ...lifecycle]);
+        expect(spans[0]?.attributes).toEqual({
+          ...who("surfsky", "surfsky/default"),
+          "scwrap.usage.bytes": 234,
+          "scwrap.usage.estimated_cost": 0.13,
+          "scwrap.usage.minutes": 1.5,
+        });
+      })
+  );
+
+  it.effect(
+    "distinguishes a denied Residential tunnel from an origin response and counts both attempts",
+    () =>
+      Effect.gen(function* residential() {
+        const desk = yield* frontDesk([
+          {
+            owner: "anna",
+            provider: "oxylabs-residential",
+            secret: { key: "password", username: "demo" },
+          },
+        ]);
+
+        const spans = yield* spanAttributes(
+          Effect.gen(function* calls() {
+            const answer = yield* proxyFetch(
+              desk.env,
+              identity,
+              "default",
+              outgoing(),
+              { country: "DE" },
+              undefined,
+              "oxylabs-residential"
+            );
+
+            expect(answer.status).toBe(404);
+            yield* Effect.promise(async () => await answer.text());
+            expect(desk.relayed[0]?.headers.get(relayHeader.provider)).toBe(
+              "oxylabs-residential"
+            );
+
+            const denied = {
+              ...desk.env,
+              relay: async () =>
+                await Promise.resolve(
+                  new Response(null, {
+                    headers: {
+                      [relayHeader.error]: "denied",
+                      [relayHeader.proxyReason]: "denied",
+                      [relayHeader.proxyStatus]: "407",
+                    },
+                  })
+                ),
+            };
+
+            yield* Effect.flip(
+              proxyFetch(
+                denied,
+                identity,
+                "default",
+                outgoing(),
+                {},
+                undefined,
+                "oxylabs-residential"
+              )
+            );
+          })
+        );
+
+        expect(spans).toMatchObject([
+          {
+            attributes: {
+              ...who("oxylabs-residential", "oxylabs-residential/default"),
+              "scwrap.usage.bytes": 18,
+              "scwrap.usage.requests": 1,
+            },
+          },
+          {
+            attributes: {
+              "scwrap.provider.reason": "denied",
+              "scwrap.provider.status": 407,
+              "scwrap.usage.requests": 1,
+            },
+          },
+        ]);
+      })
+  );
+
+  it.effect(
+    "charges a billed 404 once, strips private headers and rejects unsupported API destinations before dispatch",
+    () =>
+      Effect.gen(function* billed() {
+        const desk = yield* frontDesk([
+          {
+            name: "pages",
+            owner: "anna",
+            provider: "scraperapi",
+            secret: { key: "private" },
+          },
+        ]);
+
+        const calls: Request[] = [];
+
+        const call = (url: string) =>
+          managedFetch(
+            desk.env,
+            identity,
+            "scraperapi",
+            "pages",
+            new Request(url, {
+              headers: { cookie: "ignored", "x-sapi-instruction_set": "[]" },
+            }),
+            async (request) => {
+              calls.push(request);
+
+              return await Promise.resolve(
+                new Response("not found", {
+                  headers: { location: "private", "sa-credit-cost": "10" },
+                  status: 404,
+                })
+              );
+            }
+          );
+
+        for (const url of [
+          "https://example.org/",
+          "http://api.scraperapi.com/",
+          "https://api.scraperapi.com/jobs",
+          "https://api.scraperapi.com/?keep_headers=true",
+        ]) {
+          yield* Effect.flip(call(url));
+        }
+
+        const spans = yield* spanAttributes(
+          call(
+            "https://api.scraperapi.com/?render=true&url=https://example.org"
+          ).pipe(
+            Effect.map((response) => {
+              expect(response.status).toBe(404);
+              expect(response.headers.has("location")).toBe(false);
+
+              return response.status;
+            })
+          )
+        );
+
+        expect(calls).toHaveLength(1);
+        expect(calls[0]?.redirect).toBe("manual");
+        expect(Object.fromEntries(calls[0]?.headers ?? [])).toEqual({
+          "x-sapi-api_key": "private",
+          "x-sapi-instruction_set": "[]",
+        });
+        expect(spans).toEqual([
+          {
+            attributes: {
+              ...who("scraperapi", "scraperapi/pages"),
+              "scwrap.provider.status": 404,
+              "scwrap.usage.calls": 1,
+              "scwrap.usage.credits": 10,
+            },
+            name: "Credentials.managedFetch",
+          },
+        ]);
+      })
+  );
+
+  it.effect("limits Classic Basic auth to the realtime endpoint", () =>
+    Effect.gen(function* classic() {
+      const desk = yield* frontDesk([
+        {
+          owner: "anna",
+          provider: "oxylabs-scraper",
+          secret: { key: "fixture", username: "reader" },
+        },
+      ]);
+
+      const calls: Request[] = [];
+
+      const run = (url: string) =>
+        managedFetch(
+          desk.env,
+          identity,
+          "oxylabs-scraper",
+          "default",
+          new Request(url, { method: "POST" }),
+          async (request) => {
+            calls.push(request);
+
+            return await Promise.resolve(
+              Response.json({ results: [{ job_id: "1234", status_code: 403 }] })
+            );
+          }
+        );
+
+      yield* run("https://webapi.oxylabs.io/v1/scrape").pipe(Effect.flip);
+
+      const spans = yield* spanAttributes(
+        run("https://realtime.oxylabs.io/v1/queries")
+      );
+
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.redirect).toBe("manual");
+      expect(calls[0]?.headers.get("authorization")).toBe(
+        `Basic ${btoa("reader:fixture")}`
+      );
+      expect(spans[0]?.attributes).toMatchObject({
+        "scwrap.provider.request_id": "1234",
+        "scwrap.provider.status": 200,
+        "scwrap.target.status": 403,
+        "scwrap.usage.calls": 1,
+        "scwrap.usage.results": 1,
+      });
+    })
+  );
+
+  it.effect(
+    "reports Surfsky target status separately from API status and counts Oxylabs results",
+    () =>
+      Effect.gen(function* routed() {
+        const desk = yield* frontDesk([
+          {
+            owner: "anna",
+            provider: "surfsky",
+            secret: { key: "sky", url: "https://de.surfsky.io" },
+          },
+          { owner: "anna", provider: "oxylabs-web", secret: { key: "web" } },
+        ]);
+
+        const calls: Request[] = [];
+
+        const providers = ["surfsky", "oxylabs-web"] as const;
+
+        const spans = yield* spanAttributes(
+          Effect.all(
+            providers.map((provider) =>
+              managedFetch(
+                desk.env,
+                identity,
+                provider,
+                "default",
+                new Request(
+                  provider === "surfsky"
+                    ? "https://surfsky.connection/scrape"
+                    : "https://webapi.oxylabs.io/v1/scrape",
+                  { body: "{}", method: "POST" }
+                ),
+                async (request) => {
+                  calls.push(request);
+
+                  return await Promise.resolve(
+                    Response.json(
+                      provider === "surfsky"
+                        ? { data: { status: 403, traffic_bytes: 123 } }
+                        : {
+                            metadata: { request_id: "1234" },
+                            results: [{}],
+                            status: 200,
+                          }
+                    )
+                  );
+                }
+              )
+            )
+          )
+        );
+
+        expect(calls[0]?.url).toBe("https://de.surfsky.io/scrape");
+        expect(calls[0]?.headers.get("x-cloud-api-token")).toBe("sky");
+        expect(calls[1]?.headers.get("authorization")).toBe("Bearer web");
+        expect(spans[0]?.attributes).toMatchObject({
+          "scwrap.provider.status": 200,
+          "scwrap.target.status": 403,
+          "scwrap.usage.bytes": 123,
+        });
+        expect(spans[1]?.attributes).toMatchObject({
+          "scwrap.provider.request_id": "1234",
+          "scwrap.provider.status": 200,
+          "scwrap.usage.results": 1,
+        });
+      })
+  );
+
   for (const ending of [
     "cancel before pull",
     "cancel mid-read",
@@ -859,10 +1209,12 @@ describe("front desk usage in spans", () => {
             yield* browserClose(desk.env, null, undefined, {
               ...closing,
               label: "browser-run/default",
+              provider: "browser-run",
             });
             yield* browserClose(desk.env, sessionId, undefined, {
               ...closing,
               label: "browser-use/default",
+              provider: "browser-use",
             });
           }).pipe(Effect.provideService(HttpClient.HttpClient, api.client))
         );

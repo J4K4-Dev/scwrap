@@ -13,7 +13,7 @@
         "alchemy.instance.ts",
         "src/database.ts",
         "src/instance-setup.ts",
-        "src/instance-scrapers.ts",
+        "index.ts",
         "alchemy.gym.ts",
         "src/gym-worker.ts"
       ]

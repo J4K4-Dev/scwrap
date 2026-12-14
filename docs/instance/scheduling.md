@@ -44,7 +44,7 @@ jobs:
           SCWRAP_INSTANCE_TOKEN: ${{ secrets.SCWRAP_INSTANCE_TOKEN }}
         run: |
           curl -sS --fail-with-body --retry 4 --retry-delay 5 \
-            -X POST "$SCWRAP_INSTANCE_URL/scrapers/earthquakes/run" \
+            -X POST "$SCWRAP_INSTANCE_URL/scrapers/scwrap%2Fearthquakes/run" \
             -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN" \
             -H "Idempotency-Key: earthquakes-$(date -u +%F)" \
             -H "content-type: application/json" \
@@ -83,7 +83,7 @@ export default {
 
     for (let attempt = 1; ; attempt += 1) {
       const response = await fetch(
-        `${env.SCWRAP_INSTANCE_URL}/scrapers/earthquakes/run`,
+        `${env.SCWRAP_INSTANCE_URL}/scrapers/scwrap%2Fearthquakes/run`,
         {
           body: JSON.stringify(input),
           headers: {

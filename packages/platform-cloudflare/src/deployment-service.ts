@@ -90,15 +90,6 @@ export interface DeploymentStateStore<R = never> extends DeploymentStore<R> {
   ) => Effect.Effect<Readonly<Record<string, string>>, DeploymentError, R>;
 }
 
-export interface DeploymentArtifacts<R = never> {
-  readonly get: DeploymentStore<R>["get"];
-  readonly put: (
-    key: string,
-    value: string | Uint8Array,
-    metadata?: Readonly<Record<string, string>>
-  ) => Effect.Effect<void, DeploymentError, R>;
-}
-
 export interface DeploymentCloud<R = never> {
   readonly current: Effect.Effect<string | null, DeploymentError, R>;
   readonly find: (
@@ -370,7 +361,7 @@ export const normalizePlatform = Effect.fn("normalizePlatform")(
 
 const retainPlatform = Effect.fn("retainPlatform")(function* retainPlatform<R>(
   submitted: typeof PlatformRelease.Type,
-  artifacts: DeploymentArtifacts<R>
+  artifacts: DeploymentStore<R>
 ) {
   const platform = yield* normalizePlatform(submitted);
 
@@ -384,7 +375,7 @@ const retainPlatform = Effect.fn("retainPlatform")(function* retainPlatform<R>(
 const retainRelease = Effect.fn("retainRelease")(function* retainRelease<R>(
   artifact: typeof ScraperDeploymentCommand.Type.artifact,
   id: string,
-  artifacts: DeploymentArtifacts<R>
+  artifacts: DeploymentStore<R>
 ) {
   if ((yield* deploymentDigest(artifact.code)) !== artifact.digest) {
     return yield* invalid("Invalid release digest");
@@ -751,7 +742,7 @@ const plannedManifest = Effect.fnUntraced(function* plannedManifest(
 export const deploymentService = Effect.fn("deploymentService")(
   function* deploymentService<R>(
     state: DeploymentStateStore<R>,
-    artifacts: DeploymentArtifacts<R>,
+    artifacts: DeploymentStore<R>,
     cloud: DeploymentCloud<R>,
     runs?: ReleaseRuns<R>
   ) {

@@ -712,7 +712,7 @@ export const runOwner = (
             Effect.as([id]),
             Effect.catchCause(() =>
               Effect.logWarning(
-                `Browser Use session ${id} could not be stopped yet; its Run owner retries`
+                "Browser session could not be stopped yet; its Run owner retries"
               ).pipe(Effect.as([]))
             )
           ),

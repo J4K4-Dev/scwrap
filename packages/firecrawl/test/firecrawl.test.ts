@@ -1,12 +1,12 @@
 // @effect-diagnostics asyncFunction:off -- The fake front desk stands in for the instance's Promise-based RPC stub.
 import { describe, expect, it } from "@effect/vitest";
-import { Connection } from "@scwrap/domain";
+import { Connection, Scrape } from "@scwrap/domain";
 import type { InstanceCredentialsService } from "@scwrap/domain";
 import { ConfigProvider, Effect, Layer, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { Firecrawl, firecrawl } from "../src/index.js";
+import { Firecrawl, firecrawl, firecrawlExtraction } from "../src/index.js";
 
 interface Sent {
   readonly connection: string;
@@ -54,6 +54,7 @@ const frontDesk = (answer: (sent: Sent) => Response) => {
 
       return answer(call);
     },
+    managedFetch: unexpected,
     proxyFetch: unexpected,
   };
 
@@ -71,6 +72,91 @@ const throughDesk =
         ).pipe(Layer.provide(Connection.frontDesk(desk.service)))
       )
     );
+
+describe("Scrape.extract through Firecrawl", () => {
+  const url = "https://example.org/product";
+  const product = Schema.Struct({ price: Schema.FiniteFromString });
+  const metadata = { statusCode: 200 };
+
+  it.effect(
+    "uses the named connection and decodes the object with the caller's schema",
+    () =>
+      Effect.gen(function* extract() {
+        const prompt = "Return the price as text";
+
+        const jsonSchema = {
+          properties: { price: { type: "string" } },
+          type: "object",
+        };
+
+        for (const [options, format] of [
+          [{ prompt }, { prompt }],
+          [{ jsonSchema }, { schema: jsonSchema }],
+        ] as const) {
+          const desk = frontDesk(() =>
+            Response.json({
+              data: { json: { other: true, price: "42" }, metadata },
+            })
+          );
+
+          const record = yield* Scrape.extract(url, product).pipe(
+            Effect.provide(
+              firecrawlExtraction({ ...options, connection: "shop" }).pipe(
+                Layer.provide(Connection.frontDesk(desk.service))
+              )
+            )
+          );
+
+          expect(record).toStrictEqual({ price: 42 });
+          expect(desk.sent).toEqual([
+            {
+              authorization: null,
+              body: { formats: [{ type: "json", ...format }], maxAge: 0, url },
+              connection: "shop",
+              method: "POST",
+              url: "https://firecrawl.connection/v2/scrape",
+            },
+          ]);
+        }
+      })
+  );
+
+  it.effect(
+    "distinguishes target and API failures from missing, malformed or mismatched JSON",
+    () =>
+      Effect.gen(function* refused() {
+        for (const [response, tag] of [
+          [new Response("{"), "SchemaDrift"],
+          [Response.json({ data: { metadata } }), "SchemaDrift"],
+          [Response.json({ data: { json: [], metadata } }), "SchemaDrift"],
+          [
+            Response.json({ data: { json: { price: "unknown" }, metadata } }),
+            "SchemaDrift",
+          ],
+          [
+            Response.json({ data: { metadata: { statusCode: 403 } } }),
+            "Blocked",
+          ],
+          [new Response(null, { status: 402 }), "QuotaExhausted"],
+          [new Response(null, { status: 503 }), "UpstreamDown"],
+        ] as const) {
+          const desk = frontDesk(() => response);
+
+          const error = yield* Scrape.extract(url, product).pipe(
+            Effect.provide(
+              firecrawlExtraction({ prompt: "price" }).pipe(
+                Layer.provide(Connection.frontDesk(desk.service))
+              )
+            ),
+            Effect.flip
+          );
+
+          expect(error._tag).toBe(tag);
+          expect(desk.sent).toHaveLength(1);
+        }
+      })
+  );
+});
 
 describe("Firecrawl through a connection", () => {
   it.effect(

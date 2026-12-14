@@ -17,7 +17,7 @@ Start with [one file](../getting-started/your-first-scraper.md). Use the package
 | Output (`Earthquake`) | `id`, `time` (ISO UTC), `magnitude`, `place`, `latitude`, `longitude`, `depthKm`, `tsunamiFlag`, `url` |
 | Errors | `Blocked`, `QuotaExhausted`, `RateLimited`, `SchemaDrift`, `UpstreamDown` |
 | Implementation | `UsgsFeedLive` in [usgs-feed.ts](../../packages/earthquakes/src/usgs-feed.ts). Requires `HttpClient`. |
-| Release | `earthquakes`, a Worker release, revision `v1` |
+| Release | `scwrap/earthquakes`, a Worker release, revision `v1` |
 
 `UsgsFeedLive` fetches `https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/{minMagnitude}_{period}.geojson` and emits one item per feed event, in feed order. HTTP 402, 403 and 429 fail as `QuotaExhausted`, `Blocked` and `RateLimited`; every other non-2xx status and every transport error fails as `UpstreamDown`. A body that is not the expected GeoJSON fails as `SchemaDrift`.
 
@@ -25,7 +25,7 @@ The package also has a `/schema` export with the Definition and schemas alone: `
 
 ## On the instance
 
-The Release is declared in [instance-earthquakes.ts](../../apps/infra/src/instance-earthquakes.ts) and listed in [instance-scrapers.ts](../../apps/infra/src/instance-scrapers.ts), the Scwrap repository's catalog:
+The Release is declared in [instance-earthquakes.ts](../../apps/infra/src/instance-earthquakes.ts) and listed in [the scwrap Collection](../../apps/infra/index.ts):
 
 ```ts
 import { Deployment } from "@scwrap/deploy";
@@ -61,7 +61,7 @@ const items = await Effect.runPromise(
 );
 ```
 
-To run it on an instance, call the `earthquakes` Release with the client, HTTPS or MCP ([Calling your Scraper](../getting-started/installation.md#call-the-scraper)).
+To run it on an instance, call the `scwrap/earthquakes` Release with the client, HTTPS or MCP ([Calling your Scraper](../getting-started/installation.md#call-the-scraper)).
 
 ## Tests
 
@@ -81,7 +81,7 @@ pnpm --filter @scwrap/earthquakes test
 | Output (`CheckReport`) | One item per check, in the order below: `check`, `capability`, `status` (`passed`, `failed` or `skipped`), `detail`, `durationMs` |
 | Errors | `RunTimeout` |
 | Implementation | `KitchenSinkLive(providers)` in [kitchen-sink.ts](../../packages/kitchen-sink/src/kitchen-sink.ts). Requires `HttpClient` and `ProxiedHttpClient`; the browsers and the decision model are passed as Layers. |
-| Release | `kitchen-sink`, a Worker release, revision `v1` |
+| Release | `scwrap/kitchen-sink`, a Worker release, revision `v1` |
 
 | Check | Capability | Passes when |
 | --- | --- | --- |
@@ -96,10 +96,10 @@ pnpm --filter @scwrap/earthquakes test
 
 Each check runs on its own with a 90-second limit and becomes one item whatever happens, so a missing connection or a vendor outage shows as a `failed` item with the error in `detail`, and the Run still completes. Every check is also a `KitchenSink.<check>` span with `kitchen_sink.status`.
 
-It is deployed as `kitchen-sink`, so its checks use the `default` [connection](../instance/credentials.md#connections) of each provider, and its entry of `SCRAPER_SETTINGS` holds the settings of the `workers-ai` check:
+It is deployed as `scwrap/kitchen-sink`, so its checks use the `default` [connection](../instance/credentials.md#connections) of each provider, and its entry of `SCRAPER_SETTINGS` holds the settings of the `workers-ai` check:
 
 ```json
-{ "kitchen-sink": { "CLOUDFLARE_ACCOUNT_ID": "0123abcd", "SCWRAP_CAPTCHA_GATEWAY_ID": "scwrap-captcha" } }
+{ "scwrap/kitchen-sink": { "CLOUDFLARE_ACCOUNT_ID": "0123abcd", "SCWRAP_CAPTCHA_GATEWAY_ID": "scwrap-captcha" } }
 ```
 
 The Release in [instance-kitchen-sink.ts](../../apps/infra/src/instance-kitchen-sink.ts) provides every provider:
@@ -121,7 +121,7 @@ export default Deployment.worker({
 Run every check but `browser-use` and `firecrawl`, or name the checks you want:
 
 ```sh
-curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/kitchen-sink/run" \
+curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/scwrap%2Fkitchen-sink/run" \
   -H "Authorization: Bearer $SCWRAP_INSTANCE_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"checks": ["http", "proxy", "browser-use"]}'

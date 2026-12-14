@@ -18,6 +18,33 @@ export {
 
 export { Download } from "./download.js";
 
+export { Scrape } from "./scrape.js";
+
+export { scrapeFetch, scrapeRender } from "./managed-page.js";
+
+export type {
+  ManagedPageAction,
+  ManagedPageError,
+  ManagedPageOptions,
+  ManagedPageProvider,
+  ManagedPageResult,
+} from "./managed-page.js";
+
+export {
+  WebSearch,
+  oxylabsWebSearch,
+  scraperApiWebSearch,
+} from "./web-search.js";
+
+export type { WebSearchHit, WebSearchOptions } from "./web-search.js";
+
+export type { WebRequestError } from "./web-search-request.js";
+
+export {
+  oxylabsExtraction,
+  scraperApiExtraction,
+} from "./structured-extraction.js";
+
 export type {
   ClientDefinition,
   CollectionDefinition,
@@ -50,6 +77,11 @@ export { SchemaDrift } from "./schema-drift.js";
 export { UpstreamDown } from "./upstream-down.js";
 
 export { ProxiedHttpClient } from "./proxied-http-client.js";
+
+export {
+  oxylabsResidential,
+  OxylabsResidentialCountry,
+} from "./oxylabs-residential.js";
 
 export { Browser, clickUntilChanged, navigate } from "./browser.js";
 
@@ -103,6 +135,7 @@ export type {
   FrontDeskBrowserProvider,
   FrontDeskBrowserSession,
   InstanceCredentialsService,
+  ManagedProvider,
 } from "./instance-credentials.js";
 
 export type { ProxyRoute } from "./proxied-http-client.js";

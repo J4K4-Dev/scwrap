@@ -1,7 +1,7 @@
 {
   "name": "@scwrap/browser",
   "version": "0.19.0",
-  "description": "Browser providers for Scwrap's Browser Capability: Cloudflare Browser Run, Browser Use and a local Playwright for tests.",
+  "description": "Scwrap Browser providers: Browser Run, Browser Use, Oxylabs, Surfsky and local Playwright.",
   "homepage": "https://scwrap.dev",
   "license": "MIT",
   "repository": {
@@ -31,6 +31,16 @@
       "import": "./dist/browser-use.js",
       "default": "./dist/browser-use.js"
     },
+    "./oxylabs-browser": {
+      "types": "./src/oxylabs-browser.ts",
+      "import": "./dist/oxylabs-browser.js",
+      "default": "./dist/oxylabs-browser.js"
+    },
+    "./surfsky": {
+      "types": "./src/surfsky.ts",
+      "import": "./dist/surfsky.js",
+      "default": "./dist/surfsky.js"
+    },
     "./node": {
       "types": "./src/node.ts",
       "import": "./dist/node.js",
@@ -53,6 +63,16 @@
         "types": "./dist/browser-use.d.ts",
         "import": "./dist/browser-use.js",
         "default": "./dist/browser-use.js"
+      },
+      "./oxylabs-browser": {
+        "types": "./dist/oxylabs-browser.d.ts",
+        "import": "./dist/oxylabs-browser.js",
+        "default": "./dist/oxylabs-browser.js"
+      },
+      "./surfsky": {
+        "types": "./dist/surfsky.d.ts",
+        "import": "./dist/surfsky.js",
+        "default": "./dist/surfsky.js"
       },
       "./node": {
         "types": "./dist/node.d.ts",

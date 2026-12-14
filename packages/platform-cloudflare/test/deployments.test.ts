@@ -6,10 +6,12 @@ import { Effect, Exit, Fiber, Predicate, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { connectionBinding } from "../src/connection-binding.js";
+import {
+  connectionBinding,
+  StoredConnection,
+} from "../src/connection-binding.js";
 import { deploymentCloud } from "../src/deployment-cloud.js";
 import {
-  callerHeader,
   installInstance,
   serveControllerObject,
   serveControllerWorker,
@@ -23,7 +25,6 @@ import { answerWhenServed } from "../src/release-served.js";
 import { artifact, harness, platform } from "./deployment-harness.js";
 
 const controllerHost = (dashboard: boolean) => ({
-  builds: async () => await Promise.resolve(new Response("builds")),
   controller: async (sent: Request) =>
     await Promise.resolve(new Response(`controller ${sent.method}`)),
   dashboard: dashboard
@@ -55,7 +56,6 @@ describe("deploy service", () => {
           [
             "/builds",
             "/builds/b1/log",
-            "/buildsx",
             "/mcp",
             "/mcp/",
             "/dashboard",
@@ -69,8 +69,7 @@ describe("deploy service", () => {
           (path) => servedBy(path)
         )
       ).toStrictEqual([
-        "builds",
-        "builds",
+        "release",
         "release",
         "mcp",
         "release",
@@ -420,34 +419,23 @@ describe("deploy service", () => {
             )
           );
 
-        const post = (
-          secret: string,
-          command: Readonly<Record<string, Schema.Json>>
-        ) =>
-          serveDeploymentRequest(
-            h.service,
-            new Request("https://instance.example/deployments", {
-              body: JSON.stringify(command),
-              headers: { authorization: `Bearer ${secret}` },
-              method: "POST",
-            }),
-            tokens
-          );
-
         const v1 = yield* artifact("source", "v1");
         const v2 = yield* artifact("source", "v2");
         const v3 = yield* artifact("source", "v3");
 
-        for (const [release, secret, id] of [
-          [v1, "ci-secret", "one"],
-          [v2, "laptop-secret", "two"],
-          [v3, "ci-secret", "three"],
+        for (const [release, name, id] of [
+          [v1, "ci", "one"],
+          [v2, "laptop", "two"],
+          [v3, "ci", "three"],
         ] as const) {
-          yield* post(secret, {
-            artifact: release,
-            deploymentId: id,
-            expectedGeneration: (yield* h.service.catalog()).generation,
-          });
+          yield* h.service.deploy(
+            JSON.stringify({
+              artifact: release,
+              deploymentId: id,
+              expectedGeneration: (yield* h.service.catalog()).generation,
+            }),
+            { admin: true, name, user: "jakob" }
+          );
         }
 
         expect(
@@ -490,7 +478,7 @@ describe("deploy service", () => {
   );
 
   it.effect(
-    "refuses an artifact uploaded from outside the instance but installs its own build handoff and an outside removal",
+    "rejects single and batch artifact uploads without a caller header",
     () =>
       Effect.gen(function* outsideUpload() {
         const h = yield* harness();
@@ -504,12 +492,8 @@ describe("deploy service", () => {
           },
         ];
 
-        const internal = { authorization: "Bearer owner" };
-        const external = { ...internal, [callerHeader]: "external" };
-
         const post = Effect.fnUntraced(function* post(
-          command: Readonly<Record<string, Schema.Json>>,
-          headers: Readonly<Record<string, string>>
+          command: Readonly<Record<string, Schema.Json>>
         ) {
           const state = yield* h.service.catalog();
 
@@ -520,7 +504,7 @@ describe("deploy service", () => {
                 ...command,
                 expectedGeneration: state.generation,
               }),
-              headers,
+              headers: { authorization: "Bearer owner" },
               method: "POST",
             }),
             tokens
@@ -530,38 +514,17 @@ describe("deploy service", () => {
         });
 
         expect(
-          yield* post(
-            {
-              artifact: yield* artifact("built", "v1"),
-              deploymentId: "build-1",
-            },
-            internal
-          )
-        ).toBe(200);
-        expect(
-          yield* post(
-            {
-              artifact: yield* artifact("uploaded", "v1"),
-              deploymentId: "upload",
-            },
-            external
-          )
+          yield* post({
+            artifact: yield* artifact("uploaded", "v1"),
+            deploymentId: "upload",
+          })
         ).toBe(400);
         expect(
-          yield* post(
-            {
-              artifacts: [{ artifact: yield* artifact("uploaded", "v1") }],
-              deploymentId: "upload-batch",
-            },
-            external
-          )
+          yield* post({
+            artifacts: [{ artifact: yield* artifact("uploaded", "v1") }],
+            deploymentId: "upload-batch",
+          })
         ).toBe(400);
-        expect(
-          (yield* h.service.catalog()).releases.map((release) => release.id)
-        ).toEqual(["built"]);
-        expect(
-          yield* post({ deploymentId: "removal", remove: "built" }, external)
-        ).toBe(200);
         expect((yield* h.service.catalog()).releases).toEqual([]);
       })
   );
@@ -2598,11 +2561,7 @@ describe("Durable Object classes", () => {
 
 const asText = Schema.decodeUnknownSync(Schema.String);
 
-const storedSecret = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({ secret: Schema.Struct({ key: Schema.String }) })
-  )
-);
+const storedSecret = Schema.decodeUnknownSync(StoredConnection);
 
 const legacyConnection = (provider: string, name: string) => ({
   binding: `CONNECTION_${provider}_${name}`.toUpperCase(),
@@ -2908,6 +2867,55 @@ describe("connection links", () => {
           (yield* form(`https://instance.test/connect/${"x".repeat(43)}`))
             .status
         ).toBe(404);
+
+        for (const [provider, username] of [
+          ["oxylabs-browser", "user:password"],
+          ["oxylabs-residential", "customer-example"],
+        ] as const) {
+          expect(
+            (yield* api("anna", "/connections/requests", {
+              provider,
+              settings: { username },
+            })).status
+          ).toBe(400);
+        }
+
+        for (const [provider, settings, prompt] of [
+          ["surfsky", { url: "https://api.surfsky.io" }, "Surfsky API token"],
+          ["scraperapi", {}, "ScraperAPI key"],
+          ["oxylabs-web", {}, "Oxylabs Web API key"],
+          [
+            "oxylabs-browser",
+            { username: "example-suffix" },
+            "Agent Browser password",
+          ],
+          [
+            "oxylabs-residential",
+            { username: "example" },
+            "Residential proxy password",
+          ],
+        ] as const) {
+          const link = yield* api("anna", "/connections/requests", {
+            name: "eu",
+            provider,
+            settings,
+          });
+
+          const address = asText(link.body.url);
+
+          expect((yield* form(address)).text).toContain(prompt);
+          const result = yield* form(address, "private-fixture");
+
+          expect(result.status).toBe(200);
+          expect(result.text).not.toContain("private-fixture");
+          expect(
+            storedSecret(
+              h.remote.secrets.get(yield* connectionBinding(provider, "eu"))
+            ).secret
+          ).toEqual({ ...settings, key: "private-fixture" });
+        }
+
+        expect(probed).toEqual(["bu-wrong", "bu-right"]);
 
         const keyless = yield* api("bob", "/connections/requests", {
           provider: "browser-run",

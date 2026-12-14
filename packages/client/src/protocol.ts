@@ -68,11 +68,6 @@ export const RunsApi = HttpApi.make("runs").add(
         params: scraper,
         success: ScraperDetails,
       }),
-      HttpApiEndpoint.get("source", "/scrapers/:id/source", {
-        params: scraper,
-        query: { digest: Schema.optionalKey(Schema.String) },
-        success: Schema.Json,
-      }),
       HttpApiEndpoint.get("list", "/scrapers/:id/runs", {
         params: scraper,
         query: {

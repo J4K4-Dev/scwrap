@@ -552,6 +552,8 @@ describe("runtime", () => {
               await Promise.reject(new Error("Unexpected browser")),
             firecrawlFetch: async () =>
               await Promise.reject(new Error("No Firecrawl")),
+            managedFetch: async () =>
+              await Promise.reject(new Error("No managed API")),
             proxyFetch: async (connection, forwarded, route) => {
               calls.push({ connection, identity, route, url: forwarded.url });
 
@@ -1797,6 +1799,8 @@ const sandboxOf = Effect.fnUntraced(function* sandboxOf(
                     await Promise.reject(new Error("No browser")),
                   firecrawlFetch: async () =>
                     await Promise.reject(new Error("No Firecrawl")),
+                  managedFetch: async () =>
+                    await Promise.reject(new Error("No managed API")),
                   proxyFetch: async () =>
                     await Promise.reject(new Error("No proxy")),
                 },
@@ -2179,6 +2183,8 @@ describe("isolated Releases", () => {
                         await Promise.reject(new Error("No browser")),
                       firecrawlFetch: async () =>
                         await Promise.reject(new Error("No Firecrawl")),
+                      managedFetch: async () =>
+                        await Promise.reject(new Error("No managed API")),
                       proxyFetch: async () =>
                         await Promise.reject(new Error("No proxy")),
                     },
@@ -2624,6 +2630,8 @@ describe("isolated Releases", () => {
                 await Promise.reject(new Error("No browser")),
               firecrawlFetch: async () =>
                 await Promise.reject(new Error("No Firecrawl")),
+              managedFetch: async () =>
+                await Promise.reject(new Error("No managed API")),
               proxyFetch: async () =>
                 await Promise.reject(new Error("No proxy")),
             },

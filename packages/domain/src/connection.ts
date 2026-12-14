@@ -10,16 +10,13 @@ import {
 import type { ConnectedLayer } from "./index.js";
 import type {
   FrontDeskBrowser,
+  FrontDeskBrowserProvider,
   InstanceCredentialsService,
+  ManagedProvider,
 } from "./instance-credentials.js";
 import type { CountryCode, ProxyRoute } from "./proxied-http-client.js";
 
-export type ConnectionProvider =
-  | "apify-proxy"
-  | "browser-run"
-  | "browser-use"
-  | "firecrawl"
-  | "workers-ai";
+export type ConnectionProvider = keyof ConnectionCalls;
 
 export interface BrowserOpenOptions {
   readonly country?: typeof CountryCode.Type | undefined;
@@ -33,9 +30,14 @@ export interface ConnectionCalls {
   readonly "browser-run": {
     readonly open: (options: BrowserOpenOptions) => Promise<FrontDeskBrowser>;
   };
-  readonly "browser-use": {
-    readonly open: (options: BrowserOpenOptions) => Promise<FrontDeskBrowser>;
-  };
+  readonly "browser-use": ConnectionCalls["browser-run"];
+  readonly "oxylabs-browser": ConnectionCalls["browser-run"];
+  readonly "oxylabs-residential": ConnectionCalls["apify-proxy"];
+  readonly "oxylabs-scraper": ConnectionCalls["firecrawl"];
+  readonly "oxylabs-web": ConnectionCalls["firecrawl"];
+  readonly scraperapi: ConnectionCalls["firecrawl"];
+  readonly surfsky: ConnectionCalls["browser-run"] &
+    ConnectionCalls["firecrawl"];
   readonly firecrawl: {
     readonly fetch: (request: Request) => Promise<Response>;
   };
@@ -62,6 +64,12 @@ const tags = {
   "browser-run": tagOf("browser-run"),
   "browser-use": tagOf("browser-use"),
   firecrawl: tagOf("firecrawl"),
+  "oxylabs-browser": tagOf("oxylabs-browser"),
+  "oxylabs-residential": tagOf("oxylabs-residential"),
+  "oxylabs-scraper": tagOf("oxylabs-scraper"),
+  "oxylabs-web": tagOf("oxylabs-web"),
+  scraperapi: tagOf("scraperapi"),
+  surfsky: tagOf("surfsky"),
   "workers-ai": tagOf("workers-ai"),
 };
 
@@ -84,6 +92,27 @@ const contextOf = (named: {
       named: named.firecrawl,
       provider: "firecrawl",
     }),
+    Context.add(tags["oxylabs-browser"], {
+      named: named["oxylabs-browser"],
+      provider: "oxylabs-browser",
+    }),
+    Context.add(tags["oxylabs-residential"], {
+      named: named["oxylabs-residential"],
+      provider: "oxylabs-residential",
+    }),
+    Context.add(tags["oxylabs-scraper"], {
+      named: named["oxylabs-scraper"],
+      provider: "oxylabs-scraper",
+    }),
+    Context.add(tags["oxylabs-web"], {
+      named: named["oxylabs-web"],
+      provider: "oxylabs-web",
+    }),
+    Context.add(tags.scraperapi, {
+      named: named.scraperapi,
+      provider: "scraperapi",
+    }),
+    Context.add(tags.surfsky, { named: named.surfsky, provider: "surfsky" }),
     Context.add(tags["workers-ai"], {
       named: named["workers-ai"],
       provider: "workers-ai",
@@ -326,6 +355,9 @@ const local = Layer.effectContext(
       () =>
         run(Effect.fail(unavailable(reason)));
 
+    const instanceOnly = (provider: ConnectionProvider) =>
+      refuse(`${provider} requires a named connection on a Scwrap instance`);
+
     return contextOf({
       "apify-proxy": () => ({
         fetch: refuse(
@@ -345,6 +377,17 @@ const local = Layer.effectContext(
         // oxlint-disable-next-line typescript/promise-function-async -- a connection call is a Promise boundary.
         fetch: (request) => run(localFirecrawl(request)),
       }),
+      "oxylabs-browser": () => ({ open: instanceOnly("oxylabs-browser") }),
+      "oxylabs-residential": () => ({
+        fetch: instanceOnly("oxylabs-residential"),
+      }),
+      "oxylabs-scraper": () => ({ fetch: instanceOnly("oxylabs-scraper") }),
+      "oxylabs-web": () => ({ fetch: instanceOnly("oxylabs-web") }),
+      scraperapi: () => ({ fetch: instanceOnly("scraperapi") }),
+      surfsky: () => ({
+        fetch: instanceOnly("surfsky"),
+        open: instanceOnly("surfsky"),
+      }),
       "workers-ai": () => ({
         // oxlint-disable-next-line typescript/promise-function-async -- a connection call is a Promise boundary.
         fetch: (request) => run(localWorkersAi(request)),
@@ -354,31 +397,55 @@ const local = Layer.effectContext(
 );
 
 export const Connection = {
-  frontDesk: (desk: InstanceCredentialsService) =>
-    Layer.succeedContext(
+  frontDesk: (desk: InstanceCredentialsService) => {
+    const managed =
+      (provider: ManagedProvider, name: string) =>
+      // oxlint-disable-next-line typescript/promise-function-async -- the front desk is an RPC stub, a Promise boundary.
+      (request: Request) =>
+        desk.managedFetch(provider, name, request);
+
+    const browser =
+      (provider: FrontDeskBrowserProvider, name: string) =>
+      // oxlint-disable-next-line typescript/promise-function-async -- the front desk is an RPC stub, a Promise boundary.
+      (options: BrowserOpenOptions) =>
+        desk.browserOpen(provider, name, options);
+
+    return Layer.succeedContext(
       contextOf({
         "apify-proxy": (name) => ({
           // oxlint-disable-next-line typescript/promise-function-async -- the front desk is an RPC stub, a Promise boundary.
           fetch: (request, route) => desk.proxyFetch(name, request, route),
         }),
-        "browser-run": (name) => ({
-          // oxlint-disable-next-line typescript/promise-function-async -- the front desk is an RPC stub, a Promise boundary.
-          open: (options) => desk.browserOpen("browser-run", name, options),
-        }),
-        "browser-use": (name) => ({
-          // oxlint-disable-next-line typescript/promise-function-async -- the front desk is an RPC stub, a Promise boundary.
-          open: (options) => desk.browserOpen("browser-use", name, options),
-        }),
+        "browser-run": (name) => ({ open: browser("browser-run", name) }),
+        "browser-use": (name) => ({ open: browser("browser-use", name) }),
         firecrawl: (name) => ({
           // oxlint-disable-next-line typescript/promise-function-async -- the front desk is an RPC stub, a Promise boundary.
           fetch: (request) => desk.firecrawlFetch(name, request),
+        }),
+        "oxylabs-browser": (name) => ({
+          open: browser("oxylabs-browser", name),
+        }),
+        "oxylabs-residential": (name) => ({
+          // oxlint-disable-next-line typescript/promise-function-async -- the front desk is an RPC stub, a Promise boundary.
+          fetch: (request, route) =>
+            desk.proxyFetch(name, request, route, "oxylabs-residential"),
+        }),
+        "oxylabs-scraper": (name) => ({
+          fetch: managed("oxylabs-scraper", name),
+        }),
+        "oxylabs-web": (name) => ({ fetch: managed("oxylabs-web", name) }),
+        scraperapi: (name) => ({ fetch: managed("scraperapi", name) }),
+        surfsky: (name) => ({
+          fetch: managed("surfsky", name),
+          open: browser("surfsky", name),
         }),
         "workers-ai": (name) => ({
           // oxlint-disable-next-line typescript/promise-function-async -- the front desk is an RPC stub, a Promise boundary.
           fetch: (request) => desk.aiFetch(name, request),
         }),
       })
-    ),
+    );
+  },
   httpClient,
   layer: <
     P extends ConnectionProvider,

@@ -2,15 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { NodeServices } from "@effect/platform-node";
 import { digest } from "@scwrap/deploy/protocol";
 import { Stage } from "alchemy/Stage";
-import {
-  Config,
-  Effect,
-  FileSystem,
-  Layer,
-  Path,
-  Redacted,
-  Schema,
-} from "effect";
+import { Config, Effect, Layer, Path, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { checkDedicatedAccount } from "./instance-account.js";
@@ -18,8 +10,6 @@ import {
   instanceRequest as request,
   instanceResponse as decode,
 } from "./instance-api.js";
-import { Toolchains } from "./instance-build-box.js";
-import InstanceBuilder from "./instance-builder.js";
 import {
   InstanceContainer,
   instanceContainerProvider,
@@ -30,11 +20,6 @@ import {
 } from "./instance-controller.js";
 import { InstanceTokens, instanceTokensProvider } from "./instance-tokens.js";
 import {
-  InstanceToolchain,
-  instanceToolchainDigest,
-  instanceToolchainProvider,
-} from "./instance-toolchain.js";
-import {
   InstanceBootstrap,
   InstanceWorker,
   instanceBootstrapProvider,
@@ -42,7 +27,7 @@ import {
   instanceWorkerProvider,
 } from "./instance-worker.js";
 import { prebuiltPlatform } from "./platform.js";
-import { releasesProvider } from "./releases.js";
+import { retiredBuildProviders } from "./retired-builds.js";
 
 export interface InstanceProps {
   readonly domain?: string;
@@ -58,33 +43,6 @@ export interface InstanceProps {
 const dist = new URL("../dist/", import.meta.url);
 
 const platform = prebuiltPlatform(new URL("platform.json", dist));
-
-const PublishedToolchain = Schema.fromJsonString(
-  Schema.Struct({
-    digest: Schema.String,
-    sha256: Schema.String,
-    url: Schema.String,
-  })
-);
-
-const toolchainSource = Effect.gen(function* toolchainSource() {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const file = yield* path.fromFileUrl(new URL("toolchain.json", dist));
-
-  if (!(yield* fs.exists(file))) {
-    return { archive: undefined, digest: yield* instanceToolchainDigest() };
-  }
-
-  const published = yield* fs
-    .readFileString(file)
-    .pipe(Effect.flatMap(Schema.decodeEffect(PublishedToolchain)));
-
-  return {
-    archive: { sha256: published.sha256, url: published.url },
-    digest: published.digest,
-  };
-}).pipe(Effect.provide(NodeServices.layer));
 
 const Listing = Schema.Struct({
   result: Schema.Array(Schema.Struct({ id: Schema.String })),
@@ -221,18 +179,6 @@ export const Instance = Effect.fn("Instance")(function* Instance(
 
   const bootstrap = yield* InstanceBootstrap("ReleaseBootstrap", releaseTarget);
 
-  const toolchains = yield* Toolchains;
-  const source = yield* toolchainSource.pipe(Effect.orDie);
-
-  const toolchain = yield* InstanceToolchain("Toolchain", {
-    accountId,
-    archive: source.archive,
-    bucketName: toolchains.bucketName,
-    digest: source.digest,
-  });
-
-  const builder = yield* InstanceBuilder;
-
   const dashboard =
     props.dashboard === true
       ? yield* Cloudflare.Worker("Dashboard", {
@@ -276,7 +222,6 @@ export const Instance = Effect.fn("Instance")(function* Instance(
     accountId,
     adminTokenDigest: tokens.adminTokenDigest,
     bucketName: results.bucketName,
-    builderWorkerName: builder.workerName,
     dashboardWorkerName: dashboard === null ? null : dashboard.workerName,
     deployTokenDigest: deployToken.digest,
     instanceUrl,
@@ -287,7 +232,6 @@ export const Instance = Effect.fn("Instance")(function* Instance(
       deployToken: deployToken.value,
     },
     sourceDigest: (yield* platform.controller).digest,
-    toolchainDigest: toolchain.digest,
     workerName: `${workerName}-controller`,
     zoneId,
   });
@@ -312,7 +256,6 @@ export const Instance = Effect.fn("Instance")(function* Instance(
 
   return {
     adminToken: tokens.adminToken,
-    toolchain: toolchain.digest,
     url: worker.instanceUrl,
   };
 }, Effect.orDie);
@@ -322,8 +265,7 @@ export const providers = () =>
     instanceBootstrapProvider(platform),
     instanceContainerProvider,
     instanceControllerProvider(platform),
-    instanceToolchainProvider,
     instanceTokensProvider,
     instanceWorkerProvider(platform),
-    releasesProvider
+    retiredBuildProviders
   );

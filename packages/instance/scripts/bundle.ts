@@ -7,12 +7,6 @@ import { build } from "esbuild";
 
 const dist = new URL("../dist/", import.meta.url);
 
-const separate = new Set([
-  "./instance-build-box.js",
-  "./instance-build-checker.js",
-  "./instance-builder.js",
-]);
-
 await build({
   bundle: true,
   entryPoints: [new URL("../src/index.ts", import.meta.url).pathname],
@@ -28,8 +22,8 @@ await build({
 
           const external =
             kind !== "entry-point" &&
-            (separate.has(path) ||
-              (bare && !path.startsWith("@scwrap/platform-cloudflare")));
+            bare &&
+            !path.startsWith("@scwrap/platform-cloudflare");
 
           return external ? { external, path } : null;
         });

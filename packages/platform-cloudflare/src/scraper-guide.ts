@@ -1,6 +1,4 @@
 import {
-  buildSdks,
-  curatedBuildPackages,
   defaultRunDurationMillis,
   maxRunDurationMillis,
 } from "@scwrap/deploy/protocol";
@@ -54,10 +52,6 @@ export default Deployment.worker({
 });
 `;
 
-const curated = Object.entries(curatedBuildPackages)
-  .map(([name, version]) => `${name} ${version}`)
-  .join(", ");
-
 const capabilities = {
   "apify-proxy":
     'Requests from a country through Apify Proxy: the Implementation asks for an HttpClient and is provided ProxiedHttpClient.layerHttpClient({ country: "US" }) from @scwrap/domain, or calls ProxiedHttpClient.route({ country: "US" }) itself, and services gets apifyProxy() from @scwrap/platform-apify.',
@@ -66,7 +60,19 @@ const capabilities = {
   "browser-use":
     'A Browser Use cloud browser in any country: Browser.openIn({ location: "FR", timeout: "15 seconds" }) or Browser.open, and services gets browserUse() from @scwrap/browser/browser-use. To fall back to Browser Run when Browser Use cannot open a browser, services gets Browser.firstAvailable(browserUse(), browserRun()) from @scwrap/domain; a page with a location never falls back to Browser Run.',
   firecrawl:
-    "Firecrawl, Cloud or self-hosted, which renders a page and returns it as Markdown, HTML or links, or lists a site's URLs: the Implementation calls Firecrawl.scrape(url) or Firecrawl.map(url), and services gets firecrawl(); both come from @scwrap/firecrawl, and its errors include QuotaExhausted from @scwrap/domain, which the union must declare. Its location option is a best-effort hint, not a guaranteed country.",
+    'Use Scrape.extract(url, schema) from @scwrap/domain with firecrawlExtraction({ prompt: "Extract the product name" }) from @scwrap/firecrawl for a JSON record. For Markdown, HTML, links or site mapping, use Firecrawl.scrape(url) or Firecrawl.map(url) with firecrawl() from @scwrap/firecrawl. Declare QuotaExhausted in the error union. Location is a best-effort hint.',
+  "oxylabs-browser":
+    "Use Browser.open or Browser.openIn with oxylabsBrowser() from @scwrap/browser/oxylabs-browser. Explicit locations: DE and US.",
+  "oxylabs-residential":
+    "Use oxylabsResidential() from @scwrap/domain with ProxiedHttpClient.route or layerHttpClient. The default session is scoped to one Run.",
+  "oxylabs-scraper":
+    'Use scrapeFetch("oxylabs-scraper") from @scwrap/domain for Scrape.fetch with static HTML only (Web Scraper API Classic).',
+  "oxylabs-web":
+    'Use scrapeFetch("oxylabs-web") for Scrape.fetch, scrapeRender("oxylabs-web") for Scrape.render, oxylabsWebSearch() for WebSearch.search, or oxylabsExtraction() for Scrape.extract(url, schema). Import these from @scwrap/domain.',
+  scraperapi:
+    'Use scrapeFetch("scraperapi") for Scrape.fetch, scrapeRender("scraperapi") for Scrape.render, scraperApiWebSearch() for WebSearch.search, or scraperApiExtraction() for Scrape.extract(url, schema). Import these from @scwrap/domain.',
+  surfsky:
+    'Use surfsky() from @scwrap/browser/surfsky for Browser.open or Browser.openIn (DE and US), or scrapeRender("surfsky") from @scwrap/domain for Scrape.render.',
   "workers-ai":
     'An AI model, such as a DecisionModel for TextCaptchaSolver.fromDecisionModel: services gets CloudflareDecisionModel.layer({ model: "clef" }) from @scwrap/ai-cloudflare, provided with AiGateway.layerConfig({ gatewayId: Config.NonEmptyString("SCWRAP_CAPTCHA_GATEWAY_ID") }). The Release reads the gateway ID from its Scraper\'s settings on the instance.',
 } satisfies Record<typeof ConnectionProvider.Type, string>;
@@ -82,11 +88,11 @@ A Scraper is a Definition plus an Implementation, deployed as a Release. One .ts
 
 ## Typechecking
 
-The build uses Effect 4 with strict TypeScript and exactOptionalPropertyTypes, so an output field declared Schema.optionalKey must be left out rather than set to undefined; declare a value that may be missing as Schema.NullOr(...) and set it to null. Schema.Literals(["a", "b"]) is a union of literals (Schema.Literal takes one), and the current time is yield* DateTime.now, not new Date(). Lines marked suggestion in diagnostics do not fail a build; lines marked error do.
+Use Effect 4 with strict TypeScript and exactOptionalPropertyTypes, so an output field declared Schema.optionalKey must be left out rather than set to undefined; declare a value that may be missing as Schema.NullOr(...) and set it to null. Schema.Literals(["a", "b"]) is a union of literals (Schema.Literal takes one), and the current time is yield* DateTime.now, not new Date().
 
 ## Capabilities that need a connection
 
-Plain HTTP needs only FetchHttpClient.layer. The Capabilities below go through a connection, the provider's key held by the instance. Each provider's Layer takes { connection: "name" }, "default" unless given, and requires that Connection; the instance provides it. Every Scraper can use every connection of the instance. The build typechecks the names against the instance's connections, so a missing one fails the typecheck with "The instance has no … connection named …"; list_connections shows them.
+Plain HTTP needs only FetchHttpClient.layer. The Capabilities below go through a connection, the provider's key held by the instance. Each provider's Layer takes { connection: "name" }, "default" unless given, and requires that Connection; the instance provides it. Every Scraper can use every connection of the instance. Use list_connections to check that each named connection exists on the target instance.
 
 ${Object.entries(capabilities)
   .map(([provider, use]) => `- ${provider}: ${use}`)
@@ -115,22 +121,25 @@ export default Deployment.worker({
 });
 \`\`\`
 
-## Building
+## Packaging a Collection
 
-A file may import effect and its subpaths, ${buildSdks.map((sdk) => `@scwrap/${sdk}`).join(", ")} and their subpaths, the curated packages (${curated}), and its own .ts files by relative path. Any other import fails the build.
+Keep the TypeScript files in your project. Save the example below as hn-top.ts and export its Collection from index.ts:
+
+\`\`\`ts
+import { Collection } from "@scwrap/deploy";
+import hnTop from "./hn-top.ts";
+
+export const news = Collection.make("news", [hnTop]);
+\`\`\`
+
+Run your project typecheck and scwrap build --out bundle.scwrap locally. An admin can install it with scwrap install bundle.scwrap --name news. Alternatively, the Scwrap GitHub Action builds in CI and deploys with the repository's deploy token. If you only have MCP access, hand the change to the repository owner. To change news/hn-top, edit the project and reinstall the entire bundle under the same installation name. scwrap install --rollback news restores the previous bundle.
 
 Use the exact ID from list_scrapers. A Collection Scraper's ID includes the full path, such as sport/league/table. If that path disappears, check list_scrapers again. The plain name table can refer to a different Scraper. Update Collection Scrapers through their bundle.
-
-The source build tools below deploy legacy Scrapers by plain name: Scraper.make("hn-top", …) becomes hn-top. Check list_scrapers before choosing a name because deploying an installed name replaces that Scraper.
-
-To fix or change a Scraper that is already deployed, start from its deployed source: get_scraper_source returns the files and entry its Release was built from, and with a digest an earlier Release's, such as the one a failed run's result record names. Edit those files and check them; do not rewrite the Scraper from its schemas. It needs read access to the Scraper. A Release deployed before the instance kept sources has none; redeploying it keeps it from then on.
-
-Check the source with check_scraper. A warm build takes about 10 seconds and a cold one up to a minute, so a cold build still answers running after the 20-second wait: call get_build with its buildId about every 10 seconds until it passed or failed. Fix the diagnostics of a failed build and check again. get_build_log shows which step a build is on (it may be waiting for the builds ahead of it) and, for a build that ended unavailable, where it stopped and why; list_builds lists your recent builds and their status. An error with code unavailable means the build service failed, not the source: call check_scraper again with the same files, which starts a new build. Deploy a passed build with deploy_build and its buildId, which installs exactly the checked bundle without building again. A deployment answers active once the instance serves it, so run the Scraper right away; an error with code not_served_yet means it is installed but not served yet, so call get_build again after a few seconds.
 
 Example, hn-top.ts:
 
 \`\`\`ts
 ${scraperExample}\`\`\`
 
-More: https://scwrap.dev/deploy/one-file and https://scwrap.dev/domain/scraper
+More: https://scwrap.dev/deploy/cli and https://scwrap.dev/domain/scraper
 `;

@@ -11,7 +11,7 @@ Scwrap is one place to write, deploy and operate scrapers. Every Scraper has the
 flowchart TB
     D["Definition<br/>input, output, errors"]:::scraper -->|implemented by| I["Implementation<br/>an Effect Layer that lists its Capabilities"]:::scraper
     I -->|released as| R["Release<br/>provides every Capability"]:::scraper
-    R -->|pnpm scwrap deploy| W["Instance<br/>Workers, Release sandboxes, R2"]:::host
+    R -->|build and install a Collection| W["Instance<br/>Workers, Release sandboxes, R2"]:::host
     W --> C["Client · HTTPS · MCP"]:::infra
     classDef scraper fill:#f3e8ff,stroke:#9333ea,color:#3b0764
     classDef host fill:#dcfce7,stroke:#16a34a,color:#052e16
@@ -26,7 +26,7 @@ One Definition can have several Implementations, such as an official API and a b
 
 - **Native Effect first.** Use `effect/rpc`, `effect/persistence`, `effect/ai`, `effect/cli`, Workflow, `Schedule` and `Schema.TaggedError` before writing an abstraction. Scwrap builds only what Effect and its ecosystem lack: the `ProxiedHttpClient`, `Browser` and `TextCaptchaSolver` ports, their providers, and the instance runtime.
 - **Everything is pluggable.** Storage and execution stay out of Scraper packages. The domain SDK is platform-neutral, so a Scraper runs the same in a test, a script or an instance.
-- **Everything is declared.** An instance's infrastructure is the `ScwrapInstance` Stack. Its Scrapers are the Releases of the catalogs deployed to it, one catalog module per repository.
+- **Everything is declared.** An instance's infrastructure is the `ScwrapInstance` Stack. Each repository exports its Collections from `index.ts`.
 - **Failures are typed.** Each Scraper declares its errors. Shared errors are the ones a caller can react to: retry on `RateLimited`, stop on `Blocked`, repair on `SchemaDrift`.
 
 ## Non-goals

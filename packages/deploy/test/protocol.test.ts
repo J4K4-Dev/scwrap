@@ -4,10 +4,35 @@ import { Effect, Schema } from "effect";
 import packageJson from "../package.json" with { type: "json" };
 import {
   Artifact,
+  ConnectionSecret,
   DeploymentCommand,
   digest,
   effectVersion,
 } from "../src/protocol.js";
+
+it("accepts only a dashboard HTTPS origin for Surfsky", () => {
+  const decode = Schema.decodeUnknownSync(ConnectionSecret.surfsky);
+  const key = "fixture";
+  const origin = "https://de-1.api.surfsky.io";
+
+  expect(decode({ key, url: `${origin}/` })).toEqual({ key, url: origin });
+
+  for (const url of [
+    undefined,
+    "http://api.surfsky.io",
+    "https://surfsky.io",
+    "https://user@api.surfsky.io",
+    "https://other.test/api.surfsky.io",
+    `${origin}.example.org`,
+    `${origin}:443`,
+    `${origin}/scrape`,
+    `${origin}/..`,
+    `${origin}?query`,
+    `${origin}#fragment`,
+  ]) {
+    expect(() => decode({ key, url })).toThrow();
+  }
+});
 
 const worker = {
   code: "export const revision = 'v1';",

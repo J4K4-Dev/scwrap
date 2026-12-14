@@ -1,51 +1,35 @@
 ---
-title: Use an existing instance
-description: Deploy a Collection without Cloudflare credentials or maintain an older one-file Cloud Build.
+title: Migrate a standalone Scraper
+description: Package a single Worker in a Collection, move callers to its installed path and keep the old Release available for rollback.
 ---
 
-Use [scwrap-template](https://github.com/J4K4-Dev/scwrap-template) even for one scraper. [Build the Collection](../getting-started/your-first-scraper.md#build-the-collection), then [register the repository and deploy](../getting-started/installation.md#deploy) with your instance admin. You need no Cloudflare credentials or Alchemy stage.
+Cloud Build has been removed. Even for one file, build a Collection in your repository or on a GitHub Actions runner. The instance installs the finished package. **Installing `examples/quotes` leaves `quotes` and its rollback history under the original ID.** No caller switches automatically.
 
-> [!IMPORTANT]
-> The rest of this page covers **deprecated Cloud Build**, still available in 0.19.0. It deploys `quotes` as a standalone Release, separate from `examples/quotes`. Its import restrictions apply to instance builds.
+> [!WARNING]
+> **Save missing source before upgrading the instance or CLI.** If the only copy is on the old instance, use its matching CLI to retrieve it, for example `pnpm exec scwrap source quotes --out ./saved-quotes`. Check that you have all the files and revisions you need. The new CLI, HTTP API and MCP server no longer retrieve source. See the [Alchemy upgrade precautions](../getting-started/installation.md#upgrading-and-removing) before changing the Stack.
 
-## Check it
+## Package the Worker
 
-Set `SCWRAP_INSTANCE_URL` and `SCWRAP_INSTANCE_TOKEN` [in your environment](cli.md#connecting-to-an-instance). Check the installed names and send the source for a build without deploying it:
+Start with [scwrap-template](https://github.com/J4K4-Dev/scwrap-template). Put your Worker in `scrapers/quotes.ts` with its [Release](releases.md#deployment-worker) as the default export and `module: import.meta.url`. Include its local imports and declare its dependencies in the project. Replace the template's `index.ts` with:
+
+```ts
+import { Collection } from "@scwrap/deploy";
+import quotes from "./scrapers/quotes.ts";
+
+export const examples = Collection.make("examples", [quotes]);
+```
+
+Choose a free Collection name and a new installation name for this migration. If you're updating an existing installation, keep all the Workers you want to retain in `index.ts`: each install replaces the entire package.
 
 ```sh
-pnpm exec scwrap deployments
-pnpm exec scwrap check scrapers/quotes.ts
+pnpm typecheck
+pnpm exec scwrap build --out bundle.scwrap
 ```
 
-The instance reports type errors against its own SDKs, including missing services. A successful check prints a build ID.
+An [admin](cli.md#connecting-to-an-instance) can run `pnpm exec scwrap install ./bundle.scwrap --name my-source`. Alternatively, [register the repository and deploy through the Action](../getting-started/installation.md#deploy). Neither route needs Cloudflare credentials. If the CLI reports `pending`, check `pnpm exec scwrap deployments get <deploymentId>` before proceeding.
 
-## Deploy it
+## Move callers explicitly
 
-Every user can update every scraper. If `quotes` already exists, choose a different ID in `Scraper.make` and check again before deploying. To install the exact build you checked, substitute its ID:
-
-```sh
-pnpm exec scwrap builds deploy "$BUILD_ID"
-```
-
-Wait for `active`, then run `pnpm exec scwrap run --input '{"maxPages":2}' quotes`. For a direct build and deploy, see [scwrap deploy](cli.md#scwrap-deploy).
-
-## What the file may import
-
-`effect`, its subpaths, and the eight SDKs: `@scwrap/domain`, `@scwrap/deploy`, `@scwrap/browser`, `@scwrap/platform-apify`, `@scwrap/captcha-templates`, `@scwrap/ai-cloudflare`, `@scwrap/firecrawl` and `@scwrap/client`, with their subpaths. Beyond those, the instance installs a curated list of npm packages at one pinned version each, today `cheerio` 1.2.0 for parsing HTML ([What a build checks](../instance/deployment-service.md#builds)); pin the same version in your own `package.json` so your tests run against it. The file may also import other `.ts` files of your own by relative path, and packages of your workspace whose `types` point at `.ts` source: the CLI sends those files along and rewrites a workspace package import to a relative one ([What the CLI sends](cli.md#what-the-cli-sends)). Any other package fails the build:
-
-```text
-quotes.ts failed to build:
-Imports jpeg-js. A Scraper built on the instance imports only effect, the @scwrap SDKs (…), the curated packages (cheerio 1.2.0) and its own files.
-```
-
-The Worker release rules apply as well: an Effect subpath that `scwrap-sdk.mjs` does not share fails the build ([Supported Effect imports](how-releases-are-built.md#supported-effect-imports)).
-
-## Testing it
-
-Export the Definition and Implementation and import them from a [test with FakeSite](../domain/testing.md).
-
-## Source
-
-- [client.ts](../../packages/deploy/src/client.ts): `collectSource`, the files the CLI sends, and the build polling
-- [cli.ts](../../packages/deploy/src/cli.ts): `check` and `deploy <file>`
-- [build-check.ts](../../packages/platform-cloudflare/src/build-check.ts): the import check, the typecheck and the bundle on the instance
+1. If the Worker uses [settings](../instance/credentials.md#settings), add an entry for `examples/quotes` while keeping the original. [Run the new path](../getting-started/installation.md#call-the-scraper) and compare its results with the standalone Release.
+2. Update clients, schedules and [MCP agents](../instance/mcp.md#deploy-tools) to use `examples/quotes`. In HTTP URLs use `examples%2Fquotes`. Keep the standalone Release until callers have switched.
+3. To switch back, point callers at `quotes`. If you removed it, use [standalone rollback](cli.md#scwrap-rollback) with that original name and a retained revision. `scwrap install --rollback my-source` restores a **previous package** of the installation, if one exists. It cannot restore or rename `quotes`.

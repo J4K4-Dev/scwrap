@@ -19,7 +19,7 @@ export const connectionSession = (
       Effect.tryPromise(() => opened.session.close()).pipe(
         Effect.tapError(() =>
           Effect.logError(
-            `The connection could not close a ${provider} session; its timeout remains active`
+            `The connection could not close a ${provider} session`
           )
         ),
         Effect.ignore

@@ -2,10 +2,6 @@ export { checkDedicatedAccount } from "./instance-account.js";
 
 export { instanceRequest } from "./instance-api.js";
 
-export { Toolchains } from "./instance-build-box.js";
-
-export { default as InstanceBuilder } from "./instance-builder.js";
-
 export {
   InstanceContainer,
   instanceContainerProvider,
@@ -31,13 +27,6 @@ export {
   instanceSecretProvider,
 } from "./instance-secret.js";
 
-export {
-  buildToolchainArchive,
-  InstanceToolchain,
-  instanceToolchainDigest,
-  instanceToolchainProvider,
-} from "./instance-toolchain.js";
-
 export { instanceTraces } from "./instance-traces.js";
 
 export {
@@ -49,3 +38,5 @@ export {
 } from "./instance-worker.js";
 
 export { platformFromSource } from "./platform-source.js";
+
+export { retiredBuildProviders } from "./retired-builds.js";

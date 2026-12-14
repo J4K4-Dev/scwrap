@@ -9,6 +9,8 @@ A browser Implementation requires `Browser`, or `Browser<Country>` when it opens
 | --- | --- | --- | --- |
 | [`browserRun`](#browserrun) | `@scwrap/browser/browser-run` | A Worker release | No location: `Browser` only. |
 | [`browserUse`](#browseruse) | `@scwrap/browser/browser-use` | A Worker release | Every country. |
+| [`surfsky`](#surfsky-and-oxylabsbrowser) | `@scwrap/browser/surfsky` | A Worker release | No location, DE or US. |
+| [`oxylabsBrowser`](#surfsky-and-oxylabsbrowser) | `@scwrap/browser/oxylabs-browser` | A Worker release | No location, DE or US. |
 | [`nodeBrowser`](#nodebrowser) | `@scwrap/browser/node` | Node: tests and scripts | No location. |
 | [`playwrightBrowser`](#playwrightbrowser) | `@scwrap/browser` | Wherever its connection works | The countries you name. |
 
@@ -75,6 +77,12 @@ browserUse({ timeoutMinutes: 5 })
 ```
 
 `timeoutMinutes` is a whole number from 1 to 240, the range Browser Use accepts; on an instance the front desk refuses any other value, and the open fails with `BrowserError`. A longer session timeout does not make a Run longer: the Run still ends at its maximum duration, 10 minutes unless the Release sets [`maxRunDuration`](../deploy/releases.md#deployment-worker), at most 14, and ending it closes the page's scope and stops the session ([Run duration](../instance/http-api.md#run-duration)). The session timeout only bounds a session that nobody managed to stop.
+
+## surfsky and oxylabsBrowser
+
+Set `services` to `surfsky()` or `oxylabsBrowser({ connection: "research" })` after [connecting the provider](../instance/credentials.md#connections). Keep `Browser.open`, `Browser.openIn` and the page operations in the Scraper. The location requests an exit country. The Surfsky API region only chooses where the browser runs.
+
+The front desk registers each one-time Surfsky profile with the Run owner before attachment and explicitly stops it on close. If the sandbox disappears, the owner retries failed stops. Keep the connection available until cleanup finishes. Surfsky idle expiry gives no hard deadline. Oxylabs uses the lifetime of the CDP connection and has no separate stop call here. Local Worker fixtures cover both adapters, not live exit locations, provider cleanup after a network failure or billing.
 
 ## nodeBrowser
 

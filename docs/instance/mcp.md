@@ -1,9 +1,9 @@
 ---
 title: MCP server
-description: Every instance serves one MCP server at /mcp. Every user's token lists Scrapers, reads their schemas and source, runs them and reads the items, checks, deploys, removes and rolls back every Scraper, reads deployment state, manages the instance's provider connections and their own tokens.
+description: Discover and run Scrapers, inspect deployments and manage connections and tokens through the instance's MCP server.
 ---
 
-An instance serves one [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`. It gives an AI agent the same abilities as the HTTP API and the deployment service, as tools. Every agent connects to the same URL; which Scrapers it reaches follows the user of its token ([Who sees which tools](#who-sees-which-tools)).
+An instance serves one [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`. Agents can discover and run installed Scrapers. To change one, [work in its repository](#deploy-tools). Every agent connects to the same URL; which Scrapers it reaches follows the user of its token ([Who sees which tools](#who-sees-which-tools)).
 
 ## Connect
 
@@ -29,21 +29,13 @@ Give each agent its own token with `create_token`, such as `christof/hermes`, so
 | --- | --- | --- | --- |
 | `list_scrapers` | Lists the installed Release identities and the generation. | Yes | Run |
 | `get_scraper` | Returns what [`GET /scrapers/<id>`](http-api.md#get-scrapers-lt-id-gt) does: one Release's identity, when it was deployed, the input, output and error JSON Schemas of its Definition and its maximum Run duration. | Yes | Run |
-| `get_scraper_source` | Returns what [`GET /scrapers/<id>/source`](http-api.md#get-scrapers-lt-id-gt-source) does: the files a Release was built from, the installed one or one by `digest`, and the Releases whose source is kept. | Yes | Run |
 | `run_scraper` | Runs a Scraper and returns its result record with the first page of items; `scwrap run` does the same from a terminal. | No | Run |
 | `get_run` | Returns a result record by `resultId`. | Yes | Run |
 | `list_runs` | Lists one Scraper's result records, newest first, up to 50 per page. | Yes | Run |
 | `get_run_items` | Returns one page of a finished result's items. | Yes | Run |
-| `get_authoring_guide` | Explains [Cloud Build imports](../deploy/one-file.md#what-the-file-may-import), Capabilities, [connections](credentials.md#connections) and how to write a Worker like [`hn-top.ts`](https://github.com/J4K4-Dev/scwrap-template/blob/main/scrapers/hn-top.ts). | Yes | Deploy |
-| `check_scraper` | Typechecks and bundles a Scraper on the instance, without deploying it. | Yes | Deploy |
-| `deploy_build` | Deploys a passed build by its `buildId`, through [`POST /builds/<buildId>/deploy`](deployment-service.md#routes), without building it again, as `scwrap builds deploy` does. | No, idempotent | Deploy |
-| `deploy_batch` | Deploys passed `check_scraper` builds together through [`POST /builds/batch`](deployment-service.md#batch-activation). Pass their `buildIds` and a new `batchId`. Reuse the same arguments on retry. Poll `get_deployment` if pending. | No, idempotent | Deploy |
-| `deploy_scraper` | Builds a Scraper like `check_scraper` and deploys the Release it built. | No, idempotent | Deploy |
-| `get_build` | Reads a build by `buildId`. | Yes | Deploy |
-| `get_build_log` | Returns what [`GET /builds/<buildId>/log`](deployment-service.md#reading-builds) does: a build's steps with their seconds, the bundler's output, why a broken build stopped, and its diagnostics. | Yes | Deploy |
-| `list_builds` | Returns what [`GET /builds`](deployment-service.md#reading-builds) does: the token's recent builds, newest first, with status, entry, files and Scraper. | Yes | Deploy |
-| `remove_scraper` | Removes an installed Release, as `scwrap remove` does. | No | Deploy |
-| `rollback_scraper` | Reinstalls a replaced Release, the latest or the latest with a `revision` ([Rolling back](deployment-service.md#rolling-back)). | No | Deploy |
+| `get_authoring_guide` | Explains how to write a Worker and package it in a [Collection](../deploy/cli.md#collections-and-bundles). | Yes | Deploy |
+| `remove_scraper` | Removes a standalone Release, as `scwrap remove` does. | No | Deploy |
+| `rollback_scraper` | Reinstalls a replaced standalone Release, the latest or the latest with a `revision` ([Rolling back](deployment-service.md#rolling-back)). | No | Deploy |
 | `list_deployments` | Returns what [`GET /deployments?include=deployed,runs`](deployment-service.md#routes) does: the generation, the installed Releases with when and by whom each was deployed, the pending deployment and the active Runs. | Yes | Deploy |
 | `get_deployment` | Returns what [`GET /deployments/<deploymentId>`](deployment-service.md#routes) does, as `scwrap deployments get` prints it: one deployment's status. | Yes | Deploy |
 | `list_connections` | Returns what [`GET /connections`](deployment-service.md#routes) does: the connections the token's Releases can use, each with whether it holds a key (`keySet`) and since when (`keySetAt`), never the key. | Yes | Deploy |
@@ -127,17 +119,6 @@ To compare two Runs, call `get_run` once for each `resultId` and compare failure
 
 Returns `{ runs, nextCursor }`: the result records with status, `count`, `startedAt` and `endedAt`, newest first. `nextCursor` is `null` on the last page. Results are deleted when the instance's retention runs out, 30 days after they were written by default; the tool's description states the instance's value ([Exporting results](http-api.md#exporting-results)).
 
-### get_scraper_source
-
-| Parameter | Meaning |
-| --- | --- |
-| `scraperId` | The Scraper's ID. |
-| `digest` | Optional. The Release to read, from the answer's `releases`, from `deployment_history`, or from a result record's `digest`. Without it, the installed Release, or the newest kept one of a removed Scraper. |
-
-Returns the `files` and `entry` exactly as the build that deployed the Release received them, with the Release's identity, who deployed it and `releases`, every Release of the Scraper whose source the instance keeps, newest first. To fix a Scraper, read its source, change the files and pass them to `check_scraper`, then `deploy_build`. A Release deployed before the instance kept sources fails with `source_not_found` (404) until it is deployed again ([`GET /scrapers/<id>/source`](http-api.md#get-scrapers-lt-id-gt-source)).
-
-It reads the kept source of any Scraper, installed or removed.
-
 ### get_run_items
 
 | Parameter | Meaning |
@@ -164,24 +145,24 @@ A cursor is the number of items before the page, as a string. A stored result ne
 
 ### Deploy tools
 
-The build tools use deprecated Cloud Build for standalone Releases. Deploy [Collections](../getting-started/installation.md#deploy) from the repository instead.
+MCP no longer retrieves source, accepts files or exposes build jobs. [Save any missing source before upgrading](../deploy/one-file.md). Refresh the client's tool list and replace agent workflows that submit files or poll build IDs:
 
-Each tool calls the instance's deployment route in process and answers its body, so the answers, the checks and the guarantees are the same as for the CLI. `remove_scraper` and `rollback_scraper` read the generation and send the command to `POST /deployments`. The build tools call [`/builds`](deployment-service.md#builds) and answer its build status:
+1. Read `get_authoring_guide` and `list_connections`. Edit the Worker in the repository and include it in a Collection exported by `index.ts`.
+2. Run `pnpm typecheck` and `pnpm exec scwrap build --out bundle.scwrap` there. If you have only MCP access, hand the change to someone with repository access.
+3. Use the [GitHub Action](../deploy/cli.md#in-ci) or have an admin install the prebuilt package with `scwrap install ./bundle.scwrap --name my-source`. Never put the repository deploy token in the MCP client.
+4. Verify the installed path with `list_scrapers`, then call `get_scraper` and `run_scraper` with that path. `examples/quotes` is distinct from `quotes`. [Update callers explicitly](../deploy/one-file.md#move-callers-explicitly).
+
+For a Collection rollback, ask an admin to run `scwrap install --rollback my-source`. The standalone tools below use the original plain ID. If a command returns `pending`, follow `get_deployment` with its `deploymentId`.
 
 | Parameter | Meaning |
 | --- | --- |
-| `files` | The source, by relative `.ts` path: the Release file, whose default export is `Deployment.worker({ ... })`, and every local file it imports by relative path. Up to 100 files and 1 MiB. |
-| `entry` | The Release file. Optional for one file; needed for several. |
-| `force` | `deploy_scraper`, `deploy_build`, `deploy_batch`, `remove_scraper` and `rollback_scraper`. `true` stops the instance's active Runs first ([Forcing a deploy](deployment-service.md#forcing-a-deploy)). |
+| `force` | `remove_scraper` and `rollback_scraper`. `true` stops the instance's active Runs first ([Forcing a deploy](deployment-service.md#forcing-a-deploy)). |
 | `scraperId` | `remove_scraper` and `rollback_scraper`. The Scraper's plain name, such as `earthquakes`. |
 | `name`, `user` | `add_user`, `create_token` and `revoke_token`. The user or token name. `add_user` also takes `admin: true`. `create_token` and `revoke_token` take `user` for an admin acting on someone else. |
 | `revision` | `rollback_scraper` only. Optional. The revision to reinstall. |
 | `provider`, `name` | `create_connection` and `remove_connection`. The connection; `create_connection` takes `default`, then `default-2`, … without a name. |
 | `settings` | `create_connection` only. Optional. The provider's values besides the key, as `--set` takes them: `url` for a self-hosted Firecrawl, `account` for `workers-ai`, `groups`, `hostname` or `port` for `apify-proxy`. A `key` is refused. |
-| `limit` | `list_builds` only. Optional. How many builds, 1 to 100; 20 unless given. |
 | `deploymentId` | `remove_scraper` and `rollback_scraper`. Optional. A repeated call with the same ID returns that deployment instead of sending the command again. Without it the tool derives one from the Scraper and the current generation, so a repeat after the command took effect is a new command. |
-
-A build waits up to 20 seconds. A warm build takes about 10 seconds and a cold one up to a minute, so a cold build answers `running`. While its `status` is `running`, or a `deployment` is `pending`, call `get_build` with its `buildId`: a running deploying build deploys on the first `get_build` that sees it pass. A `failed` build carries the TypeScript diagnostics in `diagnostics`. `get_build_log` shows which step a running build is on and where a broken one stopped, and `list_builds` lists recent builds with their status. An error with code `unavailable` means the build service failed, not the source; submit the same files again to start a new build. A deployment answers `active` once the release Worker serves it, so the Scraper runs right away; an error with code `not_served_yet` means it is installed but not served yet, so call `get_build` again after a few seconds. Calling `deploy_scraper` again with the same files returns the same build and deploys it once. To deploy exactly what was checked, call `deploy_build` with the `buildId` of the passed `check_scraper` build.
 
 ## Errors
 
@@ -204,7 +185,7 @@ The tests read the routes tables of the [HTTP API](http-api.md#routes) and the [
 
 ## How it is built
 
-The controller Worker, which owns the hostname, serves `/mcp`. It checks the bearer against the admin token and the users table. Every token gets the deploy and user tools, which call the controller's deployment, build, user and token routes in process. The controller adds the run tools it lists from the release Worker, and forwards each run tool call there with the caller's own bearer, so the release Worker checks that token as it checks any run call.
+The controller Worker, which owns the hostname, serves `/mcp`. It checks the bearer against the admin token and the users table. Every token gets the deploy and user tools, which call the controller's deployment, user and token routes in process. The controller adds the run tools it lists from the release Worker, and forwards each run tool call there with the caller's own bearer, so the release Worker checks that token as it checks any run call.
 
 The release Worker never holds a token, only digests, nor the Cloudflare token, and it has no binding to the controller. Neither server has a catalog or state of its own, so MCP and HTTP cannot disagree.
 
@@ -216,4 +197,4 @@ A `2025-11-25` session keeps no state on the instance. Its `Mcp-Session-Id` hold
 
 - [controller-mcp.ts](../../packages/platform-cloudflare/src/controller-mcp.ts): `/mcp` on the controller Worker, the deploy tools and the forwarding of the run tools
 - [instance-mcp.ts](../../packages/platform-cloudflare/src/instance-mcp.ts): the run tools on the release Worker and the transport both share
-- [instance-mcp.test.ts](../../packages/platform-cloudflare/test/instance-mcp.test.ts), [build-route.test.ts](../../packages/platform-cloudflare/test/build-route.test.ts)
+- [instance-mcp.test.ts](../../packages/platform-cloudflare/test/instance-mcp.test.ts)

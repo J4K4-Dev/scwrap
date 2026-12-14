@@ -9,6 +9,7 @@ import {
 import type {
   ClientRequest,
   OutgoingHttpHeaders,
+  RequestOptions,
   ServerResponse,
 } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -66,6 +67,38 @@ const forwardedHeaders = (incoming: IncomingMessage) => {
 const basic = (proxy: URL) =>
   `Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString("base64")}`;
 
+const proxyReasons = [
+  "Restricted target",
+  "User authentication failed",
+  "Traffic limit reached",
+  "Unsupported parameters were used",
+  "Session failed",
+  "Exit node not found",
+  "Request timed out",
+  "Unable to reach the target",
+  "Invalid HTTP response received",
+  "Invalid response received",
+  "Client disconnected",
+];
+
+class ProxyResponseError extends Error {
+  readonly status: number;
+  readonly reason: string | undefined;
+
+  constructor(response: IncomingMessage) {
+    const status = response.statusCode ?? 502;
+    const description = headerOf(response, "x-error-description") ?? "";
+    const reason = proxyReasons.find((label) => description.startsWith(label));
+
+    super(
+      `Proxy answered HTTP ${status}${reason === undefined ? "" : `: ${reason}`}`
+    );
+    this.name = "ProxyResponseError";
+    this.status = status;
+    this.reason = reason;
+  }
+}
+
 const timingOut = (request: ClientRequest, what: string) => {
   request.once("timeout", () => {
     request.destroy(new Error(`${what} timed out`));
@@ -74,11 +107,16 @@ const timingOut = (request: ClientRequest, what: string) => {
   return request;
 };
 
+const proxyRequest = (proxy: URL, options: RequestOptions) =>
+  proxy.protocol === "https:"
+    ? httpsRequest({ ...options, servername: proxy.hostname })
+    : httpRequest(options);
+
 const tunnel = async (proxy: URL, host: string, port: string) => {
   const authority = `${host}:${port}`;
 
   const connecting = timingOut(
-    httpRequest({
+    proxyRequest(proxy, {
       headers: { host: authority, "proxy-authorization": basic(proxy) },
       host: proxy.hostname,
       method: "CONNECT",
@@ -101,9 +139,7 @@ const tunnel = async (proxy: URL, host: string, port: string) => {
   if (response.statusCode !== 200) {
     socket.destroy();
 
-    throw new Error(
-      `Proxy refused the tunnel to ${authority} with HTTP ${response.statusCode ?? 0}`
-    );
+    throw new ProxyResponseError(response);
   }
 
   return socket;
@@ -124,7 +160,7 @@ const upstream = async (
   ca: string | undefined
 ) => {
   if (target.protocol === "http:") {
-    return httpRequest({
+    return proxyRequest(proxy, {
       headers: { ...headers, "proxy-authorization": basic(proxy) },
       host: proxy.hostname,
       method,
@@ -187,6 +223,17 @@ const relay = async (
     throw new TypeError(`Request to ${target.host} got no response`);
   }
 
+  if (
+    target.protocol === "http:" &&
+    headerOf(incoming, relayHeader.provider) === "oxylabs-residential" &&
+    (response.statusCode === 407 ||
+      ((response.statusCode ?? 0) >= 400 &&
+        headerOf(response, "x-error-description") !== undefined))
+  ) {
+    response.destroy();
+    throw new ProxyResponseError(response);
+  }
+
   const answered = Object.entries(response.headers).flatMap(([name, value]) =>
     hopByHop.has(name) || value === undefined
       ? []
@@ -225,6 +272,14 @@ const serve = async (
       outgoing.destroy();
 
       return;
+    }
+
+    if (error instanceof ProxyResponseError) {
+      outgoing.setHeader(relayHeader.proxyStatus, error.status);
+
+      if (error.reason !== undefined) {
+        outgoing.setHeader(relayHeader.proxyReason, error.reason);
+      }
     }
 
     outgoing.writeHead(502, {

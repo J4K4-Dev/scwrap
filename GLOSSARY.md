@@ -42,17 +42,17 @@ Scwrap ("scraper wrapper") is one way to write scrapers with Effect. Each Scrape
 
 **Collection**: A named tree of Workers and optional Folders exported from `index.ts`. A bundle contains all the exported Collections. Installing it replaces one Installation, removing omitted paths.
 
+**Installation**: A named set of Collections deployed together from one prebuilt package. Its name selects what to update or roll back. Only Collection and Folder names and the Scraper's tag appear in the installed path.
+
 **Scraper ID**: The Definition's tag, such as `hn-top`. For a Worker in a Collection, callers use its full installed path, such as `examples/news/hn-top`. _Avoid_: Slug, handle
 
 **Release**: One immutable build of one Scraper installed on an Instance, identified by scraper ID, a chosen revision label and the digest of its Worker module. Declared with `Deployment.worker`. _Avoid_: Scraper deployment, version, artifact
 
 **Generation**: The Instance's opaque identity of its whole installed set, the platform plus every Release. A deploy names the generation it expects and fails with 409 when another deploy got there first. _Avoid_: Version, revision
 
-**Rollback**: A deploy that reinstalls a Release identity or a platform that a later deploy replaced, from the artifacts the Instance keeps by digest, without a rebuild: `scwrap rollback` and `scwrap platform rollback`. It lasts until the next deploy of the same Scraper or platform. _Avoid_: Revert, undo, downgrade
+**Rollback**: A deploy that restores a previous Installation (`scwrap install --rollback`), standalone Release (`scwrap rollback`) or platform (`scwrap platform rollback`) without a rebuild. _Avoid_: Revert, undo, downgrade
 
 **SDK contract**: The names `scwrap-sdk.mjs` exports, which every installed Worker module imports at load time. Listed in `sdk-contract.json`; a name is deprecated for one `@scwrap/deploy` version before it is removed, and the Instance refuses a deploy that would leave a Release importing a missing name. _Avoid_: Shared exports, SDK surface
-
-**Curated package**: An npm package other than `effect` and the SDKs that a Scraper built on the Instance may import, at the one version the Instance's build toolchain pins. Listed in `curatedBuildPackages`; today only `cheerio`. Any other package fails the build. _Avoid_: Allowed dependency, extra package
 
 **Runner**: The release Worker's Durable Object class. Its objects are the Instance's Run owners, `run-<resultId>`, and its idempotency keepers, `idempotency-<hash>`, which hold an Idempotency key's first Run. _Avoid_: Worker, sandbox
 

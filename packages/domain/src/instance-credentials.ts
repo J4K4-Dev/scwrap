@@ -1,7 +1,17 @@
 import type { BrowserOpenOptions } from "./connection.js";
 import type { ProxyRoute } from "./proxied-http-client.js";
 
-export type FrontDeskBrowserProvider = "browser-run" | "browser-use";
+export type FrontDeskBrowserProvider =
+  | "browser-run"
+  | "browser-use"
+  | "oxylabs-browser"
+  | "surfsky";
+
+export type ManagedProvider =
+  | "surfsky"
+  | "scraperapi"
+  | "oxylabs-web"
+  | "oxylabs-scraper";
 
 export interface FrontDeskBrowserSession {
   readonly fetch: (
@@ -17,10 +27,16 @@ export interface FrontDeskBrowser {
 }
 
 export interface InstanceCredentialsService {
+  readonly managedFetch: (
+    provider: ManagedProvider,
+    connection: string,
+    request: Request
+  ) => Promise<Response>;
   readonly proxyFetch: (
     connection: string,
     request: Request,
-    route: ProxyRoute
+    route: ProxyRoute,
+    provider?: "apify-proxy" | "oxylabs-residential"
   ) => Promise<Response>;
   readonly browserOpen: (
     provider: FrontDeskBrowserProvider,

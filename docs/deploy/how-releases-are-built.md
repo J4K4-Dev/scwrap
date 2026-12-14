@@ -3,7 +3,7 @@ title: How Releases are built
 description: A Release is bundled into one small module that shares a single copy of Effect with the instance, and is identified by the digest of its bytes.
 ---
 
-[scwrap build](./cli.md#collections-and-bundles) bundles each Release into an **artifact** (code and digest) and packages the Collection paths and artifacts locally. The deprecated `scwrap deploy` still sends source to the [instance](../instance/deployment-service.md#builds) for Cloud Build.
+[scwrap build](./cli.md#collections-and-bundles) bundles each Release into an **artifact** (code and digest) and packages the Collection paths and artifacts locally.
 
 You rarely need this to write a Scraper. You need it when a build fails with a message about Effect, or when you wonder why a Release is only a few kilobytes.
 
@@ -65,7 +65,7 @@ An installed Release imports its names from the platform's `scwrap-sdk.mjs` when
 
 A name leaves in two versions:
 
-1. **Deprecate it.** Add it to `deprecated` with the package's current version and keep exporting it. Publish that version. A build warns about every Release that imports it, and `scwrap deploy` prints the warning.
+1. **Deprecate it.** Add it to `deprecated` with the package's current version and keep exporting it. Publish that version. `prepare` reports deprecated imports for each Release.
 2. **Remove it** in a later version: drop it from `exports` and `deprecated` and add it to `removed`. The test refuses a removal whose deprecating version is not older than its removing version.
 
 Adding a name only adds it to `exports`. Effect's own exports are part of the contract too, so an Effect upgrade that drops a name follows the same two steps.
@@ -84,11 +84,11 @@ An artifact's `digest` is the SHA-256 of its module's exact bytes.
 
 The digest is the Release's real identity:
 
-- The same source built twice gives the same digest, and `scwrap deploy --changed` skips it.
+- The same source built twice gives the same digest.
 - Any change to the Scraper's code, or to a dependency that is bundled in, gives a new digest.
 - Every result record carries the digest of the Release that produced it.
 
-`revision` is the label people read. The digest is what `--changed` compares.
+`revision` is the label people read. The digest identifies the bundled code.
 
 ## Versions an instance accepts
 

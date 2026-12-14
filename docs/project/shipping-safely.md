@@ -3,15 +3,15 @@ title: Shipping safely
 description: Run the gate, push to main, and change a live instance only with the owner's approval.
 ---
 
-This page covers the Scwrap repository itself. Code reaches its `main` after the checks pass. Every push to `main` then deploys the docs site at `https://scwrap.dev`, the maintainer's production instance and every Release of this repository's catalog that changed; Releases other repositories deployed to the instance stay installed. There are no pull requests. A copy of the repository that deploys its own instance keeps the gate and gives the deploy job its credentials as repository secrets ([Infrastructure](../instance/infrastructure.md#in-ci)).
+This page covers the Scwrap repository itself. Code reaches its `main` after the checks pass. Every push to `main` then deploys the docs site at `https://scwrap.dev`, the maintainer's production instance and this repository's `scwrap` Collection; Releases other repositories deployed to the instance stay installed. There are no pull requests. A copy of the repository that deploys its own instance keeps the gate and gives the deploy job its credentials as repository secrets ([Infrastructure](../instance/infrastructure.md#in-ci)).
 
 ```mermaid
 flowchart TB
     A["Local gate<br/>check, test, build"]:::core --> B["Push to main"]:::infra
     B --> C["CI: lint, typecheck, build"]:::infra
     C --> D["CI: tests"]:::infra
-    D --> E["Deploy production<br/>docs, Stack, then changed Releases"]:::host
-    E --> F["Check the deployed catalog<br/>and run kitchen-sink"]:::host
+    D --> E["Deploy production<br/>docs, Stack, then the scwrap Collection"]:::host
+    E --> F["Check the deployed catalog<br/>and run scwrap/kitchen-sink"]:::host
     classDef core fill:#dbeafe,stroke:#2563eb,color:#172554
     classDef host fill:#dcfce7,stroke:#16a34a,color:#052e16
     classDef infra fill:#ffedd5,stroke:#ea580c,color:#431407
@@ -45,7 +45,7 @@ Lefthook runs `pnpm check` and `pnpm test` before every commit, and the changese
 | --- | --- |
 | Lint, typecheck, and build | `pnpm turbo run check build`, `pnpm scwrap --help`, and the `@scwrap/deploy` and `@scwrap/infra` tests. It archives the build outputs. |
 | Test | Two parallel suites alongside the build job, each building its own prerequisites: Captcha (`@scwrap/captcha-templates`) and Other packages. |
-| Deploy production | Waits for every job above. Deploys the docs site, the `ScwrapDocs/production` Stack ([The docs site](../instance/infrastructure.md#the-docs-site)), then the `ScwrapInstance/production` Stack, up to four attempts 20, 40 and 60 seconds apart, then runs `pnpm scwrap deploy --changed` for the catalog, then checks the deployed catalog, then runs the [`kitchen-sink`](../catalog/scrapers.md#kitchen-sink) Scraper with its default checks and fails when one of them fails, printing every check. It keeps the journal as a workflow artifact. |
+| Deploy production | Waits for every job above. Deploys the docs site, the `ScwrapDocs/production` Stack ([The docs site](../instance/infrastructure.md#the-docs-site)), then the `ScwrapInstance/production` Stack, up to four attempts 20, 40 and 60 seconds apart, then installs the prebuilt `scwrap` Collection, then checks the deployed catalog, then runs the [`scwrap/kitchen-sink`](../catalog/scrapers.md#kitchen-sink) Scraper with its default checks and fails when one of them fails, printing every check. |
 
 The first two jobs hold no credentials. The deploy job reads the production document from OpenBao through GitHub OIDC ([Infrastructure](../instance/infrastructure.md#using-openbao)).
 
@@ -105,7 +105,7 @@ Callers depend on the [HTTP API](../instance/http-api.md) and the result record 
 | Code and tests in this repository's existing packages, docs, glossary terms | Within the requested scope. |
 | A new package, dependency, pin, vendor or credential, or a weaker check | Owner sign-off. |
 | A push to `main` | Owner sign-off. It includes the automatic production deploy. |
-| A Release deployed by hand with `pnpm scwrap deploy` | Owner sign-off naming the instance and the Releases. |
+| A package installed by hand with `pnpm scwrap install` | Owner sign-off naming the instance and the Releases. |
 | Instance infrastructure, a new instance, tokens or OpenBao documents | Owner sign-off naming the instance and its hostname. |
 
 > [!WARNING]
@@ -115,7 +115,7 @@ Callers depend on the [HTTP API](../instance/http-api.md) and the result record 
 
 CI deploys production. Deploy by hand only for another instance, or when the owner asks.
 
-- **Releases:** build, run `pnpm scwrap deploy <scraper-id>`, then `pnpm scwrap retry` with the journal it printed until every Release is `active` ([The scwrap CLI](../deploy/cli.md)).
+- **Collections:** from the directory containing `index.ts`, run `pnpm exec scwrap build --out bundle.scwrap`. An admin [installs the package](../deploy/cli.md#collections-and-bundles) under the intended installation name. If pending, check `scwrap deployments get <deploymentId>`.
 - **Infrastructure:** `CI=1 pnpm infra:instance:plan --stage <stage> --no-input` shows the diff and changes nothing. `infra:instance:deploy` applies it ([Infrastructure](../instance/infrastructure.md)).
 - **Afterwards:** check the catalog, start one Run and read its items ([Calling your Scraper](../getting-started/installation.md#call-the-scraper)).
 

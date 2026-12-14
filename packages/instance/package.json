@@ -1,7 +1,7 @@
 {
   "name": "@scwrap/instance",
   "version": "0.19.0",
-  "description": "A Scwrap instance as Alchemy resources: declare it next to your Scrapers and deploy both with alchemy deploy.",
+  "description": "Provision a Scwrap instance with Alchemy and install prebuilt Collections separately.",
   "homepage": "https://scwrap.dev",
   "license": "MIT",
   "repository": {
@@ -39,8 +39,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "build": "tsc -p tsconfig.build.json && node scripts/bundle.ts",
-    "toolchain": "node scripts/toolchain.ts"
+    "build": "tsc -p tsconfig.build.json && node scripts/bundle.ts"
   },
   "dependencies": {
     "@effect/platform-node": "4.2.0",

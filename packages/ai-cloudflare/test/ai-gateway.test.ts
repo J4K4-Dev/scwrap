@@ -187,6 +187,8 @@ const throughFrontDesk = (sent: Sent[]) =>
                 await Promise.reject(new Error("Unexpected browser")),
               firecrawlFetch: async () =>
                 await Promise.reject(new Error("Unexpected Firecrawl")),
+              managedFetch: async () =>
+                await Promise.reject(new Error("Unexpected managed API")),
               proxyFetch: async () =>
                 await Promise.reject(new Error("Unexpected proxy")),
             })

@@ -1,14 +1,15 @@
 import { digest } from "@scwrap/deploy/protocol";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
+import type { Schema } from "effect";
 
 import {
   DeploymentError,
   deploymentService,
 } from "../src/deployment-service.js";
 import type {
-  DeploymentArtifacts,
   DeploymentCloud,
   DeploymentStateStore,
+  DeploymentStore,
 } from "../src/deployment-service.js";
 
 const unexpected = () => Effect.die("Unexpected GitHub operation");
@@ -35,7 +36,7 @@ export const platform = {
 
 export const harness = Effect.fn("harness")(function* harness() {
   const records = new Map<string, string>();
-  const artifacts = new Map<string, string | Uint8Array>();
+  const artifacts = new Map<string, string>();
 
   const versions = new Map<
     string,
@@ -77,13 +78,8 @@ export const harness = Effect.fn("harness")(function* harness() {
       }),
   };
 
-  const store: DeploymentArtifacts = {
-    get: (key) =>
-      Effect.sync(() => {
-        const value = artifacts.get(key);
-
-        return Schema.is(Schema.String)(value) ? value : undefined;
-      }),
+  const store: DeploymentStore = {
+    get: (key) => Effect.sync(() => artifacts.get(key)),
     put: (key, value) =>
       Effect.sync(() => {
         artifacts.set(key, value);

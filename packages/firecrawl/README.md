@@ -4,6 +4,8 @@
 
 `firecrawl({ connection? })` provides it through a `firecrawl` connection, `"default"` unless named: Firecrawl Cloud, or your own server, such as Firecrawl Local, when the connection has a `url`. On an instance the front desk holds the connection; outside one, `Connection.local` reads `FIRECRAWL_API_KEY` and `FIRECRAWL_URL`.
 
+Use `firecrawlExtraction({ prompt: "Return the product name as name" })` with `Scrape.extract(url, schema)` from `@scwrap/domain` for one schema-checked record. The same connection supports extraction when the server provides Firecrawl's JSON format.
+
 The reference is [Firecrawl](https://scwrap.dev/providers/firecrawl).
 
 ## Tests

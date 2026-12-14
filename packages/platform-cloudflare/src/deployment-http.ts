@@ -39,7 +39,6 @@ import {
 } from "./api-host.js";
 import { authorizedToken, isAdmin } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
-import type { BuildRoute, SandboxIdentity } from "./build-route.js";
 import { deploymentCloud } from "./deployment-cloud.js";
 import type { DeploymentTarget } from "./deployment-cloud.js";
 import {
@@ -51,6 +50,7 @@ import {
 import type { DeploymentService } from "./deployment-service.js";
 import { statusErrorResponse, unauthorized } from "./error-body.js";
 import { actionDeploy, checkUpdate, install } from "./installations.js";
+import type { Identify } from "./installations.js";
 
 const Status = Schema.Struct({
   generation: Schema.NullOr(Schema.String),
@@ -79,7 +79,7 @@ const statusOf = (intent: {
 };
 
 const ControllerCall = Context.Service<{
-  readonly identify: BuildRoute["identify"] | undefined;
+  readonly identify: Identify | undefined;
   readonly request: Request;
   readonly service: DeploymentService;
   readonly token: AccessToken;
@@ -110,15 +110,6 @@ const callerOf = (token: AccessToken) => ({
 });
 
 const platformCheckPath = "/platform-deployments/check";
-
-export const callerHeader = "scwrap-caller";
-
-const uploadedFromOutside = (
-  request: Request,
-  command: Readonly<Record<string, Schema.Json>>
-) =>
-  (Object.hasOwn(command, "artifact") || Object.hasOwn(command, "artifacts")) &&
-  request.headers.get(callerHeader) === "external";
 
 const readBody = Effect.fn("readBody")(function* readBody(request: Request) {
   if (request.body === null) {
@@ -217,17 +208,10 @@ const deployCommand = Effect.fn("deployCommand")(function* deployCommand(
   const fields =
     path === "/platform-deployments"
       ? ["users", "platform", "rollbackPlatform"]
-      : ["artifact", "artifacts", "remove", "rollback"];
+      : ["remove", "rollback"];
 
   if (!fields.some((field) => Object.hasOwn(command, field))) {
     return yield* refused(400, `This command is not accepted at ${path}`);
-  }
-
-  if (uploadedFromOutside(request, command)) {
-    return yield* refused(
-      400,
-      "The instance installs only what it built: send the source to POST /builds with deploy: true"
-    );
   }
 
   if (!withinScope(token, command)) {
@@ -730,7 +714,7 @@ export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
     service: DeploymentService,
     request: Request,
     tokens: readonly AccessToken[],
-    identify?: (code: string) => Promise<SandboxIdentity>
+    identify?: Identify
   ): Effect.fn.Return<Response> {
     if (new URL(request.url).pathname === "/installations/deploy") {
       const body = readBody(request).pipe(
@@ -898,7 +882,6 @@ export const serveControllerObject = (
   );
 
 export interface ControllerWorkerHost {
-  readonly builds: (request: Request) => Promise<Response>;
   readonly controller: (request: Request) => Promise<Response>;
   readonly dashboard: ((request: Request) => Promise<Response>) | undefined;
   readonly mcp: (request: Request) => Promise<Response>;
@@ -957,11 +940,6 @@ const controllerPaths = [
 const controllerWorkerApp = frontDoor(
   HttpRouter.toHttpEffect(
     Layer.mergeAll(
-      HttpRouter.add(
-        "*",
-        "/builds/*",
-        forwardedTo((host) => host.builds)
-      ),
       HttpRouter.add(
         "*",
         "/mcp",

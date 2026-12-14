@@ -10,6 +10,8 @@ import { ConfigProvider, Effect, Layer } from "effect";
 
 import { browserRun } from "../src/browser-run.js";
 import { browserUse } from "../src/browser-use.js";
+import { oxylabsBrowser } from "../src/oxylabs-browser.js";
+import { surfsky } from "../src/surfsky.js";
 
 const frontDesk = (refused?: FrontDeskBrowserProvider) => {
   const events: string[] = [];
@@ -47,6 +49,8 @@ const frontDesk = (refused?: FrontDeskBrowserProvider) => {
     },
     firecrawlFetch: async () =>
       await Promise.reject(new Error("Unexpected Firecrawl call")),
+    managedFetch: async () =>
+      await Promise.reject(new Error("Unexpected managed call")),
     proxyFetch: async () =>
       await Promise.reject(new Error("Unexpected proxy call")),
   };
@@ -55,6 +59,46 @@ const frontDesk = (refused?: FrontDeskBrowserProvider) => {
 };
 
 describe("Browser providers through a connection", () => {
+  it.effect(
+    "closes failed remote attempts immediately and skips uncovered locations",
+    () =>
+      Effect.gen(function* remoteAttempts() {
+        const desk = frontDesk("browser-use");
+
+        const providers = Browser.firstAvailable(
+          surfsky({ connection: "research" }),
+          oxylabsBrowser(),
+          browserUse()
+        ).pipe(Layer.provide(desk.layer));
+
+        yield* Effect.flip(
+          Browser.openIn({ location: "DE" }).pipe(Effect.provide(providers))
+        );
+        expect(desk.events.filter((event) => event === "closed")).toHaveLength(
+          2
+        );
+        yield* Effect.flip(
+          Browser.openIn({ location: "FR" }).pipe(Effect.provide(providers))
+        );
+        expect(desk.opened.slice(0, 2)).toEqual([
+          {
+            connection: "research",
+            options: { country: "DE" },
+            provider: "surfsky",
+          },
+          {
+            connection: "default",
+            options: { country: "DE" },
+            provider: "oxylabs-browser",
+          },
+        ]);
+        expect(desk.opened.slice(2).map(({ provider }) => provider)).toEqual([
+          "browser-use",
+          "browser-use",
+        ]);
+      }).pipe(Effect.scoped)
+  );
+
   it.effect(
     "open Browser Use on the named connection with the page's location and timeout, and close the session when the page fails",
     () =>

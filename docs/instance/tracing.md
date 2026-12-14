@@ -136,7 +136,10 @@ It carries the numbers each provider gives for that call:
 | `Credentials.proxyFetch` | `scwrap.usage.requests` (1) and `scwrap.usage.bytes`, the request body plus the response body. The response streams to the sandbox, and the span ends when its body has been read or cancelled. |
 | `Credentials.aiFetch` | `scwrap.usage.calls` (1), and `scwrap.usage.input_tokens` and `scwrap.usage.output_tokens` from the answer's `usage`: Clef's `input_tokens` and `output_tokens`, or a text model's `prompt_tokens` and `completion_tokens`. Answers without `usage` carry no token counts. |
 | `Credentials.firecrawlFetch` | `scwrap.usage.calls` (1). For Firecrawl Cloud also `scwrap.usage.credits`, the answer's `creditsUsed`; when the answer has none, `scwrap.usage.credits_estimated` is `true` and the credits are 1 for a successful scrape or map and 0 otherwise. |
-| `Credentials.browserClose` | `scwrap.usage.minutes`, the session's length: Browser Use's own `startedAt` to `finishedAt`, with `scwrap.usage.bytes`, its proxy traffic; for Browser Run, the time from opening to closing the session. |
+| `Credentials.managedFetch` | `scwrap.usage.calls` includes failed attempts. ScraperAPI reports `scwrap.usage.credits` even on billed 404s. Search and Oxylabs Web API responses can include `scwrap.usage.results`. `scwrap.provider.status` records the API response separately from an explicit `scwrap.target.status`. Oxylabs can also supply `scwrap.provider.request_id`. |
+| `Credentials.browserClose` | `scwrap.usage.minutes` measures elapsed time for Browser Run and Oxylabs Agent Browser. Browser Use and Surfsky report session time and proxy traffic (`scwrap.usage.bytes`) when available. Surfsky's `scwrap.usage.estimated_cost` is an estimate, not an invoice. |
+
+Oxylabs Residential reports a denied tunnel through `scwrap.provider.status` and a sanitized `scwrap.provider.reason` when available. An origin HTTP error stays a site response. Body bytes exclude protocol overhead. Use vendor billing records to reconcile charges.
 
 The instance stores no usage itself; the traces backend keeps it as long as its retention does. An instance without tracing has no record of usage. In Tempo, the usage of every call over the time range, where a browser's minutes are on its `Credentials.browserClose` spans:
 

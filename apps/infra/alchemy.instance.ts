@@ -2,11 +2,9 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   checkDedicatedAccount,
   InstanceBootstrap,
-  InstanceBuilder,
   InstanceContainer,
   InstanceController,
   InstanceSecret,
-  InstanceToolchain,
   InstanceWorker,
   instanceBootstrapProvider,
   instanceBrowserOrigins,
@@ -19,12 +17,10 @@ import {
   instanceSecretDigest,
   instanceSecretProvider,
   instanceSourceDigest,
-  instanceToolchainDigest,
-  instanceToolchainProvider,
   instanceTraces,
   instanceWorkerProvider,
   platformFromSource,
-  Toolchains,
+  retiredBuildProviders,
 } from "@scwrap/instance/stack";
 import { checkPlatformCompatibility } from "@scwrap/platform-cloudflare/deployments";
 import * as Alchemy from "alchemy";
@@ -45,8 +41,8 @@ export default Alchemy.Stack(
       instanceControllerProvider(platformFromSource),
       instanceDocsProvider,
       instanceSecretProvider,
-      instanceToolchainProvider,
-      instanceWorkerProvider(platformFromSource)
+      instanceWorkerProvider(platformFromSource),
+      retiredBuildProviders
     ),
     state: Cloudflare.state(),
   },
@@ -90,7 +86,7 @@ export default Alchemy.Stack(
 
     if ((yield* Config.String("ALCHEMY_STAGE")) !== stage) {
       return yield* Effect.die(
-        "Set ALCHEMY_STAGE to the stage you deploy; the builder Worker takes its name from it. pnpm infra:instance:* sets it."
+        "Set ALCHEMY_STAGE to the stage you deploy. pnpm infra:instance:* sets it."
       );
     }
 
@@ -204,16 +200,6 @@ export default Alchemy.Stack(
       releaseTarget
     ).pipe(RemovalPolicy.retain());
 
-    const toolchains = yield* Toolchains;
-
-    const toolchain = yield* InstanceToolchain("Toolchain", {
-      accountId,
-      bucketName: toolchains.bucketName,
-      digest: yield* instanceToolchainDigest().pipe(Effect.orDie),
-    });
-
-    const builder = yield* InstanceBuilder;
-
     const dashboard = yield* instanceDashboard(
       "SCWRAP_INSTANCE_DASHBOARD",
       `${workerName}-dashboard`
@@ -225,7 +211,6 @@ export default Alchemy.Stack(
         "SCWRAP_INSTANCE_TOKEN"
       ).pipe(Effect.orDie),
       bucketName: results.bucketName,
-      builderWorkerName: builder.workerName,
       dashboardWorkerName: dashboard,
       deployTokenDigest: yield* instanceSecretDigest(
         "SCWRAP_INSTANCE_DEPLOY_TOKEN"
@@ -234,7 +219,6 @@ export default Alchemy.Stack(
       releaseWorkerName: bootstrap.workerName,
       sourceDigest: (yield* platformFromSource.controller.pipe(Effect.orDie))
         .digest,
-      toolchainDigest: toolchain.digest,
       workerName: `${workerName}-controller`,
       zoneId,
     }).pipe(RemovalPolicy.retain());

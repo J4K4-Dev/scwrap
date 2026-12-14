@@ -1,19 +1,11 @@
 import { ErrorBody } from "@scwrap/client/protocol";
 import {
-  BuildBatch,
-  BuildDeployment,
-  BuildList,
-  BuildLog,
-  BuildRequest,
-  BuildsApi,
-  BuildStatus,
   ConnectionEntry,
   ConnectionLink,
   ConnectionList,
   ConnectionName,
   ConnectionProvider,
   ControllerApi,
-  connectionsFile,
   DeploymentHistory,
   DeploymentState,
   DeploymentStatus,
@@ -43,19 +35,11 @@ import {
 import { HttpApiClient } from "effect/http-api";
 
 import { authorizedToken } from "./bearer.js";
-import { serveBuildRequest } from "./build-route.js";
-import type { BuildRoute } from "./build-route.js";
+import type { AccessToken } from "./bearer.js";
 import { McpFailure, runInstructions, serveMcp } from "./instance-mcp.js";
 import { scraperGuide } from "./scraper-guide.js";
 
 const answers = { failure: McpFailure, failureMode: "return" } as const;
-
-const source = {
-  entry: BuildRequest.fields.entry,
-  files: BuildRequest.fields.files,
-};
-
-const buildId = Schema.String.check(Schema.isPattern(/^[\w-]{1,128}$/u));
 
 const deploymentId = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z0-9_-]{1,100}$/u)
@@ -70,14 +54,11 @@ const scraperId = Schema.String.check(
     "The Scraper's ID, its plain name such as earthquakes or fff-schedule.",
 });
 
-const buildTimes =
-  "A warm build takes about 10 seconds and a cold one up to a minute, so a cold build still answers status running after the 20-second wait: call get_build with its buildId about every 10 seconds, and get_build_log to see which step it is on. An error with code unavailable means the build service failed, not the source; submit the same files again to start a new build.";
-
 const command = {
   deploymentId: Schema.optionalKey(
     deploymentId.annotate({
       description:
-        "Optional. Your own idempotency key for this command, not a build or deployment to act on: calling again with the same deploymentId returns that deployment instead of submitting the command again. Without it, a repeated call after a lost answer may run the command twice.",
+        "Optional. Your own idempotency key for this command, not a deployment to act on: calling again with the same deploymentId returns that deployment instead of submitting the command again. Without it, a repeated call after a lost answer may run the command twice.",
     })
   ),
   force: Schema.optionalKey(
@@ -95,73 +76,8 @@ const commandNote =
 const tools = Toolkit.make(
   Tool.make("get_authoring_guide", {
     description:
-      "Read how to write a Scraper this instance builds: Scraper.make, Scraper.layer, Download, Deployment.worker with its revision and maxRunDuration, the proxy, browser, AI and Firecrawl Capabilities with the connection each needs, the imports a file may use, how long builds take, and a complete one-file example. Read it before writing a Scraper's source.",
+      "Read how to write a Scraper, wire its Capabilities and package it in a Collection, with a complete TypeScript example.",
     success: Schema.String,
-  }).annotate(Tool.Readonly, true),
-  Tool.make("check_scraper", {
-    ...answers,
-    description: `Typecheck and bundle a Scraper on the instance without deploying it. files maps relative .ts paths to their source: the Release file, whose default export is Deployment.worker({ ... }), plus every local file it imports by relative path. Name the Release file as entry when there is more than one file. get_authoring_guide lists the imports a file may use. A passed build names the Release's scraper id and revision, and deploy_build deploys it by its buildId; a failed one carries the TypeScript diagnostics. ${buildTimes}`,
-    parameters: Schema.Struct(source),
-    success: BuildStatus,
-  }).annotate(Tool.Readonly, true),
-  Tool.make("deploy_batch", {
-    ...answers,
-    description: `Deploy several passed check_scraper builds together in production. Supply one buildId per distinct Scraper in buildIds. Choose a fresh batchId for each deployment and reuse it with the same arguments on retry. Only admins may set force to stop active Runs. ${commandNote}`,
-    parameters: BuildBatch,
-    success: BuildDeployment,
-  })
-    .annotate(Tool.Idempotent, true)
-    .annotate(Tool.Destructive, true),
-  Tool.make("deploy_build", {
-    ...answers,
-    description: `Deploy the Release a passed check_scraper or deploy_scraper build bundled, by its buildId, without uploading or building the source again, replacing the installed Release with the same scraper id. A build still running answers status running: call deploy_build again with the same buildId once get_build shows it passed. A failed build deploys nothing. Calling again with the same buildId never deploys it twice. ${commandNote}`,
-    parameters: Schema.Struct({
-      buildId,
-      force: command.force,
-    }),
-    success: BuildStatus,
-  })
-    .annotate(Tool.Idempotent, true)
-    .annotate(Tool.Destructive, true),
-  Tool.make("deploy_scraper", {
-    ...answers,
-    description: `Build a Scraper like check_scraper and deploy the Release it built, replacing the installed Release with the same scraper id. The Release file's Scraper name is its ID on the instance; every token can run and update it. Status running, or a deployment whose status is pending, means poll get_build with its buildId until the build failed or its deployment is active: a running build deploys on the first get_build that sees it pass. Calling again with the same files returns the same build and never deploys it twice. ${buildTimes}`,
-    parameters: Schema.Struct({
-      ...source,
-      force: command.force,
-    }),
-    success: BuildStatus,
-  })
-    .annotate(Tool.Idempotent, true)
-    .annotate(Tool.Destructive, true),
-  Tool.make("get_build", {
-    ...answers,
-    description:
-      "Read a build by buildId: running, passed or failed with its diagnostics, the Release's scraper id and revision, and for a deploying build its deployment. Polling a passed deploying build hands it to the deployment controller if it has not been yet.",
-    parameters: Schema.Struct({ buildId }),
-    success: BuildStatus,
-  }).annotate(Tool.Readonly, true),
-  Tool.make("get_build_log", {
-    ...answers,
-    description:
-      "Read a build's log by buildId: each step with the seconds since the build reached its build checker (waiting for the builds ahead of it, waiting for the container, toolchain probe and unpack, the import check, the typecheck, the bundle and its size), the bundler's warnings, and for a build the service broke, the step it stopped in and why. While the build runs it shows the steps so far; a build that has not reached the container yet says so. status is running, passed, failed or unavailable (the build service failed), and diagnostics are the TypeScript diagnostics of a finished build.",
-    parameters: Schema.Struct({ buildId }),
-    success: BuildLog,
-  }).annotate(Tool.Readonly, true),
-  Tool.make("list_builds", {
-    ...answers,
-    description:
-      "List this token's recent builds, newest first (the admin token sees every token's): buildId, status (running, passed, failed or unavailable when the build service failed), deploy, entry, files, the scraper id and revision once a read of the build named them, token, and submittedAt and updatedAt in epoch milliseconds. The instance keeps the 200 newest builds. get_build_log reads one's log.",
-    parameters: Schema.Struct({
-      limit: Schema.optionalKey(
-        Schema.Int.check(
-          Schema.isBetween({ maximum: 100, minimum: 1 })
-        ).annotate({
-          description: "How many builds to list, 1 to 100; 20 unless given.",
-        })
-      ),
-    }),
-    success: BuildList,
   }).annotate(Tool.Readonly, true),
   Tool.make("remove_scraper", {
     ...answers,
@@ -187,20 +103,20 @@ const tools = Toolkit.make(
   Tool.make("get_deployment", {
     ...answers,
     description:
-      "Read a deployment by deploymentId, such as the one a deploying build names: pending or active, the generation it installs and its Worker versionId. Reading reconciles a pending deployment with Cloudflare.",
+      "Read a deployment by deploymentId: pending or active, the generation it installs and its Worker versionId. Reading reconciles a pending deployment with Cloudflare.",
     parameters: Schema.Struct({ deploymentId }),
     success: DeploymentStatus,
   }).annotate(Tool.Readonly, true),
   Tool.make("list_connections", {
     ...answers,
     description:
-      'Read the instance\'s connections, which every Release can use: each provider\'s key the instance holds, with provider, name, owner (the token that stored it), keySet and keySetAt, never the key. keySet true means the connection holds a key; false means it has none, as browser-run never needs one and a self-hosted Firecrawl may not; null means the instance cannot tell. keySetAt is when the key was stored, in milliseconds since the epoch, null if stored before the instance recorded it. A Layer such as browserUse({ connection: "name" }) asks for a name, "default" unless given; a name the instance does not have fails the build\'s typecheck. create_connection adds or changes one.',
+      'Read the instance\'s connections, which every Release can use: each provider\'s key the instance holds, with provider, name, owner (the token that stored it), keySet and keySetAt, never the key. keySet true means the connection holds a key; false means it has none, as browser-run never needs one and a self-hosted Firecrawl may not; null means the instance cannot tell. keySetAt is when the key was stored, in milliseconds since the epoch, null if stored before the instance recorded it. A Layer such as browserUse({ connection: "name" }) asks for a name, "default" unless given. create_connection adds or changes one.',
     success: ConnectionList,
   }).annotate(Tool.Readonly, true),
   Tool.make("create_connection", {
     ...answers,
     description:
-      "Add a connection, or change one by naming an existing one, which replaces its key and settings. The key never passes through this call: the answer carries a url, valid for 30 minutes and usable once, where the person who holds the key enters it. Give them the url, then call get_connection_request with the requestId until status is connected or expired. A provider without a key, browser-run, connects at once with status connected. settings are the provider's other values: url for a self-hosted Firecrawl, account (required) for workers-ai, groups, hostname or port for apify-proxy. Every Release on the instance can use it.",
+      "Add a connection or replace an existing name's key and settings. Every Release on the instance can use it. Give the person the single-use url to enter their key or password within 30 minutes, then poll get_connection_request with the requestId until connected or expired. browser-run connects immediately. Never put a key or password in settings. Required settings: url for surfsky (dashboard HTTPS API origin under *.surfsky.io, shared by scrape and browser), username for oxylabs-browser (include the suffix), oxylabs-scraper (Classic API user) or oxylabs-residential (omit customer-), account for workers-ai. Optional settings: url for self-hosted Firecrawl, groups, hostname or port for apify-proxy. scraperapi, oxylabs-web and browser-use need no settings.",
     parameters: Schema.Struct({
       name: Schema.optionalKey(
         ConnectionName.annotate({
@@ -275,9 +191,11 @@ const tools = Toolkit.make(
 );
 
 const instructions =
-  "Builds, deploys, removes and rolls back Scrapers on this private instance from their TypeScript source. Read get_authoring_guide before writing a Scraper. check_scraper typechecks and bundles, and deploy_build deploys a passed build by its buildId; deploy_scraper does both in one call. Builds answer a buildId to poll with get_build while the status is running; get_build_log shows a build's steps, compiler and bundler output, and list_builds lists recent builds. remove_scraper and rollback_scraper change the installed Releases; list_deployments, get_deployment and deployment_history read them, list_connections reads the provider connections a Release can use; create_connection answers a link where the person enters a provider key, get_connection_request tells when they did, and remove_connection removes one. deploy_build, deploy_scraper, remove_scraper and rollback_scraper change production. Scraper IDs are plain names in one list for the whole instance: every token sees, runs and updates every Scraper, and each Run and deploy records the token that made it. list_users shows who you are, create_token and revoke_token manage your tokens, and add_user (admins) adds a person.";
+  "Read get_authoring_guide before writing a Scraper. Install Collections from bundles. remove_scraper and rollback_scraper change standalone Releases in production. list_deployments, get_deployment and deployment_history read deployment state. list_connections shows provider connections. create_connection returns a link for entering a key, get_connection_request checks its status and remove_connection removes a connection. list_users shows who you are, create_token and revoke_token manage your tokens, and add_user (admins) adds a person.";
 
-export interface McpRoute extends BuildRoute {
+export interface McpRoute {
+  readonly controller: (request: Request) => Promise<Response>;
+  readonly deployers: readonly AccessToken[];
   readonly release: (request: Request) => Promise<Response>;
 }
 
@@ -507,18 +425,6 @@ const refused = (
       );
 };
 
-const withoutSubmittedDeclaration = <
-  Submitted extends { readonly files: Readonly<Record<string, string>> },
->({
-  files,
-  ...rest
-}: Submitted) => ({
-  ...rest,
-  files: Object.fromEntries(
-    Object.entries(files).filter(([name]) => name !== connectionsFile)
-  ),
-});
-
 const askController = (
   route: McpRoute,
   forwarded: Request
@@ -547,43 +453,29 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
 
     const authorization = request.headers.get("authorization") ?? "";
 
-    const inProcess = (
-      answer: (forwarded: Request) => Effect.Effect<Response, McpFailure>
-    ) =>
-      HttpClient.make((sent) =>
-        HttpClientRequest.toWeb(sent).pipe(
-          Effect.map((forwarded) => {
-            forwarded.headers.set("authorization", authorization);
+    const httpClient = HttpClient.make((sent) =>
+      HttpClientRequest.toWeb(sent).pipe(
+        Effect.flatMap((forwarded) => {
+          forwarded.headers.set("authorization", authorization);
 
-            return forwarded;
-          }),
-          Effect.flatMap(answer),
-          Effect.map((answered) => HttpClientResponse.fromWeb(sent, answered)),
-          Effect.mapError(
-            (cause) =>
-              new HttpClientError.HttpClientError({
-                reason: new HttpClientError.TransportError({
-                  cause,
-                  request: sent,
-                }),
-              })
-          )
+          return askController(route, forwarded);
+        }),
+        Effect.map((answered) => HttpClientResponse.fromWeb(sent, answered)),
+        Effect.mapError(
+          (cause) =>
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({
+                cause,
+                request: sent,
+              }),
+            })
         )
-      );
+      )
+    );
 
-    const baseUrl = new URL(request.url).origin;
-
-    const instance = Effect.all({
-      builds: HttpApiClient.makeWith(BuildsApi, {
-        baseUrl,
-        httpClient: inProcess((forwarded) =>
-          serveBuildRequest(route, forwarded)
-        ),
-      }),
-      controller: HttpApiClient.makeWith(ControllerApi, {
-        baseUrl,
-        httpClient: inProcess((forwarded) => askController(route, forwarded)),
-      }),
+    const instance = HttpApiClient.makeWith(ControllerApi, {
+      baseUrl: new URL(request.url).origin,
+      httpClient,
     });
 
     const send = <A>(
@@ -599,15 +491,15 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
         Effect.matchEffect({ onFailure: refused, onSuccess: Effect.succeed })
       );
 
-    const generation = send((api) =>
-      api.controller.deployments.list({ query: {} })
-    ).pipe(Effect.map((state) => state.generation));
+    const generation = send((api) => api.deployments.list({ query: {} })).pipe(
+      Effect.map((state) => state.generation)
+    );
 
     const deploy = (
       payload: Parameters<
-        Effect.Success<typeof instance>["controller"]["deployments"]["deploy"]
+        Effect.Success<typeof instance>["deployments"]["deploy"]
       >[0]["payload"]
-    ) => send((api) => api.controller.deployments.deploy({ payload }));
+    ) => send((api) => api.deployments.deploy({ payload }));
 
     const submit = Effect.fn("Instance.controllerMcp.submit")(function* submit(
       verb: "remove" | "rollback",
@@ -646,7 +538,7 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
       }
 
       return yield* send((api) =>
-        api.controller.deployments.get({
+        api.deployments.get({
           params: { deploymentId: journaledId },
         })
       ).pipe(
@@ -658,82 +550,33 @@ export const serveControllerMcp = Effect.fn("Instance.controllerMcp")(
     });
 
     const handlers = tools.toLayer({
-      add_user: (payload) =>
-        send((api) => api.controller.accounts.addUser({ payload })),
-      check_scraper: (submitted) =>
-        send((api) =>
-          api.builds.builds.submit({
-            payload: withoutSubmittedDeclaration(submitted),
-          })
-        ),
+      add_user: (payload) => send((api) => api.accounts.addUser({ payload })),
       create_connection: (payload) =>
-        send((api) => api.controller.connections.request({ payload })),
+        send((api) => api.connections.request({ payload })),
       create_token: (payload) =>
-        send((api) => api.controller.accounts.createToken({ payload })),
-      deploy_batch: (payload) =>
-        send((api) => api.builds.builds.batch({ payload })),
-      deploy_build: ({ buildId: id, force }) => {
-        const target: Types.Mutable<
-          Parameters<
-            Effect.Success<typeof instance>["builds"]["builds"]["deploy"]
-          >[0]["payload"]
-        > = {};
-
-        if (force === true) {
-          target.force = true;
-        }
-
-        return send((api) =>
-          api.builds.builds.deploy({ params: { buildId: id }, payload: target })
-        );
-      },
-      deploy_scraper: ({ force, ...submitted }) => {
-        const payload: Types.Mutable<typeof BuildRequest.Type> = {
-          deploy: true,
-          ...withoutSubmittedDeclaration(submitted),
-        };
-
-        if (force === true) {
-          payload.force = true;
-        }
-
-        return send((api) => api.builds.builds.submit({ payload }));
-      },
-      deployment_history: () =>
-        send((api) => api.controller.deployments.history()),
+        send((api) => api.accounts.createToken({ payload })),
+      deployment_history: () => send((api) => api.deployments.history()),
       get_authoring_guide: () => Effect.succeed(scraperGuide),
-      get_build: ({ buildId: id }) =>
-        send((api) => api.builds.builds.get({ params: { buildId: id } })),
-      get_build_log: ({ buildId: id }) =>
-        send((api) => api.builds.builds.log({ params: { buildId: id } })),
       get_connection_request: ({ requestId }) =>
-        send((api) =>
-          api.controller.connections.getRequest({ params: { requestId } })
-        ),
+        send((api) => api.connections.getRequest({ params: { requestId } })),
       get_deployment: ({ deploymentId: id }) =>
-        send((api) =>
-          api.controller.deployments.get({ params: { deploymentId: id } })
-        ),
-      list_builds: ({ limit }) =>
-        send((api) =>
-          api.builds.builds.list({ query: { limit: limit ?? 20 } })
-        ),
-      list_connections: () => send((api) => api.controller.connections.list()),
+        send((api) => api.deployments.get({ params: { deploymentId: id } })),
+      list_connections: () => send((api) => api.connections.list()),
       list_deployments: () =>
         send((api) =>
-          api.controller.deployments.list({
+          api.deployments.list({
             query: { include: "deployed,runs" },
           })
         ),
-      list_users: () => send((api) => api.controller.accounts.listUsers()),
+      list_users: () => send((api) => api.accounts.listUsers()),
       remove_connection: ({ name, provider }) =>
         send((api) =>
-          api.controller.connections.disconnect({ params: { name, provider } })
+          api.connections.disconnect({ params: { name, provider } })
         ),
       remove_scraper: (input) => submit("remove", input),
       revoke_token: ({ name, user }) =>
         send((api) =>
-          api.controller.accounts.revokeToken({
+          api.accounts.revokeToken({
             params: { name, user: user ?? token.value.user },
           })
         ),

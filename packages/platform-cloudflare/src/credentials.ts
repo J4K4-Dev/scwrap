@@ -1,3 +1,4 @@
+import { SurfskyOrigin } from "@scwrap/deploy/protocol";
 import type { ConnectionProvider } from "@scwrap/deploy/protocol";
 import { CountryCode } from "@scwrap/domain";
 import type {
@@ -21,7 +22,10 @@ import type { HttpClient } from "effect/http";
 
 import { openBrowserUse, stopBrowserUse } from "./browser-use.js";
 import { connectionBinding, StoredConnection } from "./connection-binding.js";
+import { openOxylabsBrowser } from "./oxylabs-browser.js";
+import { oxylabsResidentialEndpoint } from "./oxylabs-residential.js";
 import { relayHeader } from "./relay-protocol.js";
+import { openSurfsky, stopSurfsky } from "./surfsky-browser.js";
 
 const ReleaseEnv = Schema.fromJsonString(
   Schema.Record(Schema.String, Schema.String)
@@ -110,7 +114,9 @@ const annotateCall = Effect.fnUntraced(function* annotateCall(
   }
 });
 
-const annotateUsage = (usage: Readonly<Record<string, number | undefined>>) =>
+export const annotateUsage = (
+  usage: Readonly<Record<string, number | undefined>>
+) =>
   Effect.forEach(
     Object.entries(usage),
     ([name, value]) =>
@@ -120,7 +126,7 @@ const annotateUsage = (usage: Readonly<Record<string, number | undefined>>) =>
     { discard: true }
   );
 
-const jsonAnswer = <
+export const jsonAnswer = <
   S extends Schema.Top & { readonly DecodingServices: never },
 >(
   response: Response,
@@ -198,6 +204,12 @@ const legacyConnection = (
       key: legacy.FIRECRAWL_API_KEY ?? legacy.FIRECRAWL_SELF_HOSTED_TOKEN,
       url: legacy.FIRECRAWL_SELF_HOSTED_URL,
     },
+    "oxylabs-browser": {},
+    "oxylabs-residential": {},
+    "oxylabs-scraper": {},
+    "oxylabs-web": {},
+    scraperapi: {},
+    surfsky: {},
     "workers-ai": {
       account: legacy.CLOUDFLARE_ACCOUNT_ID,
       key: legacy.CLOUDFLARE_AI_TOKEN,
@@ -279,30 +291,37 @@ export const heldKeys = (
 const relayProxy = Effect.fnUntraced(function* relayProxy(
   env: FrontDeskEnvironment,
   identity: CredentialsIdentity,
+  provider: "apify-proxy" | "oxylabs-residential",
   name: string,
   request: Request,
   route: ProxyRoute
 ) {
-  const { secret } = yield* resolveConnection(
-    env,
-    identity,
-    "apify-proxy",
-    name
-  );
+  if (provider !== "apify-proxy" && provider !== "oxylabs-residential") {
+    return yield* new CredentialsRefused({ reason: "Unknown proxy provider" });
+  }
 
-  const endpoint = yield* apifyProxyEndpoint(route).pipe(
-    Effect.provideService(
-      ConfigProvider.ConfigProvider,
-      ConfigProvider.fromUnknown({
-        APIFY_PROXY_HOSTNAME: secret.hostname,
-        APIFY_PROXY_PASSWORD: secret.key,
-        APIFY_PROXY_PORT: secret.port,
-        SCWRAP_PROXY_GROUPS: secret.groups,
-        SCWRAP_RUN_ID: identity.runId,
-      })
-    ),
-    Effect.mapError(refused("The apify-proxy connection has no password"))
-  );
+  const { secret } = yield* resolveConnection(env, identity, provider, name);
+
+  const endpoint = yield* provider === "oxylabs-residential"
+    ? oxylabsResidentialEndpoint(route, {
+        connection: name,
+        password: secret.key,
+        runId: identity.runId,
+        username: secret.username,
+      }).pipe(Effect.mapError((reason) => new CredentialsRefused({ reason })))
+    : apifyProxyEndpoint(route).pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({
+            APIFY_PROXY_HOSTNAME: secret.hostname,
+            APIFY_PROXY_PASSWORD: secret.key,
+            APIFY_PROXY_PORT: secret.port,
+            SCWRAP_PROXY_GROUPS: secret.groups,
+            SCWRAP_RUN_ID: identity.runId,
+          })
+        ),
+        Effect.mapError(refused("The apify-proxy connection has no password"))
+      );
 
   const proxy = new URL(endpoint.server);
   proxy.username = encodeURIComponent(endpoint.username);
@@ -313,6 +332,7 @@ const relayProxy = Effect.fnUntraced(function* relayProxy(
 
   const forwarded = new Headers({
     [relayHeader.method]: request.method,
+    [relayHeader.provider]: provider,
     [relayHeader.proxy]: proxy.href,
     [relayHeader.url]: request.url,
   });
@@ -320,6 +340,8 @@ const relayProxy = Effect.fnUntraced(function* relayProxy(
   for (const [header, value] of request.headers) {
     forwarded.append(`${relayHeader.forwarded}${header}`, value);
   }
+
+  yield* annotateUsage({ requests: 1 });
 
   const relayed = yield* Effect.tryPromise({
     catch: refused("The proxy relay is unavailable"),
@@ -336,6 +358,19 @@ const relayProxy = Effect.fnUntraced(function* relayProxy(
 
   const failure = relayed.headers.get(relayHeader.error);
   const status = Number(relayed.headers.get(relayHeader.status));
+  const proxyStatus = relayed.headers.get(relayHeader.proxyStatus);
+  const proxyReason = relayed.headers.get(relayHeader.proxyReason);
+
+  if (proxyStatus !== null) {
+    yield* Effect.annotateCurrentSpan(
+      "scwrap.provider.status",
+      Number(proxyStatus)
+    );
+  }
+
+  if (proxyReason !== null) {
+    yield* Effect.annotateCurrentSpan("scwrap.provider.reason", proxyReason);
+  }
 
   if (
     failure !== null ||
@@ -358,7 +393,6 @@ const relayProxy = Effect.fnUntraced(function* relayProxy(
   ).pipe(Effect.mapError(refused("The proxy relay sent malformed headers")));
 
   yield* Effect.annotateCurrentSpan("http.status", status);
-  yield* annotateUsage({ requests: 1 });
 
   const responseHeaders = new Headers();
 
@@ -421,7 +455,8 @@ export const proxyFetch = Effect.fnUntraced(function* proxyFetch(
   name: string,
   request: Request,
   route: ProxyRoute,
-  bodyEnded: () => void = Function.constVoid
+  bodyEnded: () => void = Function.constVoid,
+  provider: "apify-proxy" | "oxylabs-residential" = "apify-proxy"
 ): Effect.fn.Return<Response, CredentialsRefused> {
   const span = yield* Effect.makeSpan("Credentials.proxyFetch");
   const clock = yield* Clock.clockWith(Effect.succeed);
@@ -442,7 +477,14 @@ export const proxyFetch = Effect.fnUntraced(function* proxyFetch(
     bodyEnded();
   };
 
-  const relayed = yield* relayProxy(env, identity, name, request, route).pipe(
+  const relayed = yield* relayProxy(
+    env,
+    identity,
+    provider,
+    name,
+    request,
+    route
+  ).pipe(
     Effect.withParentSpan(span),
     Effect.onExit((exit) =>
       Exit.isFailure(exit)
@@ -477,10 +519,17 @@ const BrowserRequest = Schema.Struct({
   ),
 });
 
-const browserUseKey = (connection: ResolvedConnection) =>
+export const surfskyOrigin = (connection: ResolvedConnection) =>
+  Schema.decodeUnknownEffect(SurfskyOrigin)(connection.secret.url).pipe(
+    Effect.mapError(refused("Invalid Surfsky regional API origin"))
+  );
+
+const browserKey = (connection: ResolvedConnection) =>
   Effect.fromNullishOr(connection.secret.key).pipe(
     Effect.map(Redacted.make),
-    Effect.mapError(refused("The browser-use connection has no API key"))
+    Effect.mapError(
+      refused("The browser connection has no API key or password")
+    )
   );
 
 export interface OpenedBrowserSession {
@@ -502,6 +551,7 @@ export const browserOpen = Effect.fn("Credentials.browserOpen")(
   ): Effect.fn.Return<
     {
       readonly cdpUrl: string | null;
+      readonly authorization?: string;
       readonly connection: string;
       readonly id: string | null;
       readonly label: string;
@@ -510,7 +560,12 @@ export const browserOpen = Effect.fn("Credentials.browserOpen")(
     HttpClient.HttpClient
   > {
     const known = yield* Schema.decodeUnknownEffect(
-      Schema.Literals(["browser-run", "browser-use"])
+      Schema.Literals([
+        "browser-run",
+        "browser-use",
+        "oxylabs-browser",
+        "surfsky",
+      ])
     )(provider).pipe(
       Effect.mapError(refused(`Unknown browser provider ${provider}`))
     );
@@ -527,7 +582,68 @@ export const browserOpen = Effect.fn("Credentials.browserOpen")(
       BrowserRequest
     )(options).pipe(Effect.mapError(refused("Invalid browser options")));
 
-    const key = yield* browserUseKey(connection);
+    const key = yield* browserKey(connection);
+
+    if (
+      known !== "browser-use" &&
+      country !== undefined &&
+      country !== "DE" &&
+      country !== "US"
+    ) {
+      return yield* new CredentialsRefused({
+        reason: "Unsupported browser country",
+      });
+    }
+
+    if (known === "oxylabs-browser") {
+      const username = yield* Effect.fromNullishOr(
+        connection.secret.username
+      ).pipe(Effect.mapError(refused("Missing Agent Browser username")));
+
+      return {
+        ...openOxylabsBrowser(Redacted.make(username), key, country),
+        connection: connection.binding,
+        label,
+      };
+    }
+
+    if (known === "surfsky") {
+      const origin = yield* surfskyOrigin(connection);
+
+      const opened = yield* openSurfsky(key, country, origin).pipe(
+        Effect.mapError(refused("Surfsky session creation failed"))
+      );
+
+      const id = `surfsky:${opened.id}`;
+
+      const recorded = yield* record({
+        connection: connection.binding,
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        id,
+      }).pipe(Effect.orElseSucceed(() => false));
+
+      if (!recorded) {
+        yield* stopSurfsky(key, opened.id, origin).pipe(
+          Effect.mapError(
+            refused(
+              "The Run owner could not record the Surfsky session and the immediate stop failed"
+            )
+          )
+        );
+
+        return yield* new CredentialsRefused({
+          reason:
+            "The Run owner could not record the Surfsky session, so it was stopped",
+        });
+      }
+
+      return {
+        cdpUrl: Redacted.value(opened.cdpUrl),
+        connection: connection.binding,
+        id,
+        label,
+      };
+    }
 
     const session = yield* openBrowserUse(key, {
       country,
@@ -567,6 +683,7 @@ export const browserOpen = Effect.fn("Credentials.browserOpen")(
 );
 
 export interface ClosingBrowserSession {
+  readonly provider: FrontDeskBrowserProvider;
   readonly identity: CredentialsIdentity;
   readonly label: string;
   readonly openedAt: number;
@@ -582,11 +699,7 @@ export const browserClose = Effect.fn("Credentials.browserClose")(
     session?: ClosingBrowserSession
   ) {
     if (session !== undefined) {
-      yield* annotateCall(
-        session.identity,
-        id === null ? "browser-run" : "browser-use",
-        session.label
-      );
+      yield* annotateCall(session.identity, session.provider, session.label);
     }
 
     if (id === null) {
@@ -597,6 +710,29 @@ export const browserClose = Effect.fn("Credentials.browserClose")(
       }
 
       return yield* Effect.void;
+    }
+
+    if (id.startsWith("surfsky:")) {
+      const stored =
+        binding === undefined ? Option.none() : storedConnection(env, binding);
+
+      if (Option.isNone(stored)) {
+        return yield* new CredentialsRefused({
+          reason: "Cannot stop Surfsky session: connection removed",
+        });
+      }
+
+      const usage = yield* stopSurfsky(
+        yield* browserKey(stored.value),
+        id.slice("surfsky:".length),
+        yield* surfskyOrigin(stored.value)
+      ).pipe(Effect.mapError(refused("Surfsky session stop failed")));
+
+      return yield* annotateUsage({
+        bytes: usage.bytes,
+        estimated_cost: usage.totalCost,
+        minutes: usage.millis === undefined ? undefined : minutes(usage.millis),
+      });
     }
 
     const connection = Option.orElse(
@@ -614,7 +750,7 @@ export const browserClose = Effect.fn("Credentials.browserClose")(
     }
 
     const usage = yield* stopBrowserUse(
-      yield* browserUseKey(connection.value),
+      yield* browserKey(connection.value),
       id
     ).pipe(
       Effect.mapError(

@@ -45,7 +45,7 @@ apply_users() {
   (cd "$repo" && pnpm -s scwrap users apply "$users_file" </dev/null)
 }
 SCWRAP_INSTANCE_SCRAPER_SETTINGS=$(jq -cn --arg gateway "scwrap-captcha-$stage" \
-  '{"fresh-captcha": {CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID, SCWRAP_CAPTCHA_GATEWAY_ID: $gateway}}')
+  '{"fresh/fresh-captcha": {CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID, SCWRAP_CAPTCHA_GATEWAY_ID: $gateway}}')
 export SCWRAP_INSTANCE_SCRAPER_SETTINGS
 
 url=${SCWRAP_INSTANCE_URL%/}
@@ -88,11 +88,13 @@ fi
 
 trap teardown EXIT
 
+earthquakes=fresh/earthquakes
+
 start_run() {
   local attempt
   for attempt in $(seq 1 30); do
     if instance -X POST -H 'content-type: application/json' \
-      -d '{"minMagnitude":"2.5","period":"day"}' "$url/scrapers/earthquakes/run" 2>/dev/null; then
+      -d '{"minMagnitude":"2.5","period":"day"}' "$url/scrapers/$earthquakes/run" 2>/dev/null; then
       return 0
     fi
     sleep 2
@@ -102,10 +104,10 @@ start_run() {
 }
 
 run_once() {
-  local kind=$1 expected=$2 field=$3 record id status
+  local kind=$1 expected=$2 record id status
   step "Waiting until the edge serves the $kind release"
   for _ in $(seq 1 30); do
-    [ "$(instance "$url/scrapers" | jq -r --arg f "$field" '.scrapers[] | select(.id == "earthquakes") | .[$f] // empty')" = "$expected" ] && break
+    [ "$(instance "$url/scrapers" | jq -r --arg id "$earthquakes" '.scrapers[] | select(.id == $id) | .digest')" = "$expected" ] && break
     sleep 2
   done
   step "Running the $kind release"
@@ -128,14 +130,16 @@ run_once() {
   echo "$items items stored" >&2
 }
 
-deploy_release() {
-  local output
-  if ! output=$(cd "$repo" && env "$@" pnpm -s scwrap deploy earthquakes </dev/null); then
-    printf '%s\n' "$output" >&2
-    return 1
-  fi
-  (cd "$repo" && pnpm -s scwrap deployments </dev/null) | jq -r '.releases[] | select(.id == "earthquakes") | .digest'
-}
+install_collection() (
+  set -e
+  cd "$here"
+  directory=$(mktemp -d)
+  trap 'rm -rf "$directory"' EXIT
+  bundle="$directory/fresh.scwrap"
+  node "$repo/packages/deploy/bin/scwrap.mjs" build --out "$bundle" </dev/null >&2
+  node "$repo/packages/deploy/bin/scwrap.mjs" install "$bundle" </dev/null >&2
+  jq -er --arg id "$earthquakes" '.bundles[] | select(.path == $id) | .artifact.digest' "$bundle"
+)
 
 install() { (cd "$repo" && pnpm infra:instance:deploy --stage "$stage" --no-input --yes </dev/null); }
 
@@ -153,9 +157,9 @@ done
 step "Building the example Scraper, the Capability probes and the scwrap CLI"
 (cd "$repo" && pnpm --filter "@scwrap/infra^..." build >/dev/null)
 
-step "Deploying the Worker release"
-digest=$(deploy_release SCWRAP_CATALOG=apps/infra/src/instance-scrapers.ts)
-run_once worker "$digest" digest
+step "Building and installing the fresh Collection"
+digest=$(install_collection)
+run_once worker "$digest"
 
 as_token() {
   local token=$1
@@ -180,24 +184,24 @@ settle 45 200 as_token "$bob_token" "$url/scrapers" ||
 [ "$(as_user "$anna_token" users list | jq -r .user)" = anna ] || { echo "anna's token is not anna" >&2; exit 1; }
 expect_status 403 "anna adding a user" "$anna_token" -X POST -H 'content-type: application/json' -d '{"name":"eve"}' "$url/users"
 expect_status 403 "anna rotating a secret" "$anna_token" -X PUT --data-binary '{}' "$url/secrets/SCRAPER_SETTINGS"
+expect_status 403 "anna installing a Collection" "$anna_token" -X POST -H 'content-type: application/json' -d '{}' "$url/installations"
 
-step "Checking that every token runs and updates every Scraper and is named on what it does"
-scoped=$(curl -fsS -K <(bearer "$bob_token") -X POST -H 'content-type: application/json' -d "$quake" "$url/scrapers/earthquakes/run")
+step "Checking that users can run and read Scrapers and Runs name the token"
+scoped=$(curl -fsS -K <(bearer "$bob_token") -X POST -H 'content-type: application/json' -d "$quake" "$url/scrapers/$earthquakes/run")
 scoped_id=$(jq -r .resultId <<<"$scoped")
 [ "$(jq -r .tokenName <<<"$scoped")" = bob/default ] || { echo "The Run record does not name bob/default" >&2; exit 1; }
 expect_status 200 "anna reading bob's result" "$anna_token" "$url/results/$scoped_id"
-expect_status 200 "anna reading the source of earthquakes" "$anna_token" "$url/scrapers/earthquakes/source"
-as_user "$anna_token" deploy --catalog apps/infra/src/instance-scrapers.ts earthquakes >&2
-[ "$(curl -fsS -K <(bearer "$bob_token") "$url/scrapers" | jq '[.scrapers[].id | select(. == "earthquakes")] | length')" = 1 ] ||
+expect_status 200 "anna reading earthquakes" "$anna_token" "$url/scrapers/$earthquakes"
+[ "$(curl -fsS -K <(bearer "$bob_token") "$url/scrapers" | jq --arg id "$earthquakes" '[.scrapers[].id | select(. == $id)] | length')" = 1 ] ||
   { echo "bob does not see earthquakes" >&2; exit 1; }
 
 step "Revoking bob at runtime"
 apply_users without-bob
 settle 45 401 as_token "$bob_token" "$url/scrapers" || true
 expect_status 401 "bob's revoked token" "$bob_token" "$url/scrapers"
-expect_status 200 "anna after revoking bob" "$anna_token" "$url/scrapers/earthquakes"
+expect_status 200 "anna after revoking bob" "$anna_token" "$url/scrapers/$earthquakes"
 expect_status 200 "The admin token after revoking bob" "$SCWRAP_INSTANCE_TOKEN" "$url/results/$scoped_id"
-echo "Every token runs, reads and deploys every Scraper; records name the token; revoking one at runtime left the others working" >&2
+echo "Users can run and read Scrapers; only admins install Collections; revoking one token left the others working" >&2
 
 step "Connecting the providers as default connections"
 connect() { (cd "$repo" && pnpm -s scwrap connect "$@"); }
@@ -209,18 +213,11 @@ connect browser-run </dev/null
 
 probe_ids=(fresh-egress fresh-throughput fresh-browser-run fresh-browser-use fresh-captcha)
 
-step "Deploying the Capability probes: ${probe_ids[*]}"
-if ! output=$(cd "$repo" && SCWRAP_CATALOG=apps/infra/fresh-instance/catalog.ts pnpm -s scwrap deploy "${probe_ids[@]}" </dev/null); then
-  printf '%s\n' "$output" >&2
-  exit 1
-fi
-for _ in $(seq 1 30); do
-  [ "$(instance "$url/scrapers" | jq '[.scrapers[].id | select(startswith("fresh-"))] | length')" = "${#probe_ids[@]}" ] && break
-  sleep 2
-done
+step "Checking the installed Capability probes: ${probe_ids[*]}"
+instance "$url/scrapers" | jq -e --args '($ARGS.positional - [.scrapers[].id]) == []' "${probe_ids[@]/#/fresh/}" >/dev/null
 
 probe() {
-  local id=$1 input=$2 polls=${3:-120} record result status
+  local id=fresh/$1 input=$2 polls=${3:-120} record result status
   record=
   for _ in $(seq 1 30); do
     record=$(instance -X POST -H 'content-type: application/json' -d "$input" "$url/scrapers/$id/run" 2>/dev/null) && break

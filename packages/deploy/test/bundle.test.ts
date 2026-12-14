@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
-import { Effect, FileSystem, Schema } from "effect";
+import { Effect, FileSystem, Path, Schema } from "effect";
 
 import { buildBundle } from "../src/bundle.js";
 import { BundlePackage, digest, validateBundle } from "../src/protocol.js";
@@ -15,9 +15,13 @@ it.effect(
         directory: import.meta.dirname,
       });
 
-      const source = yield* fs.readFileString(
-        `${import.meta.dirname}/fixtures/hn-top.ts`
+      const paths = yield* Path.Path;
+
+      const fixture = yield* paths.fromFileUrl(
+        new URL("fixtures/hn-top.ts", import.meta.url)
       );
+
+      const source = yield* fs.readFileString(fixture);
 
       yield* fs.writeFileString(`${dir}/first.ts`, source);
       yield* fs.writeFileString(

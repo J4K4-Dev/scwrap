@@ -12,16 +12,14 @@ import {
   Schema,
   Stdio,
   Stream,
-  Struct,
 } from "effect";
 import { Argument, Command, Flag, Prompt } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
 import { buildBundle } from "./bundle.js";
-import { collectSource, createDeployer, Instance } from "./client.js";
+import { createDeployer, Instance } from "./client.js";
 import {
-  BuildRequest,
   BundlePackage,
   ConnectionName,
   ConnectionProvider,
@@ -34,24 +32,7 @@ import {
   UserName,
   Users,
 } from "./protocol.js";
-import type {
-  BuildStatus,
-  DeploymentCommand,
-  DeploymentState,
-} from "./protocol.js";
-
-const Release = Schema.Struct({
-  id: Schema.NonEmptyString,
-  module: Schema.NonEmptyString,
-  revision: Schema.NonEmptyString,
-});
-
-const Plan = Schema.Struct({
-  batchId: Schema.optionalKey(Schema.String),
-  builds: Schema.NonEmptyArray(BuildRequest),
-  force: Schema.optionalKey(Schema.Literal(true)),
-  instance: Schema.String,
-});
+import type { DeploymentCommand, DeploymentState } from "./protocol.js";
 
 const forceFlag = Flag.Boolean("force").pipe(
   Flag.withDescription(
@@ -103,49 +84,6 @@ const readJson = Effect.fn("DeploymentCli.readJson")(function* readJson<
   );
 });
 
-const writeJson = Effect.fn("DeploymentCli.writeJson")(function* writeJson(
-  file: string,
-  value: typeof Plan.Type
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const handle = yield* fs.open(file, { flag: "wx", mode: 0o600 });
-
-  yield* handle.writeAll(new TextEncoder().encode(JSON.stringify(value)));
-  yield* handle.sync;
-}, Effect.scoped);
-
-const loadCatalog = Effect.fn("DeploymentCli.loadCatalog")(
-  function* loadCatalog(file: string, exportName: string) {
-    const path = yield* Path.Path;
-    const url = yield* path.toFileUrl(path.resolve(file));
-
-    const module: unknown = yield* Effect.tryPromise({
-      catch: () =>
-        new DeploymentFailure({ reason: "Cannot import catalog module" }),
-      // oxlint-disable-next-line typescript/promise-function-async, anti-slop/no-unknown-returns -- Dynamic import is a Promise I/O boundary; the module and release array are decoded immediately below.
-      try: (): Promise<unknown> => import(url.href),
-    });
-
-    const exports = yield* Schema.decodeUnknownEffect(
-      Schema.Record(Schema.String, Schema.Unknown)
-    )(module);
-
-    const releases = yield* Schema.decodeUnknownEffect(
-      Schema.NonEmptyArray(Release)
-    )(exports[exportName]);
-
-    if (
-      new Set(releases.map((release) => release.id)).size !== releases.length
-    ) {
-      return yield* new DeploymentFailure({
-        reason: "Catalog contains duplicate scraper IDs",
-      });
-    }
-
-    return releases;
-  }
-);
-
 const connection = {
   instance: Flag.optional(
     Flag.String("instance").pipe(
@@ -179,135 +117,17 @@ const deployer = Effect.fn("DeploymentCli.deployer")(function* deployer() {
     });
   }
 
-  const instance = flags.instance.value;
-  const token = flags.token.value;
-
-  return {
-    client: createDeployer({
-      instance: instance.href.replace(/\/$/u, ""),
-      token,
-    }),
-    instance: instance.href.replace(/\/$/u, ""),
-  };
-});
-
-const stateDirectory = Config.String("XDG_STATE_HOME").pipe(
-  Config.orElse(() =>
-    Config.String("HOME").pipe(Config.map((home) => `${home}/.local/state`))
-  )
-);
-
-const newJournal = Effect.fn("DeploymentCli.newJournal")(
-  function* newJournal() {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const secureRandom = yield* SecureRandom.SecureRandom;
-    const journals = path.join(yield* stateDirectory, "scwrap", "journals");
-
-    yield* fs.makeDirectory(journals, { mode: 0o700, recursive: true });
-
-    const started = DateTime.formatIso(yield* DateTime.now).replaceAll(
-      /[:.]/gu,
-      "-"
-    );
-
-    return path.join(
-      journals,
-      `${started}-${(yield* secureRandom.uuidV4()).slice(0, 8)}`
-    );
-  }
-);
-
-const reportBuild = Effect.fn("DeploymentCli.reportBuild")(
-  function* reportBuild(status: typeof BuildStatus.Type, what: string) {
-    if (status.status === "failed") {
-      return yield* new DeploymentFailure({
-        reason: `${what} failed to build:\n${status.diagnostics}`,
-      });
-    }
-
-    if (status.diagnostics !== "") {
-      yield* Console.error(status.diagnostics);
-    }
-
-    return yield* Effect.void;
-  }
-);
-
-const resume = Effect.fn("DeploymentCli.resume")(function* resume(
-  directory: string
-) {
-  const { client, instance } = yield* deployer();
-  const path = yield* Path.Path;
-  const plan = yield* readJson(path.join(directory, "plan.json"), Plan);
-
-  if (plan.instance !== instance) {
-    return yield* new DeploymentFailure({
-      reason: "Journal belongs to another instance",
-    });
-  }
-
-  yield* announceActiveRuns(
-    (yield* client.readDeployments()).activeRuns,
-    plan.force === true
-  );
-
-  const build = Effect.fnUntraced(function* build(
-    request: typeof BuildRequest.Type
-  ) {
-    const status = yield* client.build(request);
-
-    yield* reportBuild(status, request.entry ?? "The Release");
-
-    return status;
+  return createDeployer({
+    instance: flags.instance.value.href.replace(/\/$/u, ""),
+    token: flags.token.value,
   });
-
-  const report = Effect.fnUntraced(function* report(
-    status: typeof BuildStatus.Type
-  ) {
-    yield* Console.log(JSON.stringify(Struct.omit(status, ["diagnostics"])));
-
-    if (status.deployment?.status !== "active") {
-      return yield* new DeploymentFailure({
-        reason: `Deployment pending; run \`scwrap retry --journal ${directory}\` to reconcile before continuing`,
-      });
-    }
-
-    return yield* Effect.void;
-  });
-
-  if (plan.batchId === undefined) {
-    return yield* Effect.forEach(
-      plan.builds,
-      (request) => build(request).pipe(Effect.flatMap(report)),
-      { discard: true }
-    );
-  }
-
-  const statuses = yield* Effect.forEach(plan.builds, build, {
-    concurrency: 4,
-  });
-
-  const [first, ...rest] = statuses;
-
-  const deployment = yield* client.deployBatch({
-    batchId: plan.batchId,
-    buildIds: [first.buildId, ...rest.map(({ buildId }) => buildId)],
-    ...(plan.force ? { force: true } : undefined),
-  });
-
-  return yield* Effect.forEach(
-    statuses,
-    (status) => report({ ...status, deployment }),
-    { discard: true }
-  );
 });
 
 const deploymentHistory = Command.make(
   "history",
   {},
   Effect.fn(function* deploymentHistory() {
-    const { client } = yield* deployer();
+    const client = yield* deployer();
 
     yield* Console.log(JSON.stringify(yield* client.readHistory(), null, 2));
   })
@@ -321,7 +141,7 @@ const deploymentGet = Command.make(
   "get",
   { deploymentId: Argument.String("deploymentId") },
   Effect.fn(function* deploymentGet({ deploymentId }) {
-    const { client } = yield* deployer();
+    const client = yield* deployer();
 
     yield* Console.log(
       JSON.stringify(yield* client.readDeployment(deploymentId))
@@ -337,7 +157,7 @@ const list = Command.make(
   "deployments",
   {},
   Effect.fn(function* list() {
-    const { client } = yield* deployer();
+    const client = yield* deployer();
     const state = yield* client.readDeployments();
 
     yield* Console.log(JSON.stringify(state, null, 2));
@@ -347,299 +167,11 @@ const list = Command.make(
   Command.withSubcommands([deploymentHistory, deploymentGet])
 );
 
-const deploy = Command.make(
-  "deploy",
-  {
-    catalog: Flag.optional(
-      Flag.String("catalog").pipe(
-        Flag.withFallbackConfig(Config.String("SCWRAP_CATALOG")),
-        Flag.withDescription(
-          "Trusted project module exporting a release array (or SCWRAP_CATALOG)"
-        )
-      )
-    ),
-    changed: Flag.Boolean("changed").pipe(
-      Flag.withDescription(
-        "Without scraper IDs, deploy the whole catalog; the instance skips every Release it already runs as built"
-      ),
-      Flag.withDefault(false)
-    ),
-    exportName: Flag.String("export").pipe(
-      Flag.withDescription("Name of the exported release array"),
-      Flag.withDefault("default")
-    ),
-    force: forceFlag,
-    ids: Argument.String("scraper-id-or-file").pipe(Argument.atLeast(0)),
-    journal: Flag.optional(
-      Flag.String("journal").pipe(
-        Flag.withDescription(
-          "New journal directory; defaults to a new directory under the user's state directory. Contains code, never credentials"
-        )
-      )
-    ),
-  },
-  Effect.fn(function* deploy({
-    catalog,
-    changed,
-    exportName,
-    force,
-    ids: selected,
-    journal,
-  }) {
-    const files =
-      selected.length > 0 && selected.every((file) => file.endsWith(".ts"));
-
-    const releases = files
-      ? []
-      : yield* loadCatalog(
-          yield* Effect.fromOption(catalog).pipe(
-            Effect.mapError(
-              () =>
-                new DeploymentFailure({
-                  reason:
-                    "Name a catalog with --catalog or SCWRAP_CATALOG, or deploy files: scwrap deploy <file.ts>…",
-                })
-            )
-          ),
-          exportName
-        );
-
-    const modules =
-      changed && selected.length === 0
-        ? releases.map((release) => release.module)
-        : selected.map((id) =>
-            files ? id : releases.find((release) => release.id === id)?.module
-          );
-
-    if (
-      modules.length === 0 ||
-      new Set(selected).size !== selected.length ||
-      modules.includes(undefined)
-    ) {
-      return yield* new DeploymentFailure({
-        reason: "Select distinct scraper IDs present in the catalog",
-      });
-    }
-
-    const { instance } = yield* deployer();
-
-    const builds = yield* Effect.forEach(
-      modules.filter((module) => module !== undefined),
-      (module) =>
-        collectSource(module).pipe(
-          Effect.map((source) =>
-            BuildRequest.make({
-              ...source,
-              deploy: modules.length === 1,
-              ...(force && modules.length === 1 ? { force: true } : undefined),
-            })
-          )
-        )
-    );
-
-    const plan = yield* Schema.decodeUnknownEffect(Plan)({
-      ...(modules.length > 1
-        ? { batchId: yield* (yield* SecureRandom.SecureRandom).uuidV4() }
-        : undefined),
-      builds,
-      instance,
-      ...(force ? { force: true } : undefined),
-    });
-
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-
-    const directory = Option.isSome(journal)
-      ? journal.value
-      : yield* newJournal();
-
-    yield* fs.makeDirectory(directory, { mode: 0o700 });
-    yield* writeJson(path.join(directory, "plan.json"), plan);
-    yield* Console.error(`Journal: ${directory}`);
-
-    return yield* resume(directory);
-  }, Effect.scoped)
-).pipe(
-  Command.withDescription(
-    "Deprecated Cloud Build: build selected releases or .ts files on the instance and deploy through a journal. Use build and install instead."
-  )
-);
-
-const check = Command.make(
-  "check",
-  { file: Argument.String("file") },
-  Effect.fn(function* check({ file }) {
-    const { client } = yield* deployer();
-    const source = yield* collectSource(file);
-    const status = yield* client.build(BuildRequest.make(source));
-
-    yield* reportBuild(status, file);
-    yield* Console.log(
-      `${file} typechecks and builds as ${status.scraper?.id ?? "?"} ${status.scraper?.revision ?? "?"} in build ${status.buildId}`
-    );
-  })
-).pipe(
-  Command.withDescription(
-    "Deprecated Cloud Build: typecheck and build a Release file on the instance without deploying it"
-  )
-);
-
-const buildLog = Command.make(
-  "log",
-  { buildId: Argument.String("buildId") },
-  Effect.fn(function* buildLog({ buildId }) {
-    const { client } = yield* deployer();
-    const { diagnostics, log, status } = yield* client.readBuildLog(buildId);
-
-    yield* Console.log(
-      [`Build ${buildId}: ${status}`, log, diagnostics]
-        .filter((part) => part !== "")
-        .join("\n\n")
-    );
-  })
-).pipe(
-  Command.withDescription(
-    "Show a build's log: each step with its seconds, the bundler's output, why a broken build stopped, and the TypeScript diagnostics"
-  )
-);
-
-const buildDeploy = Command.make(
-  "deploy",
-  {
-    buildId: Argument.String("buildId"),
-    force: forceFlag,
-  },
-  Effect.fn(function* buildDeploy({ buildId, force }) {
-    const { client } = yield* deployer();
-
-    yield* announceActiveRuns(
-      (yield* client.readDeployments()).activeRuns,
-      force
-    );
-
-    const status = yield* client.deployBuild(buildId, {
-      ...(force ? { force: true as const } : undefined),
-    });
-
-    yield* reportBuild(status, `Build ${buildId}`);
-    yield* Console.log(JSON.stringify(Struct.omit(status, ["diagnostics"])));
-
-    if (status.deployment?.status !== "active") {
-      return yield* new DeploymentFailure({
-        reason: `Deployment pending; run \`scwrap builds deploy ${buildId}\` again to reconcile it`,
-      });
-    }
-
-    return yield* Effect.void;
-  })
-).pipe(
-  Command.withDescription(
-    "Deploy the Release a passed build bundled, such as the one scwrap check names, without sending or building the source again"
-  )
-);
-
-const builds = Command.make(
-  "builds",
-  {
-    limit: Flag.Int("limit").pipe(
-      Flag.withDescription("How many builds to list, 1 to 100"),
-      Flag.withDefault(20)
-    ),
-  },
-  Effect.fn(function* builds({ limit }) {
-    const { client } = yield* deployer();
-    const listed = yield* client.listBuilds(limit);
-
-    yield* Console.log(
-      [
-        ["submitted", "build", "status", "token", "entry", "scraper"],
-        ...listed.builds.map((build) => [
-          DateTime.formatIso(DateTime.makeUnsafe(build.submittedAt)).slice(
-            0,
-            19
-          ),
-          build.buildId,
-          build.deploy ? `${build.status} (deploy)` : build.status,
-          build.token,
-          build.entry ?? build.files.join(","),
-          build.scraper === undefined
-            ? ""
-            : `${build.scraper.id} ${build.scraper.revision}`,
-        ]),
-      ]
-        .map((row) => row.join("\t"))
-        .join("\n")
-    );
-  })
-).pipe(
-  Command.withDescription(
-    "List this token's recent builds, newest first; the admin token sees every token's"
-  ),
-  Command.withSubcommands([buildLog, buildDeploy])
-);
-
-const source = Command.make(
-  "source",
-  {
-    digest: Flag.optional(
-      Flag.String("digest").pipe(
-        Flag.withDescription(
-          "The Release to read by its digest; defaults to the installed one"
-        )
-      )
-    ),
-    id: Argument.String("scraper-id"),
-    out: Flag.optional(
-      Flag.String("out").pipe(
-        Flag.withDescription(
-          "A new directory to write the files to, instead of printing them as JSON"
-        )
-      )
-    ),
-  },
-  Effect.fn(function* source({ digest: chosen, id, out }) {
-    const { client } = yield* deployer();
-    const kept = yield* client.readSource(id, Option.getOrUndefined(chosen));
-
-    if (Option.isNone(out)) {
-      return yield* Console.log(JSON.stringify(kept, null, 2));
-    }
-
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-
-    if (yield* fs.exists(out.value)) {
-      return yield* new DeploymentFailure({
-        reason: `${out.value} already exists; name a new directory`,
-      });
-    }
-
-    for (const [name, text] of Object.entries(kept.files)) {
-      const file = path.join(out.value, name);
-
-      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-      yield* fs.writeFileString(file, text);
-    }
-
-    yield* Console.log(
-      JSON.stringify(Struct.omit(kept, ["files", "releases"]))
-    );
-
-    return yield* Console.error(
-      `Wrote ${Object.keys(kept.files).length} files of ${kept.id} ${kept.revision} to ${out.value}; check a change with \`scwrap check ${path.join(out.value, kept.entry)}\``
-    );
-  })
-).pipe(
-  Command.withDescription(
-    "Print or write the source files the instance kept for a Scraper's installed Release, or an earlier one by digest"
-  )
-);
-
 const runWait = "15 minutes";
 
 const printResult = Effect.fn("DeploymentCli.printResult")(
   function* printResult(resultId: string) {
-    const { client } = yield* deployer();
+    const client = yield* deployer();
 
     const finished = yield* client.readResult(resultId).pipe(
       Effect.repeat({
@@ -682,7 +214,7 @@ const runCommand = Command.make(
     ),
   },
   Effect.fn(function* runScraper({ id, input }) {
-    const { client } = yield* deployer();
+    const client = yield* deployer();
 
     const parsed = yield* Schema.decodeEffect(
       Schema.fromJsonString(Schema.Json)
@@ -716,20 +248,6 @@ const resultsCommand = Command.make(
   )
 );
 
-const retry = Command.make(
-  "retry",
-  {
-    journal: Flag.String("journal").pipe(
-      Flag.withDescription("The journal directory of the deploy to continue")
-    ),
-  },
-  ({ journal: directory }) => resume(directory)
-).pipe(
-  Command.withDescription(
-    "Resubmit saved commands without rebuilding or replacing their generations"
-  )
-);
-
 const resubmission = Flag.optional(
   Flag.String("deployment-id").pipe(
     Flag.withDescription(
@@ -748,7 +266,7 @@ const submitOnce = Effect.fn("DeploymentCli.submitOnce")(function* submitOnce(
   again: string,
   force: boolean
 ) {
-  const { client } = yield* deployer();
+  const client = yield* deployer();
   const secureRandom = yield* SecureRandom.SecureRandom;
   const { activeRuns, generation } = yield* client.readDeployments();
 
@@ -865,7 +383,7 @@ const setSecret = Command.make(
   "set",
   { name: Argument.String("name") },
   Effect.fn(function* setSecret({ name }) {
-    const { client } = yield* deployer();
+    const client = yield* deployer();
 
     const value = (yield* (yield* Stdio.Stdio).stdin.pipe(
       Stream.decodeText,
@@ -907,7 +425,7 @@ const usersList = Command.make(
   "list",
   {},
   Effect.fn(function* usersList() {
-    const { client } = yield* deployer();
+    const client = yield* deployer();
 
     yield* Console.log(JSON.stringify(yield* client.readUsers(), null, 2));
   })
@@ -927,7 +445,7 @@ const usersAdd = Command.make(
     name: Argument.String("name").pipe(Argument.withSchema(UserName)),
   },
   Effect.fn(function* usersAdd({ admin, name }) {
-    const { client } = yield* deployer();
+    const client = yield* deployer();
 
     yield* printLink(yield* client.addUser(name, admin));
   })
@@ -981,7 +499,7 @@ const tokensCreate = Command.make(
     ),
   },
   Effect.fn(function* tokensCreate({ name, user }) {
-    const { client } = yield* deployer();
+    const client = yield* deployer();
 
     yield* printLink(
       yield* client.createToken(name, Option.getOrUndefined(user))
@@ -1007,7 +525,7 @@ const tokensRevoke = Command.make(
     ),
   },
   Effect.fn(function* tokensRevoke({ name, user }) {
-    const { client } = yield* deployer();
+    const client = yield* deployer();
 
     const me = Option.isSome(user)
       ? user.value
@@ -1100,13 +618,13 @@ const connect = Command.make(
     provider: providerArgument,
     settings: Flag.KeyValuePair("set").pipe(
       Flag.withDescription(
-        "A setting besides the key, such as --set url=https://firecrawl.example for a self-hosted Firecrawl, --set account=<id> for workers-ai, or --set groups=RESIDENTIAL for apify-proxy"
+        "Use --set url=<dashboard HTTPS API origin> for surfsky (scrape and browser), --set username=<user> for oxylabs-browser (include the suffix), oxylabs-scraper (Classic API user) or oxylabs-residential (omit customer-), and --set account=<id> for workers-ai. Optional: --set url=https://firecrawl.example for self-hosted Firecrawl or --set groups=RESIDENTIAL for apify-proxy. scraperapi and oxylabs-web need only the key."
       ),
       Flag.withDefault({})
     ),
   },
   Effect.fn(function* connect({ name, provider, settings }) {
-    const { client } = yield* deployer();
+    const client = yield* deployer();
     const key = yield* readKey(connectionKey[provider]);
 
     const secret = {
@@ -1139,7 +657,7 @@ const connectionsPull = Command.make(
     ),
   },
   Effect.fn(function* connectionsPull({ out }) {
-    const { client } = yield* deployer();
+    const client = yield* deployer();
     const fs = yield* FileSystem.FileSystem;
 
     yield* fs.writeFileString(
@@ -1160,7 +678,7 @@ const connectionsCommand = Command.make(
   "connections",
   {},
   Effect.fn(function* connections() {
-    const { client } = yield* deployer();
+    const client = yield* deployer();
     const reachable = yield* client.readConnections();
 
     yield* Console.log(
@@ -1206,7 +724,7 @@ const disconnect = Command.make(
     provider: providerArgument,
   },
   Effect.fn(function* disconnect({ name, provider }) {
-    const { client } = yield* deployer();
+    const client = yield* deployer();
 
     yield* Console.log(
       JSON.stringify(yield* client.disconnect({ name, provider }))
@@ -1244,7 +762,7 @@ const sources = Command.make("sources").pipe(
         name: Argument.String("name").pipe(Argument.withSchema(ConnectionName)),
       },
       Effect.fn(function* reconnect({ name }) {
-        const { client } = yield* deployer();
+        const client = yield* deployer();
 
         yield* Console.log(JSON.stringify(yield* client.reconnectSource(name)));
       })
@@ -1257,7 +775,7 @@ const sources = Command.make("sources").pipe(
       "update-token",
       { clear: Flag.Boolean("clear").pipe(Flag.withDefault(false)) },
       Effect.fn(function* updateToken({ clear }) {
-        const { client } = yield* deployer();
+        const client = yield* deployer();
 
         const token = clear
           ? null
@@ -1286,7 +804,7 @@ const sources = Command.make("sources").pipe(
           });
         }
 
-        const { client } = yield* deployer();
+        const client = yield* deployer();
 
         const added = yield* client.addSource({
           name,
@@ -1314,7 +832,7 @@ const install = Command.make(
     target: Argument.String("file-or-source@commit"),
   },
   Effect.fn(function* install({ target, name, rollback: restore }) {
-    const { client } = yield* deployer();
+    const client = yield* deployer();
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
     const local = !restore && target.endsWith(".scwrap");
@@ -1385,7 +903,7 @@ const update = Command.make(
       });
     }
 
-    const { client } = yield* deployer();
+    const client = yield* deployer();
 
     return yield* Console.log(JSON.stringify(yield* client.checkUpdate(name)));
   })
@@ -1398,13 +916,8 @@ export const command = root.pipe(
     sources,
     update,
     list,
-    check,
-    builds,
-    deploy,
-    source,
     runCommand,
     resultsCommand,
-    retry,
     remove,
     rollback,
     platformCommand,

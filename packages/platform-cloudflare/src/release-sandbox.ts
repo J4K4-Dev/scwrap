@@ -93,10 +93,15 @@ export const requestLimit = () => {
         // oxlint-disable-next-line typescript/promise-function-async -- firecrawlFetch is the front desk's RPC method, a Promise boundary.
         (connection, request) => credentials.firecrawlFetch(connection, request)
       ),
+      managedFetch: watching(
+        // oxlint-disable-next-line typescript/promise-function-async -- the front desk is an RPC stub.
+        (provider, connection, request) =>
+          credentials.managedFetch(provider, connection, request)
+      ),
       proxyFetch: watching(
         // oxlint-disable-next-line typescript/promise-function-async -- proxyFetch is the front desk's RPC method, a Promise boundary.
-        (connection, request, route) =>
-          credentials.proxyFetch(connection, request, route)
+        (connection, request, route, provider) =>
+          credentials.proxyFetch(connection, request, route, provider)
       ),
     }),
     exceeded: () =>
