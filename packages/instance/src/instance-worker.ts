@@ -17,7 +17,10 @@ import {
   isLegacyTokenState,
 } from "./instance-api.js";
 import { instanceMetadata } from "./instance-metadata.js";
-import type { InstanceTraceTarget } from "./instance-metadata.js";
+import type {
+  CaptchaTarget,
+  InstanceTraceTarget,
+} from "./instance-metadata.js";
 import type { PlatformSource } from "./platform.js";
 
 export interface BootstrapProps {
@@ -37,6 +40,7 @@ export interface BootstrapProps {
 }
 
 export interface WorkerProps extends BootstrapProps {
+  readonly captchaTarget?: CaptchaTarget;
   readonly controllerName: string;
 }
 

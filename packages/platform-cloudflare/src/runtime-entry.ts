@@ -99,7 +99,7 @@ export class Runner extends DurableObject {
       readSessions: io(() => ctx.storage.get('browserSessions')),
       writeSessions: sessions => io(() => sessions.length === 0 ? ctx.storage.delete('browserSessions') : ctx.storage.put('browserSessions', sessions)).pipe(Effect.asVoid),
       setAlarm: at => io(() => ctx.storage.setAlarm(at)),
-    }, installed, {RESULTS:resultsOf(this.env),generation:runtimeGeneration,RELEASE_ENV:this.env.RELEASE_ENV,SCRAPER_SETTINGS:this.env.SCRAPER_SETTINGS,sandboxFor:spec=>sandboxOf(this.env,this.ctx.exports,spec),stopBrowserSession:(id,connection)=>browserClose(deskOf(this.env),id,connection).pipe(Effect.provide(FetchHttpClient.layer))});
+    }, installed, {RESULTS:resultsOf(this.env),generation:runtimeGeneration,RELEASE_ENV:this.env.RELEASE_ENV,SCRAPER_SETTINGS:this.env.SCRAPER_SETTINGS,CAPTCHA_TARGET:this.env.CAPTCHA_TARGET,sandboxFor:spec=>sandboxOf(this.env,this.ctx.exports,spec),stopBrowserSession:(id,connection)=>browserClose(deskOf(this.env),id,connection).pipe(Effect.provide(FetchHttpClient.layer))});
   }
   keeper() {
     const ctx = this.ctx;

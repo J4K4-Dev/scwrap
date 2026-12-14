@@ -46,7 +46,16 @@ const traceBindings = (traces: InstanceTraceTarget | null) =>
         ...secretBinding("TRACES_TOKEN", traces.token),
       ];
 
+export interface CaptchaTarget {
+  readonly id: string;
+  readonly settings: {
+    readonly CLOUDFLARE_ACCOUNT_ID: string;
+    readonly SCWRAP_CAPTCHA_GATEWAY_ID: string;
+  };
+}
+
 export const instanceMetadata = (options: {
+  readonly captchaTarget?: CaptchaTarget;
   readonly bucketName: string;
   readonly resultsBucketName: string;
   readonly resultRetentionDays: number;
@@ -103,6 +112,15 @@ export const instanceMetadata = (options: {
         text: String(options.resultRetentionDays),
         type: "plain_text",
       },
+      ...(options.captchaTarget === undefined
+        ? []
+        : [
+            {
+              name: "CAPTCHA_TARGET",
+              text: JSON.stringify(options.captchaTarget),
+              type: "plain_text",
+            },
+          ]),
       ...traceBindings(options.traces),
       { name: "BROWSER", type: "browser" },
       { name: "LOADER", type: "worker_loader" },

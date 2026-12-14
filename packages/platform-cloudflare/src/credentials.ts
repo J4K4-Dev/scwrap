@@ -47,7 +47,18 @@ const ScraperSettings = Schema.fromJsonString(
   Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String))
 );
 
+const CaptchaTarget = Schema.fromJsonString(
+  Schema.Struct({
+    id: Schema.String,
+    settings: Schema.Struct({
+      CLOUDFLARE_ACCOUNT_ID: Schema.String,
+      SCWRAP_CAPTCHA_GATEWAY_ID: Schema.String,
+    }),
+  })
+);
+
 export interface SettingsEnvironment {
+  readonly CAPTCHA_TARGET?: string | undefined;
   readonly RELEASE_ENV?: string | undefined;
   readonly SCRAPER_SETTINGS?: string | undefined;
 }
@@ -68,7 +79,17 @@ export const scraperSettings = Effect.fn("Credentials.settings")(
       env.SCRAPER_SETTINGS
     );
 
-    return Object.hasOwn(table, scraperId) ? (table[scraperId] ?? {}) : {};
+    const own = Object.hasOwn(table, scraperId) ? (table[scraperId] ?? {}) : {};
+
+    if (env.CAPTCHA_TARGET === undefined) {
+      return own;
+    }
+
+    const target = Option.getOrUndefined(
+      Schema.decodeOption(CaptchaTarget)(env.CAPTCHA_TARGET)
+    );
+
+    return target?.id === scraperId ? { ...target.settings, ...own } : own;
   }
 );
 

@@ -1292,6 +1292,62 @@ describe("front desk usage in spans", () => {
 });
 
 describe("Scraper settings", () => {
+  it.effect("fills only missing captcha IDs on the exact target path", () =>
+    Effect.gen(function* defaults() {
+      const id = "scwrap/kitchen-sink";
+
+      const settings = {
+        CLOUDFLARE_ACCOUNT_ID: "account",
+        SCWRAP_CAPTCHA_GATEWAY_ID: "gateway",
+      };
+
+      const binding = JSON.stringify({ id, settings });
+
+      const env = {
+        CAPTCHA_TARGET: binding,
+        SCRAPER_SETTINGS: JSON.stringify({
+          "kitchen-sink": { SITE_KEY: "private" },
+        }),
+      };
+
+      expect(yield* scraperSettings(env, id)).toStrictEqual(settings);
+      expect(yield* scraperSettings(env, "kitchen-sink")).toStrictEqual({
+        SITE_KEY: "private",
+      });
+      expect(
+        yield* scraperSettings(
+          { ...env, CAPTCHA_TARGET: "invalid" },
+          "kitchen-sink"
+        )
+      ).toStrictEqual({ SITE_KEY: "private" });
+
+      for (const path of [
+        "useful/kitchen-sink",
+        "scwrap/kitchen-sink/child",
+        "scwrap%2Fkitchen-sink",
+        "scwrap/kitchen-sink-2",
+      ]) {
+        expect(yield* scraperSettings(env, path)).toStrictEqual({});
+      }
+
+      for (const own of [
+        { CLOUDFLARE_ACCOUNT_ID: "" },
+        { SCWRAP_CAPTCHA_GATEWAY_ID: "custom" },
+        {
+          CLOUDFLARE_ACCOUNT_ID: "old",
+          SCWRAP_CAPTCHA_GATEWAY_ID: "old-gateway",
+          SITE_KEY: "keep",
+        },
+      ]) {
+        const table = { SCRAPER_SETTINGS: JSON.stringify({ [id]: own }) };
+        expect(yield* scraperSettings(table, id)).toStrictEqual(own);
+        expect(
+          yield* scraperSettings({ ...table, CAPTCHA_TARGET: binding }, id)
+        ).toStrictEqual({ ...settings, ...own });
+      }
+    })
+  );
+
   it.effect(
     "hand a Release only its own Scraper's entry, and while SCRAPER_SETTINGS is unset the instance's RELEASE_ENV without any credential the front desk holds",
     () =>

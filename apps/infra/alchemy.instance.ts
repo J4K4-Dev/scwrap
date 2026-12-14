@@ -30,6 +30,7 @@ import { Stage } from "alchemy/Stage";
 import { Config, Effect, Layer, Option, Schema } from "effect";
 
 import { instanceDocsProvider } from "./src/instance-docs.js";
+import { kitchenSinkTarget } from "./src/kitchen-sink-target.js";
 
 export default Alchemy.Stack(
   "ScwrapInstance",
@@ -225,6 +226,7 @@ export default Alchemy.Stack(
 
     const worker = yield* InstanceWorker("SharedWorker", {
       ...releaseTarget,
+      ...(yield* kitchenSinkTarget(stage, accountId).pipe(Effect.orDie)),
       controllerName: controller.workerName,
     }).pipe(RemovalPolicy.retain());
 
