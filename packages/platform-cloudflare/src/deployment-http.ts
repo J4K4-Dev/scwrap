@@ -39,6 +39,7 @@ import {
 } from "./api-host.js";
 import { authorizedToken, isAdmin } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
+import type { BuildRoute, SandboxIdentity } from "./build-route.js";
 import { deploymentCloud } from "./deployment-cloud.js";
 import type { DeploymentTarget } from "./deployment-cloud.js";
 import {
@@ -49,6 +50,7 @@ import {
 } from "./deployment-service.js";
 import type { DeploymentService } from "./deployment-service.js";
 import { statusErrorResponse, unauthorized } from "./error-body.js";
+import { actionDeploy, checkUpdate, install } from "./installations.js";
 
 const Status = Schema.Struct({
   generation: Schema.NullOr(Schema.String),
@@ -77,6 +79,7 @@ const statusOf = (intent: {
 };
 
 const ControllerCall = Context.Service<{
+  readonly identify: BuildRoute["identify"] | undefined;
   readonly request: Request;
   readonly service: DeploymentService;
   readonly token: AccessToken;
@@ -434,6 +437,76 @@ const DeploymentHandlers = HttpApiBuilder.group(
   "deployments",
   (handlers) =>
     handlers
+      .handle("addSource", ({ payload }) =>
+        answered(
+          Effect.gen(function* addSource() {
+            yield* adminOnly;
+            const { service, request } = yield* ControllerCall;
+            const added = yield* service.sources.add(payload);
+
+            return added.link === undefined
+              ? added
+              : {
+                  ...added,
+                  link: new URL(`/sources/connect/${added.link}`, request.url)
+                    .href,
+                };
+          })
+        )
+      )
+      .handle("reconnectSource", ({ params }) =>
+        answered(
+          Effect.gen(function* reconnectSource() {
+            yield* adminOnly;
+            const { service, request } = yield* ControllerCall;
+
+            const { expiresAt, link } = yield* service.sources.reconnect(
+              params.name
+            );
+
+            return {
+              expiresAt,
+              link: new URL(`/sources/connect/${link}`, request.url).href,
+            };
+          })
+        )
+      )
+      .handle("setUpdateToken", ({ payload }) =>
+        answered(
+          Effect.gen(function* setUpdateToken() {
+            yield* adminOnly;
+            const { service } = yield* ControllerCall;
+
+            return yield* service.sources.setUpdateToken(payload.token);
+          })
+        )
+      )
+      .handle("checkUpdate", ({ params }) =>
+        answered(
+          Effect.gen(function* update() {
+            yield* adminOnly;
+            const { service } = yield* ControllerCall;
+
+            return yield* checkUpdate(service, params.name);
+          })
+        )
+      )
+      .handleRaw("install", () =>
+        answered(
+          Effect.gen(function* installPackage() {
+            yield* adminOnly;
+            const call = yield* ControllerCall;
+
+            return statusOf(
+              yield* install(
+                call,
+                yield* readBody(call.request),
+                callerOf(call.token)
+              )
+            );
+          })
+        )
+      )
       .handle("list", ({ query }) => answered(catalog(query.include)))
       .handle("history", () => answered(history()))
       .handle("get", ({ params }) =>
@@ -656,8 +729,27 @@ export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
   function* serveDeploymentRequest(
     service: DeploymentService,
     request: Request,
-    tokens: readonly AccessToken[]
-  ) {
+    tokens: readonly AccessToken[],
+    identify?: (code: string) => Promise<SandboxIdentity>
+  ): Effect.fn.Return<Response> {
+    if (new URL(request.url).pathname === "/installations/deploy") {
+      const body = readBody(request).pipe(
+        Effect.provideService(
+          HttpServerRequest.HttpServerRequest,
+          HttpServerRequest.fromWeb(request)
+        )
+      );
+
+      return yield* actionDeploy({ identify, service }, request, body).pipe(
+        Effect.map((answer) =>
+          Response.json("phase" in answer ? statusOf(answer) : answer)
+        ),
+        Effect.catchTag("DeploymentError", ({ message, status }) =>
+          Effect.succeed(statusErrorResponse(status, message))
+        )
+      );
+    }
+
     const authorized = yield* authorizedToken(request, tokens);
 
     if (Option.isNone(authorized)) {
@@ -674,6 +766,7 @@ export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
           : Effect.die(defect)
       ),
       Effect.provideService(ControllerCall, {
+        identify,
         request,
         service,
         token: authorized.value,
@@ -738,9 +831,44 @@ const connectPage = (submitted: boolean) =>
     connectForm(service, request, requestId, probe, submitted)
   );
 
+const githubForm = linkPage(({ request, service }, requestId) =>
+  Effect.gen(function* connectGithub() {
+    if (request.method === "GET") {
+      const repository = yield* service.sources.pendingRepository(requestId);
+
+      return formPage(
+        200,
+        `<h1>Connect GitHub</h1><p>Give Scwrap read-only access to releases from <strong>${escapeHtml(repository)}</strong>. Use a fine-grained token with Contents: Read for this repository only.</p><form method="post" autocomplete="off"><label for="key">GitHub read token</label><input id="key" name="key" type="password" required><button type="submit">Connect repository</button></form><p>Scrapers cannot read this token. This link works once.</p>`
+      );
+    }
+
+    const fields = new URLSearchParams(
+      yield* readText(request, "Unreadable form")
+    );
+
+    yield* service.sources.connect(requestId, (fields.get("key") ?? "").trim());
+
+    return formPage(
+      200,
+      "<h1>GitHub connected</h1><p>You can close this page.</p>"
+    );
+  }).pipe(
+    Effect.catchTag("DeploymentError", ({ message, status }) =>
+      Effect.succeed(
+        formPage(
+          status,
+          `<h1>Cannot connect GitHub</h1><p>${escapeHtml(message)}</p>`
+        )
+      )
+    )
+  )
+);
+
 const controllerObjectApp = frontDoor(
   HttpRouter.toHttpEffect(
     Layer.mergeAll(
+      HttpRouter.add("GET", "/sources/connect/:requestId", githubForm),
+      HttpRouter.add("POST", "/sources/connect/:requestId", githubForm),
       HttpRouter.add("GET", "/connect/:requestId", connectPage(false)),
       HttpRouter.add("POST", "/connect/:requestId", connectPage(true)),
       HttpRouter.add("*", "/connect/*", noPage),
@@ -817,8 +945,10 @@ const controllerPaths = [
   "/connect",
   "/connections",
   "/deployments",
+  "/installations",
   "/platform-deployments",
   "/secrets",
+  "/sources",
   "/t",
   "/tokens",
   "/users",

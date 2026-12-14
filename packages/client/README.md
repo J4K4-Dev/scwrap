@@ -1,6 +1,6 @@
 # @scwrap/client
 
-An Effect-first HTTP client for a private Scwrap instance. Input and item types come directly from the scraper Definition; there is no generated client or second registry. Import the scraper's schema-only module, not its deployment or implementation.
+An Effect-first HTTP client for a private Scwrap instance. Input and item types come directly from the scraper Definition; there is no generated client or second registry. For a single legacy Scraper, import its schema-only module.
 
 ```ts
 import { createClient } from "@scwrap/client";
@@ -18,6 +18,26 @@ const program = Effect.gen(function* () {
 ```
 
 `callerToken` and the typed `query` come from your application.
+
+## Select Collection subtrees
+
+Pass a second argument to `createClient` to select a Collection or one of its Folders. Import the same Folder objects used to build the Collection, in order from the root. The client checks each step and does not run the local implementations.
+
+```ts
+import { createClient, type Requirements } from "@scwrap/client";
+import { shop, current, archive } from "./shop.js";
+
+const client =
+  yield *
+  createClient(config, {
+    now: [shop, current],
+    previous: [shop, current, archive],
+  });
+const numbers = client.previous.numbers;
+type Needed = Requirements<typeof numbers>;
+```
+
+`previous` is local. Both `client.previous.numbers` and `client.now.archive.numbers` call `shop/current/archive/numbers` and reject results from other paths. `Requirements<typeof client>` combines the open Connections of all selected workers. The instance supplies these Connections. A worker with none has `Requirements` of `never`.
 
 ## Operations
 

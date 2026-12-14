@@ -330,17 +330,25 @@ const handOver = Effect.fnUntraced(function* handOver(
     ...trace,
   };
 
+  const run = {
+    digest: spec.identity.digest,
+    input,
+    resultId,
+    scraper: spec.identity.id,
+    startedAt,
+    tokenName: token.name,
+    trace: Option.isSome(span) ? HttpTraceContext.toHeaders(span.value) : {},
+    ...trace,
+  };
+
   yield* env.owners.start(
-    {
-      digest: spec.identity.digest,
-      input,
-      resultId,
-      scraper: spec.identity.id,
-      startedAt,
-      tokenName: token.name,
-      trace: Option.isSome(span) ? HttpTraceContext.toHeaders(span.value) : {},
-      ...trace,
-    },
+    run.scraper.includes("/")
+      ? {
+          ...run,
+          deployedBy: spec.deployedBy ?? null,
+          revision: record.revision,
+        }
+      : run,
     record
   );
 
@@ -694,24 +702,12 @@ const scraperSource = Effect.fnUntraced(function* scraperSource(
       });
 });
 
-export const unknownScraperMessage = (
-  installed: Readonly<Record<string, InstalledRelease>>,
-  id: string
-) => {
-  const name = id.slice(id.lastIndexOf("/") + 1);
+export const unknownScraperMessage = (id: string) => `Unknown scraper ${id}`;
 
-  return id.includes("/") && Object.hasOwn(installed, name)
-    ? `Unknown scraper ${id}: Scraper IDs are plain names now; did you mean ${name}?`
-    : `Unknown scraper ${id}`;
-};
-
-const unknownScraper = (
-  installed: Readonly<Record<string, InstalledRelease>>,
-  id: string
-) =>
+const unknownScraper = (id: string) =>
   runError(404, {
     code: "unknown_scraper",
-    error: unknownScraperMessage(installed, id),
+    error: unknownScraperMessage(id),
   });
 
 const notFoundHere = () =>
@@ -726,7 +722,7 @@ const describeScraper = Effect.fnUntraced(function* describeScraper(
   const spec = visibleRelease(installed, id);
 
   if (spec === undefined) {
-    return yield* unknownScraper(installed, id);
+    return yield* unknownScraper(id);
   }
 
   return yield* scraperDetails(spec, env).pipe(
@@ -750,7 +746,7 @@ const trigger = Effect.fnUntraced(function* trigger(
   const spec = visibleRelease(installed, run);
 
   if (spec === undefined) {
-    return yield* unknownScraper(installed, run);
+    return yield* unknownScraper(run);
   }
 
   return yield* invoke(spec, request, token, env);
@@ -938,6 +934,8 @@ const RunHandlers = HttpApiBuilder.group(RunsApi, "runs", (handlers) =>
     )
 );
 
+const workerUrlLimit = 16 * 1024;
+
 const runsApp = Effect.runSync(
   Effect.scoped(
     HttpRouter.toHttpEffect(
@@ -951,6 +949,10 @@ const runsApp = Effect.runSync(
         ),
         Layer.provide(HttpServer.layerServices)
       )
+    ).pipe(
+      Effect.provideService(HttpRouter.RouterConfig, {
+        maxParamLength: workerUrlLimit,
+      })
     )
   )
 );

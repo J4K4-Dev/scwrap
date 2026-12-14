@@ -10,6 +10,7 @@ import type { DeploymentService } from "../src/deployment-service.js";
 import { serveInstanceMcp } from "../src/instance-mcp.js";
 import { serveRuntimeRequest } from "../src/runtime.js";
 import type { RuntimeEnvironment } from "../src/runtime.js";
+import { unusedSources } from "./deployment-harness.js";
 import { ownersIn, resultsIn } from "./results.js";
 
 const catalog = {
@@ -31,11 +32,13 @@ const service: DeploymentService = {
   deploy: () => Effect.die("Unexpected deploy"),
   disconnect: () => Effect.die("Unexpected disconnect"),
   history: Effect.die("Unexpected history"),
+  installation: () => Effect.die("Unexpected installation"),
   issueToken: () => Effect.die("Unexpected token"),
   requestConnection: () => Effect.die("Unexpected connection request"),
   revealToken: () => Effect.die("Unexpected token link"),
   revokeToken: () => Effect.die("Unexpected revocation"),
   rotate: () => Effect.die("Unexpected rotation"),
+  sources: unusedSources,
   status: () => Effect.die("Unexpected status"),
   users: Effect.succeed({}),
 };

@@ -702,8 +702,7 @@ describe("HttpApi definitions against today's handlers", () => {
       expect(yield* short("/scrapers/christof%2Fnumbers")).toStrictEqual({
         body: {
           code: "unknown_scraper",
-          error:
-            "Unknown scraper christof/numbers: Scraper IDs are plain names now; did you mean numbers?",
+          error: "Unknown scraper christof/numbers",
         },
         status: 404,
       });

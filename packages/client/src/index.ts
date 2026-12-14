@@ -1,5 +1,12 @@
 import { Scraper } from "@scwrap/domain";
-import type { ScraperDefinition } from "@scwrap/domain";
+import type {
+  AnyConnection,
+  ClientDefinition,
+  CollectionDefinition,
+  FolderDefinition,
+  ScraperDefinition,
+  WorkerDefinition,
+} from "@scwrap/domain";
 import type { Redacted } from "effect";
 import { Effect, Option, Ref, Schedule, Schema, Stream } from "effect";
 import { Ndjson } from "effect/encoding";
@@ -24,9 +31,6 @@ export class ClientFailure extends Schema.TaggedError<ClientFailure>()(
   }
 ) {}
 
-const sameScraper = (recorded: string, tag: string) =>
-  recorded.slice(recorded.lastIndexOf("/") + 1) === tag;
-
 interface RunOptions {
   readonly idempotencyKey?: string;
 }
@@ -36,7 +40,7 @@ interface Connection {
   readonly token: Redacted.Redacted;
 }
 
-export const createClient = Effect.fn("Client.make")(function* createClient(
+const makeClient = Effect.fn("Client.make")(function* makeClient(
   options: Connection
 ) {
   const url = yield* Effect.try({
@@ -144,14 +148,19 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
     );
 
   const scraper = <
-    Tag extends string,
     Input extends Schema.Top,
     Output extends Schema.Top,
     Error extends Schema.Top,
   >(
-    definition: ScraperDefinition<Tag, Input, Output, Error>
+    definition: ClientDefinition<Input, Output, Error>,
+    path?: string
   ) => {
     const target = Scraper.rpc(definition);
+
+    const sameScraper = (recorded: string, tag: string) =>
+      path === undefined
+        ? recorded.slice(recorded.lastIndexOf("/") + 1) === tag
+        : recorded === path;
 
     const check = Effect.fn("Client.checkResult")(function* check(
       record: typeof ResultRecord.Type
@@ -201,7 +210,7 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
               runOptions.idempotencyKey === undefined
                 ? {}
                 : { "idempotency-key": runOptions.idempotencyKey },
-            params: { id: rpc._tag },
+            params: { id: path ?? rpc._tag },
             payload: encoded,
             responseMode: "decoded-and-response",
           })
@@ -292,7 +301,7 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
 
         const listed = yield* call("Invalid run list", (client) =>
           client.runs.list({
-            params: { id: rpc._tag },
+            params: { id: path ?? rpc._tag },
             query:
               page.cursor === undefined
                 ? { limit: page.limit ?? 50 }
@@ -326,11 +335,135 @@ export const createClient = Effect.fn("Client.make")(function* createClient(
     };
   };
 
-  return {
+  const legacy = {
     catalog: () =>
       call("Invalid scraper catalog", (client) => client.runs.catalog()).pipe(
         Effect.withSpan("Client.catalog")
       ),
-    scraper,
+    scraper: <
+      Tag extends string,
+      Input extends Schema.Top,
+      Output extends Schema.Top,
+      Error extends Schema.Top,
+    >(
+      definition: ScraperDefinition<Tag, Input, Output, Error>
+    ) => scraper(definition),
   };
+
+  return { legacy, scraper };
 });
+
+type Client = Effect.Success<ReturnType<typeof makeClient>>;
+
+type Group = CollectionDefinition | FolderDefinition;
+
+type Path = readonly [CollectionDefinition, ...FolderDefinition[]];
+
+type Selection = Readonly<Record<string, Path>>;
+
+type Selected<P extends readonly Group[]> = P extends readonly [
+  infer Parent extends Group,
+  infer Child extends FolderDefinition,
+  ...infer Rest extends FolderDefinition[],
+]
+  ? Child extends Parent["children"][number]
+    ? Selected<[Child, ...Rest]>
+    : never
+  : P[0];
+
+declare const requirements: unique symbol;
+
+export type Requirements<T> = T extends { readonly [requirements]: infer R }
+  ? R
+  : T extends object
+    ? Requirements<T[keyof T]>
+    : never;
+
+type Leaf<W extends WorkerDefinition> =
+  W["definition"] extends ClientDefinition<
+    infer Input,
+    infer Output,
+    infer Error
+  >
+    ? ReturnType<typeof makeScraper<Input, Output, Error>> & {
+        readonly [requirements]: Extract<
+          Stream.Services<ReturnType<W["stream"]>>,
+          AnyConnection
+        >;
+      }
+    : never;
+
+declare const makeScraper: Client["scraper"];
+
+type Tree<G extends Group> = {
+  readonly [
+    C in G["children"][number] as C extends WorkerDefinition
+      ? C["id"]
+      : C extends FolderDefinition
+        ? C["name"]
+        : never
+  ]: C extends WorkerDefinition
+    ? Leaf<C>
+    : C extends FolderDefinition
+      ? Tree<C>
+      : never;
+};
+
+export function createClient<const S extends Selection>(
+  options: Connection,
+  selection: S & {
+    [K in keyof S]: [Selected<S[K]>] extends [never] ? never : S[K];
+  }
+): Effect.Effect<
+  { readonly [K in keyof S]: Tree<Selected<S[K]>> },
+  ClientFailure
+>;
+export function createClient(
+  options: Connection
+): Effect.Effect<Client["legacy"], ClientFailure>;
+export function createClient(
+  options: Connection,
+  selection?: Selection
+): Effect.Effect<unknown, ClientFailure> {
+  if (selection === undefined) {
+    return Effect.map(makeClient(options), (client) => client.legacy);
+  }
+
+  return Effect.gen(function* selectedClient() {
+    const client = yield* makeClient(options);
+
+    const tree = (group: Group, path: string): object =>
+      Object.fromEntries(
+        group.children.map((child): [string, object] =>
+          "id" in child
+            ? [
+                child.id,
+                client.scraper(child.definition, `${path}/${child.id}`),
+              ]
+            : [child.name, tree(child, `${path}/${child.name}`)]
+        )
+      );
+
+    const entries: [string, object][] = [];
+
+    for (const [alias, [root, ...folders]] of Object.entries(selection)) {
+      let parent: Group = root;
+      let path = root.name;
+
+      for (const folder of folders) {
+        if (!parent.children.includes(folder)) {
+          return yield* new ClientFailure({
+            reason: `Unknown folder ${path}/${folder.name}`,
+          });
+        }
+
+        parent = folder;
+        path += `/${folder.name}`;
+      }
+
+      entries.push([alias, tree(parent, path)]);
+    }
+
+    return Object.fromEntries(entries);
+  });
+}

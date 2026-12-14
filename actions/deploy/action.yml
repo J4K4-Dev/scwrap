@@ -1,0 +1,24 @@
+name: Deploy Scwrap collections
+description: Build once and publish a GitHub release, deploy to Scwrap, or both.
+inputs:
+  release:
+    description: Publish bundle.scwrap with the workflow's GitHub token.
+    default: "false"
+  deploy:
+    description: Activate the bundle on the instance.
+    default: "false"
+  instance:
+    description: Scwrap base URL, required for deploy.
+  deploy-token:
+    description: Instance-issued deploy token, required for deploy.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        RELEASE: ${{ inputs.release }}
+        DEPLOY: ${{ inputs.deploy }}
+        INSTANCE: ${{ inputs.instance }}
+        DEPLOY_TOKEN: ${{ inputs.deploy-token }}
+        GH_TOKEN: ${{ inputs.release == 'true' && github.token || '' }}
+      run: bash "$GITHUB_ACTION_PATH/deploy.sh"

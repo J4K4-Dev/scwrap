@@ -37,7 +37,7 @@ export const UserName = Schema.String.check(
 
 export const ScraperId = Schema.String.check(
   Schema.isPattern(
-    /^(?:[a-z0-9][a-z0-9-]{0,38}\/)?[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u
+    /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}(?:\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,127})*$/u
   )
 );
 
@@ -48,6 +48,24 @@ export const Artifact = Schema.Struct({
   id: Id,
   revision: Schema.NonEmptyString,
   sdkVersion: Schema.Literals([sdkVersion, previousSdkVersion]),
+});
+
+const isSegment = Schema.is(Id);
+
+const BundlePath = Schema.String.check(
+  Schema.makeFilter((path) =>
+    path.includes("/") && path.split("/").every(isSegment)
+      ? undefined
+      : "A bundle path names a Collection and a scraper, separated by /"
+  )
+);
+
+export const BundlePackage = Schema.Struct({
+  bundles: Schema.Array(
+    Schema.Struct({ artifact: Artifact, path: BundlePath })
+  ),
+  collections: Schema.Array(Id),
+  version: Schema.Literal(1),
 });
 
 export const ReleaseIdentity = Schema.Struct({
@@ -71,6 +89,28 @@ export const DeploymentCommand = Schema.Struct({
 export const BatchCommand = Schema.Struct({
   ...commandFields,
   artifacts: Schema.NonEmptyArray(Schema.Struct({ artifact: Artifact })),
+});
+
+const installationFields = {
+  deploymentId: Id,
+  expectedGeneration: Schema.NullOr(Digest),
+  installation: Id,
+};
+
+export const InstallCommand = Schema.Struct({
+  ...installationFields,
+  package: BundlePackage,
+  source: Schema.optionalKey(
+    Schema.Struct({
+      commit: Schema.NonEmptyString,
+      repository: Schema.NonEmptyString,
+    })
+  ),
+});
+
+export const InstallationRollbackCommand = Schema.Struct({
+  ...installationFields,
+  rollbackInstallation: Schema.Literal(true),
 });
 
 export const RemovalCommand = Schema.Struct({
@@ -565,6 +605,60 @@ export const digest = Effect.fn("Deployment.digest")(function* digest(
   return Hex.encode(new Uint8Array(bytes));
 });
 
+export const validateBundle = Effect.fn("Deployment.validateBundle")(
+  function* validateBundle(
+    pkg: typeof BundlePackage.Type
+  ): Effect.fn.Return<void, DeploymentFailure> {
+    if (!Schema.is(BundlePackage)(pkg)) {
+      return yield* new DeploymentFailure({ reason: "Invalid bundle package" });
+    }
+
+    const collections = new Set(pkg.collections);
+
+    if (collections.size !== pkg.collections.length) {
+      return yield* new DeploymentFailure({
+        reason: "Duplicate Collection name",
+      });
+    }
+
+    const leaves = new Set(pkg.bundles.map(({ path }) => path));
+
+    if (leaves.size !== pkg.bundles.length) {
+      return yield* new DeploymentFailure({ reason: "Duplicate bundle path" });
+    }
+
+    for (const { path, artifact } of pkg.bundles) {
+      const collection = path.slice(0, path.indexOf("/"));
+
+      if (!collections.has(collection) || !path.endsWith(`/${artifact.id}`)) {
+        return yield* new DeploymentFailure({
+          reason: `Invalid bundle path: ${path}`,
+        });
+      }
+
+      let parent = path.slice(0, path.lastIndexOf("/"));
+
+      while (parent !== collection) {
+        if (leaves.has(parent)) {
+          return yield* new DeploymentFailure({
+            reason: `Scraper used as folder: ${parent}`,
+          });
+        }
+
+        parent = parent.slice(0, parent.lastIndexOf("/"));
+      }
+
+      if ((yield* digest(artifact.code)) !== artifact.digest) {
+        return yield* new DeploymentFailure({
+          reason: `Digest mismatch: ${path}`,
+        });
+      }
+    }
+
+    return undefined;
+  }
+);
+
 const SecretVersion = Schema.Struct({
   generation: Schema.NullOr(Schema.String),
   name: Schema.String,
@@ -584,10 +678,59 @@ export const ConnectionLink = Schema.Struct({
   url: Schema.NullOr(Schema.String),
 });
 
+export const GitHubSource = Schema.Struct({
+  connection: Schema.optionalKey(Schema.String),
+  name: ConnectionName,
+  repository: Schema.NonEmptyString,
+});
+
+export const InstallationRequest = Schema.Union([
+  Schema.Struct({ ...installationFields, package: BundlePackage }),
+  Schema.Struct({
+    ...installationFields,
+    commit: Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/u)),
+    installation: ConnectionName,
+  }),
+  InstallationRollbackCommand,
+]);
+
 export const ControllerApi = HttpApi.make("controller")
   .add(
     HttpApiGroup.make("deployments")
       .add(
+        HttpApiEndpoint.post("addSource", "/sources", {
+          payload: GitHubSource,
+          success: Schema.Struct({
+            deployToken: Schema.String,
+            expiresAt: Schema.optionalKey(Schema.Number),
+            link: Schema.optionalKey(Schema.String),
+            name: ConnectionName,
+            repository: Schema.String,
+          }),
+        }),
+        HttpApiEndpoint.post("reconnectSource", "/sources/:name/reconnect", {
+          params: { name: ConnectionName },
+          success: Schema.Struct({
+            expiresAt: Schema.Number,
+            link: Schema.String,
+          }),
+        }),
+        HttpApiEndpoint.post("setUpdateToken", "/sources/update-token", {
+          payload: Schema.Struct({ token: Schema.NullOr(Schema.String) }),
+          success: Schema.Struct({ configured: Schema.Boolean }),
+        }),
+        HttpApiEndpoint.post("install", "/installations", {
+          payload: InstallationRequest,
+          success: DeploymentStatus,
+        }),
+        HttpApiEndpoint.get("checkUpdate", "/sources/:name/update", {
+          params: { name: ConnectionName },
+          success: Schema.Struct({
+            changed: Schema.Array(Schema.String),
+            current: Schema.String,
+            latest: Schema.NullOr(Schema.String),
+          }),
+        }),
         HttpApiEndpoint.get("list", "/deployments", {
           query: { include: Schema.optionalKey(Schema.String) },
           success: DeploymentState,

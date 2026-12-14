@@ -59,7 +59,7 @@ export class DeploymentController extends DurableObject {
     return run(serveControllerObject(service, request, Effect.promise(async () => {
       const deployers = accessTokens(this.env.ADMIN_TOKEN_SHA256, await this.access());
       if (deployers.length === 0 || !this.env.DEPLOY_API_TOKEN) return Response.json({code:'controller_not_initialized',error:'Controller not initialized'},{status:503});
-      return run(serveDeploymentRequest(service, request, deployers));
+      return run(serveDeploymentRequest(service, request, deployers, code => this.env.RELEASE.identify(code)));
     })));
   }
 }

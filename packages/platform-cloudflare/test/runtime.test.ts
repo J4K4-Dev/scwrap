@@ -1777,6 +1777,105 @@ interface OwnedSessions {
 
 describe("isolated Releases", () => {
   it.effect(
+    "keeps admitted paths on their bundle after removal and separates parent, sibling and legacy Run indexes",
+    () =>
+      Effect.gen(function* bundleRuns() {
+        const { env: base } = yield* environment;
+
+        const { sandbox, received } = yield* sandboxOf(
+          Stream.make({ price: "1", sku: "a" })
+        );
+
+        const path = `catalog/winter/${"league/".repeat(16)}catalog`;
+        const ids = ["catalog", path, "catalog/summer/catalog"];
+
+        const releases = Object.fromEntries(
+          ids.map((id) => [
+            id,
+            {
+              deployedBy: "anna",
+              identity: { digest: "bundle-one", id, revision: "v1" },
+            },
+          ])
+        );
+
+        const loaded: InstalledRelease[] = [];
+
+        const owned = yield* ownersIn(base.RESULTS, releases, {
+          sandboxFor: (spec) => {
+            loaded.push(spec);
+
+            return () => sandbox;
+          },
+          settings: {
+            SCRAPER_SETTINGS: JSON.stringify({
+              catalog: { SITE: "legacy" },
+              [path]: { SITE: "winter" },
+            }),
+          },
+        });
+
+        const env = { ...base, owners: owned.owners };
+
+        const start = (id: string) =>
+          serveRuntimeRequest(
+            releases,
+            "v1",
+            request(
+              `/scrapers/${encodeURIComponent(id)}/run`,
+              JSON.stringify({ date: "today" }),
+              { "idempotency-key": "same" }
+            ),
+            env
+          );
+
+        const runs = yield* Effect.forEach(
+          ids,
+          (scraper) =>
+            start(scraper).pipe(
+              Effect.flatMap(triggered),
+              Effect.map(({ resultId }) => ({ resultId, scraper }))
+            ),
+          { concurrency: 1 }
+        );
+
+        expect(new Set(runs.map(({ resultId }) => resultId)).size).toBe(3);
+        expect(yield* activeRuns(env.RESULTS, ids)).toEqual(runs);
+
+        const original = releases[path];
+        Reflect.deleteProperty(releases, path);
+        expect((yield* start(path)).status).toBe(404);
+        yield* owned.drain;
+        expect(loaded).toContainEqual(original);
+        expect(received).toEqual([{ SITE: "legacy" }, { SITE: "winter" }, {}]);
+
+        for (const { scraper, resultId } of runs) {
+          const response = yield* serveRuntimeRequest(
+            releases,
+            "v2",
+            request(`/scrapers/${encodeURIComponent(scraper)}/runs`),
+            env
+          );
+
+          expect(
+            yield* Effect.tryPromise(response.json.bind(response))
+          ).toMatchObject({
+            runs: [
+              {
+                count: 1,
+                digest: "bundle-one",
+                resultId,
+                revision: "v1",
+                scraper,
+                status: "completed",
+              },
+            ],
+          });
+        }
+      }).pipe(Effect.provide(NodeCrypto.layer))
+  );
+
+  it.effect(
     "store what the Release's sandbox sends without a Definition in the platform, hand the sandbox only its own Scraper's settings, with the sandbox rejecting the item that breaks the output schema",
     () =>
       Effect.gen(function* isolated() {

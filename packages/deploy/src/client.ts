@@ -29,7 +29,13 @@ import { build } from "esbuild";
 import type { BuildOptions, Plugin, PluginBuild } from "esbuild";
 
 import type { ReleaseSource } from "./index.js";
-import type { BuildBatch, BuildStatus, ConnectionEntry } from "./protocol.js";
+import type {
+  BuildBatch,
+  BuildStatus,
+  ConnectionEntry,
+  GitHubSource,
+  InstallationRequest,
+} from "./protocol.js";
 import {
   UsersCommand,
   allowedBuildImport,
@@ -402,7 +408,7 @@ export const collectSource = Effect.fn("Deployment.collectSource")(
   }
 );
 
-const prepare = Effect.fn("Deployment.prepare")(function* prepare(
+export const prepare = Effect.fn("Deployment.prepare")(function* prepare(
   release: ReleaseSource
 ) {
   if (
@@ -996,13 +1002,40 @@ export const createDeployer = (options: {
   );
 
   return {
+    addSource: Effect.fn("Deployment.addSource")(function* addSource(
+      payload: typeof GitHubSource.Type
+    ) {
+      const api = yield* controller;
+
+      return yield* api.deployments
+        .addSource({ payload })
+        .pipe(Effect.catch(refused("Adding source")));
+    }),
     addUser,
     build: submitBuild,
+    checkUpdate: Effect.fn("Deployment.checkUpdate")(function* checkUpdate(
+      name: string
+    ) {
+      const api = yield* controller;
+
+      return yield* api.deployments
+        .checkUpdate({ params: { name } })
+        .pipe(Effect.catch(refused("Checking for updates")));
+    }),
     connect,
     createToken,
     deployBatch,
     deployBuild,
     disconnect,
+    install: Effect.fn("Deployment.install")(function* install(
+      payload: typeof InstallationRequest.Type
+    ) {
+      const api = yield* controller;
+
+      return yield* api.deployments
+        .install({ payload })
+        .pipe(Effect.catch(refused("Installing bundle")));
+    }),
     listBuilds,
     prepare,
     readBuildLog,
@@ -1014,8 +1047,28 @@ export const createDeployer = (options: {
     readResult,
     readSource,
     readUsers,
+    reconnectSource: Effect.fn("Deployment.reconnectSource")(
+      function* reconnectSource(name: string) {
+        const api = yield* controller;
+
+        return yield* api.deployments
+          .reconnectSource({ params: { name } })
+          .pipe(Effect.catch(refused("Reconnecting GitHub source")));
+      }
+    ),
     revokeToken,
     rotateSecret,
+    setUpdateToken: Effect.fn("Deployment.setUpdateToken")(
+      function* setUpdateToken(token: Redacted.Redacted | null) {
+        const api = yield* controller;
+
+        return yield* api.deployments
+          .setUpdateToken({
+            payload: { token: token === null ? null : Redacted.value(token) },
+          })
+          .pipe(Effect.catch(refused("Setting GitHub update token")));
+      }
+    ),
     startRun,
     streamItems,
     submit,

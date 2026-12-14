@@ -10,7 +10,7 @@ This repository is what you deploy. It holds:
 - **The SDKs**: `@scwrap/domain` to write a Scraper, `@scwrap/browser` to give it a browser, `@scwrap/deploy` and its `scwrap` CLI to deploy Releases, and `@scwrap/client` to call them. Capability providers add proxies (Apify Proxy), captcha solving and Workers AI.
 - **Two example Scrapers**: a USGS earthquake feed, the template for your own, and `kitchen-sink`, which checks every Capability on an instance in one Run. The Getting Started guide grows another one from a JSON API to a proxy route and a browser.
 
-You deploy an instance once from this repository. Your Scrapers live in a repository of your own: you write them with an agent, deploy each one as a Release with `scwrap deploy`, and call it with `@scwrap/client`, plain HTTPS or the instance's MCP server. The SDKs are on npm as `@scwrap/*` ([Installation](docs/getting-started/installation.md)).
+You deploy an instance once from this repository. In your own repository, group Scrapers into Collections, [build and install a complete package](docs/deploy/cli.md#collections-and-bundles), and call them with `@scwrap/client`, plain HTTPS or the instance's MCP server. Cloud Build (`scwrap deploy`) remains available but is deprecated. The SDKs are on npm as `@scwrap/*` ([Installation](docs/getting-started/installation.md)).
 
 ## What it is not
 

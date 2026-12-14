@@ -1,11 +1,26 @@
 import { Scraper } from "@scwrap/domain";
 import type {
   AnyConnection,
+  FolderDefinition,
   ScraperDefinition,
   ScraperHandler,
 } from "@scwrap/domain";
-import { Duration, Stream } from "effect";
+import { Duration, Option, Stream } from "effect";
 import type { Layer, Schema } from "effect";
+
+const group = <Tag extends "Collection" | "Folder">(_tag: Tag) => ({
+  make: <
+    const Name extends string,
+    const Children extends FolderDefinition["children"],
+  >(
+    name: Name,
+    children: Children
+  ) => ({ _tag, children, name }) as const,
+});
+
+export const Collection = group("Collection");
+
+export const Folder = group("Folder");
 
 export interface ReleaseSource {
   readonly id: string;
@@ -50,7 +65,8 @@ const worker = <
 ) => ({
   ...options,
   definition: options.scraper,
-  id: options.scraper.requests.keys().next().value ?? "",
+  id: Option.getOrThrow(Option.fromIterable(options.scraper.requests.values()))
+    ._tag,
   maxRunDuration:
     options.maxRunDuration === undefined
       ? undefined

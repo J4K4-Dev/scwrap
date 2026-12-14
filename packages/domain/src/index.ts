@@ -18,6 +18,13 @@ export {
 
 export { Download } from "./download.js";
 
+export type {
+  ClientDefinition,
+  CollectionDefinition,
+  FolderDefinition,
+  WorkerDefinition,
+} from "./collection.js";
+
 export { Scraper } from "./scraper-definition.js";
 
 export type {
