@@ -1,5 +1,12 @@
 # @scwrap/platform-apify
 
+## 0.19.0
+
+### Patch Changes
+
+- Updated dependencies [708a9b7]
+  - @scwrap/domain@0.19.0
+
 ## 0.18.0
 
 ### Patch Changes

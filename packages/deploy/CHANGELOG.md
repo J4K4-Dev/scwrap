@@ -1,5 +1,17 @@
 # @scwrap/deploy
 
+## 0.19.0
+
+### Minor Changes
+
+- 708a9b7: Build Collections locally and install or roll back complete packages from disk or GitHub Releases. Select nested folders in the typed client. Cloud Build remains available but is deprecated.
+
+### Patch Changes
+
+- Updated dependencies [708a9b7]
+  - @scwrap/client@0.19.0
+  - @scwrap/domain@0.19.0
+
 ## 0.18.0
 
 ### Minor Changes
