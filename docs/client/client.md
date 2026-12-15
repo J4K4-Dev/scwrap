@@ -74,22 +74,11 @@ The items before a failure arrive first, so a consumer sees the valid prefix and
 
 ### start and run
 
-`start` takes the input in its encoded form, the Definition's `Encoded` type, the same JSON the HTTP API and MCP take, and sends it unchanged. A field with a decoding default is optional, as it is over HTTPS. The Run continues on the instance without the client; `start` returns its record with `status: "running"`. Keep its `resultId` and read the record later with `result`.
+`start` sends the Definition's `Encoded` input unchanged, the same JSON as HTTP and MCP. Fields with decoding defaults are optional. Keep `resultId` to retrieve the [result record](../instance/http-api.md#get-results-lt-resultid-gt) and items later.
 
-`run` does the same and then polls `result` until the status is `completed` or `failed`. Interrupting `run` stops the polling, not the Run.
+`run` starts the Run and polls `result` until `completed` or `failed`. Interrupting the client stops polling. The Run continues on the instance.
 
-| Field | Meaning |
-| --- | --- |
-| `resultId` | The key to this Run's record and items. Keep it. |
-| `status` | `completed` or `failed`. |
-| `count` | How many items were checked and stored. |
-| `error` | `null`, or a string describing the failure. |
-| `failure` | Present when the Run failed with an error from the Definition's error union: that error, encoded with the error schema. |
-| `scraper`, `revision`, `digest`, `implementationDigest` | Which Release produced the result. |
-| `input`, `startedAt`, `endedAt` | What was asked and when. |
-| `traceId`, `traceUrl` | Optional. The Run's trace and a link to it, when the instance exports traces ([Tracing](../instance/tracing.md#linking-a-record-to-its-trace)). |
-
-A failed Run is a value, not an error. `start` and `run` fail only when a call itself fails: the network, the token, an answer that is not a result record.
+Both methods return failed Runs as records. Only the call itself can fail, for example on a network error, invalid token or malformed record.
 
 ### result
 
@@ -99,13 +88,11 @@ A record with `status: "running"` belongs to a Run that is still executing. A Ru
 
 ### items
 
-`items` checks the result record first, then streams the items and decodes each one with the output schema.
+`items` checks the record first. Its `revision`, `digest` and `implementationDigest` identify the build.
 
-- An item that does not decode fails the Stream.
-- For a finished result, the Stream must contain exactly `count` items. An interrupted or short Stream fails, even if every item so far was valid.
-- A failed result still has items: the ones checked before the failure. Reading them successfully does not mean the scrape succeeded.
-
-Items are checked against your Definition: the client decodes each one with your output schema and fails on any item that does not match, including a field the Definition does not know. The result record names the build that produced it in `revision`, `digest` and `implementationDigest`.
+- Each item must decode against your output schema. Even an unknown field fails the Stream.
+- Finished results must yield exactly `count` items. A short or interrupted Stream fails.
+- A failed Run can still yield all items checked before failure. Check `status` before treating them as complete.
 
 ## Errors
 

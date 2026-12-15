@@ -60,14 +60,14 @@ Extraction makes one attempt. Keep `firecrawl()` for page formats, cache control
 | --- | --- | --- |
 | `formats` | `["markdown"]` | Any of `markdown`, `html`, `rawHtml` and `links`. |
 | `onlyMainContent` | Firecrawl's, `true` | Leave out headers, navigation and footers. |
-| `waitFor`, `timeout` | Firecrawl's | `Duration.Input`s: extra wait after the page loads, and Firecrawl's own limit for the page. |
-| `maxAge` | `0` | How old a page from Firecrawl's cache may be. `0` always fetches the page fresh. |
-| `location` | None | A country code. Firecrawl Cloud uses a proxy in that country only if it has one, so this is a hint, not a guaranteed `ProxyRoute`. A self-hosted server fetches from its own address. |
+| `waitFor`, `timeout` | Firecrawl's | `Duration.Input`s for the post-load wait and page time limit, respectively. |
+| `maxAge` | `0` | Maximum cache age. `0` always fetches fresh. |
+| `location` | None | Country hint. Cloud uses a local proxy if available, without a `ProxyRoute` guarantee. Self-hosted servers use their own address. |
 | `headers` | None | Headers sent to the page, such as cookies. |
 
 `MapOptions` takes `search`, `limit`, `includeSubdomains` and `location`.
 
-Crawl, batch scrape, search, extract and the JSON format are not offered. A crawl or batch is a job that keeps running, and spending Cloud credits, after the call that started it returns, so it would need the Run owner to cancel it when the Run ends, as [Browser Use sessions](../instance/credentials.md#browser-use-sessions-end-with-their-run) are stopped.
+For JSON output use `firecrawlExtraction`. `Firecrawl.scrape` omits that format. `Firecrawl` also omits the search and extract endpoints, crawl and batch scrape. Background jobs can keep spending Cloud credits after a Run ends unless the Run owner cancels them, as it does for [Browser Use sessions](../instance/credentials.md#browser-use-sessions-end-with-their-run).
 
 ## Failures
 

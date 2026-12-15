@@ -28,7 +28,7 @@ Give each agent its own token with `create_token`, such as `christof/hermes`, so
 | Tool | Does | Read-only | Group |
 | --- | --- | --- | --- |
 | `list_scrapers` | Lists the installed Release identities and the generation. | Yes | Run |
-| `get_scraper` | Returns what [`GET /scrapers/<id>`](http-api.md#get-scrapers-lt-id-gt) does: one Release's identity, when it was deployed, the input, output and error JSON Schemas of its Definition and its maximum Run duration. | Yes | Run |
+| `get_scraper` | [Release details](http-api.md#get-scrapers-lt-id-gt): identity, deployment time, input, output and error JSON Schemas, maximum Run duration. | Yes | Run |
 | `run_scraper` | Runs a Scraper and returns its result record with the first page of items; `scwrap run` does the same from a terminal. | No | Run |
 | `get_run` | Returns a result record by `resultId`. | Yes | Run |
 | `list_runs` | Lists one Scraper's result records, newest first, up to 50 per page. | Yes | Run |
@@ -36,16 +36,16 @@ Give each agent its own token with `create_token`, such as `christof/hermes`, so
 | `get_authoring_guide` | Explains how to write a Worker and package it in a [Collection](../deploy/cli.md#collections-and-bundles). | Yes | Deploy |
 | `remove_scraper` | Removes a standalone Release, as `scwrap remove` does. | No | Deploy |
 | `rollback_scraper` | Reinstalls a replaced standalone Release, the latest or the latest with a `revision` ([Rolling back](deployment-service.md#rolling-back)). | No | Deploy |
-| `list_deployments` | Returns what [`GET /deployments?include=deployed,runs`](deployment-service.md#routes) does: the generation, the installed Releases with when and by whom each was deployed, the pending deployment and the active Runs. | Yes | Deploy |
-| `get_deployment` | Returns what [`GET /deployments/<deploymentId>`](deployment-service.md#routes) does, as `scwrap deployments get` prints it: one deployment's status. | Yes | Deploy |
-| `list_connections` | Returns what [`GET /connections`](deployment-service.md#routes) does: the connections the token's Releases can use, each with whether it holds a key (`keySet`) and since when (`keySetAt`), never the key. | Yes | Deploy |
-| `create_connection` | Adds or replaces a connection through [`POST /connections/requests`](deployment-service.md#routes): answers a link where a person enters the key, so the key never passes through the agent ([Connecting through a link](credentials.md#connecting-through-a-link)). | No | Deploy |
-| `get_connection_request` | Returns what [`GET /connections/requests/<requestId>`](deployment-service.md#routes) does: whether the key was entered, and once it was, the connection with `keySet` and `keySetAt`. | Yes | Deploy |
+| `list_deployments` | [Generation, installed Releases (who and when), pending deploy and active Runs](deployment-service.md#routes) (`GET /deployments?include=deployed,runs`). | Yes | Deploy |
+| `get_deployment` | [Deployment status](deployment-service.md#routes), as in `scwrap deployments get`. | Yes | Deploy |
+| `list_connections` | [Connections](deployment-service.md#routes) available to this token's Releases, with `keySet` and `keySetAt`, never the key. | Yes | Deploy |
+| `create_connection` | [Adds or replaces a connection](deployment-service.md#routes) via a [link](credentials.md#connecting-through-a-link). A person enters the key privately. | No | Deploy |
+| `get_connection_request` | [Key entry status](deployment-service.md#routes), then the connection with `keySet` and `keySetAt`. | Yes | Deploy |
 | `remove_connection` | Removes a connection and its key, as `scwrap disconnect` does. | No | Deploy |
-| `deployment_history` | Returns what [`GET /deployments/history`](deployment-service.md#routes) does, as `scwrap deployments history` prints it: the retained platforms and Releases a rollback chooses from. | Yes | Deploy |
-| `list_users` | Returns what [`GET /users`](deployment-service.md#routes) does: who the token is, and the users with their token names, never the tokens. A user who is not an admin sees only themselves. | Yes | Users |
-| `add_user` | Adds a user through [`POST /users`](deployment-service.md#routes), for admins only, and answers a link that shows their first token, `<name>/default`, valid for 24 hours and usable once. | No | Users |
-| `create_token` | Makes another token for the user through [`POST /tokens`](deployment-service.md#routes), named `<user>/<name>`, and answers a link that shows it, valid for 24 hours and usable once. | No | Users |
+| `deployment_history` | [Rollback targets](deployment-service.md#routes): retained platforms and Releases, as in `scwrap deployments history`. | Yes | Deploy |
+| `list_users` | [Caller and users](deployment-service.md#routes) with token names, never tokens. Only admins see other users. | Yes | Users |
+| `add_user` | Admins only. [Creates a user](deployment-service.md#routes) and returns a single-use, 24-hour link to `<name>/default`. | No | Users |
+| `create_token` | [Creates `<user>/<name>`](deployment-service.md#routes) and returns a single-use, 24-hour link. | No | Users |
 | `revoke_token` | Revokes one of the user's tokens through [`DELETE /tokens/<user>/<name>`](deployment-service.md#routes). | No | Users |
 
 ### A typical session

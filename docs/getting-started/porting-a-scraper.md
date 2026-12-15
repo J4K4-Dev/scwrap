@@ -20,10 +20,10 @@ Move your parser into `Scraper.layer`. Return an Effect of items for a single re
 
 ## Scrapers written in Python
 
-Workers here run TypeScript. Port the parser against your saved responses or temporarily call your own HTTPS service from `Download.json`. With a service you still operate Python, keep its vendor keys there and lose partial results if it returns all rows in one response.
+Workers run TypeScript. Port against saved responses or temporarily call Python over HTTPS with `Download.json`. You operate the service and keep vendor keys there. An all-rows response loses partial results on failure.
 
 ## Switch callers
 
-Replay the saved responses with [FakeSite](../domain/testing.md). Compare item order, missing fields, duplicates and the last request with the old scraper. Check that a refused page fails the run even if earlier rows are valid.
+Replay fixtures with [FakeSite](../domain/testing.md). Compare order, missing fields, duplicates and the last request against the old scraper. A refused page must fail the Run even after valid rows.
 
-Run both versions on the same live input. Once they agree, [deploy](installation.md), switch callers and move any cron trigger to an [external scheduler](../instance/scheduling.md). Retire the old job so you don't scrape twice.
+Run both on identical live input. Once they agree, [deploy](installation.md), switch callers, move cron to an [external scheduler](../instance/scheduling.md) and retire the old job to avoid duplicate Runs.

@@ -209,7 +209,7 @@ The owner aliases from before `@scwrap/instance` 0.17.0 no longer resolve. Colle
    pnpm scwrap tokens create hermes
    ```
 
-`scwrap users list` shows who the token is and the user's token names; admins see every user. To revoke a token, its user or an admin runs `scwrap tokens revoke <name>`; it stops working within seconds and the others keep working. On MCP the same tools are `add_user`, `list_users`, `create_token` and `revoke_token`.
+See [users](../deploy/cli.md#scwrap-users) for visibility and [tokens](../deploy/cli.md#scwrap-tokens) for revocation. MCP equivalents: `add_user`, `list_users`, `create_token`, `revoke_token`.
 
 For migrations, an admin can replace the whole table with `scwrap users apply <file>`:
 
@@ -285,6 +285,18 @@ A relay kept awake all month by steady proxied traffic adds about $7 for memory 
 5. It removes the stage with `infra:instance:destroy`, which fails if anything of the stage is left.
 
 It takes the three required [variables](#variables) from the environment, and it refuses a stage name that does not start with `fresh-`. One run takes 8 to 13 minutes. The [Fresh instance](../../.github/workflows/fresh-instance.yml) workflow runs it on demand and for every `v*` tag, with the variables as secrets of the GitHub environment `fresh-instance`. Set `SCWRAP_FRESH_KEEP=1` to keep the stage for inspection; remove it with `infra:instance:destroy` afterwards. Each run creates the instance's hostname anew; running stages back to back on one hostname can meet resolvers that still cache it as missing, for up to the zone's 30-minute negative TTL. The workflow therefore resolves through Cloudflare's 1.1.1.1, which answered for a recreated hostname within seconds where other resolvers still cached it as missing; elsewhere, point the machine at it too or wait out the TTL.
+
+### Throughput measurements
+
+These `fresh-throughput` results illustrate [Run limits](known-gaps.md#runs-and-results). They vary by instance.
+
+| Workload | Observed time |
+| --- | --- |
+| Store small items without fetching, three fresh instances | 100,000 in 491 s; 20,000 in 100 s and 387 s |
+| Fetch once per item, release Worker limit 100,000 | Sandbox failed after 10,000 stored items in 169 s |
+| 2,000 direct requests, six concurrent | 18 s and 41 s |
+| Apify Proxy, six concurrent | 100 in 18 s; 50 in 16 s (about 0.2–0.3 s each). Proxy RPCs count against the same limit, not measured separately. |
+| Stream 20,000 stored items | 8 s |
 
 ## Rules for the URL
 

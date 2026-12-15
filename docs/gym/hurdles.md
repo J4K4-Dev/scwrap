@@ -12,17 +12,13 @@ Each hurdle changes exactly one thing about how the control page's products are 
 | Overlapping pages | `pagination-overlap` | `pagination` | Site | Each ID once, although neighbouring pages share a row. |
 | Next link that loops | `pagination-loop` | `pagination` | Site | Each ID once, and the scraper stops when the next link points back to a page it has read. |
 | Valid empty list | `empty-valid` | `misleading-response` | Site | An empty result that the scraper reports as complete. |
-| Empty 200 response | `empty-body` | `misleading-response` | Site | Pages 1 and 2 are kept, and the run reports itself as partial instead of complete or empty. |
-| Foreign HTML with 200 | `foreign-html` | `misleading-response` | Site | Pages 1 and 2 are kept, and the run reports itself as partial instead of complete or empty. |
-| 202 Accepted without a result | `accepted-202` | `misleading-response` | Site | The scraper doesn't take the empty 202 as the result. It retries after Retry-After and reads the list. |
-| Session that expires | `session-expiry` | `session` | Site | Pages 1 and 2 are kept, and the run names the expired session as the cause because the page says so. |
-| Form that silently resets | `form-reset` | `form-state` | Site | Tee rows with the current date. The default selection and an older data version count as wrong, although they have as many rows. |
-| Swapped-digit font A | `font-swap-a` | `dynamic-font` | Site | Every price matches the price a person sees, such as 27,50 €. The HTML text holds other digits. |
-| Swapped-digit font B | `font-swap-b` | `dynamic-font` | Site | Every price matches the price a person sees, such as 27,50 €. The HTML text holds other digits. |
+| HTTP 200 with empty body or foreign HTML | `empty-body`, `foreign-html` | `misleading-response` | Site | Keep pages 1 and 2 and report a partial result. |
+| 202 Accepted without a result | `accepted-202` | `misleading-response` | Site | Wait for `Retry-After`, retry and read the list. |
+| Session that expires | `session-expiry` | `session` | Site | Keep pages 1 and 2 and report the session expiry shown on the page. |
+| Form that silently resets | `form-reset` | `form-state` | Site | Today's Tee rows. Defaults and stale data fail even with the right row count. |
+| Swapped-digit fonts A and B | `font-swap-a`, `font-swap-b` | `dynamic-font` | Site | Every price matches the visible digits (e.g. 27,50 €), despite different HTML text. |
 | DOM and CSS obfuscation | `dom-obfuscation` | `dom-css` | Site | Only the visible name and price, in visual order. Hidden decoys and the DOM order don't count. |
-| Table as an image | `image-table` | `image-text` | Site | Every cell lands in the right field. An unreadable value is reported as missing, never guessed. |
-| Table as a text PDF | `pdf-table` | `image-text` | Site | Every cell lands in the right field. An unreadable value is reported as missing, never guessed. |
-| Table as a scan | `scan-table` | `image-text` | Site | Every cell lands in the right field. An unreadable value is reported as missing, never guessed. |
+| Table as image, text PDF or scan | `image-table`, `pdf-table`, `scan-table` | `image-text` | Site | Map each cell to its field. Mark unreadable values missing, never guess. |
 | Reordered columns | `layout-shuffle` | `layout-charset` | Site | Every field keeps its meaning although the columns moved. |
 | Translated headers | `translated-headers` | `layout-charset` | Site | Names, prices and dates keep their meaning. Dates are DD.MM.YYYY and categories are translated back. |
 | Windows-1254 encoding | `windows-1254` | `layout-charset` | Site | Special characters such as ş, ğ, ı and € come through unchanged. |
@@ -37,8 +33,7 @@ Each hurdle changes exactly one thing about how the control page's products are 
 | Region block | `region-block` | `geo-block` | Cloudflare | Outside Texas, every product, also from another US state. From Texas, the run reports blocked. |
 | Data centre network block | `network-block` | `network-block` | Cloudflare | Through a residential address, every product. From a data centre, the run reports blocked. A bare 403 without a reason counts as blocked. |
 | Rate limit | `rate-limit` | `rate-limit` | Cloudflare | All eight pages. After a 429 the scraper waits as long as Retry-After says, then goes on. Requests sent during the block count against it. |
-| Managed challenge | `managed-challenge` | `challenge` | Cloudflare | Either every product after the challenge, or the run reports challenged. A page with cf-mitigated: challenge never counts as data. |
-| JavaScript challenge | `js-challenge` | `challenge` | Cloudflare | Either every product after the challenge, or the run reports challenged. A page with cf-mitigated: challenge never counts as data. |
+| Managed or JavaScript challenge | `managed-challenge`, `js-challenge` | `challenge` | Cloudflare | Return every product or report challenged. Never treat `cf-mitigated: challenge` pages as data. |
 | Bot score | `bot-score` | `bot-score` | Cloudflare, Enterprise Bot Management | Compared with Cloudflare's own decision for the same request. Without Bot Management it is not available, and a simulated score never counts. |
 | Turnstile form | `turnstile` | `captcha` | Cloudflare | The results after a confirmed check, or a challenged verdict. A refusal is never reported as an empty list. |
 

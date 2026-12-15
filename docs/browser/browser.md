@@ -5,7 +5,7 @@ description: "Browser from @scwrap/domain gives a Scraper a page in a real brows
 
 `Browser` is the Capability for sources that need a real browser: pages that render with JavaScript, sites that check for one, flows that need clicks and scrolling.
 
-It is a port in `@scwrap/domain`, next to [`ProxiedHttpClient`](../domain/proxied-http-client.md). A Scraper asks for a page and drives it through a narrow `Page` interface. It never sees Playwright, a vendor or a launch option. Who answers is a provider's business: [Providing a Browser](providing-a-browser.md) covers Cloudflare Browser Run, Browser Use and a local Chromium.
+Like [`ProxiedHttpClient`](../domain/proxied-http-client.md), `Browser` is a port in `@scwrap/domain`. The Scraper drives a `Page` without seeing Playwright, vendors or launch options. The [provider](providing-a-browser.md) chooses where the browser runs, how `location` maps to an exit address and when to start and stop it. The same Implementation works with local Chromium in tests and a hosted browser on an instance.
 
 ## Opening a page
 
@@ -177,16 +177,6 @@ yield* clickUntilChanged(
 ```
 
 `signature` is serialized into the page like a function passed to `evaluate`, so it cannot use variables from your module. Choose the smallest thing that must change: a count of rows, the visible row ids or the body text.
-
-## What the Scraper does not decide
-
-A browser Implementation never launches a browser and never names a vendor. The provider decides:
-
-- whether Chromium runs in Cloudflare, at a hosted vendor or on your machine,
-- how a `location` becomes an exit address,
-- when the underlying browser starts and stops.
-
-That is why the same Implementation runs in a test against a local Chromium and on an instance against a hosted one. [Providing a Browser](providing-a-browser.md) covers the providers.
 
 ## Testing with a fake
 

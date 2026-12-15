@@ -37,17 +37,10 @@ Other Effect subpaths, such as `effect/cli`, `effect/sql`, `effect/cluster`, `ef
 
 ### Unsupported Effect imports fail the build
 
-A Worker release that imports an Effect subpath or name `scwrap-sdk.mjs` does not share cannot use the shared copy. The bundler does not quietly embed a second copy. It fails, names the import and says what to do:
+The bundler rejects a second copy of Effect. Look for these errors:
 
-```text
-Unsupported shared SDK import: effect/cli. A Worker release links Effect from the instance's scwrap-sdk.mjs and cannot bundle a second copy. Import from @scwrap/domain, effect, effect/ai, effect/crypto, effect/encoding, effect/http, effect/http-api, effect/observability, effect/persistence, effect/rpc instead, or share it: add it to src/shared.ts and src/sdk-contract.json in @scwrap/deploy and upgrade the instance (How Releases are built, in the Scwrap docs).
-```
-
-A second check catches Effect arriving another way, for example through a dependency that brings its own copy. It names the file and the fix:
-
-```text
-Release embeds Effect instead of the shared SDK module: <path>/node_modules/effect/dist/Effect.js. A dependency imports its own copy of effect by path. Make it import effect by package name, with effect 4.2.0 as a peer dependency, so the build links it to scwrap-sdk.mjs.
-```
+- `Unsupported shared SDK import: effect/cli` names a missing subpath or export. Use a shared import from the list above or extend the SDK.
+- `Release embeds Effect instead of the shared SDK module` names the offending file. Have the dependency import `effect` by package name instead of path and declare `effect` 4.2.0 as a peer dependency.
 
 Sharing another module is a change to the instance platform, not to your Scraper: add it to [`shared.ts`](../../packages/deploy/src/shared.ts) and its names to [`sdk-contract.json`](../../packages/deploy/src/sdk-contract.json), publish `@scwrap/deploy` and upgrade the instance, as the next section describes.
 

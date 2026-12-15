@@ -3,7 +3,7 @@ title: Example Scrapers
 description: The two example Scrapers in the Scwrap repository, earthquakes and kitchen-sink, their Releases, and what their items contain. Your own Scrapers live in your own repository.
 ---
 
-The Scwrap repository keeps two Scrapers. `earthquakes` is the template for your own: it reads the public USGS earthquake feed with one HTTP request and shows the whole shape: a package that owns its Definition, schemas, Implementation and tests, and a Worker release declared apart from it. `kitchen-sink` uses every Capability the SDKs offer, so one Run on an instance shows which of them work there.
+`earthquakes` is the template: one HTTP request to the public USGS feed, a package containing the Definition, schemas, Implementation and tests, and a separate Worker release. `kitchen-sink` checks which SDK Capabilities work on your instance.
 
 Start with [one file](../getting-started/your-first-scraper.md). Use the package layout below when callers need to import your schemas separately from the scraping code.
 
@@ -21,7 +21,7 @@ Start with [one file](../getting-started/your-first-scraper.md). Use the package
 
 `UsgsFeedLive` fetches `https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/{minMagnitude}_{period}.geojson` and emits one item per feed event, in feed order. HTTP 402, 403 and 429 fail as `QuotaExhausted`, `Blocked` and `RateLimited`; every other non-2xx status and every transport error fails as `UpstreamDown`. A body that is not the expected GeoJSON fails as `SchemaDrift`.
 
-The package also has a `/schema` export with the Definition and schemas alone: `@scwrap/earthquakes/schema` exports `Earthquakes`, `EarthquakeQuery` and `Earthquake`. A caller that only wants types imports that and pulls in no scraping code.
+Import `Earthquakes`, `EarthquakeQuery` and `Earthquake` from `@scwrap/earthquakes/schema` without pulling in scraping code.
 
 ## On the instance
 
@@ -77,7 +77,7 @@ pnpm --filter @scwrap/earthquakes test
 | --- | --- |
 | Package | [`@scwrap/kitchen-sink`](../../packages/kitchen-sink/README.md) |
 | Definition | `KitchenSink` in [definition.ts](../../packages/kitchen-sink/src/definition.ts) |
-| Input (`KitchenSinkInput`) | `checks`: the checks to run, by name. Optional; without it every check but `browser-use` and `firecrawl` runs. |
+| Input (`KitchenSinkInput`) | `checks`: optional list of names. Defaults to all checks except `browser-use` and `firecrawl`. |
 | Output (`CheckReport`) | One item per check, in the order below: `check`, `capability`, `status` (`passed`, `failed` or `skipped`), `detail`, `durationMs` |
 | Errors | `RunTimeout` |
 | Implementation | `KitchenSinkLive(providers)` in [kitchen-sink.ts](../../packages/kitchen-sink/src/kitchen-sink.ts). Requires `HttpClient` and `ProxiedHttpClient`; the browsers and the decision model are passed as Layers. |
@@ -91,8 +91,8 @@ pnpm --filter @scwrap/earthquakes test
 | `captcha-templates` | `TextCaptchaSolver` from `@scwrap/captcha-templates` | A glyph model trained on a sample captcha reads it back. Needs no network. |
 | `workers-ai` | `DecisionModel` Clef through `AiGateway`, connection `workers-ai` | Clef answers for the sample captcha. Its reading is in `detail`; a wrong reading still passes, because the check is whether Workers AI answers. |
 | `browser-run` | `Browser` through `browserRun()`, connection `browser-run` | `https://scwrap.dev/` opens with a 2xx status. |
-| `browser-use` | `Browser` through `browserUse()`, connection `browser-use` | The same, in one Browser Use session with a 2-minute timeout. Browser Use bills each session, so it runs only when `checks` names it. |
-| `firecrawl` | `Firecrawl` through `firecrawl()`, connection `firecrawl` | Firecrawl scrapes `https://scwrap.dev/` with a 2xx status. Firecrawl Cloud costs a credit, so it runs only when `checks` names it. |
+| `browser-use` | `Browser` through `browserUse()`, connection `browser-use` | Same check in one billed Browser Use session (2-minute timeout). |
+| `firecrawl` | `Firecrawl` through `firecrawl()`, connection `firecrawl` | Scrape `https://scwrap.dev/` with a 2xx status. Firecrawl Cloud costs one credit. |
 
 Each check runs on its own with a 90-second limit and becomes one item whatever happens, so a missing connection or a vendor outage shows as a `failed` item with the error in `detail`, and the Run still completes. Every check is also a `KitchenSink.<check>` span with `kitchen_sink.status`.
 
@@ -118,7 +118,7 @@ export default Deployment.worker({
 });
 ```
 
-Run every check but `browser-use` and `firecrawl`, or name the checks you want:
+This example starts **one billed Browser Use session**. Send `{}` instead for the default checks:
 
 ```sh
 curl -sS -X POST "$SCWRAP_INSTANCE_URL/scrapers/scwrap%2Fkitchen-sink/run" \

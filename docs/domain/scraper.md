@@ -165,30 +165,17 @@ const items = await Effect.runPromise(
 );
 ```
 
-It does five things, in order:
-
-1. Opens a `Scraper.run` span with the `scraper.id` attribute.
-2. Decodes the JSON input against the input schema and rejects unknown fields. A mismatch fails with `InvalidInput`, and the handler is never called.
-3. Calls the handler through `effect/rpc`'s in-process client.
-4. Encodes every item through the output schema. An item that does not encode fails the Run with `SchemaDrift`, carrying a 500-character sample.
-5. Passes the handler's declared errors through unchanged.
+`Scraper.run` opens a span named `Scraper.run` with `scraper.id`, then decodes the JSON input. A schema mismatch, including an unknown field, fails with `InvalidInput` before the handler runs.
 
 ### Why it encodes every item
 
-`effect/rpc` checks items only when they cross a serialized transport. `Scraper.run` calls the handler directly, so it checks the output itself. Whatever runs a Scraper, every item a caller sees has passed the Definition.
+`effect/rpc` checks items only across a serialized transport. `Scraper.run` uses its in-process client, so it encodes each item against the output schema itself. Invalid output fails the Run with `SchemaDrift` and a 500-character sample.
 
 ### Outcomes
 
-| Situation | The Stream |
-| --- | --- |
-| Input fails the Definition | Fails with `InvalidInput`. Nothing ran. |
-| The handler completes, even with zero items | Completes. An empty result is a success. |
-| The handler fails with a declared error | Fails with that error, after the items emitted before it. |
-| The handler emits an item that breaks the output schema | Fails with `SchemaDrift`, after the items emitted before it. |
+An empty Stream succeeds. Declared handler errors pass through unchanged. Consumers decide what to deduplicate.
 
-There is no deduplication. Items are emitted as the handler produces them, and whoever consumes them decides what a duplicate is.
-
-A Run that fails after emitting items is a **Partial Run**. Its items stay delivered. On an instance they stay stored, and the result record says the Run failed.
+A **Partial Run** fails after emitting items. Those items stay delivered. An instance keeps them and marks the result `failed`.
 
 ## Scraper.rpc
 

@@ -67,17 +67,17 @@ Decide what a timeout means for this source and map it:
 | The layout changed and the selector no longer matches | `SchemaDrift` |
 | The site never answered | `UpstreamDown` |
 
-Every page operation, waits included, is bounded by the `timeout` the page was opened with, so no single step can hang the Run: `Browser.open({ timeout: "15 seconds" })`.
+The [page timeout](browser.md#options) bounds each operation, including waits.
 
 ## Open before load
 
-`goto` and `navigate` wait for the page's `load` event, which fires after every image, script, ad and tracker on the page has loaded. On a page with dozens of third-party subresources that can take longer than the page's `timeout`, while the data you need rendered long before. For such a source, pass `{ waitUntil: "domcontentloaded" }`, which returns once the HTML is parsed:
+`goto` and `navigate` wait for `load` by default. If third-party resources cause timeouts after your data appears, [change `waitUntil`](browser.md#the-page) to return as soon as the HTML parses:
 
 ```ts
 yield* navigate(page, url, "Quotes", { waitUntil: "domcontentloaded" });
 ```
 
-The page is then still loading, so the Implementation must wait for everything it touches itself: `waitFor` the rows or the explicit empty state, and handle anything that appears late, such as a consent banner a script inserts after a few seconds. A banner that appears after the Implementation checked for it covers the page and makes every later `click` time out. Keep the default when the source works with it.
+The page is still loading. Use `waitFor` on the rows or explicit empty state. Handle late consent banners: one that appears after your check can block every subsequent `click` until timeout. Keep the default when it works.
 
 ## Read with evaluate, then decode
 

@@ -60,22 +60,22 @@ Expect 20 JSON lines on standard output and a `completed` record on standard err
 | [HTTP](../instance/http-api.md) | POST `{"maxPages":2}` to `/scrapers/examples%2Fquotes/run` with a bearer token. Poll `/results/<resultId>`, then read `/results/<resultId>/items`. |
 | [AI agent](../instance/mcp.md) | Connect to `/mcp` with a bearer token. Use `get_scraper` for the schema and `run_scraper` to start. |
 
-Use the same idempotency key on the first request and any retry to avoid starting two runs.
+To avoid duplicate Runs, reuse the first request's [idempotency key](../instance/http-api.md#idempotency-key) and input on every retry.
 
 ## Options
 
-`Instance` takes these props; all are optional.
+All `Instance` props are optional.
 
 | Prop | Default | Is |
 | --- | --- | --- |
-| `domain` | none | A hostname in a zone of the account, such as `scwrap.example.com`, instead of the workers.dev URL. The token's Zone Read finds the zone. |
+| `domain` | none | Replace workers.dev with a hostname such as `scwrap.example.com`. Zone Read locates its zone in your account. |
 | `dashboard` | `false` | Serve the [dashboard](../instance/dashboard.md) at `/dashboard/`. |
-| `retentionDays` | `30` | Days Run records and items are kept, 1 to 3650. |
-| `browserOrigins` | none | HTTPS origins whose browser pages may read `/scrapers` and `/results` ([Browsers](../instance/http-api.md#browsers)). |
-| `redirectOrigin` | none | An HTTPS origin every `GET` outside the API redirects to. |
-| `sharedAccount` | `false` | Run in an account that holds other Workers or secrets ([A dedicated account](../instance/infrastructure.md#a-dedicated-account)). |
-| `adminToken` | generated | Supply your own admin token instead of using the generated one from state. |
-| `deployToken` | created | A token with Workers Scripts Write and Secrets Store Write on the account, for a `CLOUDFLARE_API_TOKEN` that cannot create tokens. |
+| `retentionDays` | `30` | Keep records and items for 1–3650 days. |
+| `browserOrigins` | none | [HTTPS origins](../instance/http-api.md#browsers) allowed to read `/scrapers` and `/results` in browsers. |
+| `redirectOrigin` | none | HTTPS destination for all non-API `GET` redirects. |
+| `sharedAccount` | `false` | Allow [sharing the account](../instance/infrastructure.md#a-dedicated-account) with other Workers or secrets. |
+| `adminToken` | generated | Override the generated admin token from state. |
+| `deployToken` | created | If `CLOUDFLARE_API_TOKEN` can't create tokens, supply one with account-wide Workers Scripts Write and Secrets Store Write. |
 
 A stage holds one instance: its Workers are named `scwrap-instance-<stage>`.
 

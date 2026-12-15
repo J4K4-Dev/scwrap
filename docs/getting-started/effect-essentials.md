@@ -3,7 +3,7 @@ title: Effect essentials
 description: The few Effect ideas these docs rely on - typed effects, streams, schemas, services and Layers.
 ---
 
-Scwrap is built on [Effect](https://effect.website), a TypeScript library for programs whose results, failures and requirements are visible in their types. You do not need to know all of Effect to write a Scraper. This page covers the parts the guides use.
+[Effect](https://effect.website) makes results, failures and requirements visible in TypeScript types. These are the concepts you need to write a Scraper.
 
 > [!TIP]
 > Scwrap uses Effect 4, which differs from Effect 3. Read the installed `node_modules/effect/AGENTS.md`, and the pinned sources that `pnpm vendor:agent-sources` fetches in the Scwrap repository, before copying examples from elsewhere.
@@ -132,13 +132,11 @@ QuotesApiLive.pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, fake)));
 
 ## Scopes
 
-A `Scope` is a lifetime. A resource opened in a scope is closed when the scope ends, whether the work succeeded, failed or was interrupted.
-
-`Browser.open` and `ProxiedHttpClient.route` both need a `Scope`. When you call them inside a Stream, the Stream's own scope is used: the browser closes when the Stream ends. That is why the guides open expensive resources inside the handler's Stream and never when the Layer is built.
+A `Scope` closes resources on success, failure or interruption. Call `Browser.open` and `ProxiedHttpClient.route` [inside the handler's Stream](../domain/scraper.md#keep-expensive-resources-lazy), never while building the Layer. Both use the Stream's scope and release resources when it ends.
 
 ## Native Effect first
 
-Scwrap uses Effect's own modules before writing anything of its own:
+Scwrap [prefers native Effect modules](../project/vision.md#principles):
 
 | Need | Effect module |
 | --- | --- |

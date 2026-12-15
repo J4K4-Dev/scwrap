@@ -53,7 +53,7 @@ Fix a red `main` before anything else.
 
 ## Publishing the SDKs
 
-The seven SDK packages share one version and are released with [Changesets](https://github.com/changesets/changesets). `.changeset/config.json` holds them in one `fixed` group, so a release moves all seven to the same version.
+[Changesets](https://github.com/changesets/changesets) releases all seven SDKs at one version (`fixed` group in `.changeset/config.json`).
 
 ### Every SDK change carries a changeset
 
@@ -63,13 +63,13 @@ A commit that changes an SDK's `src/`, `bin/` or `README.md` comes with a change
 pnpm changeset
 ```
 
-It asks for the bump and a summary for the changelog. Pick `patch` only for a change that keeps the domain contract below; anything else is `minor`. A change that ships nothing to npm, such as a test, needs no changeset; if the check asks for one anyway, add `pnpm changeset --empty`.
+Summarize the change for the changelog. Choose `patch` for [compatible changes](#compatibility), otherwise `minor`. Unpublished changes such as tests need no changeset. If the check still requires one, run `pnpm changeset --empty`.
 
-`pnpm exec changeset status` enforces it twice: the Lefthook pre-push hook compares against `origin/main`, and the **Lint, typecheck, and build** CI job compares against the commit before the push, so a push without a changeset turns `main` red.
+`pnpm exec changeset status` checks against `origin/main` before push (Lefthook) and the pre-push commit in CI (**Lint, typecheck, and build**).
 
 ### Releasing
 
-Changesets pile up on `main` until a release. The agent working on the SDKs decides when to release: when a consumer such as a Scraper repository needs a change, or when enough has piled up. Batch changes into one release, because npm sends an email for every published package version.
+The SDK agent releases when a consumer needs a change or enough changesets accumulate on `main`. Batch releases to limit npm emails (one per package version).
 
 ```sh
 pnpm changeset version
@@ -81,13 +81,15 @@ git push --atomic origin main v0.5.1
 
 `changeset version` consumes the changesets, raises the seven versions and writes each package's `CHANGELOG.md`. The tag is `v` plus that version.
 
-A pushed `v*` tag starts the **Publish SDKs** workflow (`.github/workflows/publish.yml`). It refuses a tag that is not on `main` or does not name the version of all seven packages, waits for CI to pass on the tagged commit, builds and tests the SDKs, packs them with `pnpm sdk:pack`, and publishes each version npm does not have yet, with provenance. It holds no npm token: npm trusts that workflow in the `npm` environment of this repository through GitHub OIDC (trusted publishing). A published version cannot be replaced, so a mistake ships as the next patch. To publish a tag again, start the workflow by hand on that tag.
+Pushing `v*` triggers **Publish SDKs** (`.github/workflows/publish.yml`). The tag must be on `main` and match all seven versions. Once CI passes on that commit, the workflow builds, tests, runs `pnpm sdk:pack` and publishes missing versions with provenance. npm trusts the repository's `npm` environment via GitHub OIDC. No npm token is stored.
+
+Retry manually on the same tag. Published versions are immutable, so ship corrections as a new patch.
 
 ## Compatibility
 
 ### The SDKs
 
-The other six SDKs depend on `@scwrap/domain` as `workspace:^`, which packs as a caret range such as `^0.5.0`. Every release moves all seven to one version. A patch, such as `0.5.1`, must stay backward-compatible, because a Scraper that pins one SDK at `0.5.0` still accepts domain `0.5.1`: no removed or changed export, no changed schema, and no change to the [`scwrap-sdk.mjs` contract](../deploy/how-releases-are-built.md). Anything else is a minor version, such as `0.6.0`, because `^0.5.0` does not accept `0.6.0`.
+The six SDKs that depend on `@scwrap/domain` pack `workspace:^` as a caret range. Even an SDK pinned at `0.5.0` accepts domain `0.5.1` via `^0.5.0`. Patches must preserve existing exports, schemas and the [`scwrap-sdk.mjs` contract](../deploy/how-releases-are-built.md). Breaking changes require a minor release such as `0.6.0`, outside that range.
 
 ### The HTTP API and result records
 

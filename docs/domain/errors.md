@@ -62,18 +62,7 @@ Nothing reclassifies a Scraper's own errors into Shared errors. A caller that ru
 
 ## Choosing an error
 
-| The source answered | Use |
-| --- | --- |
-| 401, 403, a login wall, a bot challenge | `Blocked` |
-| 429 | `RateLimited` |
-| 402 or "limit reached" for a paid plan | `QuotaExhausted` |
-| 5xx, timeout, connection refused | `UpstreamDown` |
-| 200 with a body you cannot parse | `SchemaDrift` |
-| 200 with a challenge page | `Blocked`, not an empty result |
-| 200 with a valid, empty list | No error. An empty Run is a success. |
-| Something only this source does | Your own error |
-
-The last two rows matter most. A challenge page served with HTTP 200 must never look like "no items", and a legitimately empty answer must never look like a failure.
+Check the body even on HTTP 200. A login wall or challenge means `Blocked`, a paid plan's “limit reached” means `QuotaExhausted`, and unparseable data means `SchemaDrift`. A valid empty list succeeds. Use your own error for source-specific failures.
 
 ## Failures you did not expect
 
