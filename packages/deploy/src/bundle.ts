@@ -1,8 +1,13 @@
 import { Effect, Path, Predicate, Schema } from "effect";
 
 import { prepare } from "./client.js";
-import type { BundlePackage } from "./protocol.js";
-import { Artifact, DeploymentFailure, validateBundle } from "./protocol.js";
+import type { BundlePackage, SourceMaps } from "./protocol.js";
+import {
+  Artifact,
+  DeploymentFailure,
+  digest,
+  validateBundle,
+} from "./protocol.js";
 
 const branch = {
   children: Schema.Array(Schema.Unknown),
@@ -42,9 +47,12 @@ const load = (url: string) =>
     Effect.mapError(failure)
   );
 
-export const buildBundle = Effect.fn("Deployment.buildBundle")(
-  function* buildBundle(entry: string) {
+const buildCollections = Effect.fn("Deployment.buildBundle")(
+  function* buildCollections(entry: string, withMaps: boolean) {
     const path = yield* Path.Path;
+    const root = withMaps ? path.dirname(path.resolve(entry)) : undefined;
+
+    const releases: (typeof SourceMaps.Type.releases)[number][] = [];
 
     const url = yield* path
       .toFileUrl(path.resolve(entry))
@@ -100,11 +108,20 @@ export const buildBundle = Effect.fn("Deployment.buildBundle")(
             });
           }
 
-          const { artifact } = yield* prepare(child).pipe(
+          const { artifact, sourceMap } = yield* prepare(child, root).pipe(
             Effect.mapError(failure)
           );
 
           bundles.push({ artifact, path: fullPath });
+
+          if (sourceMap !== undefined) {
+            releases.push({
+              artifactDigest: artifact.digest,
+              map: sourceMap,
+              mapDigest: yield* digest(sourceMap),
+              path: fullPath,
+            });
+          }
         }
       }
 
@@ -131,6 +148,12 @@ export const buildBundle = Effect.fn("Deployment.buildBundle")(
     const pkg: typeof BundlePackage.Type = { bundles, collections, version: 1 };
     yield* validateBundle(pkg);
 
-    return pkg;
+    return { package: pkg, sourceMaps: { releases, version: 1 as const } };
   }
 );
+
+export const buildBundle = (entry: string) =>
+  buildCollections(entry, false).pipe(Effect.map((result) => result.package));
+
+export const buildBundleWithSourceMaps = (entry: string) =>
+  buildCollections(entry, true);

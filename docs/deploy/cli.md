@@ -6,8 +6,8 @@ description: Build Collections locally, install bundles, run Scrapers, inspect r
 Start with [Collections and bundles](#collections-and-bundles) or [migrate a standalone Scraper](one-file.md). Run `pnpm exec scwrap --help` in the [template](../getting-started/your-first-scraper.md) for the commands in your installed SDK.
 
 ```text
-scwrap build --out <file.scwrap>
-scwrap install <file.scwrap> [--name <installation>]
+scwrap build --out <file.scwrap> [--source-map-out <file.map>]
+scwrap install <file.scwrap> [--name <installation>] [--source-map <file.map>]
 scwrap sources add <name> github:<owner>/<repo> [--connection github:<name>]
 scwrap sources reconnect <name>
 scwrap sources update-token [--clear]
@@ -67,6 +67,25 @@ export const examples = Collection.make("examples", [quotes, news]);
 Run `pnpm typecheck` and `pnpm build` in the template root. The latter runs `scwrap build --out bundle.scwrap`. This imports local code, so build only trusted projects. The package carries the paths and a SHA-256 digest for each bundled module. The instance loads the modules without a checkout or build.
 
 As an alternative to CI, an admin can run `pnpm exec scwrap install ./bundle.scwrap --name my-source`. Without `--name`, the filename supplies the installation name. Each install replaces all its paths. Another installation cannot take an active Collection. A stale generation or failed check leaves the active version alone. `pnpm exec scwrap install --rollback my-source` restores the previous package. Runs already started keep their version and results.
+
+### Keep or send original source
+
+By default, only the executable bundle goes to the instance. To keep a local copy of the original source and its mappings, choose a **new, private file**. Review it before sending it. The second command explicitly uploads it:
+
+```sh
+scwrap build --out bundle.scwrap --source-map-out bundle.scwrap.map
+scwrap install bundle.scwrap --name my-source --source-map bundle.scwrap.map
+```
+
+Omit `--source-map` to install without source, even if the map sits beside the bundle. The [GitHub Action](https://github.com/J4K4-Dev/scwrap/tree/main/actions/deploy) sends source only with `deploy: true` and `upload-source: true`. It publishes only the bundle to GitHub Releases. Installing from a GitHub Release never fetches a map.
+
+The companion contains original project code, including comments and types. Keep it out of version control and public artifacts. Each entry in `releases` pairs a Collection path and executable digest with a separately hashed v3 source map. Parse its `map` string to compare `sourcesContent` by filename or resolve a `release.mjs` line and column. Use the map from the same build: a comment can change the map without changing the bundle. The instance limits the companion to 16 MiB and the whole request to 32 MiB.
+
+The instance keeps the companion privately with that installation version. Each new Run records its deployment ID when available. A map-only install creates a new deployment of the same Release. Rollback restores the previous association, including an installation with no map. The controller never guesses a map for an older Run without a deployment ID. Sending a map grants no new read access and does not add stack locations to Runs.
+
+Scwrap's own production workflow opts in only when the GitHub Actions variable `SCWRAP_UPLOAD_SOURCE` is `true`. It generates the companion privately on the deployment runner, checks that the bundle matches the checked build byte for byte and compares the companion digest as well as the Release identities. Without opt-in, the workflow skips unchanged Releases and ignores local maps.
+
+### GitHub sources
 
 For a public GitHub repository, run `scwrap sources add sport github:team/sport`. For a private one, add `--connection github:sport` and open the returned link within 30 minutes. Enter a fine-grained GitHub token with read-only Contents access to this repository. Only the source manager can use it. Keep the command output private: it also includes the deploy token for the [GitHub Action](https://github.com/J4K4-Dev/scwrap/tree/main/actions/deploy). Repeating the command rotates the deploy token.
 

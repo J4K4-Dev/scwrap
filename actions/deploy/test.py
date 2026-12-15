@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import tempfile
@@ -10,6 +11,7 @@ from pathlib import Path
 ACTION = Path(__file__).resolve().with_name("deploy.sh")
 SHA = "0123456789abcdef" * 2 + "76543210"
 BUNDLE = '{ "name": "Fußball" }\r\n\n'.encode()
+MAPS = {"index.js": {"sourcesContent": ["export const name = 'Fußball';\n"]}}
 
 
 class Instance(BaseHTTPRequestHandler):
@@ -38,11 +40,17 @@ class Action(unittest.TestCase):
         self.passive = dict(RELEASE="true", GH_TOKEN="github-test")
         (self.root / "index.ts").touch()
         (self.root / "fixture").write_bytes(BUNDLE)
+        (self.root / "maps").write_text(json.dumps(MAPS))
         self.install("node_modules/.bin/scwrap", '''
-[[ $# == 3 && $1 == build && $2 == --out && -f index.ts ]]
+[[ $1 == build && $2 == --out && -f index.ts ]]
 [[ -z ${GH_TOKEN:-} && -z ${DEPLOY_TOKEN:-} ]]
 echo build >> builds
 cp fixture "$3"
+if [[ $# != 3 ]]; then
+  [[ $# == 5 && $4 == --source-map-out ]]
+  cp maps "$5"
+  touch built-maps
+fi
 ''')
         self.install("gh", '''
 echo "$2" >> github
@@ -51,6 +59,7 @@ echo "$2" >> github
 case $2 in
   create)
     [[ ${4##*/} == bundle.scwrap && $5 == --target && $6 == "$GITHUB_SHA" ]]
+    [[ $# == 9 && $7 == --latest=false && $8 == --notes && $9 == "$3" ]]
     [[ ! -f published ]]
     cp "$4" published ;;
   view) echo false ;;
@@ -67,17 +76,23 @@ esac
 
     def invoke(self, success=True, **inputs):
         env = dict(PATH=f"{self.root}:{os.environ['PATH']}", GITHUB_SHA=SHA,
-                   GITHUB_REPOSITORY="team/sport", RELEASE="false", DEPLOY="false")
+                   GITHUB_REPOSITORY="team/sport", RELEASE="false", DEPLOY="false",
+                   UPLOAD_SOURCE="false")
         result = subprocess.run(["bash", ACTION], cwd=self.root, env=env | inputs,
                                 capture_output=True, timeout=10)
         self.assertEqual(result.returncode == 0, success, result.stderr)
         for token in (b"instance-test", b"github-test"):
             self.assertNotIn(token, result.stdout + result.stderr)
 
-    def check_deploy(self, generation):
+    def check_deploy(self, generation, upload_source=False):
         get, post = self.server.calls
         self.assertEqual((get[0], get[3]), ("GET", b""))
-        self.assertEqual((post[0], post[3]), ("POST", BUNDLE))
+        self.assertEqual(post[0], "POST")
+        self.assertEqual((self.root / "built-maps").exists(), upload_source)
+        if upload_source:
+            self.assertEqual(json.loads(post[3]), {"package": json.loads(BUNDLE), "sourceMaps": MAPS})
+        else:
+            self.assertEqual(post[3], BUNDLE)
         for _, path, headers, _ in self.server.calls:
             self.assertEqual(path, "/installations/deploy")
             self.assertEqual(headers["Authorization"], "Bearer instance-test")
@@ -102,6 +117,18 @@ esac
         self.check_deploy("rev-007")
         self.assertEqual((self.root / "published").read_bytes(), BUNDLE)
         self.assertEqual((self.root / "builds").read_text(), "build\n")
+
+    def test_source_goes_only_to_instance(self):
+        self.invoke(**self.active, **self.passive, UPLOAD_SOURCE="true")
+        self.check_deploy("null", upload_source=True)
+        self.assertEqual((self.root / "published").read_bytes(), BUNDLE)
+        self.assertEqual((self.root / "github").read_text(), "create\n")
+        self.assertEqual((self.root / "builds").read_text(), "build\n")
+
+    def test_source_without_release(self):
+        self.invoke(**self.active, UPLOAD_SOURCE="true")
+        self.check_deploy("null", upload_source=True)
+        self.assertFalse((self.root / "github").exists())
 
     def test_conflict_is_not_retried(self):
         self.server.status["POST"] = 409
@@ -144,6 +171,9 @@ esac
         self.invoke(False)
         self.invoke(False, DEPLOY="true")
         self.invoke(False, GITHUB_SHA="abc", **self.passive)
+        self.invoke(False, **self.passive, UPLOAD_SOURCE="true")
+        self.invoke(False, **self.active, UPLOAD_SOURCE="yes")
+        self.assertEqual(self.server.calls, [])
         self.assertFalse((self.root / "builds").exists())
 
 

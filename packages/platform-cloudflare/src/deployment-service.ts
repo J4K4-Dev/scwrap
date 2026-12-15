@@ -1,3 +1,4 @@
+import type { ResultRecord } from "@scwrap/client/protocol";
 import type { DeploymentHistory, Users } from "@scwrap/deploy/protocol";
 import {
   BatchCommand,
@@ -21,10 +22,12 @@ import {
   missingSharedImports,
   sharedExportsOf,
   sharedModule,
+  SourceMaps,
   TokenName,
   UserName,
   UsersCommand,
   validateBundle,
+  validateSourceMaps,
 } from "@scwrap/deploy/protocol";
 import {
   Clock,
@@ -238,6 +241,7 @@ const deployedFields = (release: typeof InstalledIdentity.Type) => ({
 const Snapshot = Schema.Struct({
   package: InstallCommand.fields.package,
   source: InstallCommand.fields.source,
+  sourceMapsDigest: Schema.optionalKey(Schema.String),
 });
 
 const Installation = Schema.Struct({
@@ -246,6 +250,7 @@ const Installation = Schema.Struct({
   name: Schema.String,
   previous: Schema.optionalKey(Schema.String),
   source: InstallCommand.fields.source,
+  sourceMapsDigest: Snapshot.fields.sourceMapsDigest,
 });
 
 const Manifest = Schema.Struct({
@@ -601,7 +606,7 @@ const assembleDeployment = Effect.fn("assembleDeployment")(
           release.digest,
           "Release artifact missing"
         ),
-        `${JSON.stringify(release.id)}:{isolated:true,identity:${JSON.stringify(Struct.pick(release, ["digest", "id", "revision"]))},deployedAt:${JSON.stringify(release.deployedAt ?? null)},deployedBy:${JSON.stringify(release.deployedBy ?? null)}}`
+        `${JSON.stringify(release.id)}:{isolated:true,identity:${JSON.stringify(Struct.pick(release, ["digest", "id", "revision"]))},deployedAt:${JSON.stringify(release.deployedAt ?? null)},deployedBy:${JSON.stringify(release.deployedBy ?? null)},deploymentId:${JSON.stringify(release.deploymentId)}}`
       )
     );
 
@@ -1038,6 +1043,16 @@ export const deploymentService = Effect.fn("deploymentService")(
           });
         }
 
+        if ("sourceMaps" in command && command.sourceMaps !== undefined) {
+          yield* validateSourceMaps(next.package, command.sourceMaps).pipe(
+            Effect.mapError((error) => invalid(error.reason))
+          );
+          const maps = JSON.stringify(command.sourceMaps);
+          const sourceMapsDigest = yield* deploymentDigest(maps);
+          yield* artifacts.put(`source-maps/${sourceMapsDigest}.json`, maps);
+          next = { ...next, sourceMapsDigest };
+        }
+
         const text = JSON.stringify(next);
         const hash = yield* deploymentDigest(text);
         yield* artifacts.put(`installations/${hash}.json`, text);
@@ -1046,7 +1061,7 @@ export const deploymentService = Effect.fn("deploymentService")(
           current?.digest === hash ? current.previous : current?.digest;
 
         const entry = {
-          ...Struct.pick(next, ["source"]),
+          ...Struct.pick(next, ["source", "sourceMapsDigest"]),
           collections,
           digest: hash,
           name,
@@ -2013,6 +2028,7 @@ export const deploymentService = Effect.fn("deploymentService")(
         options: {
           readonly deployed?: boolean;
           readonly isolation?: boolean;
+          readonly sourceMaps?: boolean;
         } = {}
       ) =>
         lock.withPermit(
@@ -2024,7 +2040,17 @@ export const deploymentService = Effect.fn("deploymentService")(
               Schema.NullOr(Schema.String)
             );
 
-            return {
+            const sourceMapsDigests: Record<string, string> = {};
+
+            if (options.sourceMaps === true) {
+              for (const entry of active?.installations ?? []) {
+                if (entry.sourceMapsDigest !== undefined) {
+                  sourceMapsDigests[entry.name] = entry.sourceMapsDigest;
+                }
+              }
+            }
+
+            const listedState = {
               generation: active?.generation ?? null,
               pendingDeploymentId: pending ?? null,
               platformDigest: active?.platformKey.slice(9, -5) ?? null,
@@ -2045,6 +2071,10 @@ export const deploymentService = Effect.fn("deploymentService")(
                   : listed;
               }),
             };
+
+            return Object.keys(sourceMapsDigests).length === 0
+              ? listedState
+              : { ...listedState, sourceMapsDigests };
           })
         ),
       check: (sdk: string) =>
@@ -2173,6 +2203,57 @@ export const deploymentService = Effect.fn("deploymentService")(
         lock.withPermit(revokeToken(caller, user, label)),
       rotate: (name: string, value: string | null) =>
         lock.withPermit(rotate(name, value)),
+      sourceMapForRun: Effect.fn("Deployment.sourceMapForRun")(
+        function* sourceMapForRun(
+          run: Pick<
+            typeof ResultRecord.Type,
+            "deploymentId" | "digest" | "revision" | "scraper"
+          >
+        ) {
+          if (run.deploymentId === undefined) {
+            return null;
+          }
+
+          const intent = yield* read(`deployments/${run.deploymentId}`, Intent);
+
+          if (intent?.phase !== "active") {
+            return null;
+          }
+
+          const release = intent.manifest.releases.find(
+            (entry) =>
+              entry.id === run.scraper &&
+              entry.deploymentId === run.deploymentId &&
+              entry.digest === run.digest &&
+              entry.revision === run.revision
+          );
+
+          const hash = intent.manifest.installations?.find(
+            (entry) => entry.name === release?.installation
+          )?.sourceMapsDigest;
+
+          if (hash === undefined) {
+            return null;
+          }
+
+          const maps = yield* decode(
+            SourceMaps,
+            yield* verifiedArtifact(
+              artifacts,
+              `source-maps/${hash}.json`,
+              hash,
+              "Source maps missing"
+            )
+          );
+
+          return (
+            maps.releases.find(
+              ({ path, artifactDigest }) =>
+                path === run.scraper && artifactDigest === run.digest
+            )?.map ?? null
+          );
+        }
+      ),
       sources: githubSources(state),
       status: (id: string) =>
         lock.withPermit(

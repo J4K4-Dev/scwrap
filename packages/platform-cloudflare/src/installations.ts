@@ -1,6 +1,7 @@
 import {
   BundlePackage,
   InstallationRequest,
+  SourceMaps,
   maxRunDurationMillis,
   validateBundle,
 } from "@scwrap/deploy/protocol";
@@ -175,6 +176,14 @@ export const actionDeploy = Effect.fn("Installation.action")(
       return yield* invalid("POST with the expected generation required");
     }
 
+    const payload = yield* decode(
+      Schema.Union([
+        BundlePackage,
+        Schema.Struct({ package: BundlePackage, sourceMaps: SourceMaps }),
+      ]),
+      yield* body
+    );
+
     const deploymentId = yield* deploymentDigest(
       JSON.stringify([installation, commit, generation])
     );
@@ -185,7 +194,7 @@ export const actionDeploy = Effect.fn("Installation.action")(
         deploymentId,
         expectedGeneration: generation === "null" ? null : generation,
         installation,
-        package: yield* decode(BundlePackage, yield* body),
+        ...("package" in payload ? payload : { package: payload }),
         source: {
           commit,
           repository: yield* service.sources.repository(installation),

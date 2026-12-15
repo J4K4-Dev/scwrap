@@ -2,7 +2,7 @@
 
 Check out the commit that triggered the workflow and install the project's dependencies first. The action runs `./node_modules/.bin/scwrap build --out <temporary-directory>/bundle.scwrap` once from the repository root. Put `index.ts` there and pin a version of `@scwrap/deploy` that supports `build` in your lockfile.
 
-Both switches default to `false`. Enable at least one. Replace `<sha>` with the full commit of this action. Run it only on trusted commits.
+Enable `release`, `deploy` or both. All switches default to `false`. Replace `<sha>` with the full commit of this action. Run it only on trusted commits.
 
 ```yaml
 name: Publish collections
@@ -38,7 +38,9 @@ Keep just `release: true` under `with`. The action uses the workflow's `GITHUB_T
 
 Remove `release: true` and reduce permissions to `contents: read` for checkout. Set `instance` to the HTTPS base URL and `deploy-token` to the deploy token the instance issued for this repository's GitHub connection. No GitHub write permission or private repository read token is needed for deployment.
 
-Before building, the action reads the generation with `GET /installations/deploy`. Both requests send `Authorization: Bearer <deploy-token>` and `X-Scwrap-Repository: <owner/repo>`. The `POST` to the same path sends the original file bytes as `application/json`, with `X-Scwrap-Commit` set to the full SHA and `X-Scwrap-Generation` set to the returned string or literal `null` for a first install.
+Before building, the action reads the generation with `GET /installations/deploy`. Both requests send `Authorization: Bearer <deploy-token>` and `X-Scwrap-Repository: <owner/repo>`. By default the `POST` to the same path sends the original file bytes as `application/json`, with `X-Scwrap-Commit` set to the full SHA and `X-Scwrap-Generation` set to the returned string or literal `null` for a first install.
+
+To send original source to the instance, add `upload-source: true` alongside `deploy: true` and pin a CLI that supports `build --source-map-out`. The POST body then contains the bundle under `package` and the companion JSON under `sourceMaps`. Even with `release: true`, the action publishes only `bundle.scwrap` to GitHub.
 
 The POST succeeds only with an HTTP 2xx response and a single JSON object with `"status": "active"`. A `pending` status or an empty or malformed response fails the step. HTTP is allowed only for local tests on `127.0.0.1`, `localhost` or `[::1]`.
 

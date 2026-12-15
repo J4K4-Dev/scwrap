@@ -147,12 +147,13 @@ const readText = Effect.fn("readText")(function* readText(
 const catalog = Effect.fn("catalog")(function* catalog(
   include: string | undefined
 ) {
-  const { service } = yield* ControllerCall;
+  const { service, token } = yield* ControllerCall;
   const included = new Set(include?.split(","));
 
   const installed = yield* service.catalog({
     deployed: included.has("deployed"),
     isolation: included.has("isolation"),
+    sourceMaps: isAdmin(token),
   });
 
   if (!included.has("runs")) {

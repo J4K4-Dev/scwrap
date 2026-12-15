@@ -17,7 +17,7 @@ import { Argument, Command, Flag, Prompt } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
-import { buildBundle } from "./bundle.js";
+import { buildBundle, buildBundleWithSourceMaps } from "./bundle.js";
 import { createDeployer, Instance } from "./client.js";
 import {
   BundlePackage,
@@ -28,9 +28,12 @@ import {
   connectionsDeclaration,
   connectionsFile,
   DeploymentFailure,
+  SourceMaps,
   TokenName,
   UserName,
   Users,
+  validateBundle,
+  validateSourceMaps,
 } from "./protocol.js";
 import type { DeploymentCommand, DeploymentState } from "./protocol.js";
 
@@ -743,11 +746,34 @@ const secrets = Command.make("secrets").pipe(
 
 const build = Command.make(
   "build",
-  { out: Flag.String("out") },
-  Effect.fn(function* build({ out }) {
+  {
+    out: Flag.String("out"),
+    sourceMapOut: Flag.String("source-map-out").pipe(
+      Flag.withDescription(
+        "Write original project source to a new local companion file"
+      ),
+      Flag.optional
+    ),
+  },
+  Effect.fn(function* build({ out, sourceMapOut }) {
     const fs = yield* FileSystem.FileSystem;
-    const bundle = yield* buildBundle("index.ts");
+
+    const result = Option.isSome(sourceMapOut)
+      ? yield* buildBundleWithSourceMaps("index.ts")
+      : { package: yield* buildBundle("index.ts") };
+
+    const bundle = result.package;
     yield* fs.writeFileString(out, JSON.stringify(bundle));
+
+    if ("sourceMaps" in result && Option.isSome(sourceMapOut)) {
+      yield* validateSourceMaps(bundle, result.sourceMaps);
+      yield* fs.writeFileString(
+        sourceMapOut.value,
+        JSON.stringify(result.sourceMaps),
+        { flag: "wx", mode: 0o600 }
+      );
+    }
+
     yield* Console.log(`${out}: ${bundle.bundles.length} bundles`);
   })
 ).pipe(
@@ -822,6 +848,28 @@ const sources = Command.make("sources").pipe(
   ])
 );
 
+const readPackage = Effect.fn("DeploymentCli.readPackage")(
+  function* readPackage(target: string, sourceMap: Option.Option<string>) {
+    const pkg = yield* readJson(target, BundlePackage);
+
+    if (Option.isNone(sourceMap)) {
+      return { package: pkg };
+    }
+
+    const sourceMaps = yield* readJson(sourceMap.value, SourceMaps).pipe(
+      Effect.mapError(
+        () =>
+          new DeploymentFailure({ reason: "Cannot read source map companion" })
+      )
+    );
+
+    yield* validateBundle(pkg);
+    yield* validateSourceMaps(pkg, sourceMaps);
+
+    return { package: pkg, sourceMaps };
+  }
+);
+
 const install = Command.make(
   "install",
   {
@@ -829,9 +877,15 @@ const install = Command.make(
       Flag.String("name").pipe(Flag.withSchema(ConnectionName))
     ),
     rollback: Flag.Boolean("rollback").pipe(Flag.withDefault(false)),
+    sourceMap: Flag.String("source-map").pipe(
+      Flag.withDescription(
+        "Send this companion file, including original project source, with a local bundle"
+      ),
+      Flag.optional
+    ),
     target: Argument.String("file-or-source@commit"),
   },
-  Effect.fn(function* install({ target, name, rollback: restore }) {
+  Effect.fn(function* install({ target, name, rollback: restore, sourceMap }) {
     const client = yield* deployer();
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
@@ -841,11 +895,12 @@ const install = Command.make(
     if (
       !local &&
       (Option.isSome(name) ||
+        Option.isSome(sourceMap) ||
         (!restore && (at < 1 || !/^[a-f0-9]{40}$/u.test(target.slice(at + 1)))))
     ) {
       return yield* new DeploymentFailure({
         reason:
-          "Use a .scwrap file, source@<full commit SHA>, or --rollback <installation>. --name applies only to files.",
+          "Use a .scwrap file, source@<full commit SHA>, or --rollback <installation>. --name and --source-map apply only to files.",
       });
     }
 
@@ -869,9 +924,7 @@ const install = Command.make(
       ? { rollbackInstallation: true as const }
       : { commit: target.slice(at + 1) };
 
-    const fields = local
-      ? { package: yield* readJson(target, BundlePackage) }
-      : remote;
+    const fields = local ? yield* readPackage(target, sourceMap) : remote;
 
     const status = yield* client.install({ ...command, ...fields });
     yield* Console.log(JSON.stringify({ installation, ...status }));

@@ -57,6 +57,137 @@ const setup = Effect.fnUntraced(function* setup() {
 
 describe("bundle installations", () => {
   it.effect(
+    "keeps separate source histories for identical code and restores absence on rollback",
+    () =>
+      Effect.gen(function* sourceHistory() {
+        const h = yield* setup();
+        const installation = "sport";
+        const fields = { installation, ...h.update };
+
+        const companion = Effect.fnUntraced(function* companion(
+          comment: string,
+          file = "club.ts"
+        ) {
+          const map = JSON.stringify({
+            mappings: "AACA",
+            names: [],
+            sources: [file],
+            sourcesContent: [
+              `// ${comment}\nexport const revision: string = 'v2';`,
+            ],
+            version: 3,
+          });
+
+          return {
+            releases: [
+              {
+                artifactDigest: (yield* artifact("club", "v2")).digest,
+                map,
+                mapDigest: yield* digest(map),
+                path: "football/league/club",
+              },
+            ],
+            version: 1,
+          };
+        });
+
+        const first = yield* companion("first private comment");
+        const second = yield* companion("second private comment");
+        const firstDigest = yield* digest(JSON.stringify(first));
+        const secondDigest = yield* digest(JSON.stringify(second));
+        yield* h.deploy("bare", fields);
+        yield* h.deploy("one", { ...fields, sourceMaps: first });
+        const one = yield* h.service.installation(installation);
+        expect(one?.sourceMapsDigest).toBe(firstDigest);
+        yield* h.deploy("two", { ...fields, sourceMaps: second });
+        expect(
+          (yield* h.service.installation(installation))?.sourceMapsDigest
+        ).toBe(secondDigest);
+        expect(h.artifacts.get(`source-maps/${firstDigest}.json`)).toBe(
+          JSON.stringify(first)
+        );
+        expect(h.artifacts.get(`source-maps/${secondDigest}.json`)).toBe(
+          JSON.stringify(second)
+        );
+        expect(JSON.stringify([...h.records.values()])).not.toContain(
+          "private comment"
+        );
+        expect(JSON.stringify([...h.versions.values()])).not.toContain(
+          "private comment"
+        );
+
+        const run = {
+          digest: (yield* artifact("club", "v2")).digest,
+          revision: "v2",
+          scraper: "football/league/club",
+        };
+
+        const restarted = yield* deploymentService(h.state, h.store, h.cloud);
+        expect(
+          yield* restarted.sourceMapForRun({ ...run, deploymentId: "one" })
+        ).toContain("first private comment");
+        expect(
+          yield* restarted.sourceMapForRun({ ...run, deploymentId: "two" })
+        ).toContain("second private comment");
+        expect(yield* restarted.sourceMapForRun(run)).toBeNull();
+        expect(
+          yield* restarted.sourceMapForRun({ ...run, deploymentId: "bare" })
+        ).toBeNull();
+        expect(
+          yield* restarted.sourceMapForRun({
+            ...run,
+            deploymentId: "two",
+            digest: h.club.digest,
+          })
+        ).toBeNull();
+        expect(yield* restarted.catalog({ sourceMaps: true })).toMatchObject({
+          sourceMapsDigests: { sport: secondDigest },
+        });
+        expect(yield* restarted.catalog()).not.toHaveProperty(
+          "sourceMapsDigests"
+        );
+
+        const rollback = { installation, rollbackInstallation: true };
+        yield* h.deploy("restore", rollback);
+        expect(
+          yield* restarted.sourceMapForRun({ ...run, deploymentId: "restore" })
+        ).toContain("first private comment");
+        expect(
+          yield* restarted.sourceMapForRun({ ...run, deploymentId: "two" })
+        ).toContain("second private comment");
+        expect(yield* h.service.installation(installation)).toEqual(one);
+        yield* h.deploy("plain", fields);
+        expect(yield* h.service.installation(installation)).toEqual(h.update);
+        yield* h.deploy("three", { ...fields, sourceMaps: second });
+        yield* h.deploy("restore-bare", rollback);
+        expect(yield* h.service.installation(installation)).toEqual(h.update);
+
+        for (const sourceMaps of [
+          yield* companion("outside", "../private.ts"),
+          ...[
+            { path: "football/club" },
+            { mapDigest: h.club.digest },
+            { artifactDigest: h.club.digest },
+            { map: "{}", mapDigest: yield* digest("{}") },
+          ].map((change) => ({
+            releases: first.releases.map((release) => ({
+              ...release,
+              ...change,
+            })),
+            version: 1,
+          })),
+        ]) {
+          expect(
+            (yield* Effect.flip(h.deploy("invalid", { ...fields, sourceMaps })))
+              .status
+          ).toBe(400);
+        }
+
+        expect(yield* h.service.installation(installation)).toEqual(h.update);
+      })
+  );
+
+  it.effect(
     "reconciles one activation and restores the entire previous package after restart",
     () =>
       Effect.gen(function* restore() {
