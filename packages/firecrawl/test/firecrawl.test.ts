@@ -2,7 +2,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Connection, Scrape } from "@scwrap/domain";
 import type { InstanceCredentialsService } from "@scwrap/domain";
-import { ConfigProvider, Effect, Fiber, Layer, Schema } from "effect";
+import { ConfigProvider, Effect, Fiber, Latch, Layer, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 
@@ -255,6 +255,45 @@ describe("Firecrawl through a connection", () => {
           "UpstreamDown",
           "SchemaDrift",
         ]);
+      })
+  );
+});
+
+describe("Firecrawl whose answer stalls", () => {
+  it.effect(
+    "fails as UpstreamDown when Firecrawl sends its headers and then no body within 2 minutes, without asking again",
+    () =>
+      Effect.gen(function* stalled() {
+        const reading = Latch.makeUnsafe(false);
+
+        const desk = frontDesk(
+          () =>
+            new Response(
+              new ReadableStream(
+                {
+                  pull: () => {
+                    reading.openUnsafe();
+                  },
+                },
+                { highWaterMark: 0 }
+              )
+            )
+        );
+
+        const fiber = yield* Firecrawl.scrape("https://scwrap.dev/").pipe(
+          throughDesk(undefined, desk),
+          Effect.flip,
+          Effect.forkChild
+        );
+
+        yield* reading.await;
+        yield* TestClock.adjust("2 minutes");
+
+        const error = yield* Fiber.join(fiber);
+
+        expect(error._tag).toBe("UpstreamDown");
+        expect(error.reason).toContain("within 2 minutes");
+        expect(desk.sent).toHaveLength(1);
       })
   );
 });

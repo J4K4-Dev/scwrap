@@ -127,6 +127,8 @@ const origin = "https://firecrawl.connection";
 
 const sampleLength = 500;
 
+const deadline = "2 minutes";
+
 const firecrawlStatus = (status: number, reason: string): FirecrawlError =>
   httpStatusFailure<QuotaExhausted | UpstreamDown>(status, reason, {
     401: (message) => new UpstreamDown({ reason: message }),
@@ -146,6 +148,7 @@ const statusFailure = (
   response: HttpClientResponse.HttpClientResponse
 ) =>
   response.text.pipe(
+    Effect.timeout(deadline),
     Effect.map((body) =>
       Schema.decodeOption(ErrorBody)(body).pipe(
         Option.flatMapNullishOr(({ error: message }) => message),
@@ -169,7 +172,7 @@ const answered = (
     Match.tag("TimeoutError", () =>
       Effect.succeed(
         new UpstreamDown({
-          reason: `Firecrawl ${path} did not answer within 2 minutes`,
+          reason: `Firecrawl ${path} did not answer within ${deadline}`,
         })
       )
     ),
@@ -207,7 +210,16 @@ const post = Effect.fnUntraced(function* post<S extends Schema.Top>(
         new UpstreamDown({
           reason: `Firecrawl ${path} answer could not be read: ${error.message}`,
         })
-    )
+    ),
+    Effect.timeoutOrElse({
+      duration: deadline,
+      orElse: () =>
+        Effect.fail(
+          new UpstreamDown({
+            reason: `Firecrawl ${path} did not finish its answer within ${deadline}`,
+          })
+        ),
+    })
   );
 
   return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(text).pipe(
@@ -325,7 +337,7 @@ const firecrawlClient = (
   ).pipe(
     HttpClient.mapRequest(HttpClientRequest.prependUrl(origin)),
     HttpClient.filterStatusOk,
-    HttpClient.transformResponse(Effect.timeout("2 minutes"))
+    HttpClient.transformResponse(Effect.timeout(deadline))
   );
 
 const ExtractionResponse = Schema.Struct({

@@ -83,7 +83,7 @@ Every call fails with one of the Shared errors ([Errors](../domain/errors.md)):
 | The page answered another status outside 2xx | `UpstreamDown` |
 | Firecrawl answered a body the package does not recognise | `SchemaDrift` |
 
-Firecrawl's own 401 is `UpstreamDown`, not `Blocked`: a rejected key is a fault of the configuration, not of the site. `Firecrawl.scrape` and `Firecrawl.map` retry timeouts, transport failures, 408 and 5xx twice, one and then two seconds later. A front-desk refusal, such as a missing connection, is a transport failure too, so it ends as `UpstreamDown` after the same retries.
+Firecrawl's own 401 is `UpstreamDown`, not `Blocked`: a rejected key is a fault of the configuration, not of the site. `Firecrawl.scrape` and `Firecrawl.map` retry timeouts, transport failures, 408 and 5xx twice, one and then two seconds later. A front-desk refusal, such as a missing connection, is a transport failure too, so it ends as `UpstreamDown` after the same retries. The 2 minutes run until the response starts. Its body then has 2 minutes of its own; a body that does not finish in time ends as `UpstreamDown` without another request, because Firecrawl has already done the work.
 
 ## On an instance
 
