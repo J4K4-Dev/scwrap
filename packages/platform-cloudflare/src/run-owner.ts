@@ -711,10 +711,13 @@ export const runOwner = (
         ({ connection, id }) =>
           env.stopBrowserSession(id, connection).pipe(
             Effect.as([id]),
-            Effect.catchCause(() =>
-              Effect.logWarning(
-                "Browser session could not be stopped yet; its Run owner retries"
-              ).pipe(Effect.as([]))
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterrupts(cause),
+              (cause) =>
+                Effect.logWarning(
+                  "Browser session could not be stopped yet; its Run owner retries",
+                  cause
+                ).pipe(Effect.as([]))
             )
           ),
         { concurrency: 5 }

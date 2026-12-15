@@ -14,6 +14,7 @@ import type { AnyConnection } from "@scwrap/domain";
 import { apifyProxy } from "@scwrap/platform-apify";
 import {
   Arbitrary,
+  Cause,
   Clock,
   Config,
   Deferred,
@@ -22,6 +23,7 @@ import {
   Fiber,
   Latch,
   Layer,
+  Logger,
   Option,
   Redacted,
   Ref,
@@ -2411,11 +2413,21 @@ describe("isolated Releases", () => {
   );
 
   it.effect(
-    "retry stopping a Run's leftover Browser Use session on later alarms until it stops, drop one past its timeout, and refuse a session opened after the Run ended",
+    "retry stopping a Run's leftover Browser Use session on later alarms until it stops, warn with the refusal or the defect that kept it open, drop one past its timeout, and refuse a session opened after the Run ended",
     () =>
       Effect.gen(function* retried() {
         const { env } = yield* environment;
         const stops: string[] = [];
+        const warned: string[] = [];
+
+        const warnings = Logger.layer([
+          Logger.make(({ cause, logLevel }) => {
+            if (logLevel === "Warn") {
+              warned.push(Cause.pretty(cause));
+            }
+          }),
+        ]);
+
         const run = yield* Deferred.make<OwnedSessions>();
 
         const { sandbox } = yield* sandboxOf(
@@ -2437,7 +2449,11 @@ describe("isolated Releases", () => {
             Effect.suspend(() => {
               stops.push(id);
 
-              return id === "stubborn" && stops.length > 3
+              if (id === "expiring") {
+                return Effect.die(new Error("Stop request could not be built"));
+              }
+
+              return stops.length > 3
                 ? Effect.void
                 : Effect.fail(
                     new CredentialsRefused({
@@ -2469,9 +2485,12 @@ describe("isolated Releases", () => {
           Effect.map((stored) => stored.get(started.resultId))
         );
 
-        yield* owned.drain;
+        yield* owned.drain.pipe(Effect.provide(warnings));
 
         expect(stops.toSorted()).toEqual(["expiring", "stubborn"]);
+        expect(warned).toHaveLength(2);
+        expect(warned.join("\n")).toContain("Browser Use answered 503");
+        expect(warned.join("\n")).toContain("Stop request could not be built");
         expect(yield* left).toEqual([
           { expiresAt: hour, id: "stubborn", stopAttempts: 1 },
           { expiresAt: 2 * 60_000, id: "expiring", stopAttempts: 1 },
