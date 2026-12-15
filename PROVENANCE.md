@@ -1,6 +1,6 @@
 # Provenance
 
-Scwrap is licensed under the MIT License in [LICENSE](./LICENSE). Code comments are banned here (see AGENTS.md), so credit for borrowed code lives in this file. Borrowed code keeps its own MIT notice: [rat-stack](./LICENSES/rat-stack-MIT.txt), [Ultracite](./LICENSES/ultracite-MIT.txt), and the `LICENSE` files under `packages/oxlint-rules/src/anti-slop/`.
+Scwrap is licensed under the MIT License in [LICENSE](./LICENSE). Code comments are banned here (see AGENTS.md), so credit for borrowed code lives in this file. Borrowed code keeps its own MIT notice: [rat-stack](./LICENSES/rat-stack-MIT.txt), [Ultracite](./LICENSES/ultracite-MIT.txt), [Kit Langton's skills](./LICENSES/kitlangton-skills-MIT.txt), and the `LICENSE` files under `packages/oxlint-rules/src/anti-slop/`.
 
 | Code | Origin | Notes |
 | --- | --- | --- |
@@ -13,4 +13,5 @@ Scwrap is licensed under the MIT License in [LICENSE](./LICENSE). Code comments 
 | `scripts/vendor-agent-sources.sh` | rat-stack at `d064749`, MIT | Trimmed to Effect, effect-solutions, Alchemy, and rat-stack itself. |
 | `packages/oxlint-rules/src/anti-slop/` | [dmmulroy/anti-slop](https://github.com/dmmulroy/anti-slop) at `c44ef22`, MIT, via rat-stack at `d064749` | Vendored with rat-stack's local changes; see `UPSTREAM.md` there. |
 | `packages/oxlint-rules/src/anti-slop/vendor/eslint-stylistic/` | [ESLint Stylistic](https://github.com/eslint-stylistic/eslint-stylistic) at `435c3ea`, MIT, via anti-slop | Its `LICENSE` is kept verbatim beside it. |
-| `.agents/`, root `package.json`, `pnpm-workspace.yaml`, `turbo.json`, `oxlint.config.ts` | Shaped after rat-stack's root files | Pins match rat-stack's `pins.md` as of 2026-10-02, except Effect `4.0.0` and Alchemy `2.0.0-beta.80`. |
+| `.agents/skills/effect/` | [kitlangton/skills](https://github.com/kitlangton/skills) `skills/effect` at `71195e3`, MIT ([notice](./LICENSES/kitlangton-skills-MIT.txt)) | Copied and formatted with oxfmt, with a Scwrap Conventions section added to `SKILL.md`. |
+| `.agents/` (except `skills/`), root `package.json`, `pnpm-workspace.yaml`, `turbo.json`, `oxlint.config.ts` | Shaped after rat-stack's root files | Pins match rat-stack's `pins.md` as of 2026-10-02, except Effect `4.0.0` and Alchemy `2.0.0-beta.80`. |
