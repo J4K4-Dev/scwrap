@@ -170,6 +170,51 @@ describe("Surfsky one-time browsers", () => {
 });
 
 it.effect(
+  "upgrades secure Browser Use endpoints without changing the CDP path or query",
+  () =>
+    Effect.gen(function* secureEndpoints() {
+      const send = vi.fn<typeof fetch>();
+      vi.stubGlobal("fetch", send);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => vi.unstubAllGlobals())
+      );
+
+      for (const scheme of ["https", "wss"]) {
+        send.mockResolvedValueOnce(new Response(null, { status: 403 }));
+
+        const response = yield* Effect.promise(
+          connectBrowser.bind(
+            undefined,
+            `${scheme}://browser.test/cdp?session=a%2Fb`,
+            undefined
+          )
+        );
+
+        expect(response.status).toBe(403);
+        const [url, init] = send.mock.lastCall ?? [];
+        expect(url).toBe("https://browser.test/cdp?session=a%2Fb");
+        expect(new Headers(init?.headers).get("upgrade")).toBe("websocket");
+        expect(new Headers(init?.headers).has("authorization")).toBe(false);
+        expect(init?.redirect).toBe("manual");
+      }
+
+      for (const scheme of ["http", "ws"]) {
+        const response = yield* Effect.promise(
+          connectBrowser.bind(
+            undefined,
+            `${scheme}://browser.test/cdp`,
+            undefined
+          )
+        );
+
+        expect(response.status).toBe(502);
+      }
+
+      expect(send).toHaveBeenCalledTimes(2);
+    }).pipe(Effect.scoped)
+);
+
+it.effect(
   "keeps Oxylabs credentials behind the Worker upgrade and strips failed handshakes",
   () =>
     Effect.gen(function* handshake() {

@@ -3,7 +3,7 @@ export const connectBrowser = async (
   cdpUrl: string,
   authorization?: string
 ): Promise<Response> => {
-  if (!cdpUrl.startsWith("wss://")) {
+  if (!cdpUrl.startsWith("wss://") && !cdpUrl.startsWith("https://")) {
     return new Response("Invalid browser endpoint", { status: 502 });
   }
 
