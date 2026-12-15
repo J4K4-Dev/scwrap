@@ -68,6 +68,23 @@ export const BundlePackage = Schema.Struct({
   version: Schema.Literal(1),
 });
 
+export const SourceMaps = Schema.Struct({
+  releases: Schema.Array(
+    Schema.Struct({
+      artifactDigest: Digest,
+      map: Schema.NonEmptyString,
+      mapDigest: Digest,
+      path: BundlePath,
+    })
+  ),
+  version: Schema.Literal(1),
+});
+
+const localPackage = {
+  package: BundlePackage,
+  sourceMaps: Schema.optionalKey(SourceMaps),
+};
+
 export const ReleaseIdentity = Schema.Struct({
   digest: Digest,
   id: ScraperId,
@@ -99,7 +116,7 @@ const installationFields = {
 
 export const InstallCommand = Schema.Struct({
   ...installationFields,
-  package: BundlePackage,
+  ...localPackage,
   source: Schema.optionalKey(
     Schema.Struct({
       commit: Schema.NonEmptyString,
@@ -474,6 +491,7 @@ export const DeploymentState = Schema.Struct({
       deploymentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
     })
   ),
+  sourceMapsDigests: Schema.optionalKey(Schema.Record(Id, Digest)),
 });
 
 export const DeploymentHistory = Schema.Struct({
@@ -516,6 +534,76 @@ export const digest = Effect.fn("Deployment.digest")(function* digest(
 
   return Hex.encode(new Uint8Array(bytes));
 });
+
+export const isProjectSource = (path: string) =>
+  /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.[cm]?[jt]sx?$/u.test(path) &&
+  !path.split("/").includes("node_modules");
+
+const sourceMap = Schema.fromJsonString(
+  Schema.Struct({
+    mappings: Schema.NonEmptyString.check(
+      Schema.isPattern(/^[a-zA-Z0-9+/;,]+$/u)
+    ),
+    names: Schema.Tuple([]),
+    sources: Schema.Array(Schema.String),
+    sourcesContent: Schema.Array(Schema.NullOr(Schema.String)),
+    version: Schema.Literal(3),
+  }).check(
+    Schema.makeFilter(({ sources, sourcesContent }) =>
+      sources.length === sourcesContent.length &&
+      new Set(sources).size === sources.length &&
+      sourcesContent.some((content) => content !== null) &&
+      !sourcesContent.some(
+        (text) => text !== null && /sourceMappingURL\s*=\s*data:/iu.test(text)
+      ) &&
+      sources.every((path, index) =>
+        sourcesContent[index] === null
+          ? path === `excluded/${index}`
+          : isProjectSource(path)
+      )
+        ? undefined
+        : "Invalid project sources"
+    )
+  )
+);
+
+export const validateSourceMaps = Effect.fn("Deployment.validateSourceMaps")(
+  function* validateSourceMaps(
+    pkg: typeof BundlePackage.Type,
+    maps: typeof SourceMaps.Type
+  ): Effect.fn.Return<void, DeploymentFailure> {
+    const remaining = new Map(
+      pkg.bundles.map(({ path, artifact }) => [path, artifact.digest])
+    );
+
+    const invalid = new DeploymentFailure({
+      reason: "Invalid source maps for this bundle",
+    });
+
+    if (
+      maps.releases.length !== remaining.size ||
+      new TextEncoder().encode(JSON.stringify(maps)).length > 16 * 1024 * 1024
+    ) {
+      return yield* invalid;
+    }
+
+    for (const { path, artifactDigest, map, mapDigest } of maps.releases) {
+      if (
+        remaining.get(path) !== artifactDigest ||
+        (yield* digest(map)) !== mapDigest
+      ) {
+        return yield* invalid;
+      }
+
+      remaining.delete(path);
+      yield* Schema.decodeEffect(sourceMap)(map, {
+        onExcessProperty: "error",
+      }).pipe(Effect.mapError(() => invalid));
+    }
+
+    return undefined;
+  }
+);
 
 export const validateBundle = Effect.fn("Deployment.validateBundle")(
   function* validateBundle(
@@ -597,7 +685,7 @@ export const GitHubSource = Schema.Struct({
 });
 
 export const InstallationRequest = Schema.Union([
-  Schema.Struct({ ...installationFields, package: BundlePackage }),
+  Schema.Struct({ ...installationFields, ...localPackage }),
   Schema.Struct({
     ...installationFields,
     commit: Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/u)),

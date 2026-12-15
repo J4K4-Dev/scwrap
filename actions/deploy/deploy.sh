@@ -6,6 +6,12 @@ case "$RELEASE:$DEPLOY" in
   true:true|true:false|false:true) ;;
   *) fail 'Set release and deploy to true or false and enable at least one.' ;;
 esac
+UPLOAD_SOURCE=${UPLOAD_SOURCE-false}
+case "$UPLOAD_SOURCE" in
+  true) [[ $DEPLOY == true ]] || fail 'upload-source requires deploy.' ;;
+  false) ;;
+  *) fail 'Set upload-source to true or false.' ;;
+esac
 [[ $GITHUB_SHA =~ ^[0-9a-fA-F]{40}$ ]] || fail 'Expected a full commit SHA.'
 [[ -n $GITHUB_REPOSITORY ]] || fail 'Missing repository.'
 if [[ $RELEASE == true ]]; then
@@ -36,7 +42,11 @@ if [[ $DEPLOY == true ]]; then
     else error("Invalid generation") end' "$dir/response")
 fi
 
-./node_modules/.bin/scwrap build --out "$bundle"
+build=(./node_modules/.bin/scwrap build --out "$bundle")
+if [[ $UPLOAD_SOURCE == true ]]; then
+  build+=(--source-map-out "$dir/maps.json")
+fi
+"${build[@]}"
 
 if [[ $RELEASE == true ]]; then
   tag="scwrap-$GITHUB_SHA"
@@ -51,9 +61,16 @@ if [[ $RELEASE == true ]]; then
 fi
 
 if [[ $DEPLOY == true ]]; then
+  body=$bundle
+  if [[ $UPLOAD_SOURCE == true ]]; then
+    body="$dir/deploy.json"
+    jq -cen --slurpfile bundle "$bundle" --slurpfile maps "$dir/maps.json" '
+      select(($bundle | length) == 1 and ($maps | length) == 1)
+      | {package: $bundle[0], sourceMaps: $maps[0]}' > "$body"
+  fi
   request POST --header 'Content-Type: application/json' \
     --header "X-Scwrap-Commit: $GITHUB_SHA" --header "X-Scwrap-Generation: $generation" \
-    --data-binary "@$bundle"
+    --data-binary "@$body"
   jq -se 'length == 1 and .[0].status == "active"' "$dir/response" >/dev/null ||
     fail 'POST /installations/deploy did not confirm an active installation.'
 fi

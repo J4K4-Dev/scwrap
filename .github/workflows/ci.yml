@@ -64,6 +64,7 @@ jobs:
           pnpm scwrap --help > /dev/null
           pnpm turbo run test --only --filter=@scwrap/deploy --filter=@scwrap/infra --concurrency=1
           pnpm --filter @scwrap/infra exec scwrap build --out ../../scwrap.scwrap
+          bash scripts/install-collection.test.sh
 
       - name: Save credential-free build and typecheck results
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -174,6 +175,12 @@ jobs:
       - name: Restore checked build outputs without credentials
         run: tar -xzf checked-builds.tar.gz
 
+      - name: Prepare private source maps before loading deployment credentials
+        if: vars.SCWRAP_UPLOAD_SOURCE == 'true'
+        run: |
+          pnpm --filter @scwrap/infra exec scwrap build --out "$RUNNER_TEMP/mapped.scwrap" --source-map-out "$RUNNER_TEMP/scwrap.map"
+          cmp scwrap.scwrap "$RUNNER_TEMP/mapped.scwrap"
+
       - name: Read production credentials from OpenBao
         uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
         with:
@@ -221,16 +228,9 @@ jobs:
           exit 1
 
       - name: Install the checked Scwrap Collection if it changed
-        run: |
-          expected=$(jq -ce '[.bundles[] | [.path, .artifact.revision, .artifact.digest]] | sort' scwrap.scwrap)
-          installed() {
-            pnpm -s scwrap deployments | jq -ce 'select(.pendingDeploymentId == null) | [.releases[] | select(.id | startswith("scwrap/")) | [.id, .revision, .digest]] | sort'
-          }
-          current=$(installed)
-          if [ "$current" != "$expected" ]; then
-            pnpm scwrap install scwrap.scwrap --name scwrap
-            test "$(installed)" = "$expected"
-          fi
+        env:
+          UPLOAD_SOURCE: ${{ vars.SCWRAP_UPLOAD_SOURCE }}
+        run: bash scripts/install-collection.sh
 
       - name: Check every Capability with the kitchen-sink Scraper
         run: |

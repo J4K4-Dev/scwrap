@@ -53,6 +53,7 @@ import {
   sharedSource,
   sharedWholeModules,
 } from "./shared.js";
+import { projectSources } from "./source-map.js";
 
 const sharedSpecifiers = new Set<string>([
   "@scwrap/domain",
@@ -172,7 +173,13 @@ const bundle = (options: BuildOptions) =>
     }),
   }).pipe(
     Effect.flatMap((result) => {
-      const output = result.outputFiles?.[0];
+      const output = result.outputFiles?.find(
+        ({ path }) => path === (options.outfile ?? "<stdout>")
+      );
+
+      const map = result.outputFiles?.find(
+        ({ path }) => path === `${options.outfile}.map`
+      );
 
       return output === undefined
         ? Effect.fail(
@@ -181,6 +188,7 @@ const bundle = (options: BuildOptions) =>
         : Effect.succeed({
             code: output.text,
             inputs: Object.keys(result.metafile?.inputs ?? {}),
+            map: map?.text,
           });
     })
   );
@@ -199,18 +207,27 @@ export const buildSharedModule = () =>
   }).pipe(Effect.map(({ code }) => ({ content: code, name: sharedModule })));
 
 export const bundleRelease = Effect.fn("Deployment.bundleRelease")(
-  function* bundleRelease(module: string) {
+  function* bundleRelease(module: string, root?: string) {
     if (effectPackage.version !== effectVersion) {
       return yield* new DeploymentFailure({
         reason: `Releases build against effect ${effectPackage.version}, but the instance shares effect ${effectVersion}. Install effect ${effectVersion} exactly.`,
       });
     }
 
-    const worker = yield* bundle({
+    const sources = root === undefined ? undefined : projectSources(root);
+
+    const { map, ...worker } = yield* bundle({
       conditions: ["workerd", "worker", "browser"],
       external: ["cloudflare:*", "node:*"],
       platform: "browser",
-      plugins: [sharedImports],
+      ...(sources === undefined
+        ? { plugins: [sharedImports] }
+        : {
+            outfile: sources.outfile,
+            plugins: [sharedImports, sources.plugin],
+            sourcemap: "external",
+            sourcesContent: false,
+          }),
       stdin: {
         contents: `import release from ${JSON.stringify(fileURLToPath(module))}; export const definition=release.definition; export const stream=release.stream; export const revision=release.revision; export const maxRunDuration=release.maxRunDuration;`,
         loader: "js",
@@ -228,12 +245,31 @@ export const bundleRelease = Effect.fn("Deployment.bundleRelease")(
       });
     }
 
-    return worker;
+    if (sources === undefined) {
+      return worker;
+    }
+
+    if (map === undefined) {
+      return yield* new DeploymentFailure({
+        reason: "Build emitted no source map",
+      });
+    }
+
+    const sourceMap = yield* sources
+      .encode(map)
+      .pipe(
+        Effect.mapError(
+          (cause) => new DeploymentFailure({ reason: String(cause) })
+        )
+      );
+
+    return { ...worker, sourceMap };
   }
 );
 
 export const prepare = Effect.fn("Deployment.prepare")(function* prepare(
-  release: ReleaseSource
+  release: ReleaseSource,
+  root?: string
 ) {
   if (
     release.maxRunDuration !== undefined &&
@@ -247,7 +283,7 @@ export const prepare = Effect.fn("Deployment.prepare")(function* prepare(
     });
   }
 
-  const worker = yield* bundleRelease(release.module);
+  const worker = yield* bundleRelease(release.module, root);
 
   const deprecated = [...sharedImportsOf(worker.code)].filter((name) =>
     Object.hasOwn(deprecatedSharedExports, name)
@@ -266,6 +302,7 @@ export const prepare = Effect.fn("Deployment.prepare")(function* prepare(
     }),
     deprecated,
     inputs: worker.inputs,
+    sourceMap: "sourceMap" in worker ? worker.sourceMap : undefined,
   };
 });
 

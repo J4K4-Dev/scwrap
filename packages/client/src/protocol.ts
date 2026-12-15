@@ -37,6 +37,7 @@ export const ScraperDetails = Schema.Struct({
 
 export const ResultRecord = Schema.Struct({
   count: Schema.Int,
+  deploymentId: Schema.optionalKey(Schema.String),
   digest: Schema.String,
   endedAt: Schema.NullOr(Schema.Finite),
   error: Schema.NullOr(Schema.String),

@@ -20,6 +20,7 @@ import type { HttpClientRequest } from "effect/http";
 import { TestClock } from "effect/testing";
 import { build } from "esbuild";
 
+import { buildBundleWithSourceMaps } from "../src/bundle.js";
 import { command } from "../src/cli.js";
 import { buildSharedModule, createDeployer } from "../src/client.js";
 import { InstallationRequest, sharedImportsOf } from "../src/protocol.js";
@@ -663,10 +664,32 @@ it.effect(
   () =>
     Effect.gen(function* installationCommands() {
       const fs = yield* FileSystem.FileSystem;
-      const directory = yield* fs.makeTempDirectoryScoped();
+
+      const directory = yield* fs.makeTempDirectoryScoped({
+        directory: import.meta.dirname,
+      });
+
       const file = `${directory}/sport.scwrap`;
-      const pkg = { bundles: [], collections: ["football"], version: 1 };
+      const entry = `${directory}/index.ts`;
+
+      const worker = yield* fs.readFileString(
+        `${import.meta.dirname}/fixtures/hn-top.ts`
+      );
+
+      yield* fs.writeFileString(
+        `${directory}/worker.ts`,
+        `// private parser comment\n${worker}`
+      );
+      yield* fs.writeFileString(
+        entry,
+        `import worker from "./worker.ts"; export const news = { _tag: "Collection", name: "news", children: [worker] };`
+      );
+
+      const { package: pkg, sourceMaps } =
+        yield* buildBundleWithSourceMaps(entry);
+
       yield* fs.writeFileString(file, JSON.stringify(pkg));
+      yield* fs.writeFileString(`${file}.map`, JSON.stringify(sourceMaps));
       const posted: (typeof InstallationRequest.Type)[] = [];
 
       const http = HttpClient.make((request) =>
@@ -686,9 +709,15 @@ it.effect(
             return yield* Effect.die("Missing installation body");
           }
 
+          const body = new TextDecoder().decode(request.body.body);
+          expect(body.includes("private parser comment")).toBe(
+            posted.length === 1
+          );
+          expect(body.includes("sourcesContent")).toBe(posted.length === 1);
+
           const installation = yield* Schema.decodeEffect(
             Schema.fromJsonString(InstallationRequest)
-          )(new TextDecoder().decode(request.body.body)).pipe(Effect.orDie);
+          )(body).pipe(Effect.orDie);
 
           posted.push(installation);
 
@@ -704,6 +733,7 @@ it.effect(
 
       for (const args of [
         [file],
+        [file, "--source-map", `${file}.map`],
         [`sport@${commit}`],
         ["--rollback", "sport"],
       ]) {
@@ -719,6 +749,7 @@ it.effect(
 
       expect(posted).toMatchObject([
         { ...target, package: pkg },
+        { ...target, package: pkg, sourceMaps },
         { ...target, commit },
         { ...target, rollbackInstallation: true },
       ]);

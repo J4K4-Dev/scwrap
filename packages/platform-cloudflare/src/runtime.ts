@@ -48,6 +48,7 @@ export interface InstalledRelease {
   };
   readonly deployedAt?: number | null | undefined;
   readonly deployedBy?: string | null | undefined;
+  readonly deploymentId?: string | undefined;
 }
 
 const noSandboxes = new ReleaseUnavailable({
@@ -291,6 +292,9 @@ const sortedKeys = (value: Schema.Json): Schema.Json => {
   return value;
 };
 
+const deploymentOf = ({ deploymentId }: InstalledRelease) =>
+  deploymentId === undefined ? {} : { deploymentId };
+
 const handOver = Effect.fnUntraced(function* handOver(
   spec: InstalledRelease,
   input: Schema.Json,
@@ -302,7 +306,10 @@ const handOver = Effect.fnUntraced(function* handOver(
   const span = yield* Effect.currentSpan.pipe(Effect.option);
   const trace = traceOf(env.traces, span);
 
+  const deployment = deploymentOf(spec);
+
   const record = {
+    ...deployment,
     count: 0,
     digest: spec.identity.digest,
     endedAt: null,
@@ -319,6 +326,7 @@ const handOver = Effect.fnUntraced(function* handOver(
   };
 
   const run = {
+    ...deployment,
     digest: spec.identity.digest,
     input,
     resultId,
@@ -409,6 +417,7 @@ export const startRun = Effect.fn("Runtime.trigger")(function* startRun(
 
   const held = yield* env.owners
     .claim(scope, {
+      ...deploymentOf(spec),
       digest: spec.identity.digest,
       input: inputDigest,
       resultId,
@@ -444,6 +453,7 @@ export const startRun = Effect.fn("Runtime.trigger")(function* startRun(
     yield* begin(
       {
         ...spec,
+        deploymentId: held.deploymentId,
         identity: {
           ...spec.identity,
           digest: held.digest,

@@ -475,13 +475,60 @@ it.effect(
           (yield* send("/sources/sport/update", undefined, deployToken)).status
         ).toBe(401);
 
-        const pushed = yield* send(endpoint, moved, deployToken, {
+        const map = JSON.stringify({
+          mappings: "AAAA",
+          names: [],
+          sources: ["club.ts"],
+          sourcesContent: ["// private source"],
+          version: 3,
+        });
+
+        const sourceMaps = {
+          releases: [
+            {
+              artifactDigest: club.digest,
+              map,
+              mapDigest: yield* digest(map),
+              path: "football/league/club",
+            },
+          ],
+          version: 1,
+        };
+
+        const payload =
+          input === privateSource
+            ? `{"package":${moved},"sourceMaps":${JSON.stringify(sourceMaps)}}`
+            : moved;
+
+        const pushed = yield* send(endpoint, payload, deployToken, {
           ...headers,
           "x-scwrap-commit": next,
           "x-scwrap-generation": String(before.generation),
         });
 
         expect(pushed.status).toBe(200);
+        expect(yield* Effect.promise(pushed.text.bind(pushed))).not.toContain(
+          "private source"
+        );
+        expect((yield* service.installation("sport"))?.sourceMapsDigest).toBe(
+          input === privateSource
+            ? yield* digest(JSON.stringify(sourceMaps))
+            : undefined
+        );
+
+        if (input === privateSource) {
+          const state = yield* send("/deployments?include=isolation,runs");
+          expect(yield* Effect.promise(state.json.bind(state))).toMatchObject({
+            sourceMapsDigests: {
+              sport: yield* digest(JSON.stringify(sourceMaps)),
+            },
+          });
+          const reader = yield* send("/deployments", undefined, "reader");
+          expect(yield* Effect.promise(reader.text.bind(reader))).not.toContain(
+            "sourceMapsDigests"
+          );
+        }
+
         expect((yield* service.installation("sport"))?.source).toEqual({
           commit: next,
           repository,

@@ -76,6 +76,7 @@ const instance = Effect.fn("instance")(function* instance() {
     revealToken: () => Effect.die("Unexpected token link"),
     revokeToken: () => Effect.die("Unexpected revocation"),
     rotate: () => Effect.die("Unexpected rotation"),
+    sourceMapForRun: () => Effect.die("Unexpected source map lookup"),
     sources: unusedSources,
     status: (id) =>
       Effect.succeed(

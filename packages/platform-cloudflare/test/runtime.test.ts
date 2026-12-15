@@ -1581,9 +1581,12 @@ describe("runtime", () => {
     const specs = installed(Stream.make({ price: "1", sku: "a" }));
     const { alarms, drain, env } = yield* owning(specs);
 
-    const post = (start: RuntimeEnvironment["owners"]["start"]) =>
+    const post = (
+      start: RuntimeEnvironment["owners"]["start"],
+      deploymentId = "current"
+    ) =>
       serveRuntimeRequest(
-        specs,
+        { catalog: { ...specs.catalog, deploymentId } },
         "v1",
         request("/scrapers/catalog/run", '{"date":"ok"}', {
           "idempotency-key": "retry",
@@ -1635,7 +1638,7 @@ describe("runtime", () => {
           assigned.push(run.resultId);
 
           return lost;
-        })).status
+        }, "before-map-change")).status
       ).toBe(503);
       expect(
         (yield* post((...args) =>
@@ -1654,6 +1657,7 @@ describe("runtime", () => {
       yield* drain;
       const ended = yield* post(env.owners.start);
       expect(yield* Effect.promise(ended.json.bind(ended))).toMatchObject({
+        deploymentId: "before-map-change",
         resultId: ids[0],
         status: "completed",
       });
@@ -1848,6 +1852,7 @@ describe("isolated Releases", () => {
             id,
             {
               deployedBy: "anna",
+              deploymentId: "first-install",
               identity: { digest: "bundle-one", id, revision: "v1" },
             },
           ])
@@ -1897,6 +1902,15 @@ describe("isolated Releases", () => {
         expect(yield* activeRuns(env.RESULTS, ids)).toEqual(runs);
 
         const original = releases[path];
+        releases["catalog/summer/catalog"] = {
+          deployedBy: "anna",
+          deploymentId: "map-only-update",
+          identity: {
+            digest: "bundle-one",
+            id: "catalog/summer/catalog",
+            revision: "v1",
+          },
+        };
         Reflect.deleteProperty(releases, path);
         expect((yield* start(path)).status).toBe(404);
         yield* owned.drain;
@@ -1917,6 +1931,7 @@ describe("isolated Releases", () => {
             runs: [
               {
                 count: 1,
+                deploymentId: "first-install",
                 digest: "bundle-one",
                 resultId,
                 revision: "v1",

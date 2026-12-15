@@ -52,7 +52,7 @@ Output and error decoding services remain in the inferred Effect/Stream requirem
 
 ## Defaults and boundaries
 
-Items are checked against your Definition and fail on anything it does not accept, including unknown fields. The result record names the build that produced it in `revision`, `digest` and `implementationDigest`.
+Items are checked against your Definition and fail on anything it does not accept, including unknown fields. The result record names the build that produced it in `revision`, `digest` and `implementationDigest`. When present, `deploymentId` identifies the deployment that admitted the Run, even if another deployment uses the same code.
 
 Failed runs can expose valid partial items. Successfully reading those items does not mean the scrape succeeded. Running-result reads are snapshots, not live tails; their count can change between metadata and item requests.
 

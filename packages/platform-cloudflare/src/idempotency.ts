@@ -9,6 +9,7 @@ export const IdempotencyKey = Schema.String.check(
 );
 
 const ClaimRequest = Schema.Struct({
+  deploymentId: Schema.optionalKey(Schema.String),
   digest: Schema.optionalKey(Schema.String),
   input: Schema.String,
   resultId: Schema.String,

@@ -53,6 +53,7 @@ export class RunOwnerFailure extends Schema.TaggedError<RunOwnerFailure>()(
 
 export const RunStart = Schema.Struct({
   deployedBy: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  deploymentId: Schema.optionalKey(Schema.String),
   digest: Schema.String,
   input: Schema.Json,
   resultId: Schema.String,
@@ -324,7 +325,7 @@ const initialRecord = (run: typeof RunStart.Type, revision: string) => ({
   startedAt: run.startedAt,
   status: "running" as const,
   tokenName: run.tokenName,
-  ...Struct.pick(run, ["traceId", "traceUrl"]),
+  ...Struct.pick(run, ["deploymentId", "traceId", "traceUrl"]),
 });
 
 const execute = Effect.fn("Runtime.run")(function* execute(
@@ -863,6 +864,7 @@ export const runOwner = (
         ? current
         : {
             deployedBy: run.deployedBy,
+            ...Struct.pick(run, ["deploymentId"]),
             identity: {
               digest: run.digest,
               id: run.scraper,
