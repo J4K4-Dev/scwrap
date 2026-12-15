@@ -5,6 +5,14 @@ description: Scwrap is one place to write, deploy and operate scrapers, built so
 
 Scwrap is one place to write, deploy and operate scrapers. Every Scraper has the same shape, so adding one is cheap. Every Scraper runs under the same checks and storage, so operating many is cheap. People and AI agents write them the same way.
 
+## Core values
+
+Use these questions to decide whether a feature belongs in Scwrap:
+
+- **Can an agent finish the job?** An AI agent with repository access should be able to write and run a Scraper, inspect the Run’s trace summary with [MCP](../instance/mcp.md), fix the code and rerun the same input to verify the fix. Only [full trace queries](../instance/tracing.md) need a separate tracing tool.
+- **Can a person take over?** Keep the scraping logic in simple TypeScript that anyone maintaining the Scraper can read and change without the agent.
+- **Can the next Scraper reuse the setup?** Connect providers once per instance. Let Scrapers ask for Capabilities like a browser or a proxy without integrating each vendor themselves.
+
 ## The shape of a Scraper
 
 ```mermaid
