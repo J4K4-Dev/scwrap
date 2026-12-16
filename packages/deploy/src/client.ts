@@ -361,6 +361,14 @@ const refused =
         );
   };
 
+const { deployments } = ControllerApi.groups;
+
+const replayableDeployments = [
+  deployments.endpoints.deploy.path,
+  deployments.endpoints.deployPlatform.path,
+  deployments.endpoints.install.path,
+];
+
 const untilServed = Schedule.recurs(24).pipe(
   Schedule.setInputType<HttpClientResponse.HttpClientResponse>(),
   Schedule.modifyDelay(({ input }) => {
@@ -378,7 +386,13 @@ const untilServed = Schedule.recurs(24).pipe(
         : Duration.zero
     );
   }),
-  Schedule.while(({ duration }) => !Duration.isZero(duration))
+  Schedule.while(
+    ({ duration, input: { request } }) =>
+      !Duration.isZero(duration) &&
+      (request.method === "GET" ||
+        (request.method === "POST" &&
+          replayableDeployments.some((path) => request.url.endsWith(path))))
+  )
 );
 
 const instanceClient =
@@ -394,8 +408,6 @@ const instanceClient =
         )
       )
     );
-
-const { deployments } = ControllerApi.groups;
 
 const strict = { onExcessProperty: "error" } as const;
 

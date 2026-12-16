@@ -589,7 +589,7 @@ it.effect(
 );
 
 it.effect(
-  "asks again after retry-after while the instance answers not_served_yet, and still fails on another 503",
+  "asks again after retry-after while the instance answers not_served_yet, never repeats a Run or an account change, and still fails on another 503",
   () =>
     Effect.gen(function* notServedYet() {
       const removal = {
@@ -645,6 +645,23 @@ it.effect(
         )
       ).toMatchObject({ status: "active" });
       expect(served.asked.count).toBe(4);
+
+      for (const operation of [
+        deployer.startRun("shop", {}).pipe(Effect.asVoid),
+        deployer.createToken("personal").pipe(Effect.asVoid),
+      ]) {
+        const unavailable = instanceAnswering(1, "5");
+
+        const error = yield* withPassingTime(
+          operation.pipe(
+            Effect.provideService(HttpClient.HttpClient, unavailable.http),
+            Effect.flip
+          )
+        );
+
+        expect(unavailable.asked.count).toBe(1);
+        expect(String(error)).toContain("HTTP 503");
+      }
 
       for (const delay of [undefined, "0", "1e1", "0x10"]) {
         const unavailable = instanceAnswering(1, delay);
