@@ -1,5 +1,5 @@
 import { DeploymentStatus } from "@scwrap/deploy/protocol";
-import { Clock, Effect, Option, Schema } from "effect";
+import { Effect, Option, Schedule, Schema } from "effect";
 
 import { errorResponse } from "./error-body.js";
 
@@ -40,18 +40,23 @@ export const answerWhenServed = Effect.fn("Deployment.answerWhenServed")(
     }
 
     const { deploymentId, generation } = status.value;
-    const deadline = (yield* Clock.currentTimeMillis) + servedLimitMillis;
     let streak = 0;
 
-    while ((yield* Clock.currentTimeMillis) <= deadline) {
-      const answered = yield* serving.pipe(Effect.orElseSucceed(() => null));
-      streak = answered === generation ? streak + 1 : 0;
+    const served = yield* serving.pipe(
+      Effect.orElseSucceed(() => null),
+      Effect.repeat({
+        schedule: Schedule.spaced(servedCheckMillis),
+        until: (answered) => {
+          streak = answered === generation ? streak + 1 : 0;
 
-      if (answered === undefined || streak === servedStreak) {
-        return response;
-      }
+          return answered === undefined || streak === servedStreak;
+        },
+      }),
+      Effect.timeoutOption(servedLimitMillis)
+    );
 
-      yield* Effect.sleep(servedCheckMillis);
+    if (Option.isSome(served)) {
+      return response;
     }
 
     return errorResponse(

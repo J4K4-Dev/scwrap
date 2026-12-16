@@ -2,7 +2,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { createDeployer } from "@scwrap/deploy/client";
 import { digest } from "@scwrap/deploy/protocol";
-import { Effect, Exit, Predicate, Redacted, Schema } from "effect";
+import { Effect, Exit, Fiber, Predicate, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
@@ -22,7 +22,7 @@ import {
   deploymentService,
 } from "../src/deployment-service.js";
 import { answerWhenServed } from "../src/release-served.js";
-import { advancedThroughSleeps } from "./clock.js";
+import { advancedThroughSleeps, untilSleeping } from "./clock.js";
 import { artifact, harness, platform } from "./deployment-harness.js";
 
 const controllerHost = (dashboard: boolean) => ({
@@ -2975,6 +2975,28 @@ describe("served deploys", () => {
           status: "active",
         });
         expect(probes.count).toBe(10);
+      })
+  );
+
+  it.effect(
+    "stops waiting after 30 seconds even if the release Worker never answers",
+    () =>
+      Effect.gen(function* stuck() {
+        const fiber = yield* Effect.forkChild(
+          answerWhenServed(deployed(), Effect.never, current)
+        );
+
+        yield* untilSleeping;
+        yield* TestClock.adjust("29 seconds");
+
+        expect(fiber.pollUnsafe()).toBeUndefined();
+
+        yield* TestClock.adjust("1 second");
+
+        const response = yield* Fiber.join(fiber);
+
+        expect(response.status).toBe(503);
+        expect(response.headers.get("retry-after")).toBe("5");
       })
   );
 
