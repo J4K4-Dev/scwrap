@@ -1,7 +1,17 @@
 // @effect-diagnostics asyncFunction:off -- The fake front desk is a Promise-based RPC stub, as on an instance.
 import { describe, expect, it } from "@effect/vitest";
 import { Connection, TextCaptcha, TextCaptchaSolver } from "@scwrap/domain";
-import { Config, Effect, Fiber, Layer, Match, Redacted, Schema } from "effect";
+import {
+  Config,
+  Effect,
+  Fiber,
+  Latch,
+  Layer,
+  Match,
+  Redacted,
+  Ref,
+  Schema,
+} from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
@@ -121,7 +131,7 @@ const readCaptcha = Effect.gen(function* read() {
   );
 });
 
-const readThroughGateway = (statuses: readonly number[], sent: Sent[]) =>
+const readThrough = (client: HttpClient.HttpClient) =>
   readCaptcha.pipe(
     Effect.provide(
       CloudflareDecisionModel.layer({ model: "clef" }).pipe(
@@ -132,12 +142,13 @@ const readThroughGateway = (statuses: readonly number[], sent: Sent[]) =>
             gatewayId,
           })
         ),
-        Layer.provide(
-          Layer.succeed(HttpClient.HttpClient, cloudflare(statuses, sent))
-        )
+        Layer.provide(Layer.succeed(HttpClient.HttpClient, client))
       )
     )
   );
+
+const readThroughGateway = (statuses: readonly number[], sent: Sent[]) =>
+  readThrough(cloudflare(statuses, sent));
 
 const throughFrontDesk = (sent: Sent[]) =>
   readCaptcha.pipe(
@@ -289,6 +300,57 @@ describe("AiGateway", () => {
 
         expect(sent).toHaveLength(expectedRequests);
         expect(result._tag).toBe(succeeds ? "Success" : "Failure");
+      })
+  );
+
+  it.effect.each([
+    { asked: 1, status: 200 },
+    { asked: 1, status: 400 },
+    { asked: 3, status: 503 },
+  ])(
+    "fails when Workers AI answers $status and then sends no body within 30 seconds, without asking again for the body",
+    ({ asked, status }) =>
+      Effect.gen(function* stalled() {
+        const reading = Latch.makeUnsafe(false);
+        const requests = yield* Ref.make(0);
+
+        const stalling = HttpClient.make((request) =>
+          Ref.update(requests, (count) => count + 1).pipe(
+            Effect.as(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(
+                  new ReadableStream(
+                    {
+                      pull: () => {
+                        reading.openUnsafe();
+                      },
+                    },
+                    { highWaterMark: 0 }
+                  ),
+                  { status }
+                )
+              )
+            )
+          )
+        );
+
+        const fiber = yield* readThrough(stalling).pipe(
+          Effect.flip,
+          Effect.forkChild
+        );
+
+        yield* TestClock.adjust("1 second");
+        yield* reading.await;
+        yield* TestClock.adjust("30 seconds");
+
+        const error = yield* Fiber.join(fiber);
+
+        expect(error._tag).toBe("CaptchaUnreadable");
+        expect(error.reason).toContain(
+          "Workers AI did not finish its answer within 30 seconds"
+        );
+        expect(yield* Ref.get(requests)).toBe(asked);
       })
   );
 });

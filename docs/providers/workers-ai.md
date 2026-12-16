@@ -46,8 +46,8 @@ Outside an instance, `Connection.local` reads `CLOUDFLARE_ACCOUNT_ID` and `CLOUD
 | --- | --- |
 | URL | `https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/cloudflare/{model}` |
 | Headers | `Authorization: Bearer`, `cf-aig-gateway-id` |
-| Timeout | 30 seconds per request |
-| Retries | Twice, with exponential backoff from 250 ms, for timeouts, transport failures, 408 and 5xx |
+| Timeout | 30 seconds until the response starts, then 30 seconds for its body |
+| Retries | Twice, with exponential backoff from 250 ms, for a response that does not start in time, transport failures, 408 and 5xx. A body that does not finish in time fails without another request |
 | Other refusals | Fail at once as `AiError` |
 
 When the gateway returns a log ID, the current span gets `cloudflare.aig_log_id`.

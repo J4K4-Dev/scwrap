@@ -19,6 +19,31 @@ const annotateLogId = (response: HttpClientResponse.HttpClientResponse) => {
     : Effect.annotateCurrentSpan("cloudflare.aig_log_id", logId);
 };
 
+const deadline = "30 seconds";
+
+const unanswered = (
+  request: HttpClientRequest.HttpClientRequest,
+  description: string
+) =>
+  new HttpClientError.HttpClientError({
+    reason: new HttpClientError.TransportError({ description, request }),
+  });
+
+const finished = (
+  request: HttpClientRequest.HttpClientRequest,
+  response: HttpClientResponse.HttpClientResponse
+) =>
+  Effect.timeoutOrElse(Effect.ignore(response.text), {
+    duration: deadline,
+    orElse: () =>
+      Effect.fail(
+        unanswered(
+          request,
+          `Workers AI did not finish its answer within ${deadline}`
+        )
+      ),
+  });
+
 const throughGateway = (gatewayId: string) => (client: HttpClient.HttpClient) =>
   client.pipe(
     HttpClient.mapRequest(
@@ -26,15 +51,10 @@ const throughGateway = (gatewayId: string) => (client: HttpClient.HttpClient) =>
     ),
     HttpClient.transform((response, request) =>
       Effect.timeoutOrElse(response, {
-        duration: "30 seconds",
+        duration: deadline,
         orElse: () =>
           Effect.fail(
-            new HttpClientError.HttpClientError({
-              reason: new HttpClientError.TransportError({
-                description: "Workers AI did not answer within 30 seconds",
-                request,
-              }),
-            })
+            unanswered(request, `Workers AI did not answer within ${deadline}`)
           ),
       })
     ),
@@ -43,6 +63,14 @@ const throughGateway = (gatewayId: string) => (client: HttpClient.HttpClient) =>
       times: 2,
       while: isTransientHttpFailure,
     }),
+    HttpClient.transform((response, request) =>
+      response.pipe(
+        Effect.tap((answer) => finished(request, answer)),
+        Effect.tapError(({ response: refusal }) =>
+          refusal === undefined ? Effect.void : finished(request, refusal)
+        )
+      )
+    ),
     HttpClient.tap(annotateLogId)
   );
 
