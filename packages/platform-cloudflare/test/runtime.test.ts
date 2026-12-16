@@ -2639,6 +2639,86 @@ describe("isolated Releases", () => {
   );
 
   it.effect(
+    "warn when the Run owner's stop request is lost and keep the Run going, and say nothing when the request is only dropped as the Run ends",
+    () =>
+      Effect.gen(function* lostStop() {
+        const warned: string[] = [];
+        const heard = Latch.makeUnsafe(false);
+        const stub = new WritableStream().getWriter();
+
+        const warnings = Logger.layer([
+          Logger.make(({ cause, logLevel, message }) => {
+            if (
+              logLevel === "Warn" &&
+              String(message).includes("stop request")
+            ) {
+              warned.push(Cause.pretty(cause));
+              heard.openUnsafe();
+            }
+          }),
+        ]);
+
+        const framesOf = (
+          stream: Stream.Stream<unknown>,
+          stopRequested: () => Promise<void>
+        ) =>
+          sandboxFrames(
+            { definition, stream: () => stream },
+            { date: "2026-12-02" },
+            {
+              credentials: {
+                aiFetch: async () => await Promise.reject(new Error("No AI")),
+                browserOpen: async () =>
+                  await Promise.reject(new Error("No browser")),
+                firecrawlFetch: async () =>
+                  await Promise.reject(new Error("No Firecrawl")),
+                managedFetch: async () =>
+                  await Promise.reject(new Error("No managed API")),
+                proxyFetch: async () =>
+                  await Promise.reject(new Error("No proxy")),
+              },
+              runId: "run-1",
+              settings: {},
+              stopRequested,
+            }
+          );
+
+        const lost = yield* Stream.runCollect(
+          framesOf(
+            Stream.fromEffect(
+              heard.await.pipe(Effect.as({ price: "1", sku: "a" }))
+            ),
+            async () => {
+              await Promise.reject(new Error("Run owner is gone"));
+            }
+          )
+        ).pipe(Effect.provide(warnings));
+
+        expect(JSON.parse(`[${lost.join(",")}]`)).toMatchObject([
+          { item: { price: "1", sku: "a" } },
+          { done: true },
+        ]);
+        expect(warned).toHaveLength(1);
+        expect(warned[0]).toContain("Run owner is gone");
+
+        yield* Stream.runDrain(
+          framesOf(Stream.make({ price: "2", sku: "b" }), async () => {
+            await stub.closed;
+          }).pipe(
+            Stream.ensuring(
+              Effect.promise(async () => {
+                await stub.abort(new Error("Stop request disposed"));
+              })
+            )
+          )
+        ).pipe(Effect.provide(warnings));
+        yield* Effect.yieldNow;
+
+        expect(warned).toHaveLength(1);
+      })
+  );
+
+  it.effect(
     "export a sandboxed Run's own spans through the front desk, under the Run's trace",
     () =>
       Effect.gen(function* exported() {

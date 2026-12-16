@@ -12,7 +12,7 @@ import type {
   InstanceCredentialsService,
   LegacyInstanceCredentialsService,
 } from "@scwrap/domain";
-import { ConfigProvider, Effect, Option, Schema, Stream } from "effect";
+import { Cause, ConfigProvider, Effect, Option, Schema, Stream } from "effect";
 import {
   FetchHttpClient,
   Headers,
@@ -194,7 +194,14 @@ export const sandboxFrames = (
               : Effect.tryPromise(
                   // oxlint-disable-next-line typescript/promise-function-async -- stopRequested is the Run owner's RPC stub, a Promise boundary.
                   () => stopRequested()
-                ).pipe(Effect.catchCause(() => Effect.never))
+                ).pipe(
+                  Effect.catchTag("UnknownError", (lost) =>
+                    Effect.logWarning(
+                      "The Run owner's stop request was lost; a forced deploy may not stop this Run",
+                      Cause.fail(lost)
+                    ).pipe(Effect.andThen(Effect.never))
+                  )
+                )
           ),
           Stream.provideService(HttpClient.TracerPropagationEnabled, false)
         );
