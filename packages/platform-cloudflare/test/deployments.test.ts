@@ -1088,6 +1088,25 @@ describe("deploy service", () => {
         const scripts =
           "https://api.cloudflare.com/client/v4/accounts/account/workers/scripts/isolated";
 
+        const invalid = { ...platform, metadata: { bindings: "bad" } };
+
+        for (const operation of [
+          cloud.bootstrap(invalid, platform.modules, "initial", {}),
+          cloud
+            .uploadSecret(invalid, platform.modules, "update", "KEY", null)
+            .pipe(Effect.asVoid),
+        ]) {
+          const refused = yield* Effect.flip(operation);
+
+          expect(refused).toBeInstanceOf(DeploymentError);
+          expect(refused).toMatchObject({
+            message: "Invalid Worker bindings",
+            status: 400,
+          });
+        }
+
+        expect(calls).toEqual([]);
+
         const metadata = {
           bindings: [
             { bucket_name: "isolated", name: "RESULTS", type: "r2_bucket" },

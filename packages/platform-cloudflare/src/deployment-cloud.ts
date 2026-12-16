@@ -59,6 +59,7 @@ const SecretList = Schema.Struct({
 });
 
 interface SecretChange {
+  readonly bindings: readonly Schema.Json[];
   readonly inherited: readonly string[];
   readonly name: string;
   readonly value: string | null;
@@ -67,11 +68,16 @@ interface SecretChange {
 const failure = (message: string, status = 503) =>
   new DeploymentError({ message, status });
 
+const bindingsOf = (platform: typeof PlatformRelease.Type) =>
+  Schema.decodeUnknownEffect(Schema.Array(Schema.Json))(
+    platform.metadata.bindings ?? []
+  ).pipe(Effect.mapError(() => failure("Invalid Worker bindings", 400)));
+
 const workerMultipart = (
   platform: typeof PlatformRelease.Type,
   modules: readonly { readonly name: string; readonly content: string }[],
   tag: string,
-  bootstrapSecrets?: Readonly<Record<string, Redacted.Redacted>>,
+  bootstrapBindings?: readonly Schema.Json[],
   migration?: Schema.Json,
   secret?: SecretChange
 ) => {
@@ -87,20 +93,16 @@ const workerMultipart = (
     Reflect.deleteProperty(metadata, "migrations");
     Reflect.deleteProperty(metadata, "keep_bindings");
 
-    const bindings = Schema.decodeUnknownSync(Schema.Array(Schema.Json))(
-      platform.metadata.bindings ?? []
-    );
-
     Object.assign(metadata, {
       bindings: [
-        ...bindings,
+        ...secret.bindings,
         ...secret.inherited.map((name) => ({ name, type: "inherit" })),
         ...(secret.value === null
           ? []
           : [{ name: secret.name, text: secret.value, type: "secret_text" }]),
       ],
     });
-  } else if (bootstrapSecrets === undefined) {
+  } else if (bootstrapBindings === undefined) {
     Reflect.deleteProperty(metadata, "migrations");
     Object.assign(metadata, { keep_bindings: ["secret_text"] });
 
@@ -111,20 +113,7 @@ const workerMultipart = (
       });
     }
   } else {
-    const bindings = Schema.decodeUnknownSync(Schema.Array(Schema.Json))(
-      platform.metadata.bindings ?? []
-    );
-
-    Object.assign(metadata, {
-      bindings: [
-        ...bindings,
-        ...Object.entries(bootstrapSecrets).map(([name, text]) => ({
-          name,
-          text: Redacted.value(text),
-          type: "secret_text",
-        })),
-      ],
-    });
+    Object.assign(metadata, { bindings: bootstrapBindings });
   }
 
   form.append(
@@ -276,40 +265,38 @@ export const deploymentCloud = Effect.fn("deploymentCloud")(
           VersionResult
         ).pipe(Effect.map(({ result }) => result.id)),
       uploadSecret: (platform, modules, tag, name, value) =>
-        json(HttpClientRequest.get(`${base}/secrets`), SecretList).pipe(
-          Effect.map(({ result }) =>
-            result
-              .filter(
-                (secret) =>
-                  secret.type === "secret_text" && secret.name !== name
-              )
-              .map((secret) => secret.name)
-          ),
-          Effect.flatMap((inherited) =>
-            json(
-              HttpClientRequest.post(
-                `${base}/versions?bindings_inherit=strict`
-              ).pipe(
-                HttpClientRequest.bodyFormData(
-                  workerMultipart(
-                    platform,
-                    modules,
-                    tag,
-                    undefined,
-                    undefined,
-                    {
-                      inherited,
-                      name,
-                      value,
-                    }
-                  )
-                )
-              ),
-              VersionResult
+        Effect.gen(function* uploadSecret() {
+          const bindings = yield* bindingsOf(platform);
+
+          const { result } = yield* json(
+            HttpClientRequest.get(`${base}/secrets`),
+            SecretList
+          );
+
+          const inherited = result
+            .filter(
+              (secret) => secret.type === "secret_text" && secret.name !== name
             )
-          ),
-          Effect.map(({ result }) => result.id)
-        ),
+            .map((secret) => secret.name);
+
+          const version = yield* json(
+            HttpClientRequest.post(
+              `${base}/versions?bindings_inherit=strict`
+            ).pipe(
+              HttpClientRequest.bodyFormData(
+                workerMultipart(platform, modules, tag, undefined, undefined, {
+                  bindings,
+                  inherited,
+                  name,
+                  value,
+                })
+              )
+            ),
+            VersionResult
+          );
+
+          return version.result.id;
+        }),
     };
 
     return {
@@ -320,13 +307,26 @@ export const deploymentCloud = Effect.fn("deploymentCloud")(
         tag: string,
         secrets: Readonly<Record<string, Redacted.Redacted>>
       ) =>
-        request(
-          HttpClientRequest.put(base).pipe(
-            HttpClientRequest.bodyFormData(
-              workerMultipart(platform, modules, tag, secrets)
+        Effect.gen(function* bootstrap() {
+          const bindings = yield* bindingsOf(platform);
+
+          const secretsToAdd = Object.entries(secrets).map(([name, text]) => ({
+            name,
+            text: Redacted.value(text),
+            type: "secret_text",
+          }));
+
+          yield* request(
+            HttpClientRequest.put(base).pipe(
+              HttpClientRequest.bodyFormData(
+                workerMultipart(platform, modules, tag, [
+                  ...bindings,
+                  ...secretsToAdd,
+                ])
+              )
             )
-          )
-        ).pipe(Effect.asVoid),
+          );
+        }),
       exists: request(HttpClientRequest.get(`${base}/settings`)).pipe(
         Effect.as(true),
         Effect.catchIf(
