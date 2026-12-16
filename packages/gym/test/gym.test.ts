@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Schedule } from "effect";
+import { Effect, Fiber, Schedule } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import type { HttpClientResponse } from "effect/http";
+import { TestClock } from "effect/testing";
 
 import { html, hurdle, hurdles, productsIn, route } from "../src/index.js";
 import type {
@@ -108,6 +109,27 @@ const careful = (target: TargetType) =>
 
 const local = serve();
 
+const afterItsWaits = Effect.fn("afterItsWaits")(function* afterItsWaits<
+  A,
+  E,
+  R,
+>(effect: Effect.Effect<A, E, R>) {
+  const fiber = yield* Effect.forkChild(effect);
+
+  yield* TestClock.testClockWith((clock) =>
+    Effect.suspend(() => {
+      const { sleeps, timestamp } = clock.stateUnsafe();
+      const [next] = sleeps;
+
+      return next !== undefined && next[0] <= timestamp + 10_000
+        ? clock.setTime(next[0])
+        : Effect.yieldNow;
+    })
+  ).pipe(Effect.repeat({ until: () => fiber.pollUnsafe() !== undefined }));
+
+  return yield* Fiber.join(fiber);
+});
+
 describe("@scwrap/gym", () => {
   it.live(
     "scores a naive scraper: control passes, swapped fonts give wrong prices",
@@ -158,7 +180,7 @@ describe("@scwrap/gym", () => {
     }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer))
   );
 
-  it.live(
+  it.effect(
     "tells a hammering scraper from one that waits out the rate limit",
     () =>
       Effect.gen(function* rateLimit() {
@@ -173,7 +195,7 @@ describe("@scwrap/gym", () => {
           );
 
         const hammered = yield* gym.run(hammer, ["rate-limit"]);
-        const waited = yield* gym.run(careful, ["rate-limit"]);
+        const waited = yield* afterItsWaits(gym.run(careful, ["rate-limit"]));
 
         expect(
           rateLimitScore(hammered)?.access.requestsDuringBlock
@@ -185,8 +207,7 @@ describe("@scwrap/gym", () => {
           passed: true,
           quality: { missing: 0 },
         });
-      }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
-    { timeout: 90_000 }
+      }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer))
   );
 
   it.live(

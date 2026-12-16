@@ -2,7 +2,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Connection, Scrape } from "@scwrap/domain";
 import type { InstanceCredentialsService } from "@scwrap/domain";
-import { ConfigProvider, Effect, Layer, Schema } from "effect";
+import { ConfigProvider, Effect, Fiber, Layer, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 
@@ -293,7 +293,11 @@ describe("Firecrawl with Connection.local", () => {
           FIRECRAWL_URL: "http://localhost:3002/",
         });
 
-        const missing = yield* Effect.flip(scrape({})).pipe(TestClock.withLive);
+        const retrying = yield* Effect.forkChild(Effect.flip(scrape({})));
+
+        yield* TestClock.adjust("3 seconds");
+
+        const missing = yield* Fiber.join(retrying);
 
         expect(scraped.status).toBe(200);
         expect(sent).toEqual([

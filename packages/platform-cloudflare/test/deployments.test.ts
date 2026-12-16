@@ -2,7 +2,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { createDeployer } from "@scwrap/deploy/client";
 import { digest } from "@scwrap/deploy/protocol";
-import { Effect, Exit, Fiber, Predicate, Redacted, Schema } from "effect";
+import { Effect, Exit, Predicate, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
@@ -22,6 +22,7 @@ import {
   deploymentService,
 } from "../src/deployment-service.js";
 import { answerWhenServed } from "../src/release-served.js";
+import { advancedThroughSleeps } from "./clock.js";
 import { artifact, harness, platform } from "./deployment-harness.js";
 
 const controllerHost = (dashboard: boolean) => ({
@@ -1465,26 +1466,13 @@ describe("deploy service", () => {
           });
         });
 
-        const afterAMinute = Effect.fn("afterAMinute")(function* afterAMinute<
-          A,
-          E,
-        >(effect: Effect.Effect<A, E>) {
-          const fiber = yield* Effect.forkChild(effect);
-
-          yield* TestClock.withLive(Effect.sleep("1 millis")).pipe(
-            Effect.andThen(TestClock.adjust("2 seconds")),
-            Effect.repeat({ times: 30 })
-          );
-
-          return yield* Fiber.join(fiber);
-        });
-
         h.remote.activationLag = 5;
 
-        const confirmed = yield* afterAMinute(
+        const confirmed = yield* advancedThroughSleeps(
           h.service.deploy(
             yield* command("confirmed-late", h.initial.manifest.generation)
-          )
+          ),
+          "2 seconds"
         );
 
         expect(confirmed.phase).toBe("active");
@@ -1494,10 +1482,11 @@ describe("deploy service", () => {
         h.remote.stale = h.initial.manifest.versionId ?? "";
         h.remote.staleReads = 5;
 
-        const stale = yield* afterAMinute(
+        const stale = yield* advancedThroughSleeps(
           h.service.deploy(
             yield* command("stale-read", confirmed.manifest.generation)
-          )
+          ),
+          "2 seconds"
         );
 
         expect(stale.phase).toBe("active");
@@ -1505,12 +1494,13 @@ describe("deploy service", () => {
 
         h.remote.current = "foreign";
 
-        const foreign = yield* afterAMinute(
+        const foreign = yield* advancedThroughSleeps(
           Effect.flip(
             h.service.deploy(
               yield* command("foreign", stale.manifest.generation)
             )
-          )
+          ),
+          "2 seconds"
         );
 
         expect(foreign).toMatchObject({
@@ -2957,20 +2947,6 @@ describe("served deploys", () => {
 
   const current = Effect.succeed(generation);
 
-  const settledWithin = Effect.fn("settledWithin")(function* settledWithin<
-    A,
-    E,
-  >(effect: Effect.Effect<A, E>) {
-    const fiber = yield* Effect.forkChild(effect);
-
-    yield* TestClock.withLive(Effect.sleep("1 millis")).pipe(
-      Effect.andThen(TestClock.adjust("1 second")),
-      Effect.repeat({ times: 40 })
-    );
-
-    return yield* Fiber.join(fiber);
-  });
-
   it.effect(
     "answers active once the release Worker serves the new generation five times in a row",
     () =>
@@ -2984,8 +2960,9 @@ describe("served deploys", () => {
           generation,
         ]);
 
-        const response = yield* settledWithin(
-          answerWhenServed(deployed(), serving, current)
+        const response = yield* advancedThroughSleeps(
+          answerWhenServed(deployed(), serving, current),
+          "1 second"
         );
 
         expect(response.status).toBe(200);
@@ -3005,8 +2982,9 @@ describe("served deploys", () => {
     "answers 503 not_served_yet when the old generation keeps answering",
     () =>
       Effect.gen(function* stale() {
-        const response = yield* settledWithin(
-          answerWhenServed(deployed(), edgeAnswering([old]).serving, current)
+        const response = yield* advancedThroughSleeps(
+          answerWhenServed(deployed(), edgeAnswering([old]).serving, current),
+          "1 second"
         );
 
         expect(response.status).toBe(503);

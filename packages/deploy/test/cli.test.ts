@@ -58,10 +58,16 @@ const withPassingTime = Effect.fn("withPassingTime")(function* withPassingTime<
 >(effect: Effect.Effect<A, E, R>) {
   const fiber = yield* Effect.forkChild(effect);
 
-  yield* TestClock.withLive(Effect.sleep("1 millis")).pipe(
-    Effect.andThen(TestClock.adjust("2 seconds")),
-    Effect.repeat({ times: 30 })
-  );
+  yield* TestClock.testClockWith((clock) =>
+    Effect.suspend(() => {
+      const { sleeps, timestamp } = clock.stateUnsafe();
+      const [next] = sleeps;
+
+      return next !== undefined && next[0] <= timestamp + 5000
+        ? clock.setTime(next[0])
+        : Effect.yieldNow;
+    })
+  ).pipe(Effect.repeat({ until: () => fiber.pollUnsafe() !== undefined }));
 
   return yield* Fiber.join(fiber);
 });

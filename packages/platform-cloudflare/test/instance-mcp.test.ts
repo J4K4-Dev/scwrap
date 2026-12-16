@@ -11,6 +11,7 @@ import { TestClock } from "effect/testing";
 import { serveInstanceMcp } from "../src/instance-mcp.js";
 import { abandonedReason } from "../src/run-owner.js";
 import type { RuntimeEnvironment } from "../src/runtime.js";
+import { untilSleeping } from "./clock.js";
 import { ListedTools } from "./documented.js";
 import { ownersIn, resultsIn } from "./results.js";
 import type { TestRelease } from "./results.js";
@@ -723,10 +724,12 @@ it.effect(
         Effect.forkChild
       );
 
-      for (let second = 0; second <= 20; second += 1) {
-        yield* TestClock.withLive(Effect.sleep("5 millis"));
-        yield* TestClock.adjust("1 second");
-      }
+      yield* untilSleeping;
+      yield* TestClock.adjust("19 seconds");
+
+      expect(running.pollUnsafe()).toBeUndefined();
+
+      yield* TestClock.adjust("1 second");
 
       const page = yield* Fiber.join(running);
 
