@@ -1,5 +1,15 @@
 # @scwrap/client
 
+## 0.21.0
+
+### Minor Changes
+
+- 634391e: Keep original Collection source locally with `scwrap build --source-map-out`, then choose whether to send it with `scwrap install --source-map` or the GitHub Action's `upload-source: true`. Upgrade the instance before opting in. Default deployments and GitHub Release assets remain bundle-only.
+
+### Patch Changes
+
+- @scwrap/domain@0.21.0
+
 ## 0.20.0
 
 ### Minor Changes

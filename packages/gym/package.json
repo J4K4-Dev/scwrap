@@ -1,6 +1,6 @@
 {
   "name": "@scwrap/gym",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "description": "A test site with selectable anti-scraping hurdles that scores a scraper on data quality, access behaviour and effort.",
   "homepage": "https://scwrap.dev/gym/overview",
   "license": "MIT",

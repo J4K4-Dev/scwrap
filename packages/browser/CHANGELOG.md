@@ -1,5 +1,11 @@
 # @scwrap/browser
 
+## 0.21.0
+
+### Patch Changes
+
+- @scwrap/domain@0.21.0
+
 ## 0.20.0
 
 ### Minor Changes

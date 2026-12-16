@@ -1,5 +1,18 @@
 # @scwrap/deploy
 
+## 0.21.0
+
+### Minor Changes
+
+- 634391e: Keep original Collection source locally with `scwrap build --source-map-out`, then choose whether to send it with `scwrap install --source-map` or the GitHub Action's `upload-source: true`. Upgrade the instance before opting in. Default deployments and GitHub Release assets remain bundle-only.
+
+### Patch Changes
+
+- bb16aed: Limit automatic 503 retries to reads and deployments with a deployment ID. A retry can otherwise start a second Run or repeat an account change.
+- Updated dependencies [634391e]
+  - @scwrap/client@0.21.0
+  - @scwrap/domain@0.21.0
+
 ## 0.20.0
 
 ### Minor Changes

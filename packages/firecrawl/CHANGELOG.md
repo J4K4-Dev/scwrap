@@ -1,5 +1,12 @@
 # @scwrap/firecrawl
 
+## 0.21.0
+
+### Patch Changes
+
+- b579e2c: Fail with `UpstreamDown` when Firecrawl sends its headers but does not finish the body within 2 minutes. The deadline covered only the headers, so a stalled answer kept the Run waiting until its own time limit.
+- @scwrap/domain@0.21.0
+
 ## 0.20.0
 
 ### Minor Changes

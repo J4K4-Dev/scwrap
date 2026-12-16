@@ -1,5 +1,22 @@
 # @scwrap/instance
 
+## 0.21.0
+
+### Minor Changes
+
+- 634391e: Keep original Collection source locally with `scwrap build --source-map-out`, then choose whether to send it with `scwrap install --source-map` or the GitHub Action's `upload-source: true`. Upgrade the instance before opting in. Default deployments and GitHub Release assets remain bundle-only.
+
+### Patch Changes
+
+- 697aeb9: Answer 503 `not_served_yet` after 30 seconds even when a probe of the release Worker never answers. The limit was checked only between probes, so one stuck probe held the deploy request open.
+- 428115d: Say why a Run owner could not stop a leftover browser session: its retry warning now carries the provider's refusal or the defect.
+- e3af51e: Refuse a platform release whose Worker `bindings` are not a list with a 400 deployment error before sending anything to Cloudflare. It used to crash the bootstrap or the secret change with an uncaught schema error.
+- c074115: Accept HTTPS as well as WSS endpoints for secure browser upgrades. Keep rejecting unencrypted connections.
+- c2f8155: Warn with the reason when a sandboxed Run loses its owner's stop request. The Run keeps going as before, but the failure used to leave no trace, so nothing explained why a forced deploy did not stop it.
+- Updated dependencies [634391e]
+- Updated dependencies [bb16aed]
+  - @scwrap/deploy@0.21.0
+
 ## 0.20.0
 
 ### Minor Changes

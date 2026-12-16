@@ -1,5 +1,12 @@
 # @scwrap/ai-cloudflare
 
+## 0.21.0
+
+### Patch Changes
+
+- 03110a5: Fail when Workers AI sends its headers but does not finish the body within 30 seconds. The deadline covered only the headers, so a stalled answer kept the Run waiting until its own time limit. The stalled request is not sent again.
+- @scwrap/domain@0.21.0
+
 ## 0.20.0
 
 ### Patch Changes
