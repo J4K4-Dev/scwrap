@@ -38,13 +38,11 @@ import {
   Semaphore,
   Struct,
 } from "effect";
-import { SecureRandom } from "effect/crypto";
-import { Base64Url } from "effect/encoding";
 
 import { bootstrapAdmin, usersOf } from "./bearer.js";
 import { connectionBinding } from "./connection-binding.js";
 import { DeploymentError } from "./deployment-error.js";
-import { githubSources } from "./github-sources.js";
+import { githubSources, randomSecret } from "./github-sources.js";
 
 export interface Caller {
   readonly admin: boolean;
@@ -74,64 +72,61 @@ const bootstrapMigrationTag = "v1";
 
 export { DeploymentError } from "./deployment-error.js";
 
-export interface DeploymentStore<R = never> {
+export interface DeploymentStore {
   readonly get: (
     key: string
-  ) => Effect.Effect<string | undefined, DeploymentError, R>;
+  ) => Effect.Effect<string | undefined, DeploymentError>;
   readonly put: (
     key: string,
     value: string
-  ) => Effect.Effect<void, DeploymentError, R>;
+  ) => Effect.Effect<void, DeploymentError>;
 }
 
-export interface DeploymentStateStore<R = never> extends DeploymentStore<R> {
+export interface DeploymentStateStore extends DeploymentStore {
   readonly commit: (
     entries: Readonly<Record<string, string>>
-  ) => Effect.Effect<void, DeploymentError, R>;
+  ) => Effect.Effect<void, DeploymentError>;
   readonly list: (
     prefix: string
-  ) => Effect.Effect<Readonly<Record<string, string>>, DeploymentError, R>;
+  ) => Effect.Effect<Readonly<Record<string, string>>, DeploymentError>;
 }
 
-export interface DeploymentCloud<R = never> {
-  readonly current: Effect.Effect<string | null, DeploymentError, R>;
-  readonly find: (
-    tag: string
-  ) => Effect.Effect<string | null, DeploymentError, R>;
+export interface DeploymentCloud {
+  readonly current: Effect.Effect<string | null, DeploymentError>;
+  readonly find: (tag: string) => Effect.Effect<string | null, DeploymentError>;
   readonly upload: (
     platform: typeof PlatformRelease.Type,
     modules: readonly Module[],
     tag: string
-  ) => Effect.Effect<string, DeploymentError, R>;
+  ) => Effect.Effect<string, DeploymentError>;
   readonly migrate: (
     platform: typeof PlatformRelease.Type,
     modules: readonly Module[],
     tag: string,
     migration: typeof Migration.Type
-  ) => Effect.Effect<void, DeploymentError, R>;
+  ) => Effect.Effect<void, DeploymentError>;
   readonly activate: (
     versionId: string,
     codeUpdate: "deferred" | "immediate"
-  ) => Effect.Effect<void, DeploymentError, R>;
+  ) => Effect.Effect<void, DeploymentError>;
   readonly uploadSecret: (
     platform: typeof PlatformRelease.Type,
     modules: readonly Module[],
     tag: string,
     name: string,
     value: string | null
-  ) => Effect.Effect<string, DeploymentError, R>;
+  ) => Effect.Effect<string, DeploymentError>;
 }
 
-export interface ReleaseRuns<R = never> {
+export interface ReleaseRuns {
   readonly active: Effect.Effect<
     readonly { readonly scraper: string }[],
-    DeploymentError,
-    R
+    DeploymentError
   >;
-  readonly stop: (reason: string) => Effect.Effect<void, DeploymentError, R>;
+  readonly stop: (reason: string) => Effect.Effect<void, DeploymentError>;
   readonly heldKeys?: (
     bindings: readonly string[]
-  ) => Effect.Effect<readonly boolean[], DeploymentError, R>;
+  ) => Effect.Effect<readonly boolean[], DeploymentError>;
 }
 
 const rotatableSecrets = ["SCRAPER_SETTINGS"] as const;
@@ -288,6 +283,9 @@ const invalid = (message: string, status = 400) =>
 export const deploymentDigest = (text: string) =>
   digest(text).pipe(Effect.mapError(() => invalid("Digest failed", 503)));
 
+const changedOutside = () =>
+  invalid("Worker changed outside the deployment controller", 409);
+
 const decode = <S extends Schema.Top & { readonly DecodingServices: never }>(
   schema: S,
   text: string
@@ -364,9 +362,9 @@ export const normalizePlatform = Effect.fn("normalizePlatform")(
   }
 );
 
-const retainPlatform = Effect.fn("retainPlatform")(function* retainPlatform<R>(
+const retainPlatform = Effect.fn("retainPlatform")(function* retainPlatform(
   submitted: typeof PlatformRelease.Type,
-  artifacts: DeploymentStore<R>
+  artifacts: DeploymentStore
 ) {
   const platform = yield* normalizePlatform(submitted);
 
@@ -377,10 +375,10 @@ const retainPlatform = Effect.fn("retainPlatform")(function* retainPlatform<R>(
   return key;
 });
 
-const retainRelease = Effect.fn("retainRelease")(function* retainRelease<R>(
+const retainRelease = Effect.fn("retainRelease")(function* retainRelease(
   artifact: typeof ScraperDeploymentCommand.Type.artifact,
   id: string,
-  artifacts: DeploymentStore<R>
+  artifacts: DeploymentStore
 ) {
   if ((yield* deploymentDigest(artifact.code)) !== artifact.digest) {
     return yield* invalid("Invalid release digest");
@@ -399,8 +397,8 @@ const retainRelease = Effect.fn("retainRelease")(function* retainRelease<R>(
 });
 
 const verifiedArtifact = Effect.fn("verifiedArtifact")(
-  function* verifiedArtifact<R>(
-    artifacts: DeploymentStore<R>,
+  function* verifiedArtifact(
+    artifacts: DeploymentStore,
     key: string,
     expected: string,
     missing: string
@@ -476,8 +474,8 @@ const appendHistory = <A>(
   );
 
 const incompatibilities = Effect.fn("incompatibilities")(
-  function* incompatibilities<R>(
-    artifacts: DeploymentStore<R>,
+  function* incompatibilities(
+    artifacts: DeploymentStore,
     sdk: string,
     releases: readonly (typeof ReleaseIdentity.Type)[]
   ) {
@@ -514,8 +512,8 @@ const incompatibilities = Effect.fn("incompatibilities")(
   }
 );
 
-const platformOf = Effect.fn("platformOf")(function* platformOf<R>(
-  artifacts: DeploymentStore<R>,
+const platformOf = Effect.fn("platformOf")(function* platformOf(
+  artifacts: DeploymentStore,
   platformKey: string
 ) {
   return yield* decode(
@@ -585,18 +583,11 @@ export const describeIncompatibilities = (
 const AccessTableBinding = Schema.Struct({ name: Schema.Literal("ACCESS") });
 
 const assembleDeployment = Effect.fn("assembleDeployment")(
-  function* assembleDeployment<R>(
+  function* assembleDeployment(
     manifest: typeof Manifest.Type,
-    artifacts: DeploymentStore<R>
+    artifacts: DeploymentStore
   ) {
-    const platformText = yield* verifiedArtifact(
-      artifacts,
-      manifest.platformKey,
-      platformDigestOf(manifest.platformKey),
-      "Platform artifact missing"
-    );
-
-    const platform = yield* decode(PlatformRelease, platformText);
+    const platform = yield* platformOf(artifacts, manifest.platformKey);
 
     const entries = manifest.releases.map((release) =>
       Effect.as(
@@ -694,13 +685,6 @@ const adminOnlyAllowed = (
     Object.hasOwn(command, field)
   );
 
-const randomSecret = SecureRandom.SecureRandom.use((random) =>
-  random.randomBytes(32)
-).pipe(
-  Effect.map(Base64Url.encode),
-  Effect.provide(SecureRandom.layerWebCrypto)
-);
-
 const StoredTokenLink = Schema.Struct({
   expiresAt: Schema.Finite,
   hash: Schema.String,
@@ -745,18 +729,18 @@ const plannedManifest = Effect.fnUntraced(function* plannedManifest(
 });
 
 export const deploymentService = Effect.fn("deploymentService")(
-  function* deploymentService<R>(
-    state: DeploymentStateStore<R>,
-    artifacts: DeploymentStore<R>,
-    cloud: DeploymentCloud<R>,
-    runs?: ReleaseRuns<R>
+  function* deploymentService(
+    state: DeploymentStateStore,
+    artifacts: DeploymentStore,
+    cloud: DeploymentCloud,
+    runs?: ReleaseRuns
   ) {
     const lock = yield* Semaphore.make(1);
 
     const read = <S extends Schema.Top & { readonly DecodingServices: never }>(
       key: string,
       schema: S
-    ): Effect.Effect<S["Type"] | undefined, DeploymentError, R> =>
+    ): Effect.Effect<S["Type"] | undefined, DeploymentError> =>
       state
         .get(key)
         .pipe(
@@ -1277,14 +1261,8 @@ export const deploymentService = Effect.fn("deploymentService")(
 
       if (current !== versionId) {
         if (previous !== undefined && current !== previous.versionId) {
-          return yield* invalid(
-            "Worker changed outside the deployment controller",
-            409
-          );
+          return yield* changedOutside();
         }
-
-        intent = { ...intent, phase: "activating" };
-        yield* saveIntent(intent);
 
         if (intent.force === true && runs !== undefined) {
           yield* runs.stop(
@@ -1316,6 +1294,13 @@ export const deploymentService = Effect.fn("deploymentService")(
       return intent;
     });
 
+    const noPending = read("pending", Schema.NullOr(Schema.String)).pipe(
+      Effect.filterOrFail(
+        (pending) => pending === undefined || pending === null,
+        () => invalid("Another deployment is pending; reconcile it first", 409)
+      )
+    );
+
     const links = read("connection-links", Schema.Array(StoredLink)).pipe(
       Effect.map((stored) => stored ?? [])
     );
@@ -1330,10 +1315,7 @@ export const deploymentService = Effect.fn("deploymentService")(
 
         if (current !== versionId) {
           if (current !== rotation.previous) {
-            return yield* invalid(
-              "Worker changed outside the deployment controller",
-              409
-            );
+            return yield* changedOutside();
           }
 
           yield* cloud.activate(versionId, "deferred");
@@ -1388,10 +1370,7 @@ export const deploymentService = Effect.fn("deploymentService")(
         : rotation.previous;
 
       if (active?.versionId !== previous) {
-        return yield* invalid(
-          "Worker changed outside the deployment controller",
-          409
-        );
+        return yield* changedOutside();
       }
 
       if (!Schema.is(Schema.String)(rotation)) {
@@ -1409,10 +1388,7 @@ export const deploymentService = Effect.fn("deploymentService")(
       }
 
       if ((yield* cloud.current) !== previous) {
-        return yield* invalid(
-          "Worker changed outside the deployment controller",
-          409
-        );
+        return yield* changedOutside();
       }
 
       return yield* state.put("rotating", "null");
@@ -1454,14 +1430,7 @@ export const deploymentService = Effect.fn("deploymentService")(
 
       yield* recoverRotation;
 
-      const pending = yield* read("pending", Schema.NullOr(Schema.String));
-
-      if (pending !== undefined && pending !== null) {
-        return yield* invalid(
-          "Another deployment is pending; reconcile it first",
-          409
-        );
-      }
+      yield* noPending;
 
       const active = yield* read("active", Manifest);
 
@@ -1546,14 +1515,7 @@ export const deploymentService = Effect.fn("deploymentService")(
         value: string | null,
         changes: Pick<typeof Rotation.Type, "connections" | "link"> = {}
       ) {
-        const pending = yield* read("pending", Schema.NullOr(Schema.String));
-
-        if (pending !== undefined && pending !== null) {
-          return yield* invalid(
-            "Another deployment is pending; reconcile it first",
-            409
-          );
-        }
+        yield* noPending;
 
         const active = yield* read("active", Manifest);
 
@@ -1565,10 +1527,7 @@ export const deploymentService = Effect.fn("deploymentService")(
         }
 
         if ((yield* cloud.current) !== active.versionId) {
-          return yield* invalid(
-            "Worker changed outside the deployment controller",
-            409
-          );
+          return yield* changedOutside();
         }
 
         const assembled = yield* assembleDeployment(active, artifacts);
@@ -1850,12 +1809,8 @@ export const deploymentService = Effect.fn("deploymentService")(
     );
 
     const changeUsers = Effect.fn("Deployment.changeUsers")(
-      function* changeUsers(
-        change: (users: typeof Users.Type) => typeof Users.Type,
-        purpose: string
-      ) {
+      function* changeUsers(users: typeof Users.Type, purpose: string) {
         const active = yield* read("active", Manifest);
-        const users = change(usersOf(active?.access));
         const deploymentId = `users-${(yield* deploymentDigest(JSON.stringify([purpose, active?.generation ?? null, yield* Clock.currentTimeMillis]))).slice(0, 32)}`;
 
         yield* deploy(
@@ -1866,8 +1821,6 @@ export const deploymentService = Effect.fn("deploymentService")(
           }),
           null
         );
-
-        return users;
       }
     );
 
@@ -1916,13 +1869,13 @@ export const deploymentService = Effect.fn("deploymentService")(
       const sha256 = yield* deploymentDigest(token);
 
       yield* changeUsers(
-        (current) => ({
-          ...current,
+        {
+          ...users,
           [user]: {
-            admin: options.admin === true || current[user]?.admin === true,
-            tokens: { ...current[user]?.tokens, [label]: sha256 },
+            admin: options.admin === true || existing?.admin === true,
+            tokens: { ...existing?.tokens, [label]: sha256 },
           },
-        }),
+        },
         `issue ${user}/${label}`
       );
 
@@ -1987,17 +1940,17 @@ export const deploymentService = Effect.fn("deploymentService")(
         }
 
         yield* changeUsers(
-          (current) => ({
-            ...current,
+          {
+            ...users,
             [user]: {
-              ...current[user],
+              ...existing,
               tokens: Object.fromEntries(
-                Object.entries(current[user]?.tokens ?? {}).filter(
+                Object.entries(existing.tokens).filter(
                   ([name]) => name !== label
                 )
               ),
             },
-          }),
+          },
           `revoke ${user}/${label}`
         );
 
@@ -2270,6 +2223,6 @@ export const deploymentService = Effect.fn("deploymentService")(
   }
 );
 
-export type DeploymentService<R = never> = Effect.Success<
-  ReturnType<typeof deploymentService<R>>
+export type DeploymentService = Effect.Success<
+  ReturnType<typeof deploymentService>
 >;

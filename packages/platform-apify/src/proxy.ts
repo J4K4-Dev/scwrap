@@ -1,8 +1,5 @@
-import { ProxiedHttpClient } from "@scwrap/domain";
 import type { ProxyRoute } from "@scwrap/domain";
-import { Config, Effect, Layer, Option, Schema } from "effect";
-import type { Redacted, Scope } from "effect";
-import { HttpClient } from "effect/http";
+import { Config, Effect, Option, Schema } from "effect";
 
 const ProxySettings = Config.all({
   groups: Config.option(
@@ -53,27 +50,3 @@ export const apifyProxyEndpoint = Effect.fn("ApifyProxy.endpoint")(
     return { egress, password, server: `http://${hostname}:${port}`, username };
   }
 );
-
-export const apifyProxyVia = (
-  clientFor: (proxy: {
-    readonly server: string;
-    readonly username: string;
-    readonly password: Redacted.Redacted;
-  }) => Effect.Effect<HttpClient.HttpClient, never, Scope.Scope>
-) =>
-  Layer.succeed(ProxiedHttpClient, {
-    provider: "apify-proxy",
-    route: Effect.fn("ApifyProxy.route")(function* route(
-      proxyRoute: ProxyRoute
-    ) {
-      const { egress, ...proxy } = yield* apifyProxyEndpoint(proxyRoute).pipe(
-        Effect.orDie
-      );
-
-      const client = yield* clientFor(proxy);
-
-      return HttpClient.transform(client, (response) =>
-        Effect.andThen(Effect.annotateCurrentSpan(egress), response)
-      );
-    }),
-  });

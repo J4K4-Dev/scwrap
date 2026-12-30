@@ -1,9 +1,4 @@
-import type { EdgeRule, Hurdle } from "./hurdle.js";
-
-const ruleOf = (hurdle: Hurdle, botManagement: boolean) =>
-  hurdle.requires === undefined || botManagement
-    ? (hurdle.edge?.rule ?? null)
-    : null;
+import type { Hurdle } from "./hurdle.js";
 
 const onPath = (hurdle: Hurdle) =>
   `starts_with(http.request.uri.path, "/${hurdle.id}/")`;
@@ -12,11 +7,12 @@ export const edgeRules = (
   hurdles: readonly Hurdle[],
   options: { readonly host: string; readonly botManagement: boolean }
 ) => {
-  const ruled = hurdles.flatMap((hurdle) => {
-    const rule: EdgeRule | null = ruleOf(hurdle, options.botManagement);
-
-    return rule === null ? [] : [{ hurdle, rule }];
-  });
+  const ruled = hurdles.flatMap((hurdle) =>
+    hurdle.edge?.rule === undefined ||
+    (hurdle.requires !== undefined && !options.botManagement)
+      ? []
+      : [{ hurdle, rule: hurdle.edge.rule }]
+  );
 
   return {
     firewall: ruled.flatMap(({ hurdle, rule }) =>

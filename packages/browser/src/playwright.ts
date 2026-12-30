@@ -5,7 +5,7 @@ import type {
   Page,
   ProviderOptions,
 } from "@scwrap/domain";
-import { Duration, Effect } from "effect";
+import { Duration, Effect, Struct } from "effect";
 import type { Scope } from "effect";
 // @effect-diagnostics asyncFunction:off -- This module is the boundary that wraps Playwright's Promise API in Effect.
 import type * as Playwright from "playwright-core";
@@ -13,11 +13,6 @@ import type * as Playwright from "playwright-core";
 type Code = typeof CountryCode.Type;
 
 type Operation = (typeof BrowserError.fields.operation)["Type"];
-
-interface ContextOptions {
-  timezoneId?: string;
-  userAgent?: string;
-}
 
 const failure = (operation: Operation) => (cause: unknown) =>
   new BrowserError({
@@ -58,20 +53,6 @@ const pageOf = (raw: Playwright.Page): Page => ({
     }),
 });
 
-const contextOptions = (options: BrowserOptions) => {
-  const context: ContextOptions = {};
-
-  if (options.timezoneId !== undefined) {
-    context.timezoneId = options.timezoneId;
-  }
-
-  if (options.userAgent !== undefined) {
-    context.userAgent = options.userAgent;
-  }
-
-  return context;
-};
-
 export const openPlaywrightPage = Effect.fnUntraced(function* openPage(
   connect: () => Promise<Playwright.Browser>,
   options: BrowserOptions,
@@ -88,7 +69,10 @@ export const openPlaywrightPage = Effect.fnUntraced(function* openPage(
   const context = yield* Effect.acquireRelease(
     Effect.tryPromise({
       catch: failure("open"),
-      try: browser.newContext.bind(browser, contextOptions(options)),
+      try: browser.newContext.bind(
+        browser,
+        Struct.pick(options, ["timezoneId", "userAgent"])
+      ),
     }),
     (opened) =>
       Effect.tryPromise(opened.close.bind(opened, {})).pipe(Effect.ignore)

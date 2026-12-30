@@ -42,27 +42,16 @@ class CheckFailed extends Schema.TaggedError<CheckFailed>()("CheckFailed", {
 }) {}
 
 export interface KitchenSinkProviders<
-  BrowserRunError,
-  BrowserUseError,
-  AiError,
   BrowserRunNeeds = never,
   BrowserUseNeeds = never,
   AiNeeds = never,
   FirecrawlNeeds = never,
 > {
-  readonly browserRun: Layer.Layer<
-    Browser<never>,
-    BrowserRunError,
-    BrowserRunNeeds
-  >;
-  readonly browserUse: Layer.Layer<
-    Browser<never>,
-    BrowserUseError,
-    BrowserUseNeeds
-  >;
+  readonly browserRun: Layer.Layer<Browser<never>, Error, BrowserRunNeeds>;
+  readonly browserUse: Layer.Layer<Browser<never>, Error, BrowserUseNeeds>;
   readonly decisionModel: Layer.Layer<
     DecisionModel.DecisionModel,
-    AiError,
+    Error,
     AiNeeds
   >;
   readonly firecrawl: Layer.Layer<Firecrawl, never, FirecrawlNeeds>;
@@ -220,18 +209,12 @@ const skipped = (check: CheckNameType): CheckReportType => ({
 });
 
 export const KitchenSinkLive = <
-  BrowserRunError,
-  BrowserUseError,
-  AiError,
   BrowserRunNeeds,
   BrowserUseNeeds,
   AiNeeds,
   FirecrawlNeeds,
 >(
   providers: KitchenSinkProviders<
-    BrowserRunError,
-    BrowserUseError,
-    AiError,
     BrowserRunNeeds,
     BrowserUseNeeds,
     AiNeeds,

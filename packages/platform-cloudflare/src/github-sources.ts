@@ -19,7 +19,7 @@ const Source = Schema.fromJsonString(
   })
 );
 
-const secret = SecureRandom.SecureRandom.use((random) =>
+export const randomSecret = SecureRandom.SecureRandom.use((random) =>
   random.randomBytes(32)
 ).pipe(
   Effect.map(Base64Url.encode),
@@ -56,11 +56,11 @@ const validCommit = (commit: string) =>
     ? Effect.void
     : Effect.fail(error(400, "Expected a full Git commit"));
 
-export const githubSources = <R>(store: DeploymentStateStore<R>) => {
+export const githubSources = (store: DeploymentStateStore) => {
   const lock = Semaphore.makeUnsafe(1);
 
   const invite = Effect.fnUntraced(function* invite(entry: typeof Source.Type) {
-    const link = yield* secret;
+    const link = yield* randomSecret;
     const expiresAt = (yield* Clock.currentTimeMillis) + 30 * 60_000;
     const invitation = { expiresAt, hash: yield* hash(link) };
 
@@ -162,7 +162,7 @@ export const githubSources = <R>(store: DeploymentStateStore<R>) => {
         return yield* error(409, "GitHub source already bound");
       }
 
-      const deployToken = yield* secret;
+      const deployToken = yield* randomSecret;
 
       const entry: typeof Source.Type = {
         deployHash: yield* hash(deployToken),

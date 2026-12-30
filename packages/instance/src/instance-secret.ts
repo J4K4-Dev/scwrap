@@ -1,7 +1,7 @@
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { Config, Effect, Option, Redacted, Schedule, Schema } from "effect";
+import { Config, Effect, Redacted, Schedule, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { Hex } from "effect/encoding";
 
@@ -108,9 +108,7 @@ export const instanceSecretProvider = Provider.succeed(InstanceSecret, {
       `${secretsPath(output.storeId)}/${encodeURIComponent(output.secretId)}`
     );
 
-    return response.status === 404
-      ? Option.getOrUndefined(Option.none<SecretAttributes>())
-      : output;
+    return response.status === 404 ? undefined : output;
   }),
   reconcile: Effect.fn("InstanceSecret.reconcile")(function* reconcile({
     news,

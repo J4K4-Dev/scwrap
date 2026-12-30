@@ -148,12 +148,8 @@ step "Installing $stage at $url"
 install || { step "Applying the Stack again to resume the install"; install; }
 
 step "Waiting until $url answers five times in a row"
-answered=0
-for _ in $(seq 1 90); do
-  if curl -s --max-time 10 -o /dev/null "$url/"; then answered=$((answered + 1)); else answered=0; fi
-  [ "$answered" -ge 5 ] && break
-  sleep 2
-done
+answers() { curl -s --max-time 10 -o /dev/null "$url/" && echo yes; }
+settle 90 yes answers || true
 
 step "Building the example Scraper, the Capability probes and the scwrap CLI"
 (cd "$repo" && pnpm --filter "@scwrap/infra^..." build >/dev/null)

@@ -155,7 +155,7 @@ export type FieldReading = Data.TaggedEnum<{
 
 export const FieldRead = Data.taggedEnum<FieldReading>();
 
-const parseJson = Schema.decodeUnknownOption(
+export const parseJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Json)
 );
 
@@ -209,8 +209,6 @@ export const readField = (form: FormField, text: string): FieldReading => {
 
   return FieldRead.Value({ value: trimmed });
 };
-
-export const readJsonInput = (text: string) => parseJson(text);
 
 export const errorTags = (errorSchema: Schema.Json): readonly string[] => {
   const root = rootOf(errorSchema);

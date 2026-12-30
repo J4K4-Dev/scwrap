@@ -2,8 +2,9 @@ import { Context, Effect, Option } from "effect";
 import { HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 
 import { Connection } from "./connection.js";
+import type { BrowserOpenOptions } from "./connection.js";
 import type { FrontDeskBrowser } from "./instance-credentials.js";
-import type { CountryCode, ProxyRoute } from "./proxied-http-client.js";
+import type { ProxyRoute } from "./proxied-http-client.js";
 
 export interface LegacyInstanceCredentialsService {
   readonly proxyFetch: (
@@ -12,10 +13,7 @@ export interface LegacyInstanceCredentialsService {
   ) => Promise<Response>;
   readonly browserOpen: (
     provider: "browser-run" | "browser-use",
-    options: {
-      readonly country?: typeof CountryCode.Type | undefined;
-      readonly timeoutMinutes?: number | undefined;
-    }
+    options: BrowserOpenOptions
   ) => Promise<FrontDeskBrowser>;
   readonly aiFetch: (request: Request) => Promise<Response>;
   readonly firecrawlFetch: (

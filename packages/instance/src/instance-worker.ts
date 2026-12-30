@@ -112,10 +112,6 @@ const platformFor = Effect.fn("InstanceWorker.platform")(function* platformFor(
     );
   }
 
-  const metadata = yield* Schema.decodeEffect(
-    Schema.Record(Schema.String, Schema.Json)
-  )(platform.metadata);
-
   return {
     bootstrapSecrets: {
       SCRAPER_SETTINGS: yield* Config.Redacted(
@@ -123,7 +119,7 @@ const platformFor = Effect.fn("InstanceWorker.platform")(function* platformFor(
       ).pipe(Config.withDefault(Redacted.make("{}"))),
     },
     platform: {
-      metadata: { ...metadata, ...instanceMetadata(news) },
+      metadata: { ...platform.metadata, ...instanceMetadata(news) },
       modules: platform.modules,
     },
     token: yield* Config.Redacted("CLOUDFLARE_API_TOKEN"),

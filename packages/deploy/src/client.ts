@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Build entrypoints are local file URLs; this client never enters execution bundles.
 import { fileURLToPath } from "node:url";
 
+import type { errorStatus } from "@scwrap/client/protocol";
 import { RunsApi } from "@scwrap/client/protocol";
 import {
   Duration,
@@ -28,13 +29,13 @@ import type { BuildOptions, Plugin } from "esbuild";
 import type { ReleaseSource } from "./index.js";
 import type {
   ConnectionEntry,
+  ConnectionRequest,
   GitHubSource,
   InstallationRequest,
 } from "./protocol.js";
 import {
   UsersCommand,
   Artifact,
-  ConnectionRequest,
   ControllerApi,
   DeploymentFailure,
   PlatformRollbackCommand,
@@ -321,12 +322,7 @@ const rejected = (
     )
   );
 
-interface Refusal {
-  readonly code: string;
-  readonly error: string;
-  readonly reason?: string;
-  readonly status: number;
-}
+type Refusal = ReturnType<typeof errorStatus>["Type"];
 
 type Failed =
   | Refusal
@@ -467,14 +463,19 @@ export const createDeployer = (options: {
     )
   );
 
-  const readDeployments = Effect.fn("Deployment.readDeployments")(
-    function* readDeployments() {
-      const api = yield* controller;
+  const ask = Effect.fnUntraced(function* ask<A, E extends Failed, R>(
+    action: string,
+    call: (api: Effect.Success<typeof controller>) => Effect.Effect<A, E, R>
+  ) {
+    const api = yield* controller;
 
-      return yield* api.deployments
-        .list({ query: { include: "isolation,runs" } })
-        .pipe(Effect.catch(refused("Reading deployments")));
-    }
+    return yield* call(api).pipe(Effect.catch(refused(action)));
+  });
+
+  const readDeployments = Effect.fn("Deployment.readDeployments")(() =>
+    ask("Reading deployments", (api) =>
+      api.deployments.list({ query: { include: "isolation,runs" } })
+    )
   );
 
   const submit = Effect.fn("Deployment.submit")(function* submit(
@@ -503,108 +504,73 @@ export const createDeployer = (options: {
     ).pipe(Effect.catch(refused("Deployment")));
   });
 
-  const readUsers = Effect.fn("Deployment.readUsers")(function* readUsers() {
-    const api = yield* controller;
+  const readUsers = Effect.fn("Deployment.readUsers")(() =>
+    ask("Reading the users", (api) => api.accounts.listUsers())
+  );
 
-    return yield* api.accounts
-      .listUsers()
-      .pipe(Effect.catch(refused("Reading the users")));
-  });
+  const addUser = Effect.fn("Deployment.addUser")(
+    (name: string, admin: boolean) =>
+      ask(`Adding ${name}`, (api) =>
+        api.accounts.addUser({ payload: { admin, name } })
+      )
+  );
 
-  const addUser = Effect.fn("Deployment.addUser")(function* addUser(
-    name: string,
-    admin: boolean
-  ) {
-    const api = yield* controller;
+  const createToken = Effect.fn("Deployment.createToken")(
+    (name: string, user?: string) =>
+      ask(`Making token ${name}`, (api) =>
+        api.accounts.createToken({
+          payload: user === undefined ? { name } : { name, user },
+        })
+      )
+  );
 
-    return yield* api.accounts
-      .addUser({ payload: { admin, name } })
-      .pipe(Effect.catch(refused(`Adding ${name}`)));
-  });
-
-  const createToken = Effect.fn("Deployment.createToken")(function* createToken(
-    name: string,
-    user?: string
-  ) {
-    const api = yield* controller;
-
-    return yield* api.accounts
-      .createToken({ payload: user === undefined ? { name } : { name, user } })
-      .pipe(Effect.catch(refused(`Making token ${name}`)));
-  });
-
-  const revokeToken = Effect.fn("Deployment.revokeToken")(function* revokeToken(
-    user: string,
-    name: string
-  ) {
-    const api = yield* controller;
-
-    return yield* api.accounts
-      .revokeToken({ params: { name, user } })
-      .pipe(Effect.catch(refused(`Revoking ${user}/${name}`)));
-  });
+  const revokeToken = Effect.fn("Deployment.revokeToken")(
+    (user: string, name: string) =>
+      ask(`Revoking ${user}/${name}`, (api) =>
+        api.accounts.revokeToken({ params: { name, user } })
+      )
+  );
 
   const rotateSecret = Effect.fn("Deployment.rotateSecret")(
-    function* rotateSecret(name: string, value: Redacted.Redacted) {
-      const api = yield* controller;
-
-      return yield* api.accounts
-        .rotateSecret({ params: { name }, payload: Redacted.value(value) })
-        .pipe(Effect.catch(refused(`Rotating ${name}`)));
-    }
+    (name: string, value: Redacted.Redacted) =>
+      ask(`Rotating ${name}`, (api) =>
+        api.accounts.rotateSecret({
+          params: { name },
+          payload: Redacted.value(value),
+        })
+      )
   );
 
-  const readConnections = Effect.fn("Deployment.readConnections")(
-    function* readConnections() {
-      const api = yield* controller;
-
-      return yield* api.connections
-        .list()
-        .pipe(Effect.catch(refused("Reading connections")));
-    }
+  const readConnections = Effect.fn("Deployment.readConnections")(() =>
+    ask("Reading connections", (api) => api.connections.list())
   );
 
-  const connect = Effect.fn("Deployment.connect")(function* connect(
-    request: typeof ConnectionRequest.Type
-  ) {
-    const payload = yield* Schema.decodeEffect(ConnectionRequest)(request);
-    const api = yield* controller;
+  const connect = Effect.fn("Deployment.connect")(
+    (payload: typeof ConnectionRequest.Type) =>
+      ask(`Connecting ${payload.provider}`, (api) =>
+        api.connections.connect({ payload })
+      )
+  );
 
-    return yield* api.connections
-      .connect({ payload })
-      .pipe(Effect.catch(refused(`Connecting ${request.provider}`)));
-  });
-
-  const disconnect = Effect.fn("Deployment.disconnect")(function* disconnect(
-    connection: Pick<typeof ConnectionEntry.Type, "name" | "provider">
-  ) {
-    const api = yield* controller;
-
-    return yield* api.connections
-      .disconnect({
-        params: { name: connection.name, provider: connection.provider },
-      })
-      .pipe(Effect.catch(refused(`Disconnecting ${connection.provider}`)));
-  });
+  const disconnect = Effect.fn("Deployment.disconnect")(
+    ({
+      name,
+      provider,
+    }: Pick<typeof ConnectionEntry.Type, "name" | "provider">) =>
+      ask(`Disconnecting ${provider}`, (api) =>
+        api.connections.disconnect({ params: { name, provider } })
+      )
+  );
 
   const readDeployment = Effect.fn("Deployment.readDeployment")(
-    function* readDeployment(deploymentId: string) {
-      const api = yield* controller;
-
-      return yield* api.deployments
-        .get({ params: { deploymentId } })
-        .pipe(Effect.catch(refused(`Reading deployment ${deploymentId}`)));
-    }
+    (deploymentId: string) =>
+      ask(`Reading deployment ${deploymentId}`, (api) =>
+        api.deployments.get({ params: { deploymentId } })
+      )
   );
 
-  const readHistory = Effect.fn("Deployment.readHistory")(
-    function* readHistory() {
-      const api = yield* controller;
-
-      return yield* api.deployments
-        .history()
-        .pipe(Effect.catch(refused("Reading the deployment history")));
-    }
+  const readHistory = Effect.fn("Deployment.readHistory")(() =>
+    ask("Reading the deployment history", (api) => api.deployments.history())
   );
 
   const runs = instance.pipe(
@@ -679,37 +645,23 @@ export const createDeployer = (options: {
   );
 
   return {
-    addSource: Effect.fn("Deployment.addSource")(function* addSource(
-      payload: typeof GitHubSource.Type
-    ) {
-      const api = yield* controller;
-
-      return yield* api.deployments
-        .addSource({ payload })
-        .pipe(Effect.catch(refused("Adding source")));
-    }),
+    addSource: Effect.fn("Deployment.addSource")(
+      (payload: typeof GitHubSource.Type) =>
+        ask("Adding source", (api) => api.deployments.addSource({ payload }))
+    ),
     addUser,
-    checkUpdate: Effect.fn("Deployment.checkUpdate")(function* checkUpdate(
-      name: string
-    ) {
-      const api = yield* controller;
-
-      return yield* api.deployments
-        .checkUpdate({ params: { name } })
-        .pipe(Effect.catch(refused("Checking for updates")));
-    }),
+    checkUpdate: Effect.fn("Deployment.checkUpdate")((name: string) =>
+      ask("Checking for updates", (api) =>
+        api.deployments.checkUpdate({ params: { name } })
+      )
+    ),
     connect,
     createToken,
     disconnect,
-    install: Effect.fn("Deployment.install")(function* install(
-      payload: typeof InstallationRequest.Type
-    ) {
-      const api = yield* controller;
-
-      return yield* api.deployments
-        .install({ payload })
-        .pipe(Effect.catch(refused("Installing bundle")));
-    }),
+    install: Effect.fn("Deployment.install")(
+      (payload: typeof InstallationRequest.Type) =>
+        ask("Installing bundle", (api) => api.deployments.install({ payload }))
+    ),
     prepare,
     readConnections,
     readDeployment,
@@ -718,27 +670,20 @@ export const createDeployer = (options: {
     readItems,
     readResult,
     readUsers,
-    reconnectSource: Effect.fn("Deployment.reconnectSource")(
-      function* reconnectSource(name: string) {
-        const api = yield* controller;
-
-        return yield* api.deployments
-          .reconnectSource({ params: { name } })
-          .pipe(Effect.catch(refused("Reconnecting GitHub source")));
-      }
+    reconnectSource: Effect.fn("Deployment.reconnectSource")((name: string) =>
+      ask("Reconnecting GitHub source", (api) =>
+        api.deployments.reconnectSource({ params: { name } })
+      )
     ),
     revokeToken,
     rotateSecret,
     setUpdateToken: Effect.fn("Deployment.setUpdateToken")(
-      function* setUpdateToken(token: Redacted.Redacted | null) {
-        const api = yield* controller;
-
-        return yield* api.deployments
-          .setUpdateToken({
+      (token: Redacted.Redacted | null) =>
+        ask("Setting GitHub update token", (api) =>
+          api.deployments.setUpdateToken({
             payload: { token: token === null ? null : Redacted.value(token) },
           })
-          .pipe(Effect.catch(refused("Setting GitHub update token")));
-      }
+        )
     ),
     startRun,
     streamItems,

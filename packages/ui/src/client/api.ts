@@ -47,6 +47,17 @@ export const send = Effect.fnUntraced(function* send(
     .pipe(Effect.mapError(() => `Cannot reach ${connection.instance}`));
 });
 
+export const get = Effect.fnUntraced(function* get(
+  connection: typeof Connection.Type,
+  path: string
+) {
+  const response = yield* send(connection, HttpClientRequest.get(path));
+
+  return response.status === 200
+    ? response
+    : yield* Effect.fail(yield* reasonOfResponse(response));
+});
+
 export const readJson = <
   S extends Schema.Top & { readonly DecodingServices: never },
 >(
@@ -56,27 +67,13 @@ export const readJson = <
     connection: typeof Connection.Type,
     path: string
   ) {
-    const response = yield* send(connection, HttpClientRequest.get(path));
-
-    if (response.status !== 200) {
-      return yield* Effect.fail(yield* reasonOfResponse(response));
-    }
+    const response = yield* get(connection, path);
 
     return yield* response.json.pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(schema)),
       Effect.mapError(() => `${path} answered with an unreadable body`)
     );
   });
-
-export const fetching = <A, Args>(
-  fetch: (args: Args) => Effect.Effect<A, string, HttpClient.HttpClient>
-) =>
-  HttpClient.HttpClient.pipe(
-    Effect.map(
-      (http) => (args: Args) =>
-        fetch(args).pipe(Effect.provideService(HttpClient.HttpClient, http))
-    )
-  );
 
 export const enc = encodeURIComponent;
 

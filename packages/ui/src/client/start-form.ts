@@ -12,8 +12,8 @@ import { AppRoute } from "./routes.js";
 import {
   FieldRead,
   formFields,
+  parseJson,
   readField,
-  readJsonInput,
   textOf,
 } from "./schema-form.js";
 import type { FormField } from "./schema-form.js";
@@ -134,7 +134,7 @@ const collect = (
   model: typeof StartFormModel.Type
 ): { readonly input: Schema.Json } | { readonly problem: string } => {
   if (model.json !== null) {
-    return Option.match(readJsonInput(model.json), {
+    return Option.match(parseJson(model.json), {
       onNone: () => ({ problem: "The input is not valid JSON" }),
       onSome: (input) => ({ input }),
     });
@@ -217,7 +217,7 @@ export const StartForm = Html.component({
             : $.evolve({ failure: collected.problem });
         }
 
-        return Option.match(readJsonInput($.model.json), {
+        return Option.match(parseJson($.model.json), {
           onNone: () => $.evolve({ failure: "The input is not valid JSON" }),
           onSome: (input) =>
             $.evolve({

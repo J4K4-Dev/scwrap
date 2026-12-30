@@ -6,11 +6,9 @@ export const PageTitle = defineComponent({
     const { frontmatter } = useData();
 
     return () =>
-      frontmatter.value.title === undefined
-        ? null
-        : h("header", { class: "vp-doc scwrap-page-title" }, [
-            h("h1", frontmatter.value.title),
-            h("p", frontmatter.value.description),
-          ]);
+      h("header", { class: "vp-doc scwrap-page-title" }, [
+        h("h1", frontmatter.value.title),
+        h("p", frontmatter.value.description),
+      ]);
   },
 });

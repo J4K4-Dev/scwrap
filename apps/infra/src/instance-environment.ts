@@ -89,7 +89,7 @@ const list = Effect.fn("InstanceEnvironment.list")(function* list(
   )).result.map(({ id }) => id);
 });
 
-export const cloudflareAccount = Effect.fn("InstanceEnvironment.account")(
+const cloudflareAccount = Effect.fn("InstanceEnvironment.account")(
   function* account(token: Redacted.Redacted) {
     const accounts = yield* list(token, "/accounts?per_page=50");
 
@@ -103,31 +103,33 @@ export const cloudflareAccount = Effect.fn("InstanceEnvironment.account")(
   }
 );
 
-export const cloudflareZone = Effect.fn("InstanceEnvironment.zone")(
-  function* zone(token: Redacted.Redacted, accountId: string, url: string) {
-    const labels = URL.canParse(url) ? new URL(url).hostname.split(".") : [];
+const cloudflareZone = Effect.fn("InstanceEnvironment.zone")(function* zone(
+  token: Redacted.Redacted,
+  accountId: string,
+  url: string
+) {
+  const labels = URL.canParse(url) ? new URL(url).hostname.split(".") : [];
 
-    for (let start = 0; start < labels.length - 1; start += 1) {
-      const name = labels.slice(start).join(".");
+  for (let start = 0; start < labels.length - 1; start += 1) {
+    const name = labels.slice(start).join(".");
 
-      const [found] = yield* list(
-        token,
-        `/zones?name=${encodeURIComponent(name)}&account.id=${encodeURIComponent(accountId)}`
-      );
+    const [found] = yield* list(
+      token,
+      `/zones?name=${encodeURIComponent(name)}&account.id=${encodeURIComponent(accountId)}`
+    );
 
-      if (found !== undefined) {
-        return found;
-      }
+    if (found !== undefined) {
+      return found;
     }
-
-    return yield* new InstanceEnvironmentError({
-      message: `No zone of account ${accountId} holds the hostname of SCWRAP_INSTANCE_URL. Add the domain to the account, give CLOUDFLARE_API_TOKEN Zone Read, or set SCWRAP_INSTANCE_ZONE_ID.`,
-    });
   }
-);
+
+  return yield* new InstanceEnvironmentError({
+    message: `No zone of account ${accountId} holds the hostname of SCWRAP_INSTANCE_URL. Add the domain to the account, give CLOUDFLARE_API_TOKEN Zone Read, or set SCWRAP_INSTANCE_ZONE_ID.`,
+  });
+});
 
 export const cloudflareIds = Effect.fn("InstanceEnvironment.ids")(function* ids(
-  environment: Readonly<Record<string, string>>
+  environment: Readonly<Record<string, string | undefined>>
 ) {
   const token = Redacted.make(environment.CLOUDFLARE_API_TOKEN ?? "");
 

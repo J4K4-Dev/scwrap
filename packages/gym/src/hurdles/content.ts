@@ -2,7 +2,7 @@ import { HttpServerResponse } from "effect/http";
 
 import { fonts, scanJpeg, tablePng } from "../assets.js";
 import { hurdle } from "../hurdle.js";
-import { escape, euro, html, route } from "../page.js";
+import { escape, euro, html, productTable, route } from "../page.js";
 import { productsIn } from "../product.js";
 import type { ProductType } from "../product.js";
 
@@ -32,12 +32,7 @@ const fontSwap = (variant: "a" | "b") => {
         "/": () =>
           html(
             "Tee",
-            `<table id="products"><thead><tr><th>ID</th><th>Artikel</th><th>Kategorie</th><th>Preis</th><th>Stand</th></tr></thead><tbody>${tea
-              .map(
-                (product) =>
-                  `<tr data-id="${product.id}"><td class="id">${product.id}</td><td class="name">${escape(product.name)}</td><td class="category">${product.category}</td><td class="price">${encoded(euro(product.price))}</td><td class="date">${product.date}</td></tr>`
-              )
-              .join("")}</tbody></table>`,
+            productTable(tea).replaceAll(/(?<=class="price">)[^<]+/gu, encoded),
             {
               head: `<style>@font-face{font-family:Preis;src:url(${request.base}/font.woff) format("woff")}.price{font-family:Preis}</style>`,
             }

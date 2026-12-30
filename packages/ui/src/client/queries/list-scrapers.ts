@@ -3,7 +3,7 @@ import { Query } from "@effect/ui";
 import { ScraperCatalog } from "@scwrap/client/protocol";
 import { Schema } from "effect";
 
-import { Connection, fetching, readJson } from "../api.js";
+import { Connection, readJson } from "../api.js";
 
 export class ListScrapers extends Query.Service<ListScrapers>()(
   "scwrap/ListScrapers",
@@ -14,9 +14,7 @@ export class ListScrapers extends Query.Service<ListScrapers>()(
     success: ScraperCatalog,
   }
 ) {
-  static readonly layer = this.toLayer(
-    fetching((connection: typeof Connection.Type) =>
-      readJson(ScraperCatalog)(connection, "/scrapers")
-    )
+  static readonly layer = this.toLayer((connection) =>
+    readJson(ScraperCatalog)(connection, "/scrapers")
   );
 }

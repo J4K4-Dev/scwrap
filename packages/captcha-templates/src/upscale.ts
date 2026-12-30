@@ -1,5 +1,5 @@
 import { CaptchaUnreadable, TextCaptcha } from "@scwrap/domain";
-import { Effect } from "effect";
+import { Effect, Struct } from "effect";
 import jpeg from "jpeg-js";
 
 import { encodeRgbPng } from "./png.js";
@@ -99,12 +99,7 @@ export const upscaleCaptcha =
       Effect.map(
         (png) =>
           new TextCaptcha({
-            ...(captcha.alphabet === undefined
-              ? undefined
-              : { alphabet: captcha.alphabet }),
-            ...(captcha.length === undefined
-              ? undefined
-              : { length: captcha.length }),
+            ...Struct.pick(captcha, ["alphabet", "length"]),
             image: png,
             mediaType: "image/png",
           })

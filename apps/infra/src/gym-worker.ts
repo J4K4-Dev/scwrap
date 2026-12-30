@@ -24,8 +24,8 @@ export interface GymEnv {
     };
   };
   readonly GYM_MODE: string;
-  readonly TURNSTILE_SITE_KEY?: string;
-  readonly TURNSTILE_SECRET?: string;
+  readonly TURNSTILE_SITE_KEY: string;
+  readonly TURNSTILE_SECRET: string;
 }
 
 const SavedRun = Schema.fromJsonString(RunRecord);
@@ -62,17 +62,12 @@ const handlerFor = (state: GymState, env: GymEnv) => {
     )
   );
 
-  const turnstile =
-    env.TURNSTILE_SITE_KEY === undefined || env.TURNSTILE_SECRET === undefined
-      ? undefined
-      : cloudflareTurnstile(
-          env.TURNSTILE_SITE_KEY,
-          Redacted.make(env.TURNSTILE_SECRET)
-        );
-
   const app = gymHandler({
     mode: env.GYM_MODE === "cloudflare" ? "cloudflare" : "simulated",
-    turnstile,
+    turnstile: cloudflareTurnstile(
+      env.TURNSTILE_SITE_KEY,
+      Redacted.make(env.TURNSTILE_SECRET)
+    ),
   });
 
   return HttpEffect.toWebHandlerLayer(app, Layer.unwrap(persistence)).handler;

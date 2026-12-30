@@ -7,8 +7,6 @@ const repositoryUrl = "https://github.com/J4K4-Dev/scwrap";
 
 const docsDirectory = "docs/";
 
-const mermaidClickPattern = /(?<=click\s+\S+\s+")[^"]+(?=")/gu;
-
 const repositoryRoot = new URL("file:///repository/");
 
 const isDocsPage = (docsPath: string) =>
@@ -69,12 +67,6 @@ export const repositoryLinks = (docsRoot: string) => (md: MarkdownRenderer) => {
       if (token.type === "heading_open" && token.tag === "h1") {
         throw new Error(
           `docs/${pagePath}: use frontmatter title for the page heading, not an H1.`
-        );
-      }
-
-      if (token.type === "fence" && token.info.trim() === "mermaid") {
-        token.content = token.content.replaceAll(mermaidClickPattern, (href) =>
-          resolveRepositoryHref(href, pagePath, repositoryDirectory)
         );
       }
 

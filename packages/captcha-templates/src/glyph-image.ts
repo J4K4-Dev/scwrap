@@ -25,35 +25,6 @@ const glyphWidth = (glyph: Glyph) => glyph.x1 - glyph.x0 + 1;
 
 const glyphCentre = (glyph: Glyph) => (glyph.x0 + glyph.x1) / 2;
 
-const firstIndexBy = (
-  glyphs: readonly Glyph[],
-  better: (candidate: Glyph, best: Glyph) => boolean
-) => {
-  let bestIndex = 0;
-
-  for (const [index, glyph] of glyphs.entries()) {
-    const best = glyphs[bestIndex];
-
-    if (best !== undefined && better(glyph, best)) {
-      bestIndex = index;
-    }
-  }
-
-  return bestIndex;
-};
-
-const smallestIndex = (glyphs: readonly Glyph[]) =>
-  firstIndexBy(
-    glyphs,
-    (candidate, best) => candidate.pixels.length < best.pixels.length
-  );
-
-const widestIndex = (glyphs: readonly Glyph[]) =>
-  firstIndexBy(
-    glyphs,
-    (candidate, best) => glyphWidth(candidate) > glyphWidth(best)
-  );
-
 export const glyphReader = (settings: GlyphSettings) => {
   const {
     darkLuminance,
@@ -235,7 +206,8 @@ export const glyphReader = (settings: GlyphSettings) => {
   };
 
   const dropOrMergeSmallest = (glyphs: readonly Glyph[]): Glyph[] => {
-    const index = smallestIndex(glyphs);
+    const sizes = glyphs.map((glyph) => glyph.pixels.length);
+    const index = sizes.indexOf(Math.min(...sizes));
     const glyph = glyphs[index];
     const previous = glyphs[index - 1];
     const next = glyphs[index + 1];
@@ -290,7 +262,8 @@ export const glyphReader = (settings: GlyphSettings) => {
     }
 
     while (glyphs.length > 0 && glyphs.length < glyphsPerCaptcha) {
-      const index = widestIndex(glyphs);
+      const widths = glyphs.map(glyphWidth);
+      const index = widths.indexOf(Math.max(...widths));
       const widest = glyphs[index];
 
       if (widest === undefined || glyphWidth(widest) < 16) {

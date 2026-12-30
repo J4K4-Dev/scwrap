@@ -171,6 +171,14 @@ export const deploymentCloud = Effect.fn("deploymentCloud")(
         )
       );
 
+    const uploadVersion = (form: FormData) =>
+      json(
+        HttpClientRequest.post(`${base}/versions?bindings_inherit=strict`).pipe(
+          HttpClientRequest.bodyFormData(form)
+        ),
+        VersionResult
+      ).pipe(Effect.map(({ result }) => result.id));
+
     const cloud: DeploymentCloud = {
       activate: (versionId, codeUpdate) =>
         request(
@@ -254,16 +262,7 @@ export const deploymentCloud = Effect.fn("deploymentCloud")(
           Effect.asVoid
         ),
       upload: (platform, modules, tag) =>
-        json(
-          HttpClientRequest.post(
-            `${base}/versions?bindings_inherit=strict`
-          ).pipe(
-            HttpClientRequest.bodyFormData(
-              workerMultipart(platform, modules, tag)
-            )
-          ),
-          VersionResult
-        ).pipe(Effect.map(({ result }) => result.id)),
+        uploadVersion(workerMultipart(platform, modules, tag)),
       uploadSecret: (platform, modules, tag, name, value) =>
         Effect.gen(function* uploadSecret() {
           const bindings = yield* bindingsOf(platform);
@@ -279,23 +278,14 @@ export const deploymentCloud = Effect.fn("deploymentCloud")(
             )
             .map((secret) => secret.name);
 
-          const version = yield* json(
-            HttpClientRequest.post(
-              `${base}/versions?bindings_inherit=strict`
-            ).pipe(
-              HttpClientRequest.bodyFormData(
-                workerMultipart(platform, modules, tag, undefined, undefined, {
-                  bindings,
-                  inherited,
-                  name,
-                  value,
-                })
-              )
-            ),
-            VersionResult
+          return yield* uploadVersion(
+            workerMultipart(platform, modules, tag, undefined, undefined, {
+              bindings,
+              inherited,
+              name,
+              value,
+            })
           );
-
-          return version.result.id;
         }),
     };
 

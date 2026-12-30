@@ -68,30 +68,22 @@ export const accessTokens = (
       ];
 };
 
-export const isAdmin = (token: AccessToken) => token.admin;
-
-const bearerDigest = Effect.fnUntraced(function* bearerDigest(
-  authorization: string | null | undefined
-) {
-  if (authorization?.startsWith("Bearer ") !== true) {
-    return Option.none<string>();
-  }
-
-  return Option.some(
-    yield* digest(authorization.slice("Bearer ".length)).pipe(Effect.orDie)
-  );
-});
-
 export const authorizedToken = Effect.fnUntraced(function* authorizedToken(
   request: Request,
   tokens: readonly AccessToken[]
 ) {
-  const supplied = yield* bearerDigest(request.headers.get("authorization"));
+  const authorization = request.headers.get("authorization") ?? "";
 
-  const token = supplied.pipe(
-    Option.flatMap((sha256) =>
-      Option.fromNullishOr(tokens.find((entry) => entry.sha256 === sha256))
-    )
+  if (!authorization.startsWith("Bearer ")) {
+    return Option.none<AccessToken>();
+  }
+
+  const sha256 = yield* digest(authorization.slice("Bearer ".length)).pipe(
+    Effect.orDie
+  );
+
+  const token = Option.fromNullishOr(
+    tokens.find((entry) => entry.sha256 === sha256)
   );
 
   if (Option.isSome(token)) {

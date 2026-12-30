@@ -1,4 +1,4 @@
-import { RequestLimitExceeded, RunTimeout, SchemaDrift } from "@scwrap/domain";
+import { RunTimeout, SchemaDrift } from "@scwrap/domain";
 import type { Tracer } from "effect";
 import {
   Cause,
@@ -40,6 +40,7 @@ import {
 import type { ReleaseSandbox } from "./release-contract.js";
 import type { TraceMetadata } from "./run-trace.js";
 import { describeFailure, encodedFailure } from "./runner-protocol.js";
+import { initialRecord } from "./runtime.js";
 import type {
   InstalledRelease,
   ResultBucket,
@@ -87,9 +88,7 @@ const BrowserSessions = Schema.Array(
     connection: Schema.optionalKey(Schema.String),
     expiresAt: Schema.Finite,
     id: Schema.String,
-    stopAttempts: Schema.Int.pipe(
-      Schema.withDecodingDefaultKey(Effect.succeed(0))
-    ),
+    stopAttempts: Schema.Int,
   })
 );
 
@@ -128,9 +127,7 @@ export interface RunOwnerEnvironment extends SettingsEnvironment {
     id: string,
     connection: string | undefined
   ) => Effect.Effect<void, CredentialsRefused>;
-  readonly sandboxFor?:
-    | ((release: InstalledRelease) => () => ReleaseSandbox)
-    | undefined;
+  readonly sandboxFor: (release: InstalledRelease) => () => ReleaseSandbox;
 }
 
 const newestFirst = 9_999_999_999_999;
@@ -312,22 +309,6 @@ const endAttributes = <A, E>(
       };
 };
 
-const initialRecord = (run: typeof RunStart.Type, revision: string) => ({
-  count: 0,
-  digest: run.digest,
-  endedAt: null,
-  error: null,
-  implementationDigest: run.digest,
-  input: run.input,
-  resultId: run.resultId,
-  revision,
-  scraper: run.scraper,
-  startedAt: run.startedAt,
-  status: "running" as const,
-  tokenName: run.tokenName,
-  ...Struct.pick(run, ["deploymentId", "traceId", "traceUrl"]),
-});
-
 const execute = Effect.fn("Runtime.run")(function* execute(
   spec: InstalledRelease,
   run: typeof RunStart.Type,
@@ -339,20 +320,16 @@ const execute = Effect.fn("Runtime.run")(function* execute(
 
   const { resultId } = run;
 
-  const sandbox = env.sandboxFor?.(spec);
+  const sandbox = env.sandboxFor(spec);
 
   const limit = runLimitMillis(
-    sandbox === undefined
-      ? undefined
-      : yield* Effect.tryPromise(
-          // oxlint-disable-next-line typescript/promise-function-async -- maxRunDuration is the sandbox's RPC method, a Promise boundary.
-          () => sandbox().maxRunDuration()
-        ).pipe(
-          Effect.flatMap(
-            Schema.decodeUnknownEffect(Schema.NullOr(Schema.Finite))
-          ),
-          Effect.orElseSucceed(() => null)
-        )
+    yield* Effect.tryPromise(
+      // oxlint-disable-next-line typescript/promise-function-async -- maxRunDuration is the sandbox's RPC method, a Promise boundary.
+      () => sandbox().maxRunDuration()
+    ).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.NullOr(Schema.Finite))),
+      Effect.orElseSucceed(() => null)
+    )
   );
 
   yield* Effect.annotateCurrentSpan({
@@ -367,47 +344,39 @@ const execute = Effect.fn("Runtime.run")(function* execute(
 
   const initial = initialRecord(run, spec.identity.revision);
 
-  const errorSchema = Schema.Union([
-    RunTimeout,
-    RequestLimitExceeded,
-    SchemaDrift,
-    Schema.Json,
-  ]);
+  const errorSchema = Schema.Union([RunTimeout, SchemaDrift, Schema.Json]);
 
   const summary = yield* Ref.make<typeof TraceMetadata.Type>({});
 
-  const stream =
-    sandbox === undefined
-      ? Stream.die("This instance runs no sandboxes")
-      : Stream.unwrap(
-          scraperSettings(env, spec.identity.id).pipe(
-            Effect.mapError(
-              () =>
-                new RunOwnerFailure({
-                  reason:
-                    env.SCRAPER_SETTINGS === undefined
-                      ? "RELEASE_ENV is not a JSON object of strings"
-                      : "SCRAPER_SETTINGS is not a JSON object from Scraper IDs to objects of strings",
-                })
-            ),
-            Effect.map((settings) =>
-              sandboxItems(
-                sandbox,
-                run.input,
-                {
-                  deployedBy: spec.deployedBy ?? null,
-                  runId: resultId,
-                  settings,
-                  // oxlint-disable-next-line typescript/promise-function-async -- The sandbox awaits this over RPC; it settles when a deploy asks the Run to stop.
-                  stopRequested: () =>
-                    Effect.runPromiseWith(services)(Effect.asVoid(stopRequest)),
-                  tokenName: run.tokenName,
-                },
-                summary
-              )
-            )
-          )
-        );
+  const stream = Stream.unwrap(
+    scraperSettings(env, spec.identity.id).pipe(
+      Effect.mapError(
+        () =>
+          new RunOwnerFailure({
+            reason:
+              env.SCRAPER_SETTINGS === undefined
+                ? "RELEASE_ENV is not a JSON object of strings"
+                : "SCRAPER_SETTINGS is not a JSON object from Scraper IDs to objects of strings",
+          })
+      ),
+      Effect.map((settings) =>
+        sandboxItems(
+          sandbox,
+          run.input,
+          {
+            deployedBy: spec.deployedBy ?? null,
+            runId: resultId,
+            settings,
+            // oxlint-disable-next-line typescript/promise-function-async -- The sandbox awaits this over RPC; it settles when a deploy asks the Run to stop.
+            stopRequested: () =>
+              Effect.runPromiseWith(services)(Effect.asVoid(stopRequest)),
+            tokenName: run.tokenName,
+          },
+          summary
+        )
+      )
+    )
+  );
 
   const storing = yield* Ref.make<StoreState>({
     buffer: [],

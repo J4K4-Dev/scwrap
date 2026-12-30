@@ -4,7 +4,7 @@ import { ResultRecord } from "@scwrap/client/protocol";
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
-import { Connection, enc, fetching, readJson } from "../api.js";
+import { Connection, enc, readJson } from "../api.js";
 
 export class GetRun extends Query.Service<GetRun>()("scwrap/GetRun", {
   args: { ...Connection.fields, resultId: Schema.String },
@@ -16,13 +16,7 @@ export class GetRun extends Query.Service<GetRun>()("scwrap/GetRun", {
   staleTime: "2 seconds",
   success: ResultRecord,
 }) {
-  static readonly layer = this.toLayer(
-    fetching(
-      ({
-        resultId,
-        ...connection
-      }: typeof Connection.Type & { readonly resultId: string }) =>
-        readJson(ResultRecord)(connection, `/results/${enc(resultId)}`)
-    )
+  static readonly layer = this.toLayer(({ resultId, ...connection }) =>
+    readJson(ResultRecord)(connection, `/results/${enc(resultId)}`)
   );
 }

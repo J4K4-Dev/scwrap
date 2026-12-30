@@ -2,8 +2,6 @@ import { NodeServices } from "@effect/platform-node";
 import { buildSharedModule, sharedImports } from "@scwrap/deploy/client";
 import { digest as textDigest } from "@scwrap/deploy/protocol";
 import { Effect, Path, Schema } from "effect";
-import { Digest } from "effect/crypto";
-import { Hex } from "effect/encoding";
 import { build } from "esbuild";
 import type { BuildOptions } from "esbuild";
 
@@ -59,13 +57,6 @@ export const buildPlatform = Effect.fn("Platform.build")(
       },
     });
 
-    const relayDigest = Hex.encode(
-      yield* (yield* Digest.Digest).digest(
-        Digest.sha256,
-        new TextEncoder().encode(relay)
-      )
-    );
-
     const shared = yield* buildSharedModule();
 
     const sandbox = yield* bundle({
@@ -81,7 +72,7 @@ export const buildPlatform = Effect.fn("Platform.build")(
 
     const main = yield* bundle({
       define: {
-        __PROXY_RELAY_DIGEST__: JSON.stringify(relayDigest),
+        __PROXY_RELAY_DIGEST__: JSON.stringify(yield* textDigest(relay)),
         __PROXY_RELAY_SOURCE__: JSON.stringify(relay),
         __SANDBOX_DIGEST__: JSON.stringify(yield* textDigest(sandbox)),
         __SANDBOX_SOURCE__: JSON.stringify(sandbox),
@@ -132,14 +123,7 @@ export const buildController = Effect.fn("Controller.build")(
       },
     });
 
-    const digest = Hex.encode(
-      yield* (yield* Digest.Digest).digest(
-        Digest.sha256,
-        new TextEncoder().encode(content)
-      )
-    );
-
-    return { content, digest };
+    return { content, digest: yield* textDigest(content) };
   },
   Effect.provide(NodeServices.layer),
   Effect.mapError((cause) => new PlatformBuildError({ cause }))

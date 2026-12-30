@@ -2,15 +2,7 @@ import { deepEqual, isResolved } from "alchemy/Diff";
 import type { Diff } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import {
-  Config,
-  Effect,
-  Option,
-  Redacted,
-  Schedule,
-  Schema,
-  Struct,
-} from "effect";
+import { Config, Effect, Redacted, Schedule, Schema, Struct } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
 import {
@@ -350,9 +342,7 @@ export const instanceControllerProvider = (source: PlatformSource) =>
         `${script(output.workerName)}/settings`
       );
 
-      return response.status === 404
-        ? Option.getOrUndefined(Option.none<ControllerProps>())
-        : output;
+      return response.status === 404 ? undefined : output;
     }),
     reconcile: Effect.fn("InstanceController.reconcile")(function* reconcile({
       news,

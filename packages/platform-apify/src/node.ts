@@ -1,10 +1,18 @@
 import { NodeHttpClient } from "@effect/platform-node";
-import { Effect, Redacted } from "effect";
+import { ProxiedHttpClient } from "@scwrap/domain";
+import type { ProxyRoute } from "@scwrap/domain";
+import { Effect, Layer, Redacted } from "effect";
+import { HttpClient } from "effect/http";
 
-import { apifyProxyVia } from "./proxy.js";
+import { apifyProxyEndpoint } from "./proxy.js";
 
-export const apifyProxy = apifyProxyVia(
-  Effect.fnUntraced(function* nodeClient({ password, server, username }) {
+export const apifyProxy = Layer.succeed(ProxiedHttpClient, {
+  provider: "apify-proxy",
+  route: Effect.fn("ApifyProxy.route")(function* route(proxyRoute: ProxyRoute) {
+    const { egress, password, server, username } = yield* apifyProxyEndpoint(
+      proxyRoute
+    ).pipe(Effect.orDie);
+
     const proxy = new URL(server);
     proxy.username = username;
     proxy.password = Redacted.value(password);
@@ -13,8 +21,12 @@ export const apifyProxy = apifyProxyVia(
       proxyEnv: { HTTPS_PROXY: proxy.href, HTTP_PROXY: proxy.href },
     });
 
-    return yield* NodeHttpClient.makeNodeHttp.pipe(
+    const client = yield* NodeHttpClient.makeNodeHttp.pipe(
       Effect.provideService(NodeHttpClient.HttpAgent, agent)
     );
-  })
-);
+
+    return HttpClient.transform(client, (response) =>
+      Effect.andThen(Effect.annotateCurrentSpan(egress), response)
+    );
+  }),
+});

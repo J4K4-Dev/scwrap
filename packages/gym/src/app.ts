@@ -39,12 +39,10 @@ export const StartedRun = Schema.Struct({
 });
 
 const originOf = (request: HttpServerRequest.HttpServerRequest) =>
-  Effect.succeed(
-    Option.match(HttpServerRequest.toURL(request), {
-      onNone: () => `http://${request.headers.host ?? "localhost"}`,
-      onSome: (url) => url.origin,
-    })
-  );
+  Option.match(HttpServerRequest.toURL(request), {
+    onNone: () => `http://${request.headers.host ?? "localhost"}`,
+    onSome: (url) => url.origin,
+  });
 
 const defaultTask = "Read every product on the page, following its pages.";
 
@@ -132,7 +130,7 @@ export const gymHandler = (options: GymOptions = {}) => {
 
   const start = Effect.gen(function* start() {
     const request = yield* HttpServerRequest.HttpServerRequest;
-    const origin = yield* originOf(request);
+    const origin = originOf(request);
 
     const selection = yield* HttpServerRequest.schemaBodyJson(Selection).pipe(
       Effect.option
@@ -207,7 +205,7 @@ export const gymHandler = (options: GymOptions = {}) => {
     Effect.gen(function* answerHurdle() {
       const incoming = yield* HttpServerRequest.HttpServerRequest;
       const store = yield* GymStore;
-      const origin = yield* originOf(incoming);
+      const origin = originOf(incoming);
       const url = new URL(incoming.url, origin);
       const now = yield* Clock.currentTimeMillis;
 
@@ -225,7 +223,7 @@ export const gymHandler = (options: GymOptions = {}) => {
         history: run.visits.filter((visit) => visit.hurdle === hurdle.id),
         method: incoming.method,
         now,
-        path: rest === "" ? "/" : rest,
+        path: rest,
         turnstile,
         url,
       };
@@ -254,18 +252,7 @@ export const gymHandler = (options: GymOptions = {}) => {
 
   const hurdleList = json(
     Schema.Array(HurdleInfo),
-    hurdles.map(
-      ({ budget, family, id, layer, passes, requires, technique, title }) => ({
-        budget,
-        family,
-        id,
-        layer,
-        passes,
-        requires: requires ?? null,
-        technique,
-        title,
-      })
-    )
+    hurdles.map((hurdle) => ({ ...hurdle, requires: hurdle.requires ?? null }))
   );
 
   const dashboardPage = GymStore.use((store) => store.recent).pipe(
@@ -328,10 +315,6 @@ export const gymHandler = (options: GymOptions = {}) => {
       run === undefined ||
       !run.hurdles.includes(hurdle.id)
       ? HttpServerResponse.text("Not found", { status: 404 })
-      : yield* serveHurdle(
-          hurdle,
-          run,
-          `/${segments.slice(2).join("/")}`.replace(/^\/$/u, "")
-        );
+      : yield* serveHurdle(hurdle, run, `/${segments.slice(2).join("/")}`);
   });
 };

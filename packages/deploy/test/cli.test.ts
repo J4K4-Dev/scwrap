@@ -19,7 +19,7 @@ import type { HttpClientRequest } from "effect/http";
 import { build } from "esbuild";
 
 import { advancedThroughSleeps } from "../../domain/test/clock.js";
-import { buildBundleWithSourceMaps } from "../src/bundle.js";
+import { buildBundle } from "../src/bundle.js";
 import { command } from "../src/cli.js";
 import { buildSharedModule, createDeployer, prepare } from "../src/client.js";
 import { InstallationRequest, sharedImportsOf } from "../src/protocol.js";
@@ -650,8 +650,7 @@ it.effect(
         `import worker from "./worker.ts"; export const news = { _tag: "Collection", name: "news", children: [worker] };`
       );
 
-      const { package: pkg, sourceMaps } =
-        yield* buildBundleWithSourceMaps(entry);
+      const { package: pkg, sourceMaps } = yield* buildBundle(entry, true);
 
       yield* fs.writeFileString(file, JSON.stringify(pkg));
       yield* fs.writeFileString(`${file}.map`, JSON.stringify(sourceMaps));

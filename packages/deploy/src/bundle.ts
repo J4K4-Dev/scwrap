@@ -47,8 +47,8 @@ const load = (url: string) =>
     Effect.mapError(failure)
   );
 
-const buildCollections = Effect.fn("Deployment.buildBundle")(
-  function* buildCollections(entry: string, withMaps: boolean) {
+export const buildBundle = Effect.fn("Deployment.buildBundle")(
+  function* buildBundle(entry: string, withMaps: boolean) {
     const path = yield* Path.Path;
     const root = withMaps ? path.dirname(path.resolve(entry)) : undefined;
 
@@ -151,9 +151,3 @@ const buildCollections = Effect.fn("Deployment.buildBundle")(
     return { package: pkg, sourceMaps: { releases, version: 1 as const } };
   }
 );
-
-export const buildBundle = (entry: string) =>
-  buildCollections(entry, false).pipe(Effect.map((result) => result.package));
-
-export const buildBundleWithSourceMaps = (entry: string) =>
-  buildCollections(entry, true);

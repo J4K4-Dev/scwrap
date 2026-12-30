@@ -70,35 +70,6 @@ const characterDecisions = (length: number, letters: readonly string[]) => {
   });
 };
 
-const readingFrom = (
-  answers: Readonly<Record<string, Decision.ClassifyAnswer<string>>>,
-  length: number,
-  solver: string
-): Effect.Effect<TextCaptchaReadingType, CaptchaUnreadable> => {
-  const characters = Array.from(
-    { length },
-    (_, index) => answers[positionKey(index)]
-  ).filter((answer) => answer !== undefined);
-
-  return characters.length < length
-    ? Effect.fail(
-        new CaptchaUnreadable({
-          reason: `the decision model answered ${characters.length} of ${length} characters`,
-          solver,
-        })
-      )
-    : Effect.succeed({
-        confidence: Math.min(
-          ...characters.map(
-            ({ confidence, label, probabilities }) =>
-              confidence ?? probabilities[label] ?? 0
-          )
-        ),
-        solver,
-        text: characters.map(({ label }) => label).join(""),
-      });
-};
-
 export class TextCaptchaSolver extends Context.Service<
   TextCaptchaSolver,
   {
@@ -152,11 +123,30 @@ export class TextCaptchaSolver extends Context.Service<
               )
             );
 
-          const reading = yield* readingFrom(
-            response.answers,
-            captcha.length,
-            solver
-          );
+          const { length } = captcha;
+
+          const characters = Array.from(
+            { length },
+            (_, index) => response.answers[positionKey(index)]
+          ).filter((answer) => answer !== undefined);
+
+          if (characters.length < length) {
+            return yield* new CaptchaUnreadable({
+              reason: `the decision model answered ${characters.length} of ${length} characters`,
+              solver,
+            });
+          }
+
+          const reading: TextCaptchaReadingType = {
+            confidence: Math.min(
+              ...characters.map(
+                ({ confidence, label, probabilities }) =>
+                  confidence ?? probabilities[label] ?? 0
+              )
+            ),
+            solver,
+            text: characters.map(({ label }) => label).join(""),
+          };
 
           yield* Effect.annotateCurrentSpan({
             "captcha.confidence": reading.confidence,

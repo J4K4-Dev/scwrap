@@ -1,15 +1,11 @@
 import { NodeServices } from "@effect/platform-node";
+import { PlatformRelease } from "@scwrap/deploy/protocol";
 import { Effect, FileSystem, Path, Schema } from "effect";
 import type { Digest } from "effect/crypto";
 
-const Module = Schema.Struct({ content: Schema.String, name: Schema.String });
-
 const Prebuilt = Schema.Struct({
   controller: Schema.Struct({ content: Schema.String, digest: Schema.String }),
-  platform: Schema.Struct({
-    metadata: Schema.Record(Schema.String, Schema.Json),
-    modules: Schema.Array(Module),
-  }),
+  platform: PlatformRelease,
 });
 
 type PlatformBundle = typeof Prebuilt.Type;

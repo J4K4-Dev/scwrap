@@ -40,8 +40,6 @@ export const rotate = (canvas: Float32Array, degrees: number) => {
   return rotated;
 };
 
-const kernel = [0.25, 0.5, 0.25] as const;
-
 const blurPass = (canvas: Float32Array, horizontal: boolean) => {
   const blurred = new Float32Array(glyphCanvas * glyphCanvas);
 
@@ -50,9 +48,9 @@ const blurPass = (canvas: Float32Array, horizontal: boolean) => {
       let sum = 0;
 
       for (const [offset, weight] of [
-        [-1, kernel[0]],
-        [0, kernel[1]],
-        [1, kernel[2]],
+        [-1, 0.25],
+        [0, 0.5],
+        [1, 0.25],
       ] as const) {
         const sampleX = horizontal ? x + offset : x;
         const sampleY = horizontal ? y : y + offset;

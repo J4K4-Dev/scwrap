@@ -3,7 +3,7 @@ import { expect, it } from "@effect/vitest";
 import { Effect, FileSystem, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { buildBundle, buildBundleWithSourceMaps } from "../src/bundle.js";
+import { buildBundle } from "../src/bundle.js";
 import { digest } from "../src/protocol.js";
 
 const decode = Schema.decodeEffect(
@@ -68,8 +68,8 @@ export default { id: "item", module: import.meta.url, revision: "v1", stream };
         })
       );
       yield* fs.writeFileString(`${root}/worker.ts`, worker);
-      const plain = yield* buildBundle(entry);
-      const first = yield* buildBundleWithSourceMaps(entry);
+      const { package: plain } = yield* buildBundle(entry, false);
+      const first = yield* buildBundle(entry, true);
       expect(first.package).toEqual(plain);
       const [bundle] = plain.bundles;
       const [release] = first.sourceMaps.releases;
@@ -127,7 +127,7 @@ export default { id: "item", module: import.meta.url, revision: "v1", stream };
       expect(output).toContain("vendor-onlyoutside-onlyunsafe-only");
       expect(output).toContain("worker.ts:5:9");
       yield* fs.writeFileString(`${root}/worker.ts`, `// moved\n${worker}`);
-      const second = yield* buildBundleWithSourceMaps(entry);
+      const second = yield* buildBundle(entry, true);
       expect(second.package).toEqual(plain);
       const [updated] = second.sourceMaps.releases;
 

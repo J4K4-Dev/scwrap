@@ -45,7 +45,7 @@ it.effect(
         'export { news as alias, empty } from "./collections.ts";'
       );
 
-      const pkg = yield* buildBundle(`${dir}/index.ts`);
+      const { package: pkg } = yield* buildBundle(`${dir}/index.ts`, false);
 
       const decoded = yield* Schema.decodeEffect(
         Schema.fromJsonString(BundlePackage)
@@ -91,7 +91,7 @@ it.effect("rejects invalid trees before writing a package", () =>
         export const c = { _tag: 'Collection', name: 'news', children: ${children} };
       `
       );
-      expect(yield* Effect.isFailure(buildBundle(entry))).toBe(true);
+      expect(yield* Effect.isFailure(buildBundle(entry, false))).toBe(true);
     }
   }).pipe(Effect.provide(NodeServices.layer))
 );

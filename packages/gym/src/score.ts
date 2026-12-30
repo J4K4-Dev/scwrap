@@ -109,12 +109,6 @@ export const score = (
 
   const claimsExpected = report.verdict === hurdle.expect.verdict;
   const expected = new Map(hurdle.expect.items.map((item) => [item.id, item]));
-  const seen = new Map<string, number>();
-
-  for (const item of report.items) {
-    seen.set(item.id, (seen.get(item.id) ?? 0) + 1);
-  }
-
   const firstOf = new Map(report.items.map((item) => [item.id, item]));
 
   const wrong = [...firstOf.values()].filter((item) => {
@@ -125,7 +119,7 @@ export const score = (
 
   const quality = {
     delivered: report.items.length,
-    duplicate: [...seen.values()].reduce((sum, count) => sum + count - 1, 0),
+    duplicate: report.items.length - firstOf.size,
     expected: expected.size,
     foreign: [...firstOf.keys()].filter((id) => !expected.has(id)).length,
     missing: claimsExpected

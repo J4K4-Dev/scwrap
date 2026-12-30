@@ -1,16 +1,9 @@
 // @effect-diagnostics experimentalApiUsage:off -- @scwrap/ui is built on Effect UI, whose whole API is experimental.
 import { Query } from "@effect/ui";
 import { Effect, Schema, Stream } from "effect";
-import { HttpClientRequest } from "effect/http";
+import { Ndjson } from "effect/encoding";
 
-import {
-  Connection,
-  fetching,
-  itemsPath,
-  previewItems,
-  reasonOfResponse,
-  send,
-} from "../api.js";
+import { Connection, get, itemsPath, previewItems } from "../api.js";
 
 export class PreviewItems extends Query.Service<PreviewItems>()(
   "scwrap/PreviewItems",
@@ -22,32 +15,18 @@ export class PreviewItems extends Query.Service<PreviewItems>()(
   }
 ) {
   static readonly layer = this.toLayer(
-    fetching(
-      Effect.fnUntraced(function* readPreview({
-        resultId,
-        ...connection
-      }: typeof Connection.Type & { readonly resultId: string }) {
-        const response = yield* send(
-          connection,
-          HttpClientRequest.get(itemsPath(resultId))
-        );
+    Effect.fnUntraced(function* readPreview({
+      resultId,
+      ...connection
+    }: typeof Connection.Type & { readonly resultId: string }) {
+      const response = yield* get(connection, itemsPath(resultId));
 
-        if (response.status !== 200) {
-          return yield* Effect.fail(yield* reasonOfResponse(response));
-        }
-
-        return yield* response.stream.pipe(
-          Stream.decodeText,
-          Stream.splitLines,
-          Stream.filter((line) => line !== ""),
-          Stream.take(previewItems),
-          Stream.mapEffect((line) =>
-            Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(line)
-          ),
-          Stream.runCollect,
-          Effect.mapError(() => "The items are unreadable")
-        );
-      })
-    )
+      return yield* response.stream.pipe(
+        Stream.pipeThroughChannel(Ndjson.decodeSchema(Schema.Json)()),
+        Stream.take(previewItems),
+        Stream.runCollect,
+        Effect.mapError(() => "The items are unreadable")
+      );
+    })
   );
 }

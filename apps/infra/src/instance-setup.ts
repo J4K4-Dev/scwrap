@@ -5,8 +5,7 @@ import { FetchHttpClient } from "effect/http";
 
 import {
   InstanceEnvironmentError,
-  cloudflareAccount,
-  cloudflareZone,
+  cloudflareIds,
   deployTokenLink,
   environmentFile,
   environmentFileValues,
@@ -105,21 +104,18 @@ NodeRuntime.runMain(
       Effect.mapError((hint) => fail(`SCWRAP_INSTANCE_URL: ${hint}`))
     );
 
-    const token = Redacted.make(
-      yield* value(
-        "CLOUDFLARE_API_TOKEN",
-        secret("Cloudflare infrastructure token"),
-        `Create the infrastructure token with this link, keep every permission it selects, and paste it: ${infrastructureTokenLink(stage.value)}`
-      )
+    const token = yield* value(
+      "CLOUDFLARE_API_TOKEN",
+      secret("Cloudflare infrastructure token"),
+      `Create the infrastructure token with this link, keep every permission it selects, and paste it: ${infrastructureTokenLink(stage.value)}`
     );
 
-    const accountId =
-      (yield* configured("CLOUDFLARE_ACCOUNT_ID")) ??
-      (yield* cloudflareAccount(token));
-
-    const zoneId =
-      (yield* configured("SCWRAP_INSTANCE_ZONE_ID")) ??
-      (yield* cloudflareZone(token, accountId, url));
+    const ids = yield* cloudflareIds({
+      CLOUDFLARE_ACCOUNT_ID: yield* configured("CLOUDFLARE_ACCOUNT_ID"),
+      CLOUDFLARE_API_TOKEN: token,
+      SCWRAP_INSTANCE_URL: url,
+      SCWRAP_INSTANCE_ZONE_ID: yield* configured("SCWRAP_INSTANCE_ZONE_ID"),
+    });
 
     yield* value(
       "SCWRAP_INSTANCE_DEPLOY_TOKEN",
@@ -134,11 +130,11 @@ NodeRuntime.runMain(
     }
 
     if (existing.CLOUDFLARE_ACCOUNT_ID === undefined) {
-      added.CLOUDFLARE_ACCOUNT_ID = accountId;
+      added.CLOUDFLARE_ACCOUNT_ID = ids.CLOUDFLARE_ACCOUNT_ID;
     }
 
     if (existing.SCWRAP_INSTANCE_ZONE_ID === undefined) {
-      added.SCWRAP_INSTANCE_ZONE_ID = zoneId;
+      added.SCWRAP_INSTANCE_ZONE_ID = ids.SCWRAP_INSTANCE_ZONE_ID;
     }
 
     const lines = Object.entries(added).map(

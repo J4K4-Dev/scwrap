@@ -59,65 +59,26 @@ export type AnyConnection = {
 const tagOf = <P extends ConnectionProvider>(provider: P) =>
   Context.Service<Connection<P>>(`@scwrap/domain/Connection/${provider}`);
 
-const tags = {
-  "apify-proxy": tagOf("apify-proxy"),
-  "browser-run": tagOf("browser-run"),
-  "browser-use": tagOf("browser-use"),
-  firecrawl: tagOf("firecrawl"),
-  "oxylabs-browser": tagOf("oxylabs-browser"),
-  "oxylabs-residential": tagOf("oxylabs-residential"),
-  "oxylabs-scraper": tagOf("oxylabs-scraper"),
-  "oxylabs-web": tagOf("oxylabs-web"),
-  scraperapi: tagOf("scraperapi"),
-  surfsky: tagOf("surfsky"),
-  "workers-ai": tagOf("workers-ai"),
-};
-
 const contextOf = (named: {
   readonly [P in ConnectionProvider]: Connection<P>["named"];
-}) =>
-  Context.make(tags["apify-proxy"], {
-    named: named["apify-proxy"],
-    provider: "apify-proxy",
-  }).pipe(
-    Context.add(tags["browser-run"], {
-      named: named["browser-run"],
-      provider: "browser-run",
-    }),
-    Context.add(tags["browser-use"], {
-      named: named["browser-use"],
-      provider: "browser-use",
-    }),
-    Context.add(tags.firecrawl, {
-      named: named.firecrawl,
-      provider: "firecrawl",
-    }),
-    Context.add(tags["oxylabs-browser"], {
-      named: named["oxylabs-browser"],
-      provider: "oxylabs-browser",
-    }),
-    Context.add(tags["oxylabs-residential"], {
-      named: named["oxylabs-residential"],
-      provider: "oxylabs-residential",
-    }),
-    Context.add(tags["oxylabs-scraper"], {
-      named: named["oxylabs-scraper"],
-      provider: "oxylabs-scraper",
-    }),
-    Context.add(tags["oxylabs-web"], {
-      named: named["oxylabs-web"],
-      provider: "oxylabs-web",
-    }),
-    Context.add(tags.scraperapi, {
-      named: named.scraperapi,
-      provider: "scraperapi",
-    }),
-    Context.add(tags.surfsky, { named: named.surfsky, provider: "surfsky" }),
-    Context.add(tags["workers-ai"], {
-      named: named["workers-ai"],
-      provider: "workers-ai",
-    })
+}) => {
+  const entry = <P extends ConnectionProvider>(provider: P) =>
+    Context.make(tagOf(provider), { named: named[provider], provider });
+
+  return Context.mergeAll(
+    entry("apify-proxy"),
+    entry("browser-run"),
+    entry("browser-use"),
+    entry("firecrawl"),
+    entry("oxylabs-browser"),
+    entry("oxylabs-residential"),
+    entry("oxylabs-scraper"),
+    entry("oxylabs-web"),
+    entry("scraperapi"),
+    entry("surfsky"),
+    entry("workers-ai")
   );
+};
 
 export class ConnectionUnavailable extends Schema.TaggedError<ConnectionUnavailable>()(
   "ConnectionUnavailable",

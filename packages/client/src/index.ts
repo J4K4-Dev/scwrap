@@ -139,13 +139,11 @@ const makeClient = Effect.fn("Client.make")(function* makeClient(
     invalid: string,
     request: (client: Effect.Success<typeof api>) => Effect.Effect<A, E>
   ) =>
-    api.pipe(
-      Effect.flatMap(request),
-      Effect.matchEffect({
-        onFailure: refused(invalid),
-        onSuccess: Effect.succeed,
-      })
-    );
+    Effect.gen(function* called() {
+      const client = yield* api;
+
+      return yield* request(client).pipe(Effect.catch(refused(invalid)));
+    });
 
   const scraper = <
     Input extends Schema.Top,

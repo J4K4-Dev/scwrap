@@ -259,6 +259,15 @@ export interface ResolvedConnection {
   readonly secret: Readonly<Record<string, string>>;
 }
 
+const storedConnection = (env: FrontDeskEnvironment, binding: string) =>
+  decodeStored(env.secret(binding) ?? "").pipe(
+    Option.map((stored): ResolvedConnection => ({
+      binding,
+      name: stored.name,
+      secret: stored.secret,
+    }))
+  );
+
 export const resolveConnection = Effect.fnUntraced(function* resolveConnection(
   env: FrontDeskEnvironment,
   identity: CredentialsIdentity,
@@ -267,9 +276,7 @@ export const resolveConnection = Effect.fnUntraced(function* resolveConnection(
 ): Effect.fn.Return<ResolvedConnection, CredentialsRefused> {
   const binding = yield* connectionBinding(provider, name);
 
-  const found = decodeStored(env.secret(binding) ?? "").pipe(
-    Option.map((stored) => ({ ...stored, binding }))
-  );
+  const found = storedConnection(env, binding);
 
   const resolved = Option.orElse(found, () =>
     name === "default" ? legacyConnection(env, provider) : Option.none()
@@ -289,15 +296,6 @@ export const resolveConnection = Effect.fnUntraced(function* resolveConnection(
 
   return resolved.value;
 });
-
-const storedConnection = (env: FrontDeskEnvironment, binding: string) =>
-  decodeStored(env.secret(binding) ?? "").pipe(
-    Option.map((stored): ResolvedConnection => ({
-      binding,
-      name: stored.name,
-      secret: stored.secret,
-    }))
-  );
 
 export const heldKeys = (
   secret: FrontDeskEnvironment["secret"],

@@ -15,9 +15,9 @@ import {
 } from "effect";
 import { Argument, Command, Flag, Prompt } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { HttpClient } from "effect/http";
 
-import { buildBundle, buildBundleWithSourceMaps } from "./bundle.js";
+import { buildBundle } from "./bundle.js";
 import { createDeployer, Instance } from "./client.js";
 import {
   BundlePackage,
@@ -126,14 +126,19 @@ const deployer = Effect.fn("DeploymentCli.deployer")(function* deployer() {
   });
 });
 
-const deploymentHistory = Command.make(
-  "history",
-  {},
-  Effect.fn(function* deploymentHistory() {
-    const client = yield* deployer();
+type Deployer = ReturnType<typeof createDeployer>;
 
-    yield* Console.log(JSON.stringify(yield* client.readHistory(), null, 2));
-  })
+const printed = Effect.fn("DeploymentCli.printed")(function* printed<A, E, R>(
+  ask: (client: Deployer) => Effect.Effect<A, E, R>,
+  indent?: number
+) {
+  yield* Console.log(
+    JSON.stringify(yield* ask(yield* deployer()), null, indent)
+  );
+});
+
+const deploymentHistory = Command.make("history", {}, () =>
+  printed((client) => client.readHistory(), 2)
 ).pipe(
   Command.withDescription(
     "Show the retained platforms and, per Scraper, the Releases a later deploy replaced: the targets of rollback and platform rollback"
@@ -143,28 +148,15 @@ const deploymentHistory = Command.make(
 const deploymentGet = Command.make(
   "get",
   { deploymentId: Argument.String("deploymentId") },
-  Effect.fn(function* deploymentGet({ deploymentId }) {
-    const client = yield* deployer();
-
-    yield* Console.log(
-      JSON.stringify(yield* client.readDeployment(deploymentId))
-    );
-  })
+  ({ deploymentId }) => printed((client) => client.readDeployment(deploymentId))
 ).pipe(
   Command.withDescription(
     "Show one deployment's status, reconciling a pending one with Cloudflare"
   )
 );
 
-const list = Command.make(
-  "deployments",
-  {},
-  Effect.fn(function* list() {
-    const client = yield* deployer();
-    const state = yield* client.readDeployments();
-
-    yield* Console.log(JSON.stringify(state, null, 2));
-  })
+const list = Command.make("deployments", {}, () =>
+  printed((client) => client.readDeployments(), 2)
 ).pipe(
   Command.withDescription("Show the instance generation and deployed releases"),
   Command.withSubcommands([deploymentHistory, deploymentGet])
@@ -424,14 +416,8 @@ const printLink = Effect.fn("DeploymentCli.printLink")(
   }
 );
 
-const usersList = Command.make(
-  "list",
-  {},
-  Effect.fn(function* usersList() {
-    const client = yield* deployer();
-
-    yield* Console.log(JSON.stringify(yield* client.readUsers(), null, 2));
-  })
+const usersList = Command.make("list", {}, () =>
+  printed((client) => client.readUsers(), 2)
 ).pipe(
   Command.withDescription(
     "Show who this token is and the instance's users with their token names; admins see everyone"
@@ -573,23 +559,14 @@ const verified = Effect.fn("DeploymentCli.verifyKey")(function* verified(
   provider: typeof ConnectionProvider.Type,
   secret: Readonly<Record<string, string>>
 ) {
-  const http = yield* HttpClient.HttpClient;
-
-  const probe = (request: HttpClientRequest.HttpClientRequest) =>
-    http.execute(request).pipe(
-      Effect.map((response) => response.status),
-      Effect.orElseSucceed(() => 0)
-    );
-
   const keyCheck = connectionKeyCheck(provider, secret);
 
   const status =
     keyCheck === null
       ? null
-      : yield* probe(
-          HttpClientRequest.get(keyCheck.url).pipe(
-            HttpClientRequest.setHeaders(keyCheck.headers)
-          )
+      : yield* HttpClient.get(keyCheck.url, { headers: keyCheck.headers }).pipe(
+          Effect.map((response) => response.status),
+          Effect.orElseSucceed(() => 0)
         );
 
   if (status === 401 || status === 403) {
@@ -726,13 +703,7 @@ const disconnect = Command.make(
     ),
     provider: providerArgument,
   },
-  Effect.fn(function* disconnect({ name, provider }) {
-    const client = yield* deployer();
-
-    yield* Console.log(
-      JSON.stringify(yield* client.disconnect({ name, provider }))
-    );
-  })
+  (target) => printed((client) => client.disconnect(target))
 ).pipe(
   Command.withDescription(
     "Remove a connection and its key; Releases that used it switch on their next call"
@@ -758,18 +729,18 @@ const build = Command.make(
   Effect.fn(function* build({ out, sourceMapOut }) {
     const fs = yield* FileSystem.FileSystem;
 
-    const result = Option.isSome(sourceMapOut)
-      ? yield* buildBundleWithSourceMaps("index.ts")
-      : { package: yield* buildBundle("index.ts") };
+    const { package: bundle, sourceMaps } = yield* buildBundle(
+      "index.ts",
+      Option.isSome(sourceMapOut)
+    );
 
-    const bundle = result.package;
     yield* fs.writeFileString(out, JSON.stringify(bundle));
 
-    if ("sourceMaps" in result && Option.isSome(sourceMapOut)) {
-      yield* validateSourceMaps(bundle, result.sourceMaps);
+    if (Option.isSome(sourceMapOut)) {
+      yield* validateSourceMaps(bundle, sourceMaps);
       yield* fs.writeFileString(
         sourceMapOut.value,
-        JSON.stringify(result.sourceMaps),
+        JSON.stringify(sourceMaps),
         { flag: "wx", mode: 0o600 }
       );
     }
@@ -787,11 +758,7 @@ const sources = Command.make("sources").pipe(
       {
         name: Argument.String("name").pipe(Argument.withSchema(ConnectionName)),
       },
-      Effect.fn(function* reconnect({ name }) {
-        const client = yield* deployer();
-
-        yield* Console.log(JSON.stringify(yield* client.reconnectSource(name)));
-      })
+      ({ name }) => printed((client) => client.reconnectSource(name))
     ).pipe(
       Command.withDescription(
         "Issue a private link to replace a GitHub source's read token without rotating its deploy token"

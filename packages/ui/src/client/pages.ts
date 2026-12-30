@@ -4,10 +4,10 @@ import { Html } from "@effect/ui/html";
 import type { ResultRecord } from "@scwrap/client/protocol";
 import { Cause, Effect, Option, Schema } from "effect";
 import { identity } from "effect/Function";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { HttpClient } from "effect/http";
 import { AsyncResult } from "effect/reactivity";
 
-import { Connection, itemsPath, reasonOfResponse, send } from "./api.js";
+import { Connection, get, itemsPath } from "./api.js";
 import { GetRun } from "./queries/get-run.js";
 import { GetScraper } from "./queries/get-scraper.js";
 import { ListRuns } from "./queries/list-runs.js";
@@ -365,16 +365,7 @@ class DownloadItems extends Command.Service<DownloadItems>()(
         (http) =>
           ({ fileName, resultId, ...connection }) =>
             Effect.gen(function* download() {
-              const response = yield* send(
-                connection,
-                HttpClientRequest.get(itemsPath(resultId))
-              );
-
-              if (response.status !== 200) {
-                return RunPageMessage.CompletedDownload({
-                  failure: yield* reasonOfResponse(response),
-                });
-              }
+              const response = yield* get(connection, itemsPath(resultId));
 
               const bytes = yield* response.arrayBuffer.pipe(
                 Effect.mapError(() => "The download broke off")

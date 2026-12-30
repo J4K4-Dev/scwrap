@@ -208,9 +208,7 @@ export default Alchemy.Stack(
 
     const controller = yield* InstanceController("Controller", {
       accountId,
-      adminTokenDigest: yield* instanceSecretDigest(
-        "SCWRAP_INSTANCE_TOKEN"
-      ).pipe(Effect.orDie),
+      adminTokenDigest: releaseTarget.adminTokenDigest,
       bucketName: results.bucketName,
       dashboardWorkerName: dashboard,
       deployTokenDigest: yield* instanceSecretDigest(

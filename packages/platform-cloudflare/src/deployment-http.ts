@@ -37,7 +37,7 @@ import {
   serveApi,
   serveRoutes,
 } from "./api-host.js";
-import { authorizedToken, isAdmin } from "./bearer.js";
+import { authorizedToken } from "./bearer.js";
 import type { AccessToken } from "./bearer.js";
 import { deploymentCloud } from "./deployment-cloud.js";
 import type { DeploymentTarget } from "./deployment-cloud.js";
@@ -95,13 +95,13 @@ const outOfScope = () => refused(403, "This token may not change this");
 const tooLarge = () => refused(413, "Request body too large");
 
 const adminOnly = ControllerCall.pipe(
-  Effect.flatMap(({ token }) => (isAdmin(token) ? Effect.void : outOfScope()))
+  Effect.flatMap(({ token }) => (token.admin ? Effect.void : outOfScope()))
 );
 
 const withinScope = (
   token: AccessToken,
   command: Readonly<Record<string, Schema.Json>>
-) => isAdmin(token) || command.force !== true;
+) => token.admin || command.force !== true;
 
 const callerOf = (token: AccessToken) => ({
   admin: token.admin,
@@ -153,7 +153,7 @@ const catalog = Effect.fn("catalog")(function* catalog(
   const installed = yield* service.catalog({
     deployed: included.has("deployed"),
     isolation: included.has("isolation"),
-    sourceMaps: isAdmin(token),
+    sourceMaps: token.admin,
   });
 
   if (!included.has("runs")) {
@@ -327,7 +327,7 @@ const rotateSecret = Effect.fn("rotateSecret")(function* rotateSecret(
 });
 
 const connectionCaller = (token: AccessToken) => ({
-  admin: isAdmin(token),
+  admin: token.admin,
   name: token.user,
 });
 
@@ -580,11 +580,22 @@ const formPage = (status: number, body: string) =>
     }
   );
 
-const tokenPageFor = Effect.fn("serveTokenLink")(function* tokenPageFor<R>(
-  service: DeploymentService<R>,
+const orErrorPage =
+  (title: string) =>
+  <R>(page: Effect.Effect<Response, DeploymentError, R>) =>
+    page.pipe(
+      Effect.catchTag("DeploymentError", ({ message, status }) =>
+        Effect.succeed(
+          formPage(status, `<h1>${title}</h1><p>${escapeHtml(message)}</p>`)
+        )
+      )
+    );
+
+const tokenPageFor = Effect.fn("serveTokenLink")(function* tokenPageFor(
+  service: DeploymentService,
   request: Request,
   requestId: string
-): Effect.fn.Return<Response, never, R> {
+): Effect.fn.Return<Response> {
   return yield* service.revealToken(requestId).pipe(
     Effect.map(({ name, token }) =>
       formPage(
@@ -592,14 +603,7 @@ const tokenPageFor = Effect.fn("serveTokenLink")(function* tokenPageFor<R>(
         `<h1>${escapeHtml(name)}</h1><p>Copy this token now; the instance keeps only its digest and will not show it again. Use it as SCWRAP_INSTANCE_TOKEN, or as the bearer for ${escapeHtml(new URL("/mcp", request.url).href)}.</p><input readonly value="${escapeHtml(token)}">`
       )
     ),
-    Effect.catchTag("DeploymentError", ({ message, status }) =>
-      Effect.succeed(
-        formPage(
-          status,
-          `<h1>This link does not work</h1><p>${escapeHtml(message)}</p>`
-        )
-      )
-    )
+    orErrorPage("This link does not work")
   );
 });
 
@@ -616,14 +620,14 @@ const fetchProbe: KeyProbe = (check) =>
     Effect.orElseSucceed(() => 0)
   );
 
-const connectForm = Effect.fn("serveConnectForm")(function* connectForm<R>(
-  service: DeploymentService<R>,
+const connectForm = Effect.fn("serveConnectForm")(function* connectForm(
+  service: DeploymentService,
   request: Request,
   requestId: string,
   probe: KeyProbe,
   submitted: boolean
-): Effect.fn.Return<Response, never, R> {
-  const answer = yield* Effect.gen(function* answer() {
+): Effect.fn.Return<Response> {
+  return yield* Effect.gen(function* answer() {
     const link = yield* service.connectionLink(requestId, null);
 
     const describe = (view: typeof link) =>
@@ -696,18 +700,7 @@ const connectForm = Effect.fn("serveConnectForm")(function* connectForm<R>(
           )
       )
     );
-  }).pipe(
-    Effect.catchTag("DeploymentError", ({ message, status }) =>
-      Effect.succeed(
-        formPage(
-          status,
-          `<h1>This link does not work</h1><p>${escapeHtml(message)}</p>`
-        )
-      )
-    )
-  );
-
-  return answer;
+  }).pipe(orErrorPage("This link does not work"));
 });
 
 export const serveDeploymentRequest = Effect.fn("serveDeploymentRequest")(
@@ -837,16 +830,7 @@ const githubForm = linkPage(({ request, service }, requestId) =>
       200,
       "<h1>GitHub connected</h1><p>You can close this page.</p>"
     );
-  }).pipe(
-    Effect.catchTag("DeploymentError", ({ message, status }) =>
-      Effect.succeed(
-        formPage(
-          status,
-          `<h1>Cannot connect GitHub</h1><p>${escapeHtml(message)}</p>`
-        )
-      )
-    )
-  )
+  }).pipe(orErrorPage("Cannot connect GitHub"))
 );
 
 const controllerObjectApp = frontDoor(
@@ -1051,20 +1035,6 @@ export interface InstallInstanceOptions extends BootstrapInstanceOptions {
   readonly adminToken: Redacted.Redacted;
 }
 
-const BootstrapClasses = Schema.Struct({
-  bindings: Schema.optionalKey(
-    Schema.Array(
-      Schema.StructWithRest(
-        Schema.Struct({
-          class_name: Schema.optionalKey(Schema.String),
-          type: Schema.String,
-        }),
-        [Schema.Record(Schema.String, Schema.Json)]
-      )
-    )
-  ),
-});
-
 export const bootstrapInstance = Effect.fn("bootstrapInstance")(
   function* bootstrapInstance(options: BootstrapInstanceOptions) {
     const cloud = yield* deploymentCloud(options);
@@ -1075,9 +1045,9 @@ export const bootstrapInstance = Effect.fn("bootstrapInstance")(
 
     const platform = yield* normalizePlatform(options.platform);
 
-    const { bindings = [] } = yield* Schema.decodeUnknownEffect(
-      BootstrapClasses
-    )(options.platform.metadata).pipe(Effect.orDie);
+    const bindings = yield* Schema.decodeUnknownEffect(
+      Schema.Array(Schema.Record(Schema.String, Schema.Json))
+    )(options.platform.metadata.bindings ?? []).pipe(Effect.orDie);
 
     yield* cloud.bootstrap(
       {

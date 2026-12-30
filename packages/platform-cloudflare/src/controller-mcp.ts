@@ -1,4 +1,5 @@
 import { ErrorBody } from "@scwrap/client/protocol";
+import type { errorStatus } from "@scwrap/client/protocol";
 import {
   ConnectionEntry,
   ConnectionLink,
@@ -353,12 +354,7 @@ const forwardToRelease = (route: McpRoute, request: Request) =>
       route.release(new Request(new URL("/mcp", request.url), request)),
   });
 
-interface Refusal {
-  readonly code: string;
-  readonly error: string;
-  readonly reason?: string;
-  readonly status: number;
-}
+type Refusal = ReturnType<typeof errorStatus>["Type"];
 
 const unexpectedBody = () =>
   new McpFailure({

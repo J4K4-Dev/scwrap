@@ -19,16 +19,17 @@ const billed: ReadonlySet<CheckNameType> = new Set([
   "firecrawl",
 ]);
 
-export const defaultChecks: readonly CheckNameType[] =
-  CheckName.literals.filter((check) => !billed.has(check));
+const defaultChecks: readonly CheckNameType[] = CheckName.literals.filter(
+  (check) => !billed.has(check)
+);
 
-export const KitchenSinkInput = Schema.Struct({
+const KitchenSinkInput = Schema.Struct({
   checks: Schema.Array(CheckName).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(defaultChecks))
   ),
 });
 
-export const CheckReport = Schema.Struct({
+const CheckReport = Schema.Struct({
   capability: Schema.NonEmptyString,
   check: CheckName,
   detail: Schema.String,

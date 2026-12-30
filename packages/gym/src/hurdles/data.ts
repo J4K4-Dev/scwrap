@@ -230,9 +230,6 @@ const honeypot = hurdle({
   title: "Honeypot and link maze",
 });
 
-const twoPages = (request: Request, rows: readonly ProductType[]) =>
-  pagedTable(request, pages(rows, 8));
-
 const slowItems = [...productsIn("kaffee"), ...productsIn("tee")];
 
 const slow = hurdle({
@@ -248,7 +245,7 @@ const slow = hurdle({
       "/": () =>
         Effect.as(
           Effect.sleep(pageNumber(request) === 2 ? "4 seconds" : "0 millis"),
-          twoPages(request, slowItems)
+          pagedTable(request, pages(slowItems, 8))
         ),
     }),
   technique: "Page 2 answers after four seconds.",
@@ -299,7 +296,7 @@ const truncated = hurdle({
               ),
               { contentType: "text/html; charset=utf-8" }
             )
-          : twoPages(request, slowItems),
+          : pagedTable(request, pages(slowItems, 8)),
     }),
   technique:
     "Page 2 breaks off in the middle of the body and the connection drops.",

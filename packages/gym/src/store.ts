@@ -50,16 +50,9 @@ export class GymStore extends Context.Service<
           change: (run: RunRecordType) => RunRecordType
         ) =>
           Ref.modify(runs, (all) => {
-            const changed = all.flatMap((run) =>
-              run.id === id ? [change(run)] : []
-            );
+            const next = all.map((run) => (run.id === id ? change(run) : run));
 
-            return [
-              changed,
-              all.map(
-                (run) => changed.find(({ id: kept }) => kept === run.id) ?? run
-              ),
-            ] as const;
+            return [next.filter((run) => run.id === id), next] as const;
           }).pipe(Effect.flatMap(Effect.forEach(persistence.save)));
 
         return GymStore.of({

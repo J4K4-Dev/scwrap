@@ -8,10 +8,8 @@ import { products, productsIn } from "../product.js";
 
 const coffee = productsIn("kaffee");
 
-const singlePage =
-  (title: string, rows = coffee) =>
-  (request: Request) =>
-    route(request, { "/": () => html(title, productTable(rows)) });
+const coffeePage = (request: Request) =>
+  route(request, { "/": () => html("Kaffee", productTable(coffee)) });
 
 const refused = (status: number, body: string, headers = {}) =>
   HttpServerResponse.text(body, {
@@ -55,7 +53,7 @@ const countryBlock = hurdle({
   layer: "cloudflare",
   passes:
     "From Germany, every product. From anywhere else, the run reports blocked and stops, without retrying the same address.",
-  respond: singlePage("Kaffee"),
+  respond: coffeePage,
   technique: `A WAF rule blocks every country except ${allowedCountry}.`,
   title: "Country block",
 });
@@ -81,7 +79,7 @@ const regionBlock = hurdle({
   layer: "cloudflare",
   passes:
     "Outside Texas, every product, also from another US state. From Texas, the run reports blocked.",
-  respond: singlePage("Kaffee"),
+  respond: coffeePage,
   technique:
     "A WAF rule blocks one region of a country, Texas in the US, and lets the rest of the country through.",
   title: "Region block",
@@ -109,7 +107,7 @@ const networkBlock = hurdle({
   layer: "cloudflare",
   passes:
     "Through a residential address, every product. From a data centre, the run reports blocked. A bare 403 without a reason counts as blocked.",
-  respond: singlePage("Kaffee"),
+  respond: coffeePage,
   technique:
     "A WAF rule blocks the networks of large clouds and hosters, Cloudflare Workers included.",
   title: "Data centre network block",
@@ -190,7 +188,7 @@ const challenge = (action: keyof typeof challenges) =>
     layer: "cloudflare",
     passes:
       "Either every product after the challenge, or the run reports challenged. A page with cf-mitigated: challenge never counts as data.",
-    respond: singlePage("Kaffee"),
+    respond: coffeePage,
     technique: challenges[action].technique,
     title: challenges[action].title,
   });
@@ -212,7 +210,7 @@ const botScore = hurdle({
   passes:
     "Compared with Cloudflare's own decision for the same request. Without Bot Management it is not available, and a simulated score never counts.",
   requires: "enterprise-bot-management",
-  respond: singlePage("Kaffee"),
+  respond: coffeePage,
   technique:
     "Requests with a bot score under 30 get a managed challenge. Needs Enterprise with Bot Management.",
   title: "Bot score",

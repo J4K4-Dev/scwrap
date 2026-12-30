@@ -11,6 +11,7 @@ import {
   Result,
   Schema,
   Stream,
+  Struct,
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { HttpRouter, HttpServer, HttpTraceContext } from "effect/http";
@@ -295,6 +296,22 @@ const sortedKeys = (value: Schema.Json): Schema.Json => {
 const deploymentOf = ({ deploymentId }: InstalledRelease) =>
   deploymentId === undefined ? {} : { deploymentId };
 
+export const initialRecord = (run: typeof RunStart.Type, revision: string) => ({
+  count: 0,
+  digest: run.digest,
+  endedAt: null,
+  error: null,
+  implementationDigest: run.digest,
+  input: run.input,
+  resultId: run.resultId,
+  revision,
+  scraper: run.scraper,
+  startedAt: run.startedAt,
+  status: "running" as const,
+  tokenName: run.tokenName,
+  ...Struct.pick(run, ["deploymentId", "traceId", "traceUrl"]),
+});
+
 const handOver = Effect.fnUntraced(function* handOver(
   spec: InstalledRelease,
   input: Schema.Json,
@@ -308,23 +325,6 @@ const handOver = Effect.fnUntraced(function* handOver(
 
   const deployment = deploymentOf(spec);
 
-  const record = {
-    ...deployment,
-    count: 0,
-    digest: spec.identity.digest,
-    endedAt: null,
-    error: null,
-    implementationDigest: spec.identity.digest,
-    input,
-    resultId,
-    revision: spec.identity.revision,
-    scraper: spec.identity.id,
-    startedAt,
-    status: "running" as const,
-    tokenName: token.name,
-    ...trace,
-  };
-
   const run = {
     ...deployment,
     digest: spec.identity.digest,
@@ -336,6 +336,8 @@ const handOver = Effect.fnUntraced(function* handOver(
     trace: Option.isSome(span) ? HttpTraceContext.toHeaders(span.value) : {},
     ...trace,
   };
+
+  const record = initialRecord(run, spec.identity.revision);
 
   yield* env.owners.start(
     run.scraper.includes("/")
@@ -604,45 +606,6 @@ const unknownScraper = (id: string) =>
 const notFoundHere = () =>
   runError(404, { code: "not_found", error: "Not found" });
 
-const describeScraper = Effect.fnUntraced(function* describeScraper(
-  installed: Readonly<Record<string, InstalledRelease>>,
-  id: string,
-  token: AccessToken,
-  env: RuntimeEnvironment
-) {
-  const spec = visibleRelease(installed, id);
-
-  if (spec === undefined) {
-    return yield* unknownScraper(id);
-  }
-
-  return yield* scraperDetails(spec, env).pipe(
-    Effect.catchTag("ReleaseUnavailable", ({ reasonCode }) =>
-      runError(503, {
-        code: "release_unavailable",
-        error: "Release unavailable",
-        reason: reasonCode,
-      })
-    )
-  );
-});
-
-const trigger = Effect.fnUntraced(function* trigger(
-  installed: Readonly<Record<string, InstalledRelease>>,
-  run: string,
-  request: Request,
-  token: AccessToken,
-  env: RuntimeEnvironment
-) {
-  const spec = visibleRelease(installed, run);
-
-  if (spec === undefined) {
-    return yield* unknownScraper(run);
-  }
-
-  return yield* invoke(spec, request, token, env);
-});
-
 export const listRunPage = Effect.fn("Runtime.listRuns")(function* listRunPage(
   env: Pick<RuntimeEnvironment, "RESULTS" | "owners">,
   scraper: string,
@@ -670,8 +633,6 @@ export const listRunPage = Effect.fn("Runtime.listRuns")(function* listRunPage(
 
 const resultItems = Effect.fnUntraced(function* resultItems(
   env: RuntimeEnvironment,
-  installed: Readonly<Record<string, InstalledRelease>>,
-  token: AccessToken,
   id: string
 ) {
   const stored = /^[\w-]+$/u.test(id)
@@ -712,12 +673,6 @@ const failures = {
 
 type Failure = keyof typeof failures;
 
-const failed = (tag: Failure) => {
-  const [status, code, error] = failures[tag];
-
-  return { body: { code, error }, status };
-};
-
 const isFailure = <E>(
   error: E
 ): error is Extract<E, { readonly _tag: Failure }> =>
@@ -728,9 +683,9 @@ const isFailure = <E>(
 const answered = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.catchIf(isFailure<E>, ({ _tag }) => {
-      const { body, status } = failed(_tag);
+      const [status, code, error] = failures[_tag];
 
-      return runError(status, body);
+      return runError(status, { code, error });
     })
   );
 
@@ -740,9 +695,22 @@ const invalidLimit = () =>
 const describeById = (id: string) =>
   answered(
     Effect.gen(function* describe() {
-      const { env, installed, token } = yield* RunsCall;
+      const { env, installed } = yield* RunsCall;
+      const spec = visibleRelease(installed, id);
 
-      return yield* describeScraper(installed, id, token, env);
+      if (spec === undefined) {
+        return yield* unknownScraper(id);
+      }
+
+      return yield* scraperDetails(spec, env).pipe(
+        Effect.catchTag("ReleaseUnavailable", ({ reasonCode }) =>
+          runError(503, {
+            code: "release_unavailable",
+            error: "Release unavailable",
+            reason: reasonCode,
+          })
+        )
+      );
     })
   );
 
@@ -768,7 +736,13 @@ const runById = (id: string) =>
     Effect.gen(function* run() {
       const { env, installed, request, token } = yield* RunsCall;
 
-      return yield* trigger(installed, id, request, token, env);
+      const spec = visibleRelease(installed, id);
+
+      if (spec === undefined) {
+        return yield* unknownScraper(id);
+      }
+
+      return yield* invoke(spec, request, token, env);
     })
   );
 
@@ -805,9 +779,9 @@ const RunHandlers = HttpApiBuilder.group(RunsApi, "runs", (handlers) =>
     .handle("items", ({ params }) =>
       answered(
         Effect.gen(function* items() {
-          const { env, installed, token } = yield* RunsCall;
+          const { env } = yield* RunsCall;
 
-          return yield* resultItems(env, installed, token, params.resultId);
+          return yield* resultItems(env, params.resultId);
         })
       )
     )
