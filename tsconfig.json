@@ -1,15 +1,7 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "allowImportingTsExtensions": true,
-    "noEmit": true
+    "allowImportingTsExtensions": true
   },
-  "include": ["*.config.ts", "scripts/*.ts"],
-  "exclude": [
-    "node_modules",
-    "dist",
-    ".agent_sources",
-    ".agent-sources",
-    ".turbo"
-  ]
+  "include": ["*.config.ts", "scripts/*.ts"]
 }

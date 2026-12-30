@@ -4,10 +4,6 @@ import { defineConfig } from "oxlint";
 export default defineConfig({
   extends: [rules],
   ignorePatterns: [
-    ".agent_sources/**",
-    "**/dist/**",
-    "**/.alchemy/**",
-    "node_modules/**",
     ".amp/**",
     ".claude/**",
     ".cursor/**",

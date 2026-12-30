@@ -1,10 +1,13 @@
 {
   "$schema": "https://turborepo.com/schema.json",
-  "globalDependencies": ["tsconfig.base.json", "pnpm-workspace.yaml"],
+  "globalDependencies": [
+    "tsconfig.base.json",
+    "tsconfig.build.json",
+    "pnpm-workspace.yaml"
+  ],
   "tasks": {
     "typecheck": {
-      "dependsOn": ["^typecheck"],
-      "outputs": []
+      "dependsOn": ["^typecheck"]
     },
     "build": {
       "dependsOn": ["^build"],
@@ -16,19 +19,14 @@
     },
     "test": {
       "dependsOn": ["build"],
-      "cache": false,
-      "outputs": []
+      "cache": false
     },
     "//#lint": {
-      "cache": false,
-      "outputs": []
+      "cache": false
     },
-    "//#typecheck-scripts": {
-      "outputs": []
-    },
+    "//#typecheck-scripts": {},
     "//#env:check": {
-      "cache": false,
-      "outputs": []
+      "cache": false
     },
     "check": {
       "dependsOn": [
@@ -36,12 +34,10 @@
         "//#lint",
         "//#typecheck-scripts",
         "//#env:check"
-      ],
-      "outputs": []
+      ]
     },
     "@scwrap/ui#typecheck": {
-      "dependsOn": ["^build"],
-      "outputs": []
+      "dependsOn": ["^build"]
     }
   }
 }

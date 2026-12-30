@@ -32,13 +32,6 @@ TOML
 echo "setup: Node and pnpm from .nvmrc and package.json"
 install_toolchain
 
-if ! command -v /usr/lib/postgresql/18/bin/pg_dump >/dev/null; then
-  echo "setup: installing the PostgreSQL 18 client for apps/infra/database/verify.sh"
-  sudo apt-get install -y -q postgresql-common
-  sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-  sudo apt-get install -y -q postgresql-client-18
-fi
-
 echo "setup: pnpm install"
 time pnpm install --frozen-lockfile
 
