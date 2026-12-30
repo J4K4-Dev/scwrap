@@ -6,12 +6,12 @@ import { createServer } from "node:http";
 import type { Server } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { connect } from "node:net";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { TLSSocket } from "node:tls";
 import { gzipSync } from "node:zlib";
 
 import { describe, expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 
 import { relayServer } from "../src/proxy-relay.js";
 import { relayHeader } from "../src/relay-protocol.js";
@@ -316,6 +316,41 @@ describe("proxy relay", () => {
           status: "429",
         });
       }).pipe(Effect.scoped)
+  );
+
+  it.effect("breaks off only the answer whose connection resets midway", () =>
+    Effect.gen(function* resets() {
+      const sockets: Socket[] = [];
+
+      const proxy = createServer((request, response) => {
+        sockets.push(request.socket);
+        response.writeHead(200);
+        response.write("partial");
+      });
+
+      const proxyPort = yield* listening(proxy);
+      const relayPort = yield* listening(relayServer());
+
+      const response = yield* Effect.promise(
+        async () =>
+          await fetch(`http://127.0.0.1:${relayPort}/`, {
+            headers: {
+              [relayHeader.proxy]: `http://test:password@127.0.0.1:${proxyPort}`,
+              [relayHeader.url]: "http://upstream.test/",
+            },
+            method: "POST",
+          })
+      );
+
+      expect(response.headers.get(relayHeader.status)).toBe("200");
+      sockets[0]?.resetAndDestroy();
+
+      const body = yield* Effect.exit(
+        Effect.tryPromise(async () => await response.text())
+      );
+
+      expect(Exit.isFailure(body)).toBe(true);
+    }).pipe(Effect.scoped)
   );
 
   it.effect(

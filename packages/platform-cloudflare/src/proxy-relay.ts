@@ -103,6 +103,9 @@ const timingOut = (request: ClientRequest, what: string) => {
   request.once("timeout", () => {
     request.destroy(new Error(`${what} timed out`));
   });
+  request.on("error", () => {
+    request.destroy();
+  });
 
   return request;
 };
