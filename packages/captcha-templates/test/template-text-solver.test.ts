@@ -163,12 +163,9 @@ describe("template text solver", () => {
           jpegHeader ? [0xff, 0xd8, 0xff, 0xe0, ...bytes] : bytes
         );
 
-        const outcome = yield* Effect.match(solver.read(captchaOf(image)), {
-          onFailure: (failure) => failure._tag,
-          onSuccess: ({ text }) => `read ${text}`,
-        });
+        const failure = yield* Effect.flip(solver.read(captchaOf(image)));
 
-        expect(outcome).toBe("CaptchaUnreadable");
+        expect(failure._tag).toBe("CaptchaUnreadable");
       })
   );
 
@@ -205,12 +202,9 @@ describe("template text solver", () => {
     },
   ])("reports $label as unreadable", ({ captcha }) =>
     Effect.gen(function* unsupportedImage() {
-      const outcome = yield* Effect.match(solver.read(captcha), {
-        onFailure: (failure) => failure._tag,
-        onSuccess: ({ text }) => `read ${text}`,
-      });
+      const failure = yield* Effect.flip(solver.read(captcha));
 
-      expect(outcome).toBe("CaptchaUnreadable");
+      expect(failure._tag).toBe("CaptchaUnreadable");
     })
   );
 });

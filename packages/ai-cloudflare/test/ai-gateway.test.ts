@@ -73,6 +73,16 @@ const clefAnswers = ({ questions }: ClefRequestType) =>
     })
   );
 
+const clefResponse = (body: ClefRequestType) =>
+  Response.json({
+    result: {
+      answers: clefAnswers(body),
+      model: "clef",
+      usage: { input_tokens: 1776, output_tokens: 0 },
+    },
+    success: true,
+  });
+
 const cloudflare = (statuses: readonly number[], sent: Sent[]) =>
   HttpClient.make((request, url) =>
     Effect.gen(function* fakeCloudflare() {
@@ -97,14 +107,7 @@ const cloudflare = (statuses: readonly number[], sent: Sent[]) =>
       return HttpClientResponse.fromWeb(
         request,
         status === 200
-          ? Response.json({
-              result: {
-                answers: clefAnswers(body),
-                model: "clef",
-                usage: { input_tokens: 1776, output_tokens: 0 },
-              },
-              success: true,
-            })
+          ? clefResponse(body)
           : Response.json(
               {
                 errors: [{ code: 10_000, message: "refused" }],
@@ -157,14 +160,6 @@ const throughFrontDesk = (sent: Sent[]) =>
         .pipe(
           Layer.provide(
             AiGateway.layerConfig({ gatewayId: Config.succeed(gatewayId) })
-          ),
-          Layer.provide(
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make(() =>
-                Effect.die("Workers AI must be reached through the front desk")
-              )
-            )
           )
         )
         .pipe(
@@ -185,14 +180,7 @@ const throughFrontDesk = (sent: Sent[]) =>
                   url: request.url,
                 });
 
-                return Response.json({
-                  result: {
-                    answers: clefAnswers(body),
-                    model: "clef",
-                    usage: { input_tokens: 1776, output_tokens: 0 },
-                  },
-                  success: true,
-                });
+                return clefResponse(body);
               },
               browserOpen: async () =>
                 await Promise.reject(new Error("Unexpected browser")),

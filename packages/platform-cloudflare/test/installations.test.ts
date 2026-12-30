@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { digest } from "@scwrap/deploy/protocol";
 import { Effect } from "effect";
-import type { Schema } from "effect";
 
 import { serveDeploymentRequest } from "../src/deployment-http.js";
 import { deploymentService } from "../src/deployment-service.js";
@@ -39,20 +38,7 @@ const setup = Effect.fnUntraced(function* setup() {
     source: { ...source, commit: "b".repeat(40) },
   };
 
-  const deploy = Effect.fnUntraced(function* deploy(
-    deploymentId: string,
-    fields: Readonly<Record<string, Schema.Json>>
-  ) {
-    return yield* h.service.deploy(
-      JSON.stringify({
-        deploymentId,
-        expectedGeneration: (yield* h.service.catalog()).generation,
-        ...fields,
-      })
-    );
-  });
-
-  return { ...h, club, deploy, original, update };
+  return { ...h, club, original, update };
 });
 
 describe("bundle installations", () => {

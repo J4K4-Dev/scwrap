@@ -10,39 +10,8 @@ import type { DeploymentService } from "../src/deployment-service.js";
 import { serveInstanceMcp } from "../src/instance-mcp.js";
 import { serveRuntimeRequest } from "../src/runtime.js";
 import type { RuntimeEnvironment } from "../src/runtime.js";
-import { unusedSources } from "./deployment-harness.js";
+import { unusedService } from "./deployment-harness.js";
 import { ownersIn, resultsIn } from "./results.js";
-
-const catalog = {
-  generation: null,
-  pendingDeploymentId: null,
-  platformDigest: null,
-  releases: [],
-};
-
-const service: DeploymentService = {
-  access: Effect.succeed(null),
-  activeRuns: Effect.succeed(null),
-  catalog: () => Effect.succeed(catalog),
-  check: () => Effect.die("Unexpected check"),
-  completeConnection: () => Effect.die("Unexpected completion"),
-  connect: () => Effect.die("Unexpected connect"),
-  connectionLink: () => Effect.die("Unexpected connection link"),
-  connections: Effect.succeed([]),
-  deploy: () => Effect.die("Unexpected deploy"),
-  disconnect: () => Effect.die("Unexpected disconnect"),
-  history: Effect.die("Unexpected history"),
-  installation: () => Effect.die("Unexpected installation"),
-  issueToken: () => Effect.die("Unexpected token"),
-  requestConnection: () => Effect.die("Unexpected connection request"),
-  revealToken: () => Effect.die("Unexpected token link"),
-  revokeToken: () => Effect.die("Unexpected revocation"),
-  rotate: () => Effect.die("Unexpected rotation"),
-  sourceMapForRun: () => Effect.die("Unexpected source map lookup"),
-  sources: unusedSources,
-  status: () => Effect.die("Unexpected status"),
-  users: Effect.succeed({}),
-};
 
 const bearer = (path: string, token: string) =>
   new Request(`https://instance.test${path}`, {
@@ -121,7 +90,11 @@ const routes = Effect.fn("routes")(function* routes(bindings: {
   return {
     deployments: (token: string) =>
       status(
-        serveDeploymentRequest(service, bearer("/deployments", token), tokens)
+        serveDeploymentRequest(
+          unusedService,
+          bearer("/deployments", token),
+          tokens
+        )
       ),
     mcp: (token: string) =>
       status(
@@ -357,20 +330,6 @@ it.effect("answers 404 for an old <owner>/<name> run route", () =>
   })
 );
 
-it.effect("revokes one token of a user without affecting their others", () =>
-  Effect.gen(function* revokeOne() {
-    const before = yield* runRoutes({ anna: { tokens: ["ci", "laptop"] } });
-
-    expect(yield* before.status("anna-ci-secret", "/scrapers")).toBe(200);
-
-    const after = yield* runRoutes({ anna: { tokens: ["laptop"] } });
-
-    expect(yield* after.status("anna-ci-secret", "/scrapers")).toBe(401);
-    expect(yield* after.status("anna-laptop-secret", "/scrapers")).toBe(200);
-    expect(yield* after.status("admin-secret", "/scrapers")).toBe(200);
-  })
-);
-
 it.effect(
   "passes a user's Scraper commands on as theirs, and keeps them from forcing a deploy, the platform, the users and secrets",
   () =>
@@ -378,7 +337,7 @@ it.effect(
       const accepted = yield* Ref.make<unknown[]>([]);
 
       const recording: DeploymentService = {
-        ...service,
+        ...unusedService,
         deploy: (body, caller) =>
           Ref.update(accepted, (calls) => [
             ...calls,

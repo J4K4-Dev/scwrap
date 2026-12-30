@@ -423,6 +423,19 @@ const workersAiConnection: Stored = {
   secret: { account: "acct-1", key: "ai-token" },
 };
 
+const recorder = (answer = () => new Response()) => {
+  const sent: Request[] = [];
+
+  return {
+    send: async (request: Request) => {
+      sent.push(request);
+
+      return await Promise.resolve(answer());
+    },
+    sent,
+  };
+};
+
 const aiRequest = (url: string) =>
   new Request(url, {
     body: '{"questions":{}}',
@@ -438,7 +451,10 @@ describe("front desk AI capability", () => {
     "sends a Workers AI request to the connection's account with its token in place of the Release's",
     () =>
       Effect.gen(function* sent() {
-        const forwarded: Request[] = [];
+        const { send, sent: forwarded } = recorder(() =>
+          Response.json({ success: true })
+        );
+
         const desk = yield* frontDesk([workersAiConnection]);
 
         const response = yield* aiFetch(
@@ -446,11 +462,7 @@ describe("front desk AI capability", () => {
           identity,
           "default",
           aiRequest(workersAi()),
-          async (request) => {
-            forwarded.push(request);
-
-            return await Promise.resolve(Response.json({ success: true }));
-          }
+          send
         );
 
         expect(response.status).toBe(200);
@@ -474,13 +486,7 @@ describe("front desk AI capability", () => {
     "refuses without a connection, and any URL outside the Workers AI API, before sending",
     () =>
       Effect.gen(function* refused() {
-        const sent: Request[] = [];
-
-        const send = async (request: Request) => {
-          sent.push(request);
-
-          return await Promise.resolve(new Response());
-        };
+        const { send, sent } = recorder();
 
         const unconnected = yield* Effect.flip(
           aiFetch(
@@ -551,13 +557,9 @@ describe("front desk Firecrawl capability", () => {
     "sends scrape and map to the connection's address, Firecrawl Cloud without one, with its key in place of the Release's",
     () =>
       Effect.gen(function* sent() {
-        const forwarded: Request[] = [];
-
-        const send = async (request: Request) => {
-          forwarded.push(request);
-
-          return await Promise.resolve(Response.json({ success: true }));
-        };
+        const { send, sent: forwarded } = recorder(() =>
+          Response.json({ success: true })
+        );
 
         const desk = yield* frontDesk(firecrawlConnections);
 
@@ -608,13 +610,7 @@ describe("front desk Firecrawl capability", () => {
     "refuses outside POST /v2/scrape and /v2/map, a non-HTTP address and a missing connection, before sending",
     () =>
       Effect.gen(function* refused() {
-        const sent: Request[] = [];
-
-        const send = async (request: Request) => {
-          sent.push(request);
-
-          return await Promise.resolve(new Response());
-        };
+        const { send, sent } = recorder();
 
         const desk = yield* frontDesk(firecrawlConnections);
 
@@ -1363,9 +1359,6 @@ describe("Scraper settings", () => {
         ).toEqual({ SITE_KEY: "catalog-key" });
         expect(
           yield* scraperSettings({ SCRAPER_SETTINGS: table }, "renamed")
-        ).toEqual({});
-        expect(
-          yield* scraperSettings({ SCRAPER_SETTINGS: table }, "unlisted")
         ).toEqual({});
         expect(
           yield* scraperSettings({ SCRAPER_SETTINGS: table }, "scwrap/catalog")

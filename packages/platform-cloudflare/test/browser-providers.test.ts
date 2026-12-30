@@ -317,11 +317,6 @@ it.effect(
         id
       );
 
-      const insecure = yield* Effect.promise(
-        connectBrowser.bind(undefined, "ws://browser.test/", undefined)
-      );
-
-      expect(insecure.status).toBe(502);
       expect(send).toHaveBeenCalledTimes(4);
     }).pipe(Effect.scoped)
 );

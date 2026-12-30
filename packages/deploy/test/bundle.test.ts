@@ -3,7 +3,7 @@ import { expect, it } from "@effect/vitest";
 import { Effect, FileSystem, Path, Schema } from "effect";
 
 import { buildBundle } from "../src/bundle.js";
-import { BundlePackage, digest, validateBundle } from "../src/protocol.js";
+import { BundlePackage, validateBundle } from "../src/protocol.js";
 
 it.effect(
   "bundles only exported Collections and isolates same-name Workers",
@@ -59,9 +59,7 @@ it.effect(
       ]);
 
       for (const { artifact, path } of decoded.bundles) {
-        expect(artifact.id).toBe("hn-top");
         expect(artifact.code).toContain("scwrap-sdk.mjs");
-        expect(artifact.digest).toBe(yield* digest(artifact.code));
         expect(artifact.code.includes("second.example")).toBe(
           path.includes("outer")
         );

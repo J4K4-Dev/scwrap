@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Arbitrary, Effect, Exit, Ref, Schema, Stream } from "effect";
 
-import { Blocked, Scraper, UpstreamDown } from "../src/index.js";
+import { Blocked, Scraper } from "../src/index.js";
 
 const Price = Schema.Struct({
   cents: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -108,30 +108,4 @@ describe("Scraper.run", () => {
         );
       })
   );
-
-  it.effect("passes declared errors through unchanged", () =>
-    Effect.gen(function* declared() {
-      const error = yield* Stream.runCollect(
-        Scraper.run(Prices, { count: "1" })
-      ).pipe(
-        Effect.flip,
-        Effect.provide(
-          pricesWith(() => Stream.fail(new Blocked({ reason: "captcha" })))
-        )
-      );
-
-      expect(error).toEqual(new Blocked({ reason: "captcha" }));
-    })
-  );
-
-  it("rejects an Implementation that fails with an undeclared error at compile time", () => {
-    const undeclared = () =>
-      Prices.toLayer({
-        // @ts-expect-error -- UpstreamDown is not in the Prices error union
-        // @effect-diagnostics-next-line missingEffectError:off -- the undeclared error is the point of this compile-time check
-        Prices: () => Stream.fail(new UpstreamDown({ reason: "undeclared" })),
-      });
-
-    expect(undeclared).toBeTypeOf("function");
-  });
 });

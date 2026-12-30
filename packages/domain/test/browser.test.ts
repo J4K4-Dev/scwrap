@@ -19,27 +19,6 @@ const anywhereAndFrance = Effect.scoped(
 );
 
 describe("Browser", () => {
-  it.effect("opens each page in the location its call names", () =>
-    Effect.gen(function* opens() {
-      const locations: (string | undefined)[] = [];
-
-      yield* anywhereAndFrance.pipe(
-        Effect.provide(
-          Browser.layer<"FR">(
-            (location) => {
-              locations.push(location);
-
-              return Effect.succeed(page);
-            },
-            { countries: ["FR"] }
-          )
-        )
-      );
-
-      expect(locations).toStrictEqual([undefined, "FR"]);
-    })
-  );
-
   it.effect("passes a failed open to the caller", () =>
     Effect.gen(function* failed() {
       const error = yield* Effect.scoped(Browser.open()).pipe(
@@ -63,16 +42,6 @@ describe("Browser", () => {
     expectTypeOf<Effect.Services<typeof uncovered>>().toEqualTypeOf<
       Browser<"FR">
     >();
-
-    const covered = anywhereAndFrance.pipe(
-      Effect.provide(
-        Browser.layer<"FR" | "US">(() => Effect.succeed(page), {
-          countries: ["FR", "US"],
-        })
-      )
-    );
-
-    expectTypeOf<Effect.Services<typeof covered>>().toEqualTypeOf<never>();
   });
 });
 

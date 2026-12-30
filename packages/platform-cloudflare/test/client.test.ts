@@ -1,7 +1,6 @@
 import { NodeCrypto } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { ClientFailure, createClient } from "@scwrap/client";
-import { digest } from "@scwrap/deploy/protocol";
 import { Scraper } from "@scwrap/domain";
 import {
   Arbitrary,
@@ -12,12 +11,13 @@ import {
   Schema,
   Stream,
 } from "effect";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient } from "effect/http";
 
 import { RunnerFailure } from "../src/runner-protocol.js";
 import { serveRuntimeRequest } from "../src/runtime.js";
 import type { RuntimeEnvironment } from "../src/runtime.js";
-import { ownersIn, resultsIn } from "./results.js";
+import { adminTokens } from "./deployment-harness.js";
+import { ownersIn, resultsIn, webTransport } from "./results.js";
 
 class SoldOut extends Schema.TaggedError<SoldOut>()("SoldOut", {
   remaining: Schema.FiniteFromString,
@@ -91,14 +91,7 @@ describe("remote typed client", () => {
         const env: RuntimeEnvironment = {
           RESULTS: results,
           owners: owned.owners,
-          runTokens: [
-            {
-              admin: true,
-              name: "default",
-              sha256: yield* digest("test-instance"),
-              user: "jakob",
-            },
-          ],
+          runTokens: yield* adminTokens("test-instance"),
           sandbox: owned.sandbox,
         };
 
@@ -109,16 +102,9 @@ describe("remote typed client", () => {
 
         const scraper = client.scraper(definition);
 
-        const transport = HttpClient.make((request) =>
-          HttpClientRequest.toWeb(request).pipe(
-            Effect.flatMap((web) =>
-              serveRuntimeRequest(installed, "generation-v1", web, env)
-            ),
-            Effect.map((response) =>
-              HttpClientResponse.fromWeb(request, response)
-            ),
-            Effect.provide(NodeCrypto.layer),
-            Effect.orDie
+        const transport = webTransport((web) =>
+          serveRuntimeRequest(installed, "generation-v1", web, env).pipe(
+            Effect.provide(NodeCrypto.layer)
           )
         );
 

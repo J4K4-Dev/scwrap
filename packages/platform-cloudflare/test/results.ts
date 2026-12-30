@@ -1,6 +1,7 @@
 // @effect-diagnostics asyncFunction:off -- The in-process sandbox implements the sandbox's Promise-based RPC methods, as on an instance.
 import type { InstanceCredentialsService } from "@scwrap/domain";
 import { Effect, Option, Ref, Schema, Stream } from "effect";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import type {
   CredentialsIdentity,
@@ -107,6 +108,17 @@ export const resultsIn = (
     Ref.update(objects, (stored) => new Map(stored).set(key, value)),
 });
 
+const unexpected = async () =>
+  await Promise.reject(new Error("Unexpected front desk call"));
+
+export const noFrontDesk = {
+  aiFetch: unexpected,
+  browserOpen: unexpected,
+  firecrawlFetch: unexpected,
+  managedFetch: unexpected,
+  proxyFetch: unexpected,
+};
+
 export const ownersIn = Effect.fnUntraced(function* ownersIn(
   results: RuntimeEnvironment["RESULTS"],
   installed: Readonly<Record<string, TestRelease>>,
@@ -120,21 +132,7 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
   } = {}
 ) {
   const {
-    credentialsFor = () => ({
-      // oxlint-disable-next-line typescript/promise-function-async -- aiFetch is a Promise-based RPC stub, as on an instance.
-      aiFetch: () => Promise.reject(new Error("Unexpected front desk call")),
-      // oxlint-disable-next-line typescript/promise-function-async -- browserOpen is a Promise-based RPC stub, as on an instance.
-      browserOpen: () =>
-        Promise.reject(new Error("Unexpected front desk call")),
-      // oxlint-disable-next-line typescript/promise-function-async -- firecrawlFetch is a Promise-based RPC stub, as on an instance.
-      firecrawlFetch: () =>
-        Promise.reject(new Error("Unexpected front desk call")),
-      // oxlint-disable-next-line typescript/promise-function-async -- managedFetch is a Promise-based RPC stub.
-      managedFetch: () =>
-        Promise.reject(new Error("Unexpected front desk call")),
-      // oxlint-disable-next-line typescript/promise-function-async -- proxyFetch is a Promise-based RPC stub, as on an instance.
-      proxyFetch: () => Promise.reject(new Error("Unexpected front desk call")),
-    }),
+    credentialsFor = () => noFrontDesk,
     generation,
     immediate = false,
     settings,
@@ -337,3 +335,14 @@ export const ownersIn = Effect.fnUntraced(function* ownersIn(
 export const promising = Effect.fnUntraced(function* promising() {
   return Effect.runPromiseWith(yield* Effect.context());
 });
+
+export const webTransport = <E>(
+  serve: (request: Request) => Effect.Effect<Response, E>
+) =>
+  HttpClient.make((request) =>
+    HttpClientRequest.toWeb(request).pipe(
+      Effect.flatMap(serve),
+      Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
+      Effect.orDie
+    )
+  );

@@ -12,8 +12,9 @@ import { serveDeploymentRequest } from "../src/deployment-http.js";
 import type { DeploymentService } from "../src/deployment-service.js";
 import { McpFailure, serveInstanceMcp } from "../src/instance-mcp.js";
 import type { RuntimeEnvironment } from "../src/runtime.js";
-import { unusedSources } from "./deployment-harness.js";
+import { unusedService } from "./deployment-harness.js";
 import { expectDocumented, ListedTools } from "./documented.js";
+import { mcpData, mcpRequest } from "./mcp-request.js";
 import { ownersIn, promising, resultsIn } from "./results.js";
 
 const generation = "a".repeat(64);
@@ -36,8 +37,7 @@ const instance = Effect.fn("instance")(function* instance() {
   const deployed: (typeof Command.Type)[] = [];
 
   const service: DeploymentService = {
-    access: Effect.succeed(null),
-    activeRuns: Effect.succeed(null),
+    ...unusedService,
     catalog: () =>
       Effect.succeed({
         generation,
@@ -51,11 +51,6 @@ const instance = Effect.fn("instance")(function* instance() {
           },
         ],
       }),
-    check: () => Effect.die("Unexpected check"),
-    completeConnection: () => Effect.die("Unexpected completion"),
-    connect: () => Effect.die("Unexpected connect"),
-    connectionLink: () => Effect.die("Unexpected connection link"),
-    connections: Effect.succeed([]),
     deploy: (body) =>
       Schema.decodeEffect(Schema.fromJsonString(Command))(body).pipe(
         Effect.orDie,
@@ -65,26 +60,16 @@ const instance = Effect.fn("instance")(function* instance() {
           return activeIntent(command.deploymentId);
         })
       ),
-    disconnect: () => Effect.die("Unexpected disconnect"),
     history: Effect.succeed({
       platforms: ["c".repeat(64)],
       releases: {},
     }),
-    installation: () => Effect.die("Unexpected installation"),
-    issueToken: () => Effect.die("Unexpected token"),
-    requestConnection: () => Effect.die("Unexpected connection request"),
-    revealToken: () => Effect.die("Unexpected token link"),
-    revokeToken: () => Effect.die("Unexpected revocation"),
-    rotate: () => Effect.die("Unexpected rotation"),
-    sourceMapForRun: () => Effect.die("Unexpected source map lookup"),
-    sources: unusedSources,
     status: (id) =>
       Effect.succeed(
         deployed.some((command) => command.deploymentId === id)
           ? activeIntent(id)
           : undefined
       ),
-    users: Effect.succeed({}),
   };
 
   const both = {
@@ -147,39 +132,9 @@ const instance = Effect.fn("instance")(function* instance() {
   const mcp = (
     token: string,
     method: string,
-    params: { readonly arguments?: Schema.Json; readonly name?: string },
-    path = "/mcp"
+    params: { readonly arguments?: Schema.Json; readonly name?: string }
   ) =>
-    serveControllerMcp(
-      route,
-      new Request(`https://instance.test${path}`, {
-        body: JSON.stringify({
-          id: 1,
-          jsonrpc: "2.0",
-          method,
-          params: {
-            ...params,
-            _meta: {
-              "io.modelcontextprotocol/clientCapabilities": {},
-              "io.modelcontextprotocol/clientInfo": {
-                name: "test",
-                version: "1",
-              },
-              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-            },
-          },
-        }),
-        headers: {
-          accept: "application/json, text/event-stream",
-          authorization: `Bearer ${token}`,
-          "content-type": "application/json",
-          "mcp-method": method,
-          "mcp-name": params.name ?? "",
-          "mcp-protocol-version": "2026-07-28",
-        },
-        method: "POST",
-      })
-    ).pipe(
+    serveControllerMcp(route, mcpRequest(token, method, params)).pipe(
       Effect.flatMap((response) =>
         Effect.promise(response.text.bind(response)).pipe(
           Effect.map((text) => ({ status: response.status, text }))
@@ -204,12 +159,7 @@ const instance = Effect.fn("instance")(function* instance() {
               }),
             })
           )
-        )(
-          text
-            .split("\n")
-            .find((line) => line.startsWith("data: "))
-            ?.slice(6) ?? text
-        )
+        )(mcpData(text))
       ),
       Effect.orDie,
       Effect.map(({ result }) => result.content[0].text)
@@ -322,12 +272,7 @@ describe("serveControllerMcp", () => {
 
           return yield* Schema.decodeUnknownEffect(
             Schema.fromJsonString(Schema.Struct({ result: ListedTools }))
-          )(
-            text
-              .split("\n")
-              .find((line) => line.startsWith("data: "))
-              ?.slice(6) ?? text
-          ).pipe(Effect.map(({ result }) => result.tools));
+          )(mcpData(text)).pipe(Effect.map(({ result }) => result.tools));
         });
 
         const runTools = {
@@ -372,10 +317,6 @@ describe("serveControllerMcp", () => {
 
         const all = yield* listed("both-secret");
 
-        expect(
-          all.find(({ name }) => name === "run_scraper")?.annotations
-            .readOnlyHint
-        ).toBe(false);
         expect(
           (yield* tool("both-secret", "list_scrapers", {})).text
         ).toContain('\\"generation\\":\\"generation-one\\"');

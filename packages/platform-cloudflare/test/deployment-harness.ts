@@ -8,13 +8,14 @@ import {
 } from "../src/deployment-service.js";
 import type {
   DeploymentCloud,
+  DeploymentService,
   DeploymentStateStore,
   DeploymentStore,
 } from "../src/deployment-service.js";
 
 const unexpected = () => Effect.die("Unexpected GitHub operation");
 
-export const unusedSources = {
+const unusedSources = {
   add: unexpected,
   authorize: unexpected,
   check: unexpected,
@@ -24,6 +25,36 @@ export const unusedSources = {
   release: unexpected,
   repository: unexpected,
   setUpdateToken: unexpected,
+};
+
+export const unusedService: DeploymentService = {
+  access: Effect.succeed(null),
+  activeRuns: Effect.succeed(null),
+  catalog: () =>
+    Effect.succeed({
+      generation: null,
+      pendingDeploymentId: null,
+      platformDigest: null,
+      releases: [],
+    }),
+  check: () => Effect.die("Unexpected check"),
+  completeConnection: () => Effect.die("Unexpected completion"),
+  connect: () => Effect.die("Unexpected connect"),
+  connectionLink: () => Effect.die("Unexpected connection link"),
+  connections: Effect.succeed([]),
+  deploy: () => Effect.die("Unexpected deploy"),
+  disconnect: () => Effect.die("Unexpected disconnect"),
+  history: Effect.die("Unexpected history"),
+  installation: () => Effect.die("Unexpected installation"),
+  issueToken: () => Effect.die("Unexpected token"),
+  requestConnection: () => Effect.die("Unexpected connection request"),
+  revealToken: () => Effect.die("Unexpected token link"),
+  revokeToken: () => Effect.die("Unexpected revocation"),
+  rotate: () => Effect.die("Unexpected rotation"),
+  sourceMapForRun: () => Effect.die("Unexpected source map lookup"),
+  sources: unusedSources,
+  status: () => Effect.die("Unexpected status"),
+  users: Effect.succeed({}),
 };
 
 export const platform = {
@@ -177,9 +208,23 @@ export const harness = Effect.fn("harness")(function* harness() {
     })
   );
 
+  const deploy = Effect.fnUntraced(function* deploy(
+    deploymentId: string,
+    fields: Readonly<Record<string, Schema.Json>>
+  ) {
+    return yield* service.deploy(
+      JSON.stringify({
+        deploymentId,
+        expectedGeneration: (yield* service.catalog()).generation,
+        ...fields,
+      })
+    );
+  });
+
   return {
     artifacts,
     cloud,
+    deploy,
     initial,
     records,
     remote,
@@ -205,4 +250,17 @@ export const artifact = Effect.fn("artifact")(function* artifact(
     revision,
     sdkVersion: "0.5.0" as const,
   };
+});
+
+export const adminTokens = Effect.fnUntraced(function* adminTokens(
+  secret: string
+) {
+  return [
+    {
+      admin: true,
+      name: "default",
+      sha256: yield* digest(secret),
+      user: "jakob",
+    },
+  ];
 });

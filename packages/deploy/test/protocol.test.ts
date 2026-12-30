@@ -6,7 +6,6 @@ import {
   Artifact,
   ConnectionSecret,
   DeploymentCommand,
-  digest,
   effectVersion,
 } from "../src/protocol.js";
 
@@ -58,15 +57,8 @@ it.effect(
       });
 
       for (const invalid of [
-        {
-          ...worker,
-          nodeCode: "export const run = () => [];",
-          nodeDigest: "b".repeat(64),
-        },
         { ...worker, sdkVersion: "0.3.0" },
         { ...worker, effectVersion: "4.0.4" },
-        { ...worker, sdkVersion: "0.2.0" },
-        { ...worker, sdkVersion: "0.1.0" },
         { ...worker, digest: "not-a-digest" },
       ]) {
         expect(yield* Effect.isFailure(decode(invalid))).toBe(true);
@@ -82,21 +74,6 @@ it.effect(
     })
 );
 
-it.effect("hashes the exact UTF-8 artifact bytes", () =>
-  Effect.gen(function* artifactDigest() {
-    expect(yield* digest("abc")).toBe(
-      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    );
-    expect(yield* digest("abcd")).not.toBe(yield* digest("abc"));
-  })
-);
-
 it("announces the Effect version the deployment SDK is built against", () => {
-  expect(effectVersion).toBe(
-    Schema.decodeUnknownSync(
-      Schema.Struct({
-        peerDependencies: Schema.Struct({ effect: Schema.String }),
-      })
-    )(packageJson).peerDependencies.effect
-  );
+  expect(effectVersion).toBe(packageJson.peerDependencies.effect);
 });

@@ -5,14 +5,14 @@ import { Collection, Folder } from "@scwrap/deploy";
 import { buildSharedModule, createDeployer } from "@scwrap/deploy/client";
 import { BundlePackage, digest } from "@scwrap/deploy/protocol";
 import { Effect, FileSystem, Redacted, Ref, Schema, Stream } from "effect";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { serveDeploymentRequest } from "../src/deployment-http.js";
 import { serveRuntimeRequest } from "../src/runtime.js";
-import { harness, platform } from "./deployment-harness.js";
+import { adminTokens, harness, platform } from "./deployment-harness.js";
 import club from "./fixtures/club.js";
-import { ownersIn, promising, resultsIn } from "./results.js";
+import { ownersIn, promising, resultsIn, webTransport } from "./results.js";
 
 const plan = Folder.make("plan", [club]);
 
@@ -67,14 +67,7 @@ it.effect(
         token: Redacted.make("example"),
       };
 
-      const tokens = [
-        {
-          admin: true,
-          name: "admin/default",
-          sha256: yield* digest("example"),
-          user: "admin",
-        },
-      ];
+      const tokens = yield* adminTokens("example");
 
       const deployer = createDeployer(config);
       const sdk = yield* buildSharedModule();
@@ -107,26 +100,18 @@ it.effect(
 
       const run = yield* promising();
 
-      const transport = HttpClient.make((request) =>
-        HttpClientRequest.toWeb(request).pipe(
-          Effect.flatMap((web) =>
-            // oxlint-disable-next-line typescript/promise-function-async -- The sandbox binding returns a Promise.
-            serveDeploymentRequest(service, web, tokens, (code) =>
-              run(
-                load(code).pipe(
-                  Effect.map(({ definition, revision }) => ({
-                    id: definition.requests.keys().next().value ?? null,
-                    maxRunDuration: null,
-                    revision,
-                  }))
-                )
-              )
+      const transport = webTransport((web) =>
+        // oxlint-disable-next-line typescript/promise-function-async -- The sandbox binding returns a Promise.
+        serveDeploymentRequest(service, web, tokens, (code) =>
+          run(
+            load(code).pipe(
+              Effect.map(({ definition, revision }) => ({
+                id: definition.requests.keys().next().value ?? null,
+                maxRunDuration: null,
+                revision,
+              }))
             )
-          ),
-          Effect.map((response) =>
-            HttpClientResponse.fromWeb(request, response)
-          ),
-          Effect.orDie
+          )
         )
       );
 
@@ -191,22 +176,13 @@ it.effect(
         schedule: [football, plan],
       });
 
-      const runtime = HttpClient.make((request) =>
-        HttpClientRequest.toWeb(request).pipe(
-          Effect.flatMap((web) =>
-            serveRuntimeRequest(installed, restored.generation, web, {
-              RESULTS: results,
-              owners,
-              runTokens: tokens,
-              sandbox,
-            })
-          ),
-          Effect.provide(NodeCrypto.layer),
-          Effect.map((response) =>
-            HttpClientResponse.fromWeb(request, response)
-          ),
-          Effect.orDie
-        )
+      const runtime = webTransport((web) =>
+        serveRuntimeRequest(installed, restored.generation, web, {
+          RESULTS: results,
+          owners,
+          runTokens: tokens,
+          sandbox,
+        }).pipe(Effect.provide(NodeCrypto.layer))
       );
 
       const rows = yield* client.schedule.club

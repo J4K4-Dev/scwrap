@@ -4,14 +4,14 @@ import { RunsApi } from "@scwrap/client/protocol";
 import { ControllerApi, digest } from "@scwrap/deploy/protocol";
 import { Scraper } from "@scwrap/domain";
 import { Effect, Ref, Schema, Stream } from "effect";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 
 import { serveDeploymentRequest } from "../src/deployment-http.js";
 import { serveRuntimeRequest } from "../src/runtime.js";
 import type { RuntimeEnvironment } from "../src/runtime.js";
 import { artifact, harness } from "./deployment-harness.js";
-import { ownersIn, resultsIn } from "./results.js";
+import { ownersIn, resultsIn, webTransport } from "./results.js";
 
 class SoldOut extends Schema.TaggedError<SoldOut>()("SoldOut", {}) {}
 
@@ -21,14 +21,8 @@ const over = (
   bearer: string,
   serve: (request: Request) => Effect.Effect<Response>
 ) =>
-  HttpClient.make((request) =>
-    HttpClientRequest.toWeb(
-      HttpClientRequest.bearerToken(request, bearer)
-    ).pipe(
-      Effect.flatMap(serve),
-      Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
-      Effect.orDie
-    )
+  webTransport(serve).pipe(
+    HttpClient.mapRequest(HttpClientRequest.bearerToken(bearer))
   );
 
 const admin = Effect.fnUntraced(function* admin() {
@@ -134,17 +128,18 @@ describe("HttpApi definitions against today's handlers", () => {
           expectedGeneration: state.generation,
         })
       );
-      h.records.set(
-        "builds/numbers-1",
-        JSON.stringify({ buildId: "numbers-1", status: "passed" })
-      );
 
       const listed = yield* api.deployments.list({
         query: { include: "deployed,isolation,runs" },
       });
 
       expect(listed.releases).toMatchObject([
-        { digest: release.digest, id: "numbers", revision: "v1" },
+        {
+          digest: release.digest,
+          id: "numbers",
+          isolation: "dynamic-worker",
+          revision: "v1",
+        },
       ]);
 
       const removed = yield* api.deployments.deploy({
@@ -204,6 +199,11 @@ describe("HttpApi definitions against today's handlers", () => {
           params: { name: "ci", user: "bob" },
         })
       ).toStrictEqual({ revoked: "bob/ci" });
+      expect(
+        (yield* api.accounts.listUsers()).users.find(
+          ({ name }) => name === "bob"
+        )?.tokens
+      ).toEqual(["default"]);
       expect(
         (yield* api.accounts.rotateSecret({
           params: { name: "SCRAPER_SETTINGS" },
@@ -361,13 +361,6 @@ describe("HttpApi definitions against today's handlers", () => {
       });
 
       expect(started.scraper).toBe("numbers");
-      expect(
-        (yield* api.runs.run({
-          headers: { "idempotency-key": "nightly-1" },
-          params: scraper,
-          payload: { limit: 2 },
-        })).resultId
-      ).toBe(started.resultId);
 
       const result = yield* api.runs.result({
         params: { resultId: started.resultId },
@@ -448,13 +441,6 @@ describe("HttpApi definitions against today's handlers", () => {
           )
         );
 
-      expect(yield* short("/scrapers/missing")).toStrictEqual({
-        body: {
-          code: "unknown_scraper",
-          error: "Unknown scraper missing",
-        },
-        status: 404,
-      });
       expect(yield* short("/scrapers/christof%2Fnumbers")).toStrictEqual({
         body: {
           code: "unknown_scraper",

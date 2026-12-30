@@ -7,36 +7,10 @@ import { vi } from "vitest";
 import { accessTokens } from "../src/bearer.js";
 import { serveControllerMcp } from "../src/controller-mcp.js";
 import type { McpRoute } from "../src/controller-mcp.js";
+import { mcpRequest } from "./mcp-request.js";
 
 const call = Effect.fnUntraced(function* call(answer: Response) {
   const release = vi.fn<McpRoute["release"]>().mockResolvedValue(answer);
-  const version = "2026-07-28";
-
-  const request = new Request("https://instance.test/mcp", {
-    body: JSON.stringify({
-      id: 42,
-      jsonrpc: "2.0",
-      method: "tools/call",
-      params: {
-        _meta: {
-          "io.modelcontextprotocol/clientCapabilities": {},
-          "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
-          "io.modelcontextprotocol/protocolVersion": version,
-        },
-        arguments: {},
-        name: "list_scrapers",
-      },
-    }),
-    headers: {
-      accept: "application/json, text/event-stream",
-      authorization: "Bearer test",
-      "content-type": "application/json",
-      "mcp-method": "tools/call",
-      "mcp-name": "list_scrapers",
-      "mcp-protocol-version": version,
-    },
-    method: "POST",
-  });
 
   const response = yield* serveControllerMcp(
     {
@@ -44,7 +18,7 @@ const call = Effect.fnUntraced(function* call(answer: Response) {
       deployers: accessTokens(yield* digest("test")),
       release,
     },
-    request
+    mcpRequest("test", "tools/call", { arguments: {}, name: "list_scrapers" })
   );
 
   const text = yield* Effect.tryPromise(response.text.bind(response));

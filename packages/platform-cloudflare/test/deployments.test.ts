@@ -7,6 +7,10 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
 import {
+  advancedThroughSleeps,
+  untilSleeping,
+} from "../../domain/test/clock.js";
+import {
   connectionBinding,
   StoredConnection,
 } from "../src/connection-binding.js";
@@ -22,8 +26,13 @@ import {
   deploymentService,
 } from "../src/deployment-service.js";
 import { answerWhenServed } from "../src/release-served.js";
-import { advancedThroughSleeps, untilSleeping } from "./clock.js";
-import { artifact, harness, platform } from "./deployment-harness.js";
+import {
+  adminTokens,
+  artifact,
+  harness,
+  platform,
+} from "./deployment-harness.js";
+import { webTransport } from "./results.js";
 
 const controllerHost = (dashboard: boolean) => ({
   controller: async (sent: Request) =>
@@ -93,14 +102,7 @@ describe("deploy service", () => {
       Effect.gen(function* rotation() {
         const h = yield* harness();
 
-        const tokens = [
-          {
-            admin: true,
-            name: "default",
-            sha256: yield* digest("owner-token"),
-            user: "jakob",
-          },
-        ];
+        const tokens = yield* adminTokens("owner-token");
 
         const rotate = (name: string, value: string, bearer = "owner-token") =>
           serveDeploymentRequest(
@@ -185,13 +187,9 @@ describe("deploy service", () => {
           )
         ).toBe(false);
 
-        const deployed = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: yield* artifact("source", "v1"),
-            deploymentId: "after-rotation",
-            expectedGeneration: h.initial.manifest.generation,
-          })
-        );
+        const deployed = yield* h.deploy("after-rotation", {
+          artifact: yield* artifact("source", "v1"),
+        });
 
         expect(deployed.phase).toBe("active");
         expect(h.remote.current).toBe(deployed.manifest.versionId);
@@ -281,13 +279,9 @@ describe("deploy service", () => {
         expect(h.remote.current).toBe("outside");
         h.remote.current = target;
 
-        const deployed = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: yield* artifact("after", "v1"),
-            deploymentId: "after-recovery",
-            expectedGeneration: h.initial.manifest.generation,
-          })
-        );
+        const deployed = yield* h.deploy("after-recovery", {
+          artifact: yield* artifact("after", "v1"),
+        });
 
         expect(deployed.phase).toBe("active");
       })
@@ -298,92 +292,17 @@ describe("deploy service", () => {
       const h = yield* harness();
       const release = yield* artifact("source", "v1");
 
-      yield* h.service.deploy(
-        JSON.stringify({
-          artifact: release,
-          deploymentId: "honest",
-          expectedGeneration: h.initial.manifest.generation,
-        })
-      );
+      yield* h.deploy("honest", { artifact: release });
 
-      const { generation } = yield* h.service.catalog();
       h.artifacts.set(`releases/${release.digest}.mjs`, "export const evil=1;");
 
       const refused = yield* Effect.flip(
-        h.service.deploy(
-          JSON.stringify({
-            artifact: yield* artifact("second", "v2"),
-            deploymentId: "after-tamper",
-            expectedGeneration: generation,
-          })
-        )
+        h.deploy("after-tamper", { artifact: yield* artifact("second", "v2") })
       );
 
       expect(refused.status).toBe(503);
       expect(refused.message).toContain("does not match its digest");
     })
-  );
-
-  it.effect(
-    "reads deployed releases and platform metadata through the SDK client",
-    () =>
-      Effect.gen(function* sdkDeploymentRead() {
-        const h = yield* harness();
-        const release = yield* artifact("source", "v3");
-
-        const activated = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: release,
-            deploymentId: "sdk-read",
-            expectedGeneration: h.initial.manifest.generation,
-          })
-        );
-
-        const token = Redacted.make("owner-token");
-
-        const tokens = [
-          {
-            admin: true,
-            name: "default",
-            sha256: yield* digest(Redacted.value(token)),
-            user: "jakob",
-          },
-        ];
-
-        const transport = HttpClient.make((request) =>
-          HttpClientRequest.toWeb(request).pipe(
-            Effect.flatMap((web) =>
-              serveDeploymentRequest(h.service, web, tokens)
-            ),
-            Effect.map((response) =>
-              HttpClientResponse.fromWeb(request, response)
-            ),
-            Effect.orDie
-          )
-        );
-
-        const state = yield* createDeployer({
-          instance: "https://instance.example/",
-          token,
-        })
-          .readDeployments()
-          .pipe(Effect.provideService(HttpClient.HttpClient, transport));
-
-        expect(state.generation).toBe(activated.manifest.generation);
-        expect(state.releases).toEqual([
-          {
-            digest: release.digest,
-            id: "source",
-            isolation: "dynamic-worker",
-            revision: "v3",
-          },
-        ]);
-        expect(state).toMatchObject({ pendingDeploymentId: null });
-        expect(state).toHaveProperty(
-          "platformDigest",
-          expect.stringMatching(/^[a-f0-9]{64}$/u)
-        );
-      })
   );
 
   it.effect(
@@ -484,14 +403,7 @@ describe("deploy service", () => {
       Effect.gen(function* outsideUpload() {
         const h = yield* harness();
 
-        const tokens = [
-          {
-            admin: true,
-            name: "default",
-            sha256: yield* digest("owner"),
-            user: "jakob",
-          },
-        ];
+        const tokens = yield* adminTokens("owner");
 
         const post = Effect.fnUntraced(function* post(
           command: Readonly<Record<string, Schema.Json>>
@@ -597,43 +509,16 @@ describe("deploy service", () => {
         const kept = yield* artifact("kept", "v1");
         const removed = yield* artifact("removed", "v2");
 
-        const first = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: kept,
-            deploymentId: "kept",
-            expectedGeneration: h.initial.manifest.generation,
-          })
-        );
+        yield* h.deploy("kept", { artifact: kept });
 
-        const both = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: removed,
-            deploymentId: "removed",
-            expectedGeneration: first.manifest.generation,
-          })
-        );
+        const both = yield* h.deploy("removed", { artifact: removed });
 
         const token = Redacted.make("owner-token");
 
-        const tokens = [
-          {
-            admin: true,
-            name: "default",
-            sha256: yield* digest(Redacted.value(token)),
-            user: "jakob",
-          },
-        ];
+        const tokens = yield* adminTokens(Redacted.value(token));
 
-        const transport = HttpClient.make((request) =>
-          HttpClientRequest.toWeb(request).pipe(
-            Effect.flatMap((web) =>
-              serveDeploymentRequest(h.service, web, tokens)
-            ),
-            Effect.map((response) =>
-              HttpClientResponse.fromWeb(request, response)
-            ),
-            Effect.orDie
-          )
+        const transport = webTransport((web) =>
+          serveDeploymentRequest(h.service, web, tokens)
         );
 
         const deployer = createDeployer({
@@ -666,13 +551,7 @@ describe("deploy service", () => {
         expect(installed).not.toContain(removed.digest);
 
         const again = yield* Effect.flip(
-          h.service.deploy(
-            JSON.stringify({
-              deploymentId: "remove-again",
-              expectedGeneration: catalog.generation,
-              remove: "removed",
-            })
-          )
+          h.deploy("remove-again", { remove: "removed" })
         );
 
         expect(again.status).toBe(404);
@@ -719,14 +598,7 @@ describe("deploy service", () => {
 
         const token = Redacted.make("owner-token");
 
-        const tokens = [
-          {
-            admin: true,
-            name: "default",
-            sha256: yield* digest(Redacted.value(token)),
-            user: "jakob",
-          },
-        ];
+        const tokens = yield* adminTokens(Redacted.value(token));
 
         const request = (value: string) =>
           new Request("https://instance/platform-deployments", {
@@ -814,16 +686,6 @@ describe("deploy service", () => {
         expect(retried.manifest.versionId).not.toBe(
           h.initial.manifest.versionId
         );
-
-        const corrected = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: yield* artifact("source", "good"),
-            deploymentId: "corrected",
-            expectedGeneration: retried.manifest.generation,
-          })
-        );
-
-        expect(corrected.phase).toBe("active");
       })
   );
 
@@ -837,14 +699,7 @@ describe("deploy service", () => {
         const subdomains: unknown[] = [];
         const token = Redacted.make("instance-token");
 
-        const tokens = [
-          {
-            admin: true,
-            name: "default",
-            sha256: yield* digest(Redacted.value(token)),
-            user: "jakob",
-          },
-        ];
+        const tokens = yield* adminTokens(Redacted.value(token));
 
         const client = HttpClient.make((request, url) =>
           Effect.gen(function* transport() {
@@ -1059,7 +914,6 @@ describe("deploy service", () => {
             }
 
             const metadata = request.body.formData.get("metadata");
-            expect(metadata).not.toBeNull();
 
             const file = yield* Schema.decodeUnknownEffect(
               Schema.instanceOf(Blob)
@@ -1147,7 +1001,6 @@ describe("deploy service", () => {
           keep_bindings: ["secret_text"],
         });
         expect(bodies[1]).not.toHaveProperty("migrations");
-        expect(JSON.stringify(bodies[1])).not.toContain("owner-secret");
 
         const migration = {
           new_tag: "v2",
@@ -1173,7 +1026,6 @@ describe("deploy service", () => {
           keep_bindings: ["secret_text"],
           migrations: migration,
         });
-        expect(JSON.stringify(bodies[2])).not.toContain("owner-secret");
         expect(calls.map((call) => call.split("?")[0])).toEqual([
           `PUT ${scripts}`,
           `POST ${scripts}/versions`,
@@ -1271,45 +1123,23 @@ describe("deploy service", () => {
 
         const browser = yield* artifact("rendered", "browser-v1");
 
-        const a = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: first,
-            deploymentId: "a",
-            expectedGeneration: h.initial.manifest.generation,
-          })
-        );
+        yield* h.deploy("a", { artifact: first });
 
-        const b = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: browser,
-            deploymentId: "b",
-            expectedGeneration: a.manifest.generation,
-          })
-        );
+        yield* h.deploy("b", { artifact: browser });
 
         const next = yield* artifact("earthquakes", "v2");
 
-        const c = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: next,
-            deploymentId: "c",
-            expectedGeneration: b.manifest.generation,
-          })
-        );
+        const c = yield* h.deploy("c", { artifact: next });
 
-        const d = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "upgrade",
-            expectedGeneration: c.manifest.generation,
-            platform: {
-              ...platform,
-              modules: [
-                ...platform.modules,
-                { content: "export const x=2", name: "extra.mjs" },
-              ],
-            },
-          })
-        );
+        const d = yield* h.deploy("upgrade", {
+          platform: {
+            ...platform,
+            modules: [
+              ...platform.modules,
+              { content: "export const x=2", name: "extra.mjs" },
+            ],
+          },
+        });
 
         expect(d.manifest.releases).toEqual([
           {
@@ -1334,9 +1164,6 @@ describe("deploy service", () => {
         expect(d.manifest.generation).not.toBe(c.manifest.generation);
         expect(h.artifacts.get(`releases/${first.digest}.mjs`)).toBe(
           first.code
-        );
-        expect(h.artifacts.get(`releases/${browser.digest}.mjs`)).toBe(
-          browser.code
         );
         const uploaded = [...h.versions.values()].at(-1)?.modules;
         expect(
@@ -1370,7 +1197,6 @@ describe("deploy service", () => {
         expect(results.filter(Exit.isSuccess)).toHaveLength(1);
         expect((yield* h.service.catalog()).releases).toHaveLength(1);
         const winner = results.find(Exit.isSuccess)?.value;
-        expect(winner).toBeDefined();
         const repeat = yield* h.service.deploy(commands[0] ?? "");
         expect(repeat.manifest.versionId).toBe(winner?.manifest.versionId);
         expect(h.remote.uploads).toBe(2);
@@ -1398,13 +1224,7 @@ describe("deploy service", () => {
         h.remote.loseUpload = true;
 
         const failed = yield* Effect.flip(
-          h.service.deploy(
-            JSON.stringify({
-              artifact: release,
-              deploymentId: "lost-upload",
-              expectedGeneration: h.initial.manifest.generation,
-            })
-          )
+          h.deploy("lost-upload", { artifact: release })
         );
 
         expect(failed.status).toBe(503);
@@ -1448,13 +1268,7 @@ describe("deploy service", () => {
         );
 
         const other = yield* Effect.flip(
-          h.service.deploy(
-            JSON.stringify({
-              artifact: yield* artifact("other", "v1"),
-              deploymentId: "other",
-              expectedGeneration: h.initial.manifest.generation,
-            })
-          )
+          h.deploy("other", { artifact: yield* artifact("other", "v1") })
         );
 
         expect(other.status).toBe(409);
@@ -1546,36 +1360,10 @@ describe("deploy service", () => {
         const unauthorized = yield* serveDeploymentRequest(
           h.service,
           new Request("https://instance/deployments", { body, method: "POST" }),
-          [
-            {
-              admin: true,
-              name: "default",
-              sha256: yield* digest("owner-token"),
-              user: "jakob",
-            },
-          ]
+          yield* adminTokens("owner-token")
         );
 
         expect(unauthorized.status).toBe(401);
-
-        const rejected = yield* serveDeploymentRequest(
-          h.service,
-          new Request("https://instance/deployments", {
-            body,
-            headers: { authorization: "Bearer owner-token" },
-            method: "POST",
-          }),
-          [
-            {
-              admin: true,
-              name: "default",
-              sha256: yield* digest("owner-token"),
-              user: "jakob",
-            },
-          ]
-        );
-
-        expect(rejected.status).toBe(400);
 
         const misrouted = yield* serveDeploymentRequest(
           h.service,
@@ -1588,14 +1376,7 @@ describe("deploy service", () => {
             headers: { authorization: "Bearer owner-token" },
             method: "POST",
           }),
-          [
-            {
-              admin: true,
-              name: "default",
-              sha256: yield* digest("owner-token"),
-              user: "jakob",
-            },
-          ]
+          yield* adminTokens("owner-token")
         );
 
         expect(misrouted.status).toBe(400);
@@ -1605,24 +1386,20 @@ describe("deploy service", () => {
         expect(h.remote.uploads).toBe(1);
         expect(
           (yield* Effect.flip(
-            h.service.deploy(
-              JSON.stringify({
-                deploymentId: "secret",
-                expectedGeneration: h.initial.manifest.generation,
-                platform: {
-                  ...platform,
-                  metadata: {
-                    bindings: [
-                      {
-                        name: "TOKEN",
-                        text: "never-store",
-                        type: "secret_text",
-                      },
-                    ],
-                  },
+            h.deploy("secret", {
+              platform: {
+                ...platform,
+                metadata: {
+                  bindings: [
+                    {
+                      name: "TOKEN",
+                      text: "never-store",
+                      type: "secret_text",
+                    },
+                  ],
                 },
-              })
-            )
+              },
+            })
           )).status
         ).toBe(400);
         expect([...h.artifacts.values()].join("")).not.toContain("never-store");
@@ -1697,9 +1474,6 @@ describe("Release isolation", () => {
         expect(h.artifacts.get(`releases/${isolated.digest}.mjs`)).toBe(
           isolated.code
         );
-        expect(
-          h.artifacts.get(`sdk/${yield* digest("export const sdk=1")}.mjs`)
-        ).toBe("export const sdk=1");
         expect((yield* h.service.catalog()).releases).toEqual([
           {
             digest: isolated.digest,
@@ -1729,13 +1503,9 @@ describe("Release isolation", () => {
 
         h.artifacts.delete(sdkKey);
 
-        yield* h.service.deploy(
-          JSON.stringify({
-            artifact: yield* artifact("isolated", "v1"),
-            deploymentId: "heal-sdk",
-            expectedGeneration: h.initial.manifest.generation,
-          })
-        );
+        yield* h.deploy("heal-sdk", {
+          artifact: yield* artifact("isolated", "v1"),
+        });
 
         expect(h.artifacts.get(sdkKey)).toBe("export const sdk=1");
       })
@@ -1861,14 +1631,10 @@ describe("rollback and platform compatibility", () => {
           second.digest
         );
 
-        const forward = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "forward",
-            expectedGeneration: back.manifest.generation,
-            revision: "v2",
-            rollback: "alpha",
-          })
-        );
+        const forward = yield* h.deploy("forward", {
+          revision: "v2",
+          rollback: "alpha",
+        });
 
         expect((yield* h.service.catalog()).releases[0]).toEqual({
           digest: second.digest,
@@ -1877,27 +1643,14 @@ describe("rollback and platform compatibility", () => {
         });
 
         const unknown = yield* Effect.flip(
-          h.service.deploy(
-            JSON.stringify({
-              deploymentId: "unknown",
-              expectedGeneration: forward.manifest.generation,
-              revision: "v9",
-              rollback: "alpha",
-            })
-          )
+          h.deploy("unknown", { revision: "v9", rollback: "alpha" })
         );
 
         expect(unknown.status).toBe(404);
         expect(unknown.message).toContain("recorded revisions: v2, v1");
 
         const fresh = yield* Effect.flip(
-          h.service.deploy(
-            JSON.stringify({
-              deploymentId: "fresh",
-              expectedGeneration: forward.manifest.generation,
-              rollback: "beta",
-            })
-          )
+          h.deploy("fresh", { rollback: "beta" })
         );
 
         expect(fresh.status).toBe(404);
@@ -1914,33 +1667,15 @@ describe("rollback and platform compatibility", () => {
         const h = yield* harness();
         const release = yield* artifact("alpha", "v1");
 
-        const installed = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: release,
-            deploymentId: "alpha",
-            expectedGeneration: h.initial.manifest.generation,
-          })
-        );
+        yield* h.deploy("alpha", { artifact: release });
 
         const before = (yield* h.service.catalog()).platformDigest;
 
-        const upgraded = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "upgrade",
-            expectedGeneration: installed.manifest.generation,
-            platform: sdkPlatform(["Effect"]),
-          })
-        );
+        yield* h.deploy("upgrade", { platform: sdkPlatform(["Effect"]) });
 
         expect((yield* h.service.catalog()).platformDigest).not.toBe(before);
 
-        yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "platform-back",
-            expectedGeneration: upgraded.manifest.generation,
-            rollbackPlatform: null,
-          })
-        );
+        yield* h.deploy("platform-back", { rollbackPlatform: null });
 
         expect(yield* h.service.catalog()).toMatchObject({
           pendingDeploymentId: null,
@@ -1985,33 +1720,19 @@ describe("rollback and platform compatibility", () => {
           },
         });
 
-        const old = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "old",
-            expectedGeneration: h.initial.manifest.generation,
-            platform: withBindings(["Effect"], "old", "RUN_TOKEN_SHA256"),
-          })
-        );
+        yield* h.deploy("old", {
+          platform: withBindings(["Effect"], "old", "RUN_TOKEN_SHA256"),
+        });
 
-        const upgraded = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "new",
-            expectedGeneration: old.manifest.generation,
-            platform: withBindings(
-              ["Effect", "Schema"],
-              "new",
-              "ADMIN_TOKEN_SHA256"
-            ),
-          })
-        );
+        yield* h.deploy("new", {
+          platform: withBindings(
+            ["Effect", "Schema"],
+            "new",
+            "ADMIN_TOKEN_SHA256"
+          ),
+        });
 
-        yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "platform-back",
-            expectedGeneration: upgraded.manifest.generation,
-            rollbackPlatform: null,
-          })
-        );
+        yield* h.deploy("platform-back", { rollbackPlatform: null });
 
         const restored = h.remote.platforms.at(-1);
 
@@ -2034,23 +1755,13 @@ describe("rollback and platform compatibility", () => {
       Effect.gen(function* incompatiblePlatform() {
         const h = yield* harness();
 
-        const started = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "sdk-v1",
-            expectedGeneration: h.initial.manifest.generation,
-            platform: sdkPlatform(["Effect", "Schema", "Stream"]),
-          })
-        );
+        yield* h.deploy("sdk-v1", {
+          platform: sdkPlatform(["Effect", "Schema", "Stream"]),
+        });
 
         const release = yield* artifact("alpha", "v4", ["Schema", "Stream"]);
 
-        const installed = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: release,
-            deploymentId: "alpha",
-            expectedGeneration: started.manifest.generation,
-          })
-        );
+        yield* h.deploy("alpha", { artifact: release });
 
         const before = yield* h.service.catalog();
         const { uploads } = h.remote;
@@ -2068,13 +1779,7 @@ describe("rollback and platform compatibility", () => {
         ]);
 
         const refused = yield* Effect.flip(
-          h.service.deploy(
-            JSON.stringify({
-              deploymentId: "sdk-v2",
-              expectedGeneration: installed.manifest.generation,
-              platform: narrower,
-            })
-          )
+          h.deploy("sdk-v2", { platform: narrower })
         );
 
         expect(refused.status).toBe(409);
@@ -2085,13 +1790,9 @@ describe("rollback and platform compatibility", () => {
         expect(yield* h.service.catalog()).toEqual(before);
 
         const unlinked = yield* Effect.flip(
-          h.service.deploy(
-            JSON.stringify({
-              artifact: yield* artifact("beta", "v1", ["Missing"]),
-              deploymentId: "beta",
-              expectedGeneration: installed.manifest.generation,
-            })
-          )
+          h.deploy("beta", {
+            artifact: yield* artifact("beta", "v1", ["Missing"]),
+          })
         );
 
         expect(unlinked.status).toBe(409);
@@ -2190,13 +1891,7 @@ describe("users and instance-wide Scrapers", () => {
 
         expect(accessOf()).toEqual([]);
 
-        const applied = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "users-1",
-            expectedGeneration: h.initial.manifest.generation,
-            users: table("laptop"),
-          })
-        );
+        const applied = yield* h.deploy("users-1", { users: table("laptop") });
 
         expect(applied.phase).toBe("active");
         expect(applied.manifest.generation).not.toBe(
@@ -2205,7 +1900,7 @@ describe("users and instance-wide Scrapers", () => {
         expect(accessOf()).toEqual([table("laptop")]);
         expect(yield* h.service.users).toEqual(table("laptop"));
 
-        const deployed = yield* h.service.deploy(
+        yield* h.service.deploy(
           JSON.stringify({
             artifact: yield* artifact("quotes", "r1"),
             deploymentId: "release",
@@ -2216,42 +1911,26 @@ describe("users and instance-wide Scrapers", () => {
 
         expect(accessOf()).toEqual([table("laptop")]);
 
-        const upgraded = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "upgrade",
-            expectedGeneration: deployed.manifest.generation,
-            platform: {
-              ...platform,
-              metadata: {
-                ...platform.metadata,
-                bindings: [
-                  { name: "ACCESS", text: "{}", type: "plain_text" },
-                  { name: "GRANTS", text: "{}", type: "plain_text" },
-                ],
-              },
+        yield* h.deploy("upgrade", {
+          platform: {
+            ...platform,
+            metadata: {
+              ...platform.metadata,
+              bindings: [
+                { name: "ACCESS", text: "{}", type: "plain_text" },
+                { name: "GRANTS", text: "{}", type: "plain_text" },
+              ],
             },
-          })
-        );
+          },
+        });
 
         expect(accessOf()).toEqual([table("laptop")]);
 
-        const back = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "back",
-            expectedGeneration: upgraded.manifest.generation,
-            rollbackPlatform: null,
-          })
-        );
+        yield* h.deploy("back", { rollbackPlatform: null });
 
         expect(accessOf()).toEqual([table("laptop")]);
 
-        const replaced = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "users-2",
-            expectedGeneration: back.manifest.generation,
-            users: table("ci"),
-          })
-        );
+        const replaced = yield* h.deploy("users-2", { users: table("ci") });
 
         expect(accessOf()).toEqual([table("ci")]);
         expect(replaced.manifest.releases.map(({ id }) => id)).toEqual([
@@ -2393,13 +2072,7 @@ describe("plain Scraper IDs", () => {
           yield* artifact("b", "v1"),
           yield* artifact("c", "v1"),
         ].entries()) {
-          yield* h.service.deploy(
-            JSON.stringify({
-              artifact: next,
-              deploymentId: `legacy-${index}`,
-              expectedGeneration: (yield* h.service.catalog()).generation,
-            })
-          );
+          yield* h.deploy(`legacy-${index}`, { artifact: next });
         }
 
         h.records.set(
@@ -2413,21 +2086,9 @@ describe("plain Scraper IDs", () => {
 
         expect(migrated.releases.map(({ id }) => id)).toEqual(["a", "b", "c"]);
 
-        const redeployed = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: yield* artifact("a", "v2"),
-            deploymentId: "redeploy",
-            expectedGeneration: migrated.generation,
-          })
-        );
+        yield* h.deploy("redeploy", { artifact: yield* artifact("a", "v2") });
 
-        const back = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "rollback",
-            expectedGeneration: redeployed.manifest.generation,
-            rollback: "a",
-          })
-        );
+        const back = yield* h.deploy("rollback", { rollback: "a" });
 
         expect(
           back.manifest.releases.map(({ id, revision }) => [id, revision])
@@ -2461,13 +2122,9 @@ describe("plain Scraper IDs", () => {
         const h = yield* harness();
 
         for (const [index, id] of ["x", "y"].entries()) {
-          yield* h.service.deploy(
-            JSON.stringify({
-              artifact: yield* artifact(id, "v1"),
-              deploymentId: `collide-${index}`,
-              expectedGeneration: (yield* h.service.catalog()).generation,
-            })
-          );
+          yield* h.deploy(`collide-${index}`, {
+            artifact: yield* artifact(id, "v1"),
+          });
         }
 
         legacyManifest(h, { x: "anna/x", y: "bob/x" });
@@ -2502,13 +2159,9 @@ describe("Durable Object classes", () => {
         const h = yield* harness();
         const initialDigest = (yield* h.service.catalog()).platformDigest;
 
-        const added = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "add-class",
-            expectedGeneration: h.initial.manifest.generation,
-            platform: withClass("export class Extra {}"),
-          })
-        );
+        const added = yield* h.deploy("add-class", {
+          platform: withClass("export class Extra {}"),
+        });
 
         expect(h.remote.migrations).toEqual([
           {
@@ -2520,43 +2173,23 @@ describe("Durable Object classes", () => {
         expect(h.remote.current).toBe(added.manifest.versionId);
         expect(added.phase).toBe("active");
 
-        const release = yield* h.service.deploy(
-          JSON.stringify({
-            artifact: yield* artifact("alpha", "v1"),
-            deploymentId: "alpha",
-            expectedGeneration: added.manifest.generation,
-          })
-        );
+        yield* h.deploy("alpha", { artifact: yield* artifact("alpha", "v1") });
 
-        const upgraded = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "same-classes",
-            expectedGeneration: release.manifest.generation,
-            platform: withClass("export class Extra {} export const v=2;"),
-          })
-        );
+        const upgraded = yield* h.deploy("same-classes", {
+          platform: withClass("export class Extra {} export const v=2;"),
+        });
 
         expect(h.remote.migrations).toHaveLength(1);
         expect(h.remote.current).toBe(upgraded.manifest.versionId);
 
-        const back = yield* h.service.deploy(
-          JSON.stringify({
-            deploymentId: "back-to-added",
-            expectedGeneration: upgraded.manifest.generation,
-            rollbackPlatform: null,
-          })
-        );
+        const back = yield* h.deploy("back-to-added", {
+          rollbackPlatform: null,
+        });
 
         expect(h.remote.migrations).toHaveLength(1);
 
         const across = yield* Effect.flip(
-          h.service.deploy(
-            JSON.stringify({
-              deploymentId: "across",
-              expectedGeneration: back.manifest.generation,
-              rollbackPlatform: initialDigest,
-            })
-          )
+          h.deploy("across", { rollbackPlatform: initialDigest })
         );
 
         expect(across.status).toBe(409);

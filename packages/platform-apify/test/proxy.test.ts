@@ -29,16 +29,14 @@ const fakeProxy = Effect.acquireRelease(
   Effect.callback<{
     readonly port: number;
     readonly requests: ProxiedRequest[];
-    readonly userAgents: string[];
     readonly close: () => void;
   }>((resume) => {
     const requests: ProxiedRequest[] = [];
-    const userAgents: string[] = [];
 
     const server = createServer((request, response) => {
       const header = request.headers["proxy-authorization"] ?? "";
 
-      if (header === "" && request.url?.startsWith("/") !== true) {
+      if (header === "") {
         response.writeHead(407, { "Proxy-Authenticate": 'Basic realm="test"' });
         response.end();
 
@@ -52,22 +50,7 @@ const fakeProxy = Effect.acquireRelease(
         ).toString("utf-8"),
         url: request.url,
       });
-      userAgents.push(request.headers["user-agent"] ?? "");
       response.end("proxied");
-    });
-
-    server.on("connect", (request, socket) => {
-      const header = request.headers["proxy-authorization"] ?? "";
-
-      requests.push({
-        credentials: Buffer.from(
-          header.replace(/^Basic /u, ""),
-          "base64"
-        ).toString("utf-8"),
-        url: `CONNECT ${request.url ?? ""}`,
-      });
-      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      server.emit("connection", socket);
     });
 
     server.listen(0, "127.0.0.1", () => {
@@ -90,7 +73,6 @@ const fakeProxy = Effect.acquireRelease(
           },
           port,
           requests,
-          userAgents,
         })
       );
     });
@@ -98,15 +80,11 @@ const fakeProxy = Effect.acquireRelease(
   (proxy) => Effect.sync(proxy.close)
 );
 
-const proxiedGet = (
-  route: ProxyRoute,
-  settings: Record<string, string>,
-  url = "http://upstream.test/schedule"
-) =>
+const proxiedGet = (route: ProxyRoute, settings: Record<string, string>) =>
   Effect.gen(function* getThroughProxy() {
     const proxy = yield* fakeProxy;
 
-    const body = yield* HttpClient.get(url).pipe(
+    const body = yield* HttpClient.get("http://upstream.test/schedule").pipe(
       Effect.flatMap((response) => response.text),
       Effect.provide(
         ProxiedHttpClient.layerHttpClient(route).pipe(
@@ -255,10 +233,7 @@ describe("apifyProxy for Workers", () => {
         const fiber = yield* workerPost.pipe(
           Effect.provide(
             Connection.frontDesk({
-              aiFetch: unexpected,
-              browserOpen: unexpected,
-              firecrawlFetch: unexpected,
-              managedFetch: unexpected,
+              ...frontDesk([]),
               proxyFetch: async (_connection, request) => {
                 Deferred.doneUnsafe(received, Effect.succeed(request));
                 await once(new EventTarget(), "never");

@@ -1,7 +1,8 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Connection, Scraper } from "@scwrap/domain";
-import { Effect, Layer, Redacted, Ref, Schema, Stream } from "effect";
+import { Effect, Layer, Redacted, Schema, Stream } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import type { HttpClientRequest } from "effect/http";
 
 import { Collection, Deployment, Folder } from "../../deploy/src/index.js";
 import { ClientFailure, createClient } from "../src/index.js";
@@ -31,6 +32,16 @@ const record = {
   startedAt: 1,
   status: "completed",
 };
+
+const answering = (
+  respond: (request: HttpClientRequest.HttpClientRequest, url: URL) => Response
+) =>
+  Effect.provideService(
+    HttpClient.HttpClient,
+    HttpClient.make((request, url) =>
+      Effect.succeed(HttpClientResponse.fromWeb(request, respond(request, url)))
+    )
+  );
 
 describe("typed client", () => {
   const worker = Deployment.worker({
@@ -106,43 +117,24 @@ describe("typed client", () => {
 
         const scraper = "shop/current/archive/numbers";
 
-        const http = HttpClient.make((request, url) => {
+        const http = answering((request, url) => {
           const list = request.method === "GET";
           expect(url.pathname).toBe(
             `/scrapers/shop%2Fcurrent%2Farchive%2Fnumbers/${list ? "runs" : "run"}`
           );
           const result = { ...record, scraper };
 
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(
-              request,
-              Response.json(
-                list ? { nextCursor: null, runs: [result] } : result
-              )
-            )
+          return Response.json(
+            list ? { nextCursor: null, runs: [result] } : result
           );
         });
 
-        yield* client.previous.numbers
-          .start(record.input)
-          .pipe(Effect.provideService(HttpClient.HttpClient, http));
-        yield* client.all.current.archive.numbers
-          .runs()
-          .pipe(Effect.provideService(HttpClient.HttpClient, http));
+        yield* client.previous.numbers.start(record.input).pipe(http);
+        yield* client.all.current.archive.numbers.runs().pipe(http);
 
         const failure = yield* client.now.numbers.result(record.resultId).pipe(
           Effect.flip,
-          Effect.provideService(
-            HttpClient.HttpClient,
-            HttpClient.make((request) =>
-              Effect.succeed(
-                HttpClientResponse.fromWeb(
-                  request,
-                  Response.json({ ...record, scraper })
-                )
-              )
-            )
-          )
+          answering(() => Response.json({ ...record, scraper }))
         );
 
         expect(failure.reason).toBe("Result identity mismatch");
@@ -179,18 +171,10 @@ describe("typed client", () => {
             scraper.items(record.resultId)
           ).pipe(
             Effect.flip,
-            Effect.provideService(
-              HttpClient.HttpClient,
-              HttpClient.make((request) =>
-                Effect.succeed(
-                  HttpClientResponse.fromWeb(
-                    request,
-                    request.url.endsWith("/items")
-                      ? new Response(body)
-                      : Response.json(record)
-                  )
-                )
-              )
+            answering((request) =>
+              request.url.endsWith("/items")
+                ? new Response(body)
+                : Response.json(record)
             )
           );
 
@@ -202,18 +186,10 @@ describe("typed client", () => {
         const empty = yield* Stream.runCollect(
           scraper.items(record.resultId)
         ).pipe(
-          Effect.provideService(
-            HttpClient.HttpClient,
-            HttpClient.make((request) =>
-              Effect.succeed(
-                HttpClientResponse.fromWeb(
-                  request,
-                  request.url.endsWith("/items")
-                    ? new Response("")
-                    : Response.json({ ...record, count: 0 })
-                )
-              )
-            )
+          answering((request) =>
+            request.url.endsWith("/items")
+              ? new Response("")
+              : Response.json({ ...record, count: 0 })
           )
         );
 
@@ -225,7 +201,7 @@ describe("typed client", () => {
     "infers decoded types and rejects a mismatched result before reading items",
     () =>
       Effect.gen(function* mismatchedResult() {
-        const calls = yield* Ref.make(0);
+        const calls = { count: 0 };
         const client = yield* createClient(connection);
         const scraper = client.scraper(definition);
         expectTypeOf(scraper.run)
@@ -242,25 +218,17 @@ describe("typed client", () => {
           const result = yield* scraper.items(record.resultId).pipe(
             Stream.runCollect,
             Effect.flip,
-            Effect.provideService(
-              HttpClient.HttpClient,
-              HttpClient.make((request) =>
-                Ref.update(calls, (n) => n + 1).pipe(
-                  Effect.as(
-                    HttpClientResponse.fromWeb(
-                      request,
-                      Response.json({ ...record, ...changed })
-                    )
-                  )
-                )
-              )
-            )
+            answering(() => {
+              calls.count += 1;
+
+              return Response.json({ ...record, ...changed });
+            })
           );
 
           expect(result.reason).toMatch(/mismatch/u);
         }
 
-        expect(yield* Ref.get(calls)).toBe(2);
+        expect(calls.count).toBe(2);
       })
   );
 
@@ -297,12 +265,7 @@ describe("typed client", () => {
           .run({ limit: "7" })
           .pipe(
             Effect.flip,
-            Effect.provideService(
-              HttpClient.HttpClient,
-              HttpClient.make((request) =>
-                Effect.succeed(HttpClientResponse.fromWeb(request, answer))
-              )
-            )
+            answering(() => answer)
           );
 
         expect(failure).toStrictEqual(

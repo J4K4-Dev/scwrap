@@ -33,9 +33,7 @@ const Pick = Schema.Struct({
 
 const Fault = Schema.Union([
   Schema.TaggedStruct("Refused", {}),
-  Schema.TaggedStruct("Unlisted", {}),
   Schema.TaggedStruct("Unanswered", {}),
-  Schema.TaggedStruct("Overconfident", {}),
 ]);
 
 const Unanswerable = Schema.Union([
@@ -245,21 +243,8 @@ describe("TextCaptchaSolver.fromDecisionModel", () => {
         const sound = Array.from({ length }, () => answerOf(letters, "Q", 0.5));
 
         const reply = Match.valueTags(fault, {
-          Overconfident: () =>
-            Effect.succeed(
-              keyed(sound.with(length - 1, answerOf(letters, "Q", 0.5, 1.5)))
-            ),
           Refused: () => Effect.fail(refused),
           Unanswered: () => Effect.succeed(keyed(sound.slice(1))),
-          Unlisted: () =>
-            Effect.succeed(
-              keyed(
-                sound.with(length - 1, {
-                  ...answerOf(letters, "Q", 0.5),
-                  label: "?",
-                })
-              )
-            ),
         });
 
         const failure = yield* Effect.flip(

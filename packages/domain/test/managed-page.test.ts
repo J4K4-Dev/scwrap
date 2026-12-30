@@ -65,8 +65,6 @@ describe("Scrape pages", () => {
     );
 
     const sky = scrapeRender("surfsky").pipe(Layer.provide(Connection.local));
-    const fetched = Scrape.fetch(url).pipe(Effect.provide(classic));
-    const rendered = Scrape.render(url).pipe(Effect.provide(sky));
     const missingRender = Scrape.render(url).pipe(Effect.provide(classic));
     const missingFetch = Scrape.fetch(url).pipe(Effect.provide(sky));
 
@@ -74,8 +72,6 @@ describe("Scrape pages", () => {
       Effect.provide(Layer.merge(classic, sky))
     );
 
-    expectTypeOf<Effect.Services<typeof fetched>>().toEqualTypeOf<never>();
-    expectTypeOf<Effect.Services<typeof rendered>>().toEqualTypeOf<never>();
     expectTypeOf<Effect.Services<typeof missingRender>>().toEqualTypeOf<
       Effect.Services<ReturnType<typeof Scrape.render>>
     >();

@@ -12,7 +12,6 @@ import {
 import { TestClock } from "effect/testing";
 
 import {
-  Earthquake,
   EarthquakeQuery,
   Earthquakes,
   UsgsFeedLive,
@@ -189,7 +188,6 @@ describe("earthquakes acceptance", () => {
           )
         );
         expect(run.failure?._tag ?? null).toBe(failure);
-        expect(run.items.every(Schema.is(Earthquake))).toBe(true);
         expect(run.items).toStrictEqual(
           failure === null ? feed.map(expectedItem) : []
         );

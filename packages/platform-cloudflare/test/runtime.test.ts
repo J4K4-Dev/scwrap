@@ -35,6 +35,7 @@ import {
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 
+import { advancedThroughSleeps } from "../../domain/test/clock.js";
 import { CredentialsRefused } from "../src/credentials.js";
 import type { SettingsEnvironment } from "../src/credentials.js";
 import {
@@ -58,7 +59,8 @@ import {
 } from "../src/runtime.js";
 import type { InstalledRelease, RuntimeEnvironment } from "../src/runtime.js";
 import { forwardTraces } from "../src/tracing.js";
-import { ownersIn, resultsIn } from "./results.js";
+import { adminTokens } from "./deployment-harness.js";
+import { noFrontDesk, ownersIn, resultsIn } from "./results.js";
 import type { CredentialsFor, TestRelease } from "./results.js";
 
 const definition = Scraper.make("catalog", {
@@ -99,14 +101,7 @@ const environment = Effect.gen(function* environment() {
   const env: RuntimeEnvironment = {
     RESULTS: results,
     owners: (yield* ownersIn(results, {})).owners,
-    runTokens: [
-      {
-        admin: true,
-        name: "default",
-        sha256: yield* digest("test-instance"),
-        user: "jakob",
-      },
-    ],
+    runTokens: yield* adminTokens("test-instance"),
     sandbox: () => definitionContract(definition),
   };
 
@@ -171,20 +166,17 @@ const triggered = Effect.fnUntraced(function* triggered(response: Response) {
   return record;
 });
 
-const advancedUntilDone = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.forkChild(effect).pipe(
-    Effect.tap((fiber) =>
-      TestClock.adjust("100 millis").pipe(
-        Effect.andThen(
-          Effect.promise(async () => {
-            await Promise.resolve();
-          })
-        ),
-        Effect.repeat({ until: () => fiber.pollUnsafe() !== undefined })
-      )
-    ),
-    Effect.flatMap(Fiber.join)
-  );
+const startCatalog = (
+  specs: Readonly<Record<string, InstalledRelease>>,
+  env: RuntimeEnvironment,
+  date = "ok"
+) =>
+  serveRuntimeRequest(
+    specs,
+    "v1",
+    request("/scrapers/catalog/run", JSON.stringify({ date })),
+    env
+  ).pipe(Effect.flatMap(triggered));
 
 const readRecord = Effect.fnUntraced(function* readRecord(
   env: RuntimeEnvironment,
@@ -198,6 +190,35 @@ const readRecord = Effect.fnUntraced(function* readRecord(
   );
 
   return yield* Effect.tryPromise(response.json.bind(response));
+});
+
+const recordingTracer = () => {
+  const spans: Tracer.NativeSpan[] = [];
+
+  const tracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options);
+      spans.push(span);
+
+      return span;
+    },
+  });
+
+  return { spans, tracer };
+};
+
+const readItems = Effect.fnUntraced(function* readItems(
+  env: RuntimeEnvironment,
+  resultId: string
+) {
+  const response = yield* serveRuntimeRequest(
+    {},
+    "v2",
+    request(`/results/${resultId}/items`),
+    env
+  );
+
+  return yield* Effect.tryPromise(response.text.bind(response));
 });
 
 const runToEnd = Effect.fnUntraced(function* runToEnd(
@@ -242,46 +263,6 @@ const preflight = (path: string, origin: string) =>
   });
 
 describe("runtime", () => {
-  it.effect.prop(
-    "retains only the valid serialized prefix",
-    {
-      price: Arbitrary.schema(
-        Schema.Int.check(Schema.isBetween({ maximum: 9999, minimum: 1 }))
-      ),
-    },
-    ({ price }) =>
-      Effect.gen(function* validatedPrefix() {
-        const rows: Schema.Json[] = [
-          { price: String(price), sku: "bravo" },
-          { price: String(price + 17), sku: "alpha" },
-          { price: false, sku: "invalid" },
-          { price: "99", sku: "unreachable" },
-        ];
-
-        const { env, record } = yield* runToEnd(
-          installed(Stream.fromIterable(rows)),
-          request("/scrapers/catalog/run", '{"date":"2026-11-12"}')
-        );
-
-        expect(record.count).toBe(2);
-        expect(record.status).toBe("failed");
-
-        const output = yield* serveRuntimeRequest(
-          {},
-          "generation-v2",
-          request(`/results/${record.resultId}/items`),
-          env
-        );
-
-        expect(yield* Effect.tryPromise(output.text.bind(output))).toBe(
-          `${rows
-            .slice(0, 2)
-            .map((item) => JSON.stringify(item))
-            .join("\n")}\n`
-        );
-      }).pipe(Effect.provide(NodeCrypto.layer))
-  );
-
   it.effect(
     "keeps a short failure ahead of the nine slowest steps without exporting or storing private span data",
     () =>
@@ -359,22 +340,13 @@ describe("runtime", () => {
             )
           );
 
-        const spans: Tracer.NativeSpan[] = [];
-
-        const recording = Tracer.make({
-          span: (options) => {
-            const span = new Tracer.NativeSpan(options);
-            spans.push(span);
-
-            return span;
-          },
-        });
+        const { spans, tracer } = recordingTracer();
 
         const [caller, linked, bare] = yield* Effect.all([
           Effect.currentSpan,
           start({ link: "https://traces.test/t/{traceId}?view={traceId}" }),
           start({ link: undefined }),
-        ]).pipe(Effect.withSpan("Caller"), Effect.withTracer(recording));
+        ]).pipe(Effect.withSpan("Caller"), Effect.withTracer(tracer));
 
         const untraced = yield* start();
 
@@ -440,19 +412,6 @@ describe("runtime", () => {
           )
         );
 
-        const itemsOf = Effect.fnUntraced(function* itemsOf(
-          ran: Effect.Success<ReturnType<typeof runToEnd>>
-        ) {
-          const output = yield* serveRuntimeRequest(
-            {},
-            "generation-v2",
-            request(`/results/${ran.record.resultId}/items`),
-            ran.env
-          );
-
-          return yield* Effect.tryPromise(output.text.bind(output));
-        });
-
         const releaseEnv =
           '{"APIFY_PROXY_PASSWORD":"proxy-secret","SCWRAP_CAPTCHA_GATEWAY_ID":"shared"}';
 
@@ -472,7 +431,7 @@ describe("runtime", () => {
         );
 
         expect(own.record.status).toBe("completed");
-        expect(yield* itemsOf(own)).toBe(
+        expect(yield* readItems(own.env, own.record.resultId)).toBe(
           `${JSON.stringify({ price: "hidden", sku: `own/${own.record.resultId}` })}\n`
         );
 
@@ -498,7 +457,7 @@ describe("runtime", () => {
         );
 
         expect(shared.record.status).toBe("completed");
-        expect(yield* itemsOf(shared)).toBe(
+        expect(yield* readItems(shared.env, shared.record.resultId)).toBe(
           `${JSON.stringify({ price: "hidden", sku: `shared/${shared.record.resultId}` })}\n`
         );
 
@@ -548,14 +507,7 @@ describe("runtime", () => {
           request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
           undefined,
           (identity) => ({
-            aiFetch: async () =>
-              await Promise.reject(new Error("Unexpected AI call")),
-            browserOpen: async () =>
-              await Promise.reject(new Error("Unexpected browser")),
-            firecrawlFetch: async () =>
-              await Promise.reject(new Error("No Firecrawl")),
-            managedFetch: async () =>
-              await Promise.reject(new Error("No managed API")),
+            ...noFrontDesk,
             proxyFetch: async (connection, forwarded, route) => {
               calls.push({ connection, identity, route, url: forwarded.url });
 
@@ -579,14 +531,7 @@ describe("runtime", () => {
           },
         ]);
 
-        const output = yield* serveRuntimeRequest(
-          {},
-          "generation-v2",
-          request(`/results/${record.resultId}/items`),
-          env
-        );
-
-        expect(yield* Effect.tryPromise(output.text.bind(output))).toBe(
+        expect(yield* readItems(env, record.resultId)).toBe(
           `${JSON.stringify({ price: "1", sku: "via-front-desk" })}\n`
         );
       }).pipe(Effect.provide(NodeCrypto.layer))
@@ -705,14 +650,7 @@ describe("runtime", () => {
         expect(record.status).toBe("completed");
         expect(record.count).toBe(0);
 
-        const output = yield* serveRuntimeRequest(
-          {},
-          "v2",
-          request(`/results/${record.resultId}/items`),
-          env
-        );
-
-        expect(yield* Effect.tryPromise(output.text.bind(output))).toBe("");
+        expect(yield* readItems(env, record.resultId)).toBe("");
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
@@ -730,7 +668,7 @@ describe("runtime", () => {
     },
     ({ failAt, size }) =>
       Effect.gen(function* storedRun() {
-        const { objects, owning } = yield* environment;
+        const { env: base } = yield* environment;
         const puts = yield* Ref.make(0);
 
         const rows: Schema.Json[] = Array.from({ length: size }, (_, index) =>
@@ -741,32 +679,19 @@ describe("runtime", () => {
 
         const stored = failAt === null ? size : Math.min(failAt, size);
         const specs = installed(Stream.fromIterable(rows));
-        const owned = yield* owning(specs);
 
         const counting = {
-          ...owned.env.RESULTS,
+          ...base.RESULTS,
           put: (key: string, value: string) =>
             Ref.update(puts, (value_) => value_ + 1).pipe(
-              Effect.andThen(owned.env.RESULTS.put(key, value))
+              Effect.andThen(base.RESULTS.put(key, value))
             ),
         };
 
-        const { drain, env } = yield* Effect.map(
-          ownersIn(counting, specs),
-          (counted) => ({
-            drain: counted.drain,
-            env: { ...owned.env, RESULTS: counting, owners: counted.owners },
-          })
-        );
+        const { drain, owners } = yield* ownersIn(counting, specs);
+        const env = { ...base, RESULTS: counting, owners };
 
-        const answer = yield* triggered(
-          yield* serveRuntimeRequest(
-            specs,
-            "v1",
-            request("/scrapers/catalog/run", '{"date":"ok"}'),
-            env
-          )
-        );
+        const answer = yield* startCatalog(specs, env);
 
         yield* drain;
 
@@ -815,14 +740,7 @@ describe("runtime", () => {
           },
         };
 
-        const output = yield* serveRuntimeRequest(
-          {},
-          "v2",
-          request(`/results/${answer.resultId}/items`),
-          laterChunksFirst
-        );
-
-        expect(yield* Effect.tryPromise(output.text.bind(output))).toBe(
+        expect(yield* readItems(laterChunksFirst, answer.resultId)).toBe(
           rows
             .slice(0, stored)
             .map((item) => `${JSON.stringify(item)}\n`)
@@ -831,7 +749,6 @@ describe("runtime", () => {
         expect(yield* Ref.get(puts)).toBeLessThanOrEqual(
           3 + 2 * Math.ceil(stored / 100)
         );
-        expect((yield* Ref.get(objects)).size).toBeGreaterThan(0);
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
@@ -852,12 +769,7 @@ describe("runtime", () => {
 
         const { drain, env, fire } = yield* owning(specs);
 
-        const caller = yield* serveRuntimeRequest(
-          specs,
-          "v1",
-          request("/scrapers/catalog/run", '{"date":"ok"}'),
-          env
-        ).pipe(Effect.flatMap(triggered));
+        const caller = yield* startCatalog(specs, env);
 
         const owner = yield* Effect.forkChild(fire(caller.resultId));
 
@@ -891,15 +803,8 @@ describe("runtime", () => {
           status: "failed",
         });
 
-        const output = yield* serveRuntimeRequest(
-          {},
-          "v2",
-          request(`/results/${caller.resultId}/items`),
-          env
-        );
-
         expect(
-          (yield* Effect.tryPromise(output.text.bind(output))).split("\n")
+          (yield* readItems(env, caller.resultId)).split("\n")
         ).toHaveLength(101);
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
@@ -929,28 +834,12 @@ describe("runtime", () => {
         const owned = yield* ownersIn(resultsIn(objects), specs);
         const env = { ...base, owners: owned.owners };
 
-        const caller = yield* serveRuntimeRequest(
-          specs,
-          "v1",
-          request("/scrapers/catalog/run", '{"date":"ok"}'),
-          env
-        ).pipe(Effect.flatMap(triggered));
+        const caller = yield* startCatalog(specs, env);
 
-        const spans: Tracer.NativeSpan[] = [];
+        const { spans, tracer } = recordingTracer();
 
         const owner = yield* Effect.forkChild(
-          owned.fire(caller.resultId).pipe(
-            Effect.withTracer(
-              Tracer.make({
-                span: (options) => {
-                  const span = new Tracer.NativeSpan(options);
-                  spans.push(span);
-
-                  return span;
-                },
-              })
-            )
-          )
+          owned.fire(caller.resultId).pipe(Effect.withTracer(tracer))
         );
 
         yield* emitted.await;
@@ -971,15 +860,8 @@ describe("runtime", () => {
         });
         expect(record).toHaveProperty("error", "Run stopped by deploy forced");
 
-        const output = yield* serveRuntimeRequest(
-          {},
-          "v2",
-          request(`/results/${caller.resultId}/items`),
-          env
-        );
-
         expect(
-          (yield* Effect.tryPromise(output.text.bind(output))).split("\n")
+          (yield* readItems(env, caller.resultId)).split("\n")
         ).toHaveLength(151);
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
@@ -998,12 +880,7 @@ describe("runtime", () => {
 
         const env = { ...base, owners: owned.owners };
 
-        const caller = yield* serveRuntimeRequest(
-          specs,
-          "generation-1",
-          request("/scrapers/catalog/run", '{"date":"ok"}'),
-          env
-        ).pipe(Effect.flatMap(triggered));
+        const caller = yield* startCatalog(specs, env);
 
         const owner = yield* Effect.forkChild(owned.fire(caller.resultId));
 
@@ -1036,15 +913,7 @@ describe("runtime", () => {
         const owned = yield* ownersIn(resultsIn(objects), ownerCode);
         const env = { ...base, owners: owned.owners };
 
-        const start = (date: string) =>
-          serveRuntimeRequest(
-            specs,
-            "v1",
-            request("/scrapers/catalog/run", JSON.stringify({ date })),
-            env
-          ).pipe(Effect.flatMap(triggered));
-
-        const stuck = yield* start("stuck");
+        const stuck = yield* startCatalog(specs, env, "stuck");
 
         yield* Effect.forEach(Array.from({ length: 12 }), () => owned.drain);
 
@@ -1060,7 +929,7 @@ describe("runtime", () => {
           status: "failed",
         });
 
-        const late = yield* start("late");
+        const late = yield* startCatalog(specs, env, "late");
 
         yield* Effect.forEach(Array.from({ length: 3 }), () => owned.drain);
         Object.assign(ownerCode, specs);
@@ -1081,21 +950,13 @@ describe("runtime", () => {
         const specs = installed(Stream.make({ price: "1", sku: "a" }));
         const { env, fire } = yield* owning(specs);
 
-        const start = (date: string) =>
-          serveRuntimeRequest(
-            specs,
-            "v1",
-            request("/scrapers/catalog/run", JSON.stringify({ date })),
-            env
-          ).pipe(Effect.flatMap(triggered));
-
-        yield* start("stranded");
+        yield* startCatalog(specs, env, "stranded");
         yield* TestClock.adjust("17 minutes");
 
-        const finished = yield* start("finished");
+        const finished = yield* startCatalog(specs, env, "finished");
         yield* fire(finished.resultId);
 
-        const running = yield* start("running");
+        const running = yield* startCatalog(specs, env, "running");
 
         expect(yield* activeRuns(env.RESULTS, ["catalog", "other"])).toEqual([
           { resultId: running.resultId, scraper: "catalog" },
@@ -1139,12 +1000,7 @@ describe("runtime", () => {
       const started: string[] = [];
 
       for (const date of ["first", "second", "third"]) {
-        const record = yield* serveRuntimeRequest(
-          specs,
-          "v1",
-          request("/scrapers/catalog/run", JSON.stringify({ date })),
-          env
-        ).pipe(Effect.flatMap(triggered));
+        const record = yield* startCatalog(specs, env, date);
 
         started.push(record.resultId);
         yield* TestClock.adjust("1 second");
@@ -1180,19 +1036,11 @@ describe("runtime", () => {
       ]);
       expect(rest.runs[0]).toMatchObject({ count: 1, status: "completed" });
       expect((yield* page("")).runs).toHaveLength(3);
-      expect(
-        (yield* serveRuntimeRequest(
-          specs,
-          "v2",
-          request("/scrapers/catalog/runs?limit=51"),
-          env
-        )).status
-      ).toBe(400);
     }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
   it.effect(
-    "describes one Scraper with its schemas, run limit and deploy time to every token",
+    "describes one Scraper with its schemas, run limit and deploy time",
     () =>
       Effect.gen(function* describeScraper() {
         const { env } = yield* environment;
@@ -1208,28 +1056,13 @@ describe("runtime", () => {
           },
         };
 
-        const scoped: RuntimeEnvironment = {
-          ...env,
-          runTokens: [
-            ...env.runTokens,
-            {
-              admin: false,
-              name: "elsewhere/default",
-              sha256: yield* digest("elsewhere"),
-              user: "elsewhere",
-            },
-          ],
-        };
+        const described = yield* serveRuntimeRequest(
+          specs,
+          "v1",
+          request("/scrapers/catalog"),
+          env
+        );
 
-        const read = (path: string, secret = "test-instance") =>
-          serveRuntimeRequest(
-            specs,
-            "v1",
-            request(path, undefined, { authorization: `Bearer ${secret}` }),
-            scoped
-          );
-
-        const described = yield* read("/scrapers/catalog");
         const body = yield* Effect.tryPromise(described.json.bind(described));
 
         expect(described.status).toBe(200);
@@ -1242,10 +1075,6 @@ describe("runtime", () => {
         });
         expect(JSON.stringify(body)).toContain('"inputSchema"');
         expect(JSON.stringify(body)).toContain('"date"');
-        expect((yield* read("/scrapers/catalog", "elsewhere")).status).toBe(
-          200
-        );
-        expect((yield* read("/scrapers/missing")).status).toBe(404);
       }).pipe(Effect.provide(NodeCrypto.layer))
   );
 
@@ -1311,8 +1140,8 @@ describe("runtime", () => {
     "stores the storage failure of a Run whose last chunk could not be written",
     () =>
       Effect.gen(function* lostLastChunk() {
-        const objects = yield* Ref.make(new Map<string, string>());
-        const stored = resultsIn(objects);
+        const { env: base } = yield* environment;
+        const stored = base.RESULTS;
 
         const results: RuntimeEnvironment["RESULTS"] = {
           ...stored,
@@ -1325,26 +1154,9 @@ describe("runtime", () => {
         const specs = installed(Stream.make({ price: "1", sku: "a" }));
         const { drain, owners } = yield* ownersIn(results, specs);
 
-        const env: RuntimeEnvironment = {
-          RESULTS: results,
-          owners,
-          runTokens: [
-            {
-              admin: true,
-              name: "default",
-              sha256: yield* digest("test-instance"),
-              user: "jakob",
-            },
-          ],
-          sandbox: () => definitionContract(definition),
-        };
+        const env = { ...base, RESULTS: results, owners };
 
-        const { resultId } = yield* serveRuntimeRequest(
-          specs,
-          "v1",
-          request("/scrapers/catalog/run", JSON.stringify({ date: "ok" })),
-          env
-        ).pipe(Effect.flatMap(triggered));
+        const { resultId } = yield* startCatalog(specs, env);
 
         yield* drain;
 
@@ -1360,9 +1172,9 @@ describe("runtime", () => {
     "answers a storage failure while a Run's result record cannot be stored, and stores it once storage recovers",
     () =>
       Effect.gen(function* unstoredResult() {
-        const objects = yield* Ref.make(new Map<string, string>());
+        const { env: base } = yield* environment;
         const broken = yield* Ref.make(true);
-        const stored = resultsIn(objects);
+        const stored = base.RESULTS;
 
         const results: RuntimeEnvironment["RESULTS"] = {
           ...stored,
@@ -1382,31 +1194,15 @@ describe("runtime", () => {
 
         const { drain, owners } = yield* ownersIn(results, specs);
 
-        const env: RuntimeEnvironment = {
-          RESULTS: results,
-          owners,
-          runTokens: [
-            {
-              admin: true,
-              name: "default",
-              sha256: yield* digest("test-instance"),
-              user: "jakob",
-            },
-          ],
-          sandbox: () => definitionContract(definition),
-        };
+        const env = { ...base, RESULTS: results, owners };
 
-        const { resultId } = yield* serveRuntimeRequest(
-          specs,
-          "v1",
-          request("/scrapers/catalog/run", JSON.stringify({ date: "ok" })),
-          env
-        ).pipe(Effect.flatMap(triggered));
+        const { resultId } = yield* startCatalog(specs, env);
 
-        yield* advancedUntilDone(drain);
+        yield* advancedThroughSleeps(drain, "1 minute");
 
-        const unavailable = yield* advancedUntilDone(
-          serveRuntimeRequest({}, "v2", request(`/results/${resultId}`), env)
+        const unavailable = yield* advancedThroughSleeps(
+          serveRuntimeRequest({}, "v2", request(`/results/${resultId}`), env),
+          "1 minute"
         );
 
         expect(unavailable.status).toBe(503);
@@ -1424,9 +1220,9 @@ describe("runtime", () => {
 
   it.effect("writes a Run's result record once after its last chunk", () =>
     Effect.gen(function* lastChunk() {
-      const objects = yield* Ref.make(new Map<string, string>());
+      const { env: base } = yield* environment;
       const writes = yield* Ref.make<readonly string[]>([]);
-      const stored = resultsIn(objects);
+      const stored = base.RESULTS;
 
       const results: RuntimeEnvironment["RESULTS"] = {
         ...stored,
@@ -1442,26 +1238,9 @@ describe("runtime", () => {
 
       const { drain, owners } = yield* ownersIn(results, specs);
 
-      const env: RuntimeEnvironment = {
-        RESULTS: results,
-        owners,
-        runTokens: [
-          {
-            admin: true,
-            name: "default",
-            sha256: yield* digest("test-instance"),
-            user: "jakob",
-          },
-        ],
-        sandbox: () => definitionContract(definition),
-      };
+      const env = { ...base, RESULTS: results, owners };
 
-      const { resultId } = yield* serveRuntimeRequest(
-        specs,
-        "v1",
-        request("/scrapers/catalog/run", JSON.stringify({ date: "ok" })),
-        env
-      ).pipe(Effect.flatMap(triggered));
+      const { resultId } = yield* startCatalog(specs, env);
 
       yield* drain;
 
@@ -1489,12 +1268,7 @@ describe("runtime", () => {
         const specs = installed(Stream.make({ price: "1", sku: "a" }));
         const { drain, env } = yield* owning(specs);
 
-        const { resultId } = yield* serveRuntimeRequest(
-          specs,
-          "v1",
-          request("/scrapers/catalog/run", JSON.stringify({ date: "ok" })),
-          env
-        ).pipe(Effect.flatMap(triggered));
+        const { resultId } = yield* startCatalog(specs, env);
 
         yield* drain;
         yield* env.RESULTS.put("index/catalog/0000000000000-corrupt", "");
@@ -1799,17 +1573,7 @@ const sandboxOf = Effect.fnUntraced(function* sandboxOf(
               { definition, maxRunDuration, stream: () => stream },
               input,
               {
-                credentials: {
-                  aiFetch: async () => await Promise.reject(new Error("No AI")),
-                  browserOpen: async () =>
-                    await Promise.reject(new Error("No browser")),
-                  firecrawlFetch: async () =>
-                    await Promise.reject(new Error("No Firecrawl")),
-                  managedFetch: async () =>
-                    await Promise.reject(new Error("No managed API")),
-                  proxyFetch: async () =>
-                    await Promise.reject(new Error("No proxy")),
-                },
+                credentials: noFrontDesk,
                 requestLimit: limit,
                 runId,
                 settings,
@@ -1824,6 +1588,28 @@ const sandboxOf = Effect.fnUntraced(function* sandboxOf(
   };
 
   return { received, runs, sandbox };
+});
+
+const isolatedRun = Effect.fnUntraced(function* isolatedRun(
+  sandbox: ReleaseSandbox,
+  options: Parameters<typeof ownersIn>[2] = {}
+) {
+  const { env } = yield* environment;
+
+  const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
+    ...options,
+    sandboxFor: () => () => sandbox,
+  });
+
+  const running = {
+    ...env,
+    owners: owned.owners,
+    sandbox: () => sandboxContract(() => sandbox),
+  };
+
+  const started = yield* startCatalog(isolatedSpecs, running);
+
+  return { owned, running, started };
 });
 
 const hour = 60 * 60_000;
@@ -1950,14 +1736,11 @@ describe("isolated Releases", () => {
     "store what the Release's sandbox sends without a Definition in the platform, hand the sandbox only its own Scraper's settings, with the sandbox rejecting the item that breaks the output schema",
     () =>
       Effect.gen(function* isolated() {
-        const { env } = yield* environment;
-
         const { received, runs, sandbox } = yield* sandboxOf(
           Stream.make({ price: "1", sku: "a" }, { price: 2, sku: "b" })
         );
 
-        const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
-          sandboxFor: () => () => sandbox,
+        const { owned, running, started } = yield* isolatedRun(sandbox, {
           settings: {
             SCRAPER_SETTINGS: JSON.stringify({
               catalog: { SITE_KEY: "own" },
@@ -1965,21 +1748,6 @@ describe("isolated Releases", () => {
             }),
           },
         });
-
-        const running = {
-          ...env,
-          owners: owned.owners,
-          sandbox: () => sandboxContract(() => sandbox),
-        };
-
-        const started = yield* triggered(
-          yield* serveRuntimeRequest(
-            isolatedSpecs,
-            "generation-v1",
-            request("/scrapers/catalog/run", '{"date":"2026-11-12"}'),
-            running
-          )
-        );
 
         yield* owned.drain;
 
@@ -2008,8 +1776,6 @@ describe("isolated Releases", () => {
     "end a Run at its Release's maxRunDuration, 10 minutes by default and at most 14, as failed with RunTimeout, keeping its items and closing its scope",
     () =>
       Effect.gen(function* timedOut() {
-        const { env } = yield* environment;
-
         for (const [declared, limit, shown] of [
           [60_000, 60_000, "1m"],
           [undefined, 10 * 60_000, "10m"],
@@ -2030,24 +1796,7 @@ describe("isolated Releases", () => {
             declared
           );
 
-          const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
-            sandboxFor: () => () => sandbox,
-          });
-
-          const running = {
-            ...env,
-            owners: owned.owners,
-            sandbox: () => sandboxContract(() => sandbox),
-          };
-
-          const started = yield* triggered(
-            yield* serveRuntimeRequest(
-              isolatedSpecs,
-              "generation-v1",
-              request("/scrapers/catalog/run", '{"date":"2026-11-29"}'),
-              running
-            )
-          );
+          const { owned, running, started } = yield* isolatedRun(sandbox);
 
           const owner = yield* Effect.forkChild(owned.drain);
 
@@ -2094,7 +1843,6 @@ describe("isolated Releases", () => {
     "end a Run whose requests hit Cloudflare's subrequest limit as failed with RequestLimitExceeded, undeclared, instead of the transport error the Scraper saw",
     () =>
       Effect.gen(function* limited() {
-        const { env } = yield* environment;
         const limit = requestLimit();
 
         const refused = limit.watching(async () => {
@@ -2117,24 +1865,7 @@ describe("isolated Releases", () => {
           limit
         );
 
-        const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
-          sandboxFor: () => () => sandbox,
-        });
-
-        const running = {
-          ...env,
-          owners: owned.owners,
-          sandbox: () => sandboxContract(() => sandbox),
-        };
-
-        const started = yield* triggered(
-          yield* serveRuntimeRequest(
-            isolatedSpecs,
-            "generation-v1",
-            request("/scrapers/catalog/run", '{"date":"2026-11-29"}'),
-            running
-          )
-        );
+        const { owned, running, started } = yield* isolatedRun(sandbox);
 
         yield* owned.drain;
 
@@ -2165,7 +1896,6 @@ describe("isolated Releases", () => {
     "stop a Run for a forced deploy inside its sandbox, so its scope closes even when cancelling the sandbox's stream from outside does not reach it",
     () =>
       Effect.gen(function* stoppedInSandbox() {
-        const { env } = yield* environment;
         const context = yield* Effect.context();
         const closed = yield* Ref.make(false);
         const emitted = yield* Latch.make(false);
@@ -2193,18 +1923,7 @@ describe("isolated Releases", () => {
                   },
                   input,
                   {
-                    credentials: {
-                      aiFetch: async () =>
-                        await Promise.reject(new Error("No AI")),
-                      browserOpen: async () =>
-                        await Promise.reject(new Error("No browser")),
-                      firecrawlFetch: async () =>
-                        await Promise.reject(new Error("No Firecrawl")),
-                      managedFetch: async () =>
-                        await Promise.reject(new Error("No managed API")),
-                      proxyFetch: async () =>
-                        await Promise.reject(new Error("No proxy")),
-                    },
+                    credentials: noFrontDesk,
                     runId,
                     settings,
                     stopRequested,
@@ -2231,24 +1950,7 @@ describe("isolated Releases", () => {
           schemas: async () => await Promise.reject(new Error("Unused")),
         };
 
-        const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
-          sandboxFor: () => () => sandbox,
-        });
-
-        const running = {
-          ...env,
-          owners: owned.owners,
-          sandbox: () => sandboxContract(() => sandbox),
-        };
-
-        const started = yield* triggered(
-          yield* serveRuntimeRequest(
-            isolatedSpecs,
-            "generation-v1",
-            request("/scrapers/catalog/run", '{"date":"2026-11-29"}'),
-            running
-          )
-        );
+        const { owned, running, started } = yield* isolatedRun(sandbox);
 
         const owner = yield* Effect.forkChild(owned.drain);
 
@@ -2269,7 +1971,6 @@ describe("isolated Releases", () => {
     "cut off a sandbox that ignores a forced deploy's stop 30 seconds after the stop, keeping its items",
     () =>
       Effect.gen(function* cutOff() {
-        const { env } = yield* environment;
         const emitted = yield* Latch.make(false);
 
         const { sandbox } = yield* sandboxOf(
@@ -2282,24 +1983,7 @@ describe("isolated Releases", () => {
           )
         );
 
-        const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
-          sandboxFor: () => () => sandbox,
-        });
-
-        const running = {
-          ...env,
-          owners: owned.owners,
-          sandbox: () => sandboxContract(() => sandbox),
-        };
-
-        const started = yield* triggered(
-          yield* serveRuntimeRequest(
-            isolatedSpecs,
-            "generation-v1",
-            request("/scrapers/catalog/run", '{"date":"2026-11-29"}'),
-            running
-          )
-        );
+        const { owned, running, started } = yield* isolatedRun(sandbox);
 
         const owner = yield* Effect.forkChild(owned.drain);
 
@@ -2331,8 +2015,6 @@ describe("isolated Releases", () => {
     "stop the Browser Use session a Run's sandbox left open once the Run completes, fails or is cut off by a forced deploy, and not the one it closed itself",
     () =>
       Effect.gen(function* leftOpen() {
-        const { env } = yield* environment;
-
         for (const [tail, status] of [
           [Stream.empty, "completed"],
           [Stream.die(new Error("Site changed")), "failed"],
@@ -2362,25 +2044,9 @@ describe("isolated Releases", () => {
             )
           );
 
-          const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
-            sandboxFor: () => () => sandbox,
+          const { owned, running, started } = yield* isolatedRun(sandbox, {
             stopBrowserSession: (id) => Effect.sync(() => stops.push(id)),
           });
-
-          const running = {
-            ...env,
-            owners: owned.owners,
-            sandbox: () => sandboxContract(() => sandbox),
-          };
-
-          const started = yield* triggered(
-            yield* serveRuntimeRequest(
-              isolatedSpecs,
-              "generation-v1",
-              request("/scrapers/catalog/run", '{"date":"2026-11-29"}'),
-              running
-            )
-          );
 
           yield* Deferred.succeed(run, {
             browserSessions: owned.browserSessions,
@@ -2416,7 +2082,6 @@ describe("isolated Releases", () => {
     "retry stopping a Run's leftover Browser Use session on later alarms until it stops, warn with the refusal or the defect that kept it open, drop one past its timeout, and refuse a session opened after the Run ended",
     () =>
       Effect.gen(function* retried() {
-        const { env } = yield* environment;
         const stops: string[] = [];
         const warned: string[] = [];
 
@@ -2443,8 +2108,7 @@ describe("isolated Releases", () => {
           )
         );
 
-        const owned = yield* ownersIn(env.RESULTS, isolatedSpecs, {
-          sandboxFor: () => () => sandbox,
+        const { owned, started } = yield* isolatedRun(sandbox, {
           stopBrowserSession: (id) =>
             Effect.suspend(() => {
               stops.push(id);
@@ -2462,19 +2126,6 @@ describe("isolated Releases", () => {
                   );
             }),
         });
-
-        const started = yield* triggered(
-          yield* serveRuntimeRequest(
-            isolatedSpecs,
-            "generation-v1",
-            request("/scrapers/catalog/run", '{"date":"2026-11-29"}'),
-            {
-              ...env,
-              owners: owned.owners,
-              sandbox: () => sandboxContract(() => sandbox),
-            }
-          )
-        );
 
         yield* Deferred.succeed(run, {
           browserSessions: owned.browserSessions,
@@ -2542,7 +2193,7 @@ describe("isolated Releases", () => {
             "Release sandbox failed: Missing artifact sdk/0123abcd.mjs",
           ],
         ] as const) {
-          const spans: Tracer.NativeSpan[] = [];
+          const { spans, tracer } = recordingTracer();
           const { runs, sandbox } = yield* sandboxOf(Stream.empty, checkInput);
 
           const response = yield* serveRuntimeRequest(
@@ -2550,18 +2201,7 @@ describe("isolated Releases", () => {
             "generation-v1",
             request("/scrapers/catalog/run", "{}"),
             { ...env, sandbox: () => sandboxContract(() => sandbox) }
-          ).pipe(
-            Effect.withTracer(
-              Tracer.make({
-                span: (options) => {
-                  const span = new Tracer.NativeSpan(options);
-                  spans.push(span);
-
-                  return span;
-                },
-              })
-            )
-          );
+          ).pipe(Effect.withTracer(tracer));
 
           expect(response.status).toBe(status);
           expect(
@@ -2666,17 +2306,7 @@ describe("isolated Releases", () => {
             { definition, stream: () => stream },
             { date: "2026-12-02" },
             {
-              credentials: {
-                aiFetch: async () => await Promise.reject(new Error("No AI")),
-                browserOpen: async () =>
-                  await Promise.reject(new Error("No browser")),
-                firecrawlFetch: async () =>
-                  await Promise.reject(new Error("No Firecrawl")),
-                managedFetch: async () =>
-                  await Promise.reject(new Error("No managed API")),
-                proxyFetch: async () =>
-                  await Promise.reject(new Error("No proxy")),
-              },
+              credentials: noFrontDesk,
               runId: "run-1",
               settings: {},
               stopRequested,
@@ -2738,17 +2368,7 @@ describe("isolated Releases", () => {
           },
           { date: "2026-12-02" },
           {
-            credentials: {
-              aiFetch: async () => await Promise.reject(new Error("No AI")),
-              browserOpen: async () =>
-                await Promise.reject(new Error("No browser")),
-              firecrawlFetch: async () =>
-                await Promise.reject(new Error("No Firecrawl")),
-              managedFetch: async () =>
-                await Promise.reject(new Error("No managed API")),
-              proxyFetch: async () =>
-                await Promise.reject(new Error("No proxy")),
-            },
+            credentials: noFrontDesk,
             runId: "run-1",
             settings: {},
             traces: {

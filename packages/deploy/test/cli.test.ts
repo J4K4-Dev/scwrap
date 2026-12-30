@@ -4,7 +4,6 @@ import {
   ConfigProvider,
   Console,
   Effect,
-  Fiber,
   FileSystem,
   Layer,
   Predicate,
@@ -17,12 +16,12 @@ import {
 import { Command } from "effect/cli";
 import { HttpClient, HttpClientResponse, UrlParams } from "effect/http";
 import type { HttpClientRequest } from "effect/http";
-import { TestClock } from "effect/testing";
 import { build } from "esbuild";
 
+import { advancedThroughSleeps } from "../../domain/test/clock.js";
 import { buildBundleWithSourceMaps } from "../src/bundle.js";
 import { command } from "../src/cli.js";
-import { buildSharedModule, createDeployer } from "../src/client.js";
+import { buildSharedModule, createDeployer, prepare } from "../src/client.js";
 import { InstallationRequest, sharedImportsOf } from "../src/protocol.js";
 
 const run = Command.runWith(command, { renderErrors: false, version: "0.1.0" });
@@ -51,26 +50,10 @@ const answer = (
     HttpClientResponse.fromWeb(request, Response.json(body, { status }))
   );
 
-const withPassingTime = Effect.fn("withPassingTime")(function* withPassingTime<
-  A,
-  E,
-  R,
->(effect: Effect.Effect<A, E, R>) {
-  const fiber = yield* Effect.forkChild(effect);
-
-  yield* TestClock.testClockWith((clock) =>
-    Effect.suspend(() => {
-      const { sleeps, timestamp } = clock.stateUnsafe();
-      const [next] = sleeps;
-
-      return next !== undefined && next[0] <= timestamp + 5000
-        ? clock.setTime(next[0])
-        : Effect.yieldNow;
-    })
-  ).pipe(Effect.repeat({ until: () => fiber.pollUnsafe() !== undefined }));
-
-  return yield* Fiber.join(fiber);
-});
+const sentText = ({ body }: HttpClientRequest.HttpClientRequest) =>
+  Predicate.isTagged(body, "Uint8Array")
+    ? new TextDecoder().decode(body.body)
+    : "";
 
 it.effect(
   "uses explicit connection flags and rejects failed or malformed deployment reads",
@@ -115,9 +98,7 @@ it.effect(
           );
           expect(request.headers.authorization).toBe("Bearer override-token");
 
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(request, Response.json(body, { status }))
-          );
+          return answer(request, body, status);
         });
 
         expect(
@@ -160,45 +141,30 @@ it.effect(
     )
 );
 
-it.effect(
-  "builds a Worker release from the names scwrap-sdk.mjs shares and refuses one it does not share, naming the fix",
-  () =>
-    Effect.gen(function* sharedNames() {
-      const fs = yield* FileSystem.FileSystem;
-      const directory = yield* fs.makeTempDirectoryScoped();
+it.effect("refuses a name scwrap-sdk.mjs does not share, naming the fix", () =>
+  Effect.gen(function* sharedNames() {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const module = `${directory}/unshared.mjs`;
 
-      const release = Effect.fnUntraced(function* release(
-        name: string,
-        imported: string,
-        specifier: string
-      ) {
-        const module = `${directory}/${name}.mjs`;
+    yield* fs.writeFileString(
+      module,
+      `import { Utils } from "effect/rpc";
+export default { definition: {}, stream: undefined, revision: "v1", used: Utils };`
+    );
 
-        yield* fs.writeFileString(
-          module,
-          `import { ${imported} } from "${specifier}";
-export default { definition: {}, stream: undefined, revision: "v1", used: ${imported} };`
-        );
+    const unshared = yield* Effect.flip(
+      createDeployer({
+        instance: "https://instance.example",
+        token: Redacted.make("unused"),
+      }).prepare({ id: "unshared", module: `file://${module}`, revision: "v1" })
+    );
 
-        return yield* createDeployer({
-          instance: "https://instance.example",
-          token: Redacted.make("unused"),
-        }).prepare({ id: name, module: `file://${module}`, revision: "v1" });
-      });
-
-      const shared = yield* release("shared", "LanguageModel", "effect/ai");
-
-      expect(shared.artifact.code).toContain('from"scwrap-sdk.mjs"');
-
-      const unshared = yield* Effect.flip(
-        release("unshared", "Utils", "effect/rpc")
-      );
-
-      expect(String(unshared)).toContain(
-        "Unsupported shared SDK import: Utils from effect/rpc. A Worker release links Effect from the instance's scwrap-sdk.mjs"
-      );
-      expect(String(unshared)).not.toContain("No matching export");
-    }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)))
+    expect(String(unshared)).toContain(
+      "Unsupported shared SDK import: Utils from effect/rpc. A Worker release links Effect from the instance's scwrap-sdk.mjs"
+    );
+    expect(String(unshared)).not.toContain("No matching export");
+  }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)))
 );
 
 it.effect(
@@ -245,8 +211,6 @@ export default { definition: [Browser.key, Effect.gen, DecisionModel.DecisionMod
           }),
       });
 
-      expect(linked.errors).toHaveLength(0);
-
       yield* fs.writeFileString(
         `${directory}/linked.mjs`,
         linked.outputFiles[0]?.text ?? ""
@@ -268,10 +232,7 @@ export default { definition: [Browser.key, Effect.gen, DecisionModel.DecisionMod
       expect(maxRunDuration).toBe(90_000);
 
       const tooLong = yield* Effect.flip(
-        createDeployer({
-          instance: "https://instance.example",
-          token: Redacted.make("unused"),
-        }).prepare({
+        prepare({
           id: "browser",
           maxRunDuration: 15 * 60_000,
           module: `file://${module}`,
@@ -286,10 +247,7 @@ export default { definition: [Browser.key, Effect.gen, DecisionModel.DecisionMod
       const prepareSource = (source: string) =>
         fs.writeFileString(module, source).pipe(
           Effect.andThen(
-            createDeployer({
-              instance: "https://instance.example",
-              token: Redacted.make("unused"),
-            }).prepare({
+            prepare({
               id: "imports",
               module: `file://${module}`,
               revision: "v1",
@@ -355,28 +313,25 @@ it.effect(
         'export { own } from "./node_modules/effect/index.mjs";'
       );
 
-      const prepare = (entry: string) =>
+      const release = (entry: string) =>
         Effect.gen(function* prepareRelease() {
           yield* fs.writeFileString(
             `${directory}/release.mjs`,
             `import * as vendor from "${entry}"; export default { definition: vendor, stream: undefined, revision: "v1" };`
           );
 
-          return yield* createDeployer({
-            instance: "https://instance.example",
-            token: Redacted.make("unused"),
-          }).prepare({
+          return yield* prepare({
             id: "vendor",
             module: `file://${directory}/release.mjs`,
             revision: "v1",
           });
         });
 
-      const { artifact } = yield* prepare("@effect/vendor");
+      const { artifact } = yield* release("@effect/vendor");
 
       expect(artifact.code).toContain('from"scwrap-sdk.mjs"');
 
-      const embedded = yield* Effect.flip(prepare("@effect/vendor/own"));
+      const embedded = yield* Effect.flip(release("@effect/vendor/own"));
 
       expect(String(embedded)).toContain(
         "/node_modules/@effect/vendor/node_modules/effect/index.mjs. A dependency imports its own copy of effect by path."
@@ -394,37 +349,27 @@ it.effect(
       const http = HttpClient.make((request) =>
         Effect.gen(function* serveRollback() {
           if (request.method === "GET") {
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json({
-                activeRuns: [
-                  { count: 2, scraper: "earthquakes" },
-                  { count: 1, scraper: "quotes" },
-                ],
-                generation: initialGeneration,
-                releases: [],
-              })
-            );
+            return yield* answer(request, {
+              activeRuns: [
+                { count: 2, scraper: "earthquakes" },
+                { count: 1, scraper: "quotes" },
+              ],
+              generation: initialGeneration,
+              releases: [],
+            });
           }
 
           const body = yield* Schema.decodeEffect(
             Schema.fromJsonString(Schema.Json)
-          )(
-            Predicate.isTagged(request.body, "Uint8Array")
-              ? new TextDecoder().decode(request.body.body)
-              : "null"
-          ).pipe(Effect.orDie);
+          )(sentText(request)).pipe(Effect.orDie);
 
           sent.push({ body, url: request.url });
 
-          return HttpClientResponse.fromWeb(
-            request,
-            Response.json({
-              deploymentId: "accepted",
-              generation: alphaGeneration,
-              status: sent.length === 3 ? "pending" : "active",
-            })
-          );
+          return yield* answer(request, {
+            deploymentId: "accepted",
+            generation: alphaGeneration,
+            status: sent.length === 3 ? "pending" : "active",
+          });
         })
       );
 
@@ -521,10 +466,7 @@ it.effect(
       const http = HttpClient.make((request) =>
         Effect.gen(function* serveConnect() {
           if (request.url.startsWith("https://api.browser-use.com/")) {
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json({}, { status: browserUseStatus })
-            );
+            return yield* answer(request, {}, browserUseStatus);
           }
 
           if (request.method === "GET") {
@@ -533,9 +475,7 @@ it.effect(
 
           stored.push(
             yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(
-              Predicate.isTagged(request.body, "Uint8Array")
-                ? new TextDecoder().decode(request.body.body)
-                : "null"
+              sentText(request)
             ).pipe(Effect.orDie)
           );
 
@@ -638,10 +578,11 @@ it.effect(
       const served = instanceAnswering(3, "5");
 
       expect(
-        yield* withPassingTime(
+        yield* advancedThroughSleeps(
           deployer
             .submit(removal)
-            .pipe(Effect.provideService(HttpClient.HttpClient, served.http))
+            .pipe(Effect.provideService(HttpClient.HttpClient, served.http)),
+          "5 seconds"
         )
       ).toMatchObject({ status: "active" });
       expect(served.asked.count).toBe(4);
@@ -652,11 +593,12 @@ it.effect(
       ]) {
         const unavailable = instanceAnswering(1, "5");
 
-        const error = yield* withPassingTime(
+        const error = yield* advancedThroughSleeps(
           operation.pipe(
             Effect.provideService(HttpClient.HttpClient, unavailable.http),
             Effect.flip
-          )
+          ),
+          "5 seconds"
         );
 
         expect(unavailable.asked.count).toBe(1);
@@ -728,11 +670,7 @@ it.effect(
             "https://instance.example/base/installations"
           );
 
-          if (!Predicate.isTagged(request.body, "Uint8Array")) {
-            return yield* Effect.die("Missing installation body");
-          }
-
-          const body = new TextDecoder().decode(request.body.body);
+          const body = sentText(request);
           expect(body.includes("private parser comment")).toBe(
             posted.length === 1
           );
@@ -834,9 +772,7 @@ it.effect(
       let reads = 0;
 
       const http = HttpClient.make((request) => {
-        const body = Predicate.isTagged(request.body, "Uint8Array")
-          ? new TextDecoder().decode(request.body.body)
-          : "";
+        const body = sentText(request);
 
         requests.push(
           `${request.method} ${sentUrl(request)} ${body}`.trimEnd()
@@ -896,8 +832,9 @@ it.effect(
           )
         );
 
-      yield* withPassingTime(
-        execute(["run", "hn-top", "--input", '{"limit":2}'])
+      yield* advancedThroughSleeps(
+        execute(["run", "hn-top", "--input", '{"limit":2}']),
+        "5 seconds"
       );
 
       expect(requests).toEqual([

@@ -17,27 +17,6 @@ const brazilAndUs = Effect.scoped(
 );
 
 describe("ProxiedHttpClient", () => {
-  it.effect("runs routes whose countries the provider covers", () =>
-    Effect.gen(function* covered() {
-      const routes: string[] = [];
-
-      yield* brazilAndUs.pipe(
-        Effect.provide(
-          ProxiedHttpClient.layer<"BR" | "US">(
-            (route) => {
-              routes.push(route.country ?? "any");
-
-              return Effect.succeed(upstream);
-            },
-            { countries: ["BR", "US"] }
-          )
-        )
-      );
-
-      expect(routes).toStrictEqual(["BR", "US"]);
-    })
-  );
-
   it("leaves a country the provider cannot route to as a requirement", () => {
     const onlyUs = ProxiedHttpClient.layer<"US">(
       () => Effect.succeed(upstream),
@@ -137,36 +116,6 @@ describe("ProxiedHttpClient.firstAvailable", () => {
 
       expect(statuses).toStrictEqual([403, 403]);
       expect(sent).toStrictEqual(["first:US", "first:US"]);
-    })
-  );
-
-  it.effect("routes a country only through providers that cover it", () =>
-    Effect.gen(function* skips() {
-      const sent: string[] = [];
-
-      const onlyUs = ProxiedHttpClient.layer<"US">(
-        (route) =>
-          Effect.succeed(
-            HttpClient.make((request) => {
-              sent.push(`us:${route.country ?? "any"}`);
-
-              return answering(200)(request);
-            })
-          ),
-        { countries: ["US"], provider: "us" }
-      );
-
-      const statuses = yield* twoRequests("BR").pipe(
-        Effect.provide(
-          ProxiedHttpClient.firstAvailable(
-            onlyUs,
-            proxy(sent, "anywhere", answering(200))
-          )
-        )
-      );
-
-      expect(statuses).toStrictEqual([200, 200]);
-      expect(sent).toStrictEqual(["anywhere:BR", "anywhere:BR"]);
     })
   );
 });

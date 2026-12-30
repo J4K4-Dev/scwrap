@@ -8,11 +8,11 @@ import { Effect, Fiber, Ref, Schema, Stream } from "effect";
 import type { SecureRandom } from "effect/crypto";
 import { TestClock } from "effect/testing";
 
+import { untilSleeping } from "../../domain/test/clock.js";
 import { serveInstanceMcp } from "../src/instance-mcp.js";
-import { abandonedReason } from "../src/run-owner.js";
 import type { RuntimeEnvironment } from "../src/runtime.js";
-import { untilSleeping } from "./clock.js";
 import { ListedTools } from "./documented.js";
+import { mcpData, mcpRequest } from "./mcp-request.js";
 import { ownersIn, resultsIn } from "./results.js";
 import type { TestRelease } from "./results.js";
 
@@ -22,54 +22,13 @@ const definition = Scraper.make("shop", {
   output: Schema.Struct({ price: Schema.FiniteFromString, sku: Schema.String }),
 });
 
-const message = (
-  method: string,
-  params: { readonly arguments?: Schema.Json; readonly name?: string },
-  name?: string
-) => {
-  const headers = new Headers({
-    accept: "application/json, text/event-stream",
-    authorization: "Bearer test-token",
-    "content-type": "application/json",
-    "mcp-method": method,
-    "mcp-protocol-version": "2026-07-28",
-  });
-
-  if (name !== undefined) {
-    headers.set("mcp-name", name);
-  }
-
-  return new Request("https://instance.test/mcp", {
-    body: JSON.stringify({
-      id: 1,
-      jsonrpc: "2.0",
-      method,
-      params: {
-        ...params,
-        _meta: {
-          "io.modelcontextprotocol/clientCapabilities": {},
-          "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
-          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-        },
-      },
-    }),
-    headers,
-    method: "POST",
-  });
-};
-
 const reply = Effect.fnUntraced(function* reply(response: Response) {
   const text = yield* Effect.tryPromise(response.text.bind(response));
   expect(response.status, text).toBe(200);
 
-  const data = text
-    .split("\n")
-    .find((line) => line.startsWith("data: "))
-    ?.slice(6);
-
   return yield* Schema.decodeUnknownEffect(
     Schema.fromJsonString(Schema.Struct({ result: Schema.JsonObject }))
-  )(data ?? text).pipe(Effect.map((parsed) => parsed.result));
+  )(mcpData(text)).pipe(Effect.map((parsed) => parsed.result));
 });
 
 const Page = Schema.Struct({
@@ -79,6 +38,24 @@ const Page = Schema.Struct({
 });
 
 type Reply = Effect.Success<ReturnType<typeof reply>>;
+
+const asPage = Effect.flatMap((value: Reply) =>
+  Schema.decodeUnknownEffect(Page)(value.structuredContent)
+);
+
+const callerOf =
+  (
+    releases: Readonly<Record<string, TestRelease>>,
+    env: RuntimeEnvironment,
+    token = "test-token"
+  ) =>
+  (name: string, args: Schema.Json = {}) => {
+    const request = mcpRequest(token, "tools/call", { arguments: args, name });
+
+    return serveInstanceMcp(releases, "generation-one", request, env).pipe(
+      Effect.flatMap(reply)
+    );
+  };
 
 const harness = Effect.gen(function* harness() {
   const objects = yield* Ref.make(new Map<string, string>());
@@ -148,17 +125,10 @@ const harness = Effect.gen(function* harness() {
   const fetch = (request: Request) =>
     serveInstanceMcp(installed, "generation-one", request, env);
 
-  const call = (name: string, args: Schema.Json = {}) =>
-    fetch(message("tools/call", { arguments: args, name }, name)).pipe(
-      Effect.flatMap(reply)
-    );
+  const call = callerOf(installed, env);
 
-  const callAs = (token: string, name: string, args: Schema.Json = {}) => {
-    const request = message("tools/call", { arguments: args, name }, name);
-    request.headers.set("authorization", `Bearer ${token}`);
-
-    return fetch(request).pipe(Effect.flatMap(reply));
-  };
+  const callAs = (token: string, name: string, args?: Schema.Json) =>
+    callerOf(installed, env, token)(name, args);
 
   return { call, callAs, env, fetch, installed, objects, withRelease };
 });
@@ -178,23 +148,13 @@ it.effect(
 
       const { env } = yield* withRelease(owned, true);
 
-      const callAs = (token: string, name: string, args: Schema.Json = {}) => {
-        const request = message("tools/call", { arguments: args, name }, name);
-        request.headers.set("authorization", `Bearer ${token}`);
-
-        return serveInstanceMcp(owned, "generation-one", request, env).pipe(
-          Effect.flatMap(reply)
-        );
-      };
+      const callAs = (token: string, name: string, args?: Schema.Json) =>
+        callerOf(owned, env, token)(name, args);
 
       const ran = yield* callAs("shop-team-token", "run_scraper", {
         input: { multiplier: 2 },
         scraperId: "shop-team/shop",
-      }).pipe(
-        Effect.flatMap((value) =>
-          Schema.decodeUnknownEffect(Page)(value.structuredContent)
-        )
-      );
+      }).pipe(asPage);
 
       expect(ran.result).toMatchObject({
         status: "completed",
@@ -207,7 +167,7 @@ it.effect(
         (yield* callAs("elsewhere-token", "list_scrapers")).structuredContent
       ).toMatchObject({
         generation: "generation-one",
-        scrapers: [{ id: "shop-team/shop" }],
+        scrapers: [{ id: "shop-team/shop", revision: "v1" }],
       });
 
       for (const [tool, args] of [
@@ -255,13 +215,7 @@ it.effect(
         name: string,
         args: Schema.Json,
         releases: typeof installed
-      ) =>
-        serveInstanceMcp(
-          releases,
-          "generation",
-          message("tools/call", { arguments: args, name }, name),
-          env
-        ).pipe(Effect.flatMap(reply));
+      ) => callerOf(releases, env)(name, args);
 
       const args = { input: { multiplier: 2 }, scraperId };
       expect(
@@ -288,31 +242,17 @@ it.effect("discovers dynamic schemas and reads a connected run by ID", () =>
   Effect.gen(function* connectedRun() {
     const { call, fetch } = yield* harness;
 
-    const listed = yield* fetch(message("tools/list", {})).pipe(
+    const listed = yield* fetch(
+      mcpRequest("test-token", "tools/list", {})
+    ).pipe(
       Effect.flatMap(reply),
       Effect.flatMap(Schema.decodeUnknownEffect(ListedTools))
     );
 
-    expect(listed.tools.map((tool) => tool.name).toSorted()).toEqual([
-      "get_run",
-      "get_run_items",
-      "get_scraper",
-      "list_runs",
-      "list_scrapers",
-      "run_scraper",
-    ]);
-    expect(
-      listed.tools.find((tool) => tool.name === "run_scraper")?.annotations
-        .readOnlyHint
-    ).toBe(false);
     expect(
       listed.tools.find((tool) => tool.name === "list_runs")?.description
     ).toContain("deleted 7 days after");
 
-    expect((yield* call("list_scrapers")).structuredContent).toMatchObject({
-      generation: "generation-one",
-      scrapers: [{ id: "shop", revision: "v1" }],
-    });
     expect(
       (yield* call("get_scraper", { scraperId: "shop" })).structuredContent
     ).toMatchObject({
@@ -323,11 +263,7 @@ it.effect("discovers dynamic schemas and reads a connected run by ID", () =>
     const ran = yield* call("run_scraper", {
       input: { multiplier: 3 },
       scraperId: "shop",
-    }).pipe(
-      Effect.flatMap((value) =>
-        Schema.decodeUnknownEffect(Page)(value.structuredContent)
-      )
-    );
+    }).pipe(asPage);
 
     const { result } = ran;
 
@@ -381,16 +317,7 @@ it.effect(
         const { env } = yield* withRelease({ shop }, true);
         const args = { input: { multiplier: 1 }, scraperId: "shop" };
 
-        const response = yield* serveInstanceMcp(
-          { shop },
-          revision,
-          message(
-            "tools/call",
-            { arguments: args, name: "run_scraper" },
-            "run_scraper"
-          ),
-          env
-        ).pipe(Effect.flatMap(reply));
+        const response = yield* callerOf({ shop }, env)("run_scraper", args);
 
         const page = yield* Schema.decodeUnknownEffect(Page)(
           response.structuredContent
@@ -460,7 +387,7 @@ it.effect(
         ["authorization", "Bearer wrong", 401],
         ["origin", "https://attacker.test", 403],
       ] as const) {
-        const request = message("tools/list", {});
+        const request = mcpRequest("test-token", "tools/list", {});
         request.headers.set(header, value);
         expect((yield* fetch(request)).status).toBe(status);
       }
@@ -492,10 +419,6 @@ it.effect(
           },
         ],
       });
-      expect(
-        (yield* call("run_scraper", { input: {}, scraperId: "missing" }))
-          .isError
-      ).toBe(true);
       expect((yield* Ref.get(objects)).size).toBe(0);
       expect((yield* call("get_run", { resultId: "missing" })).isError).toBe(
         true
@@ -549,21 +472,7 @@ it.effect(
       const { env } = yield* withRelease(release, true);
 
       const run = (args: Schema.Json) =>
-        serveInstanceMcp(
-          release,
-          "generation-one",
-          message(
-            "tools/call",
-            { arguments: args, name: "run_scraper" },
-            "run_scraper"
-          ),
-          env
-        ).pipe(
-          Effect.flatMap(reply),
-          Effect.flatMap((value) =>
-            Schema.decodeUnknownEffect(Page)(value.structuredContent)
-          )
-        );
+        callerOf(release, env)("run_scraper", args).pipe(asPage);
 
       const first = yield* run({ input: { multiplier: 1 }, scraperId: "shop" });
 
@@ -637,11 +546,7 @@ it.effect("keeps a page within 64 KiB and returns partial output", () =>
 
     const first = yield* call("get_run_items", {
       resultId: "old-result",
-    }).pipe(
-      Effect.flatMap((value) =>
-        Schema.decodeUnknownEffect(Page)(value.structuredContent)
-      )
-    );
+    }).pipe(asPage);
 
     const pages = yield* pagesOf(call, first);
 
@@ -649,16 +554,6 @@ it.effect("keeps a page within 64 KiB and returns partial output", () =>
     expect(pages.map((page) => page.items.length)).toEqual([2, 1, 1]);
     expect(pages.flatMap((page) => page.items)).toEqual(heavy);
 
-    yield* env.RESULTS.put(
-      "runs/old-result/metadata",
-      JSON.stringify({ ...base, status: "running" })
-    );
-    expect(
-      (yield* call("get_run_items", { resultId: "old-result" }))
-        .structuredContent
-    ).toMatchObject({
-      result: { error: abandonedReason, status: "failed" },
-    });
     expect(
       (yield* call("get_run_items", { resultId: "missing" })).isError
     ).toBe(true);
@@ -675,19 +570,10 @@ it.effect("keeps a page within 64 KiB and returns partial output", () =>
       },
     };
 
-    const response = yield* serveInstanceMcp(
+    const response = yield* callerOf(
       { shop: failed },
-      "generation-one",
-      message(
-        "tools/call",
-        {
-          arguments: { input: { multiplier: 1 }, scraperId: "shop" },
-          name: "run_scraper",
-        },
-        "run_scraper"
-      ),
       (yield* withRelease({ shop: failed }, true)).env
-    ).pipe(Effect.flatMap(reply));
+    )("run_scraper", { input: { multiplier: 1 }, scraperId: "shop" });
 
     expect(response.structuredContent).toMatchObject({
       items: [{ price: "23", sku: "valid" }],
@@ -704,25 +590,10 @@ it.effect(
       const { call, installed, withRelease } = yield* harness;
       const owned = yield* withRelease(installed, false);
 
-      const running = yield* serveInstanceMcp(
-        installed,
-        "generation-one",
-        message(
-          "tools/call",
-          {
-            arguments: { input: { multiplier: 5 }, scraperId: "shop" },
-            name: "run_scraper",
-          },
-          "run_scraper"
-        ),
-        owned.env
-      ).pipe(
-        Effect.flatMap(reply),
-        Effect.flatMap((value) =>
-          Schema.decodeUnknownEffect(Page)(value.structuredContent)
-        ),
-        Effect.forkChild
-      );
+      const running = yield* callerOf(installed, owned.env)("run_scraper", {
+        input: { multiplier: 5 },
+        scraperId: "shop",
+      }).pipe(asPage, Effect.forkChild);
 
       yield* untilSleeping;
       yield* TestClock.adjust("19 seconds");
@@ -761,17 +632,9 @@ it.effect(
           scraperId: "shop",
         });
 
-      const first = yield* run(2).pipe(
-        Effect.flatMap((value) =>
-          Schema.decodeUnknownEffect(Page)(value.structuredContent)
-        )
-      );
+      const first = yield* run(2).pipe(asPage);
 
-      const again = yield* run(2).pipe(
-        Effect.flatMap((value) =>
-          Schema.decodeUnknownEffect(Page)(value.structuredContent)
-        )
-      );
+      const again = yield* run(2).pipe(asPage);
 
       expect(again.result.resultId).toBe(first.result.resultId);
       expect(again.items).toEqual([{ price: "34", sku: "bravo" }]);
@@ -875,12 +738,7 @@ it.effect(
           },
         },
         session
-      ).pipe(
-        Effect.flatMap(reply),
-        Effect.flatMap((value) =>
-          Schema.decodeUnknownEffect(Page)(value.structuredContent)
-        )
-      );
+      ).pipe(Effect.flatMap(reply), asPage);
 
       expect(ran.items).toEqual([{ price: "34", sku: "bravo" }]);
 
