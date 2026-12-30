@@ -103,6 +103,21 @@ describe("Download", () => {
   );
 
   it.effect(
+    "reads a page that carries Cloudflare's JavaScript detections script",
+    () =>
+      Effect.gen(function* detections() {
+        const page =
+          "<title>Fares</title><p>12 EUR</p><script>window.__CF$cv$params={r:'1'};a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js'</script><script src=\"/cdn-cgi/challenge-platform/h/b/scripts/jsd/1a2b/main.js\"></script>";
+
+        const body = yield* Download.text(url).pipe(
+          Effect.provide(FakeSite.layer({ [url]: page }))
+        );
+
+        expect(body).toBe(page);
+      })
+  );
+
+  it.effect(
     "decodes text with the declared, then the given, character set",
     () =>
       Effect.gen(function* encodings() {

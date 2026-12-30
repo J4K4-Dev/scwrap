@@ -44,7 +44,7 @@ What every download does for you:
 | HTTP 429 | `RateLimited` |
 | Any other non-2xx status, a timeout, a transport error | `UpstreamDown` |
 | An empty body | `Blocked` |
-| A Cloudflare challenge page, even with HTTP 200 (`text` and `json`) | `Blocked` |
+| A Cloudflare challenge page, even with HTTP 200 (`text` and `json`). The detection script Cloudflare adds to ordinary pages does not count. | `Blocked` |
 
 - **Timeouts.** The response must arrive within 30 seconds, and so must its body.
 - **Retries.** A GET or HEAD is retried twice when the failure is transient, with exponential backoff starting at 250 milliseconds. Any other method is sent once, because repeating a POST can repeat its effect on the site.

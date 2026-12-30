@@ -106,7 +106,7 @@ const readText = Effect.fnUntraced(function* readText<
   }
 
   if (
-    /cf-chl|challenge-platform|<title>\s*(?:just a moment|security verification)/iu.test(
+    /cf-chl|challenge-platform\/[^"'\s]*orchestrate|<title>\s*(?:just a moment|security verification)/iu.test(
       body
     )
   ) {
