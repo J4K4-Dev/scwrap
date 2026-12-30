@@ -7,54 +7,21 @@ import {
   createTypeEnvironment,
   type TypeEnvironment,
 } from "../shared/dictionary-types.ts";
-import { visibleTypeAlias } from "../shared/type-alias-resolution.ts";
+import {
+  typeReferenceName,
+  visibleTypeAlias,
+} from "../shared/type-alias-resolution.ts";
 
 const typeNodeKinds: ReadonlySet<string> = new Set([
-  "JSDocNonNullableType",
-  "JSDocNullableType",
-  "JSDocUnknownType",
-  "TSAnyKeyword",
-  "TSArrayType",
-  "TSBigIntKeyword",
-  "TSBooleanKeyword",
-  "TSConditionalType",
-  "TSConstructorType",
-  "TSFunctionType",
-  "TSImportType",
-  "TSIndexedAccessType",
-  "TSInferType",
-  "TSIntersectionType",
-  "TSIntrinsicKeyword",
-  "TSLiteralType",
   "TSMappedType",
-  "TSNamedTupleMember",
-  "TSNeverKeyword",
-  "TSNullKeyword",
-  "TSNumberKeyword",
-  "TSObjectKeyword",
   "TSParenthesizedType",
-  "TSStringKeyword",
-  "TSSymbolKeyword",
-  "TSTemplateLiteralType",
-  "TSThisType",
-  "TSTupleType",
   "TSTypeLiteral",
   "TSTypeOperator",
-  "TSTypePredicate",
-  "TSTypeQuery",
   "TSTypeReference",
-  "TSUndefinedKeyword",
-  "TSUnionType",
-  "TSUnknownKeyword",
-  "TSVoidKeyword",
 ]);
 
 function isTypeNode(node: ESTree.Node): node is ESTree.TSType {
   return typeNodeKinds.has(node.type);
-}
-
-function typeReferenceName(type: ESTree.TSTypeReference): string | null {
-  return type.typeName.type === "Identifier" ? type.typeName.name : null;
 }
 
 function isInsideTypeAliasDeclaration(node: ESTree.Node): boolean {
@@ -133,7 +100,7 @@ export const noUnsafeDictionaryTypeRule = defineRule({
       if (environment === null || !shouldReportType(node, environment)) return;
       const unsafe = classifyUnsafeDictionary(node, environment);
       if (unsafe === null) return;
-      report(node, unsafe.unsafeValue);
+      report(node, unsafe);
     };
 
     return {
@@ -157,7 +124,7 @@ export const noUnsafeDictionaryTypeRule = defineRule({
           node.typeAnnotation.typeAnnotation,
           environment
         );
-        if (unsafe !== null) report(node, unsafe.unsafeValue);
+        if (unsafe !== null) report(node, unsafe);
       },
     };
   },

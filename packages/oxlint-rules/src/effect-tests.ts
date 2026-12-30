@@ -18,28 +18,14 @@ const EFFECT_RUNTIME_METHODS = new Set([
   "runSyncWith",
 ]);
 
-const manualRunnerName = (callee: ESTree.Node): string | undefined => {
-  if (
-    callee.type !== "MemberExpression" ||
-    callee.object.type !== "Identifier" ||
-    callee.property.type !== "Identifier"
-  ) {
-    return undefined;
-  }
-
-  const object = callee.object.name;
-  const method = callee.property.name;
-
-  if (object === "Effect" && EFFECT_RUNTIME_METHODS.has(method)) {
-    return `Effect.${method}`;
-  }
-
-  if (object === "ManagedRuntime" && method === "make") {
-    return "ManagedRuntime.make";
-  }
-
-  return undefined;
-};
+const isManualRunner = (callee: ESTree.Node): boolean =>
+  callee.type === "MemberExpression" &&
+  callee.object.type === "Identifier" &&
+  callee.property.type === "Identifier" &&
+  ((callee.object.name === "Effect" &&
+    EFFECT_RUNTIME_METHODS.has(callee.property.name)) ||
+    (callee.object.name === "ManagedRuntime" &&
+      callee.property.name === "make"));
 
 const noManualEffectRuntimeInTests = defineRule({
   create(context) {
@@ -49,7 +35,7 @@ const noManualEffectRuntimeInTests = defineRule({
 
     return {
       CallExpression(node) {
-        if (manualRunnerName(node.callee) !== undefined) {
+        if (isManualRunner(node.callee)) {
           context.report({ messageId: "manualRunner", node: node.callee });
         }
       },

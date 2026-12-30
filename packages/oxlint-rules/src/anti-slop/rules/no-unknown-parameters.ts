@@ -5,18 +5,12 @@ import {
   containsUnknownType,
   functionParameterBindingName,
   functionParameterTypeAnnotation,
+  functionVisitors,
+  type FunctionNode,
 } from "../shared/function-parameters.ts";
-type ParameterOwner =
-  | ESTree.ArrowFunctionExpression
-  | ESTree.Function
-  | ESTree.TSCallSignatureDeclaration
-  | ESTree.TSConstructSignatureDeclaration
-  | ESTree.TSConstructorType
-  | ESTree.TSFunctionType
-  | ESTree.TSMethodSignature;
 
 function isTypePredicateSubject(
-  owner: ParameterOwner,
+  owner: FunctionNode,
   parameterName: string
 ): boolean {
   const predicate = owner.returnType?.typeAnnotation;
@@ -27,7 +21,7 @@ function isTypePredicateSubject(
   );
 }
 
-function isRejectionHandler(owner: ParameterOwner): boolean {
+function isRejectionHandler(owner: FunctionNode): boolean {
   if (
     owner.type !== "ArrowFunctionExpression" &&
     owner.type !== "FunctionExpression"
@@ -71,7 +65,7 @@ export const noUnknownParametersRule = defineRule({
     },
   },
   createOnce(context) {
-    const checkParameters = (node: ParameterOwner) => {
+    const checkParameters = (node: FunctionNode) => {
       for (const parameter of node.params) {
         const annotation = functionParameterTypeAnnotation(parameter);
         if (annotation === null || annotation === undefined) continue;
@@ -95,17 +89,6 @@ export const noUnknownParametersRule = defineRule({
       }
     };
 
-    return {
-      ArrowFunctionExpression: checkParameters,
-      FunctionDeclaration: checkParameters,
-      FunctionExpression: checkParameters,
-      TSCallSignatureDeclaration: checkParameters,
-      TSConstructSignatureDeclaration: checkParameters,
-      TSConstructorType: checkParameters,
-      TSDeclareFunction: checkParameters,
-      TSEmptyBodyFunctionExpression: checkParameters,
-      TSFunctionType: checkParameters,
-      TSMethodSignature: checkParameters,
-    };
+    return functionVisitors(checkParameters);
   },
 });
