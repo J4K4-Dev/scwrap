@@ -38,7 +38,7 @@ const post = Effect.fnUntraced(function* post(
       Redacted.value(key)
     )
   ).pipe(
-    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
     Effect.withTracerEnabled(false)
   );
 

@@ -1,6 +1,7 @@
+// @effect-diagnostics asyncFunction:off -- The fake fetch stands in for the Worker's Promise-based fetch.
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Predicate, Redacted } from "effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { Effect, Predicate, Redacted, flow } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { vi } from "vitest";
 
 import { connectBrowser } from "../src/browser-bridge.js";
@@ -165,6 +166,52 @@ describe("Surfsky one-time browsers", () => {
           millis: undefined,
           totalCost: undefined,
         });
+      })
+  );
+
+  it.effect(
+    "opens and stops through a Worker's fetch and never follows a redirect",
+    () =>
+      Effect.gen(function* workerFetch() {
+        const send = vi.fn<typeof fetch>(async (_input, init) => {
+          if (init?.redirect === "error") {
+            throw new TypeError("Invalid redirect value");
+          }
+
+          return await Promise.resolve(
+            Response.json({
+              internal_uuid: id,
+              success: true,
+              ws_url: endpoint,
+            })
+          );
+        });
+
+        const provide = flow(
+          Effect.provide(FetchHttpClient.layer),
+          Effect.provideService(FetchHttpClient.Fetch, send)
+        );
+
+        const session = yield* openSurfsky(key, undefined, origin).pipe(
+          provide
+        );
+
+        yield* stopSurfsky(key, session.id, origin).pipe(provide);
+        send.mockResolvedValueOnce(
+          Response.redirect("https://other.test/", 307)
+        );
+
+        const redirected = yield* openSurfsky(key, undefined, origin).pipe(
+          provide,
+          Effect.flip
+        );
+
+        expect(redirected.operation).toBe("start");
+        expect(send.mock.calls.map(([, init]) => init?.redirect)).toEqual([
+          "manual",
+          "manual",
+          "manual",
+        ]);
       })
   );
 });
